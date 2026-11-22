@@ -36,4 +36,6 @@ Gemini and Antigravity are optional at every step and **never required gates** �
 - Claude Opus 5.5 is reserved for hard bugs and final polish — cheap models do the easy fixes first (protects the shared Claude quota).
 - The Claude-only bug-fix override was **revoked 2026-11-23** — the normal cascade above applies to fix tasks.
 - Completion contract before step 1: deliverables + acceptance criteria checklist. Unlimited revisions; models recommend readiness, the user approves.
+- **Task log:** keep a task-scoped, append-only log per `global/standards/task-logs.md` — developer entries additionally record branches/commits (pinned contributor commit + integration branch), changed files, and build/test results.
+- **Model verification:** Claude Opus 5.5 is the intended model for the final-polish steps (Path A step 4, Path B step 6); before each run, verify the model actually selected in the tool, record the verified model in the task log, and flag any mismatch to the user before proceeding.
 - Write worker commands as scripts, not inline one-liners.

@@ -20,4 +20,6 @@ There is **no model critique session** in the UI pipeline — the user guides cr
 - Figma is for design-system documentation and selected main-screen references only — it is not a competing source of truth for implemented screens or flows.
 - Code-first: the implementation in Git is the source of truth for what ships.
 - MiMo coordinates only; it never decides design questions.
+- **Task log:** keep a task-scoped, append-only log per `global/standards/task-logs.md` — model/tool used, artifacts, critique decisions, approvals, handoffs, failures, outcomes.
+- **Model verification:** Claude Pro / Opus 5.5 is the intended model for the design-system foundation (step 3); before each run, verify the model actually selected in the tool, record the verified model in the task log, and flag any mismatch to the user before proceeding.
 - Write worker commands as scripts, not inline one-liners.
