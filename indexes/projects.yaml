@@ -1,0 +1,3 @@
+# Registry of projects in this workspace.
+# Schema is provisional; per-project detail lives in projects/<slug>/manifest.yaml.
+projects: []
