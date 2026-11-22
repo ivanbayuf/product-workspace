@@ -1,3 +1,4 @@
 # transient files from global/scripts/tasklock.py (never commit)
 indexes/tasks.yaml.lock
 indexes/tasks.yaml.tmp
+__pycache__/
