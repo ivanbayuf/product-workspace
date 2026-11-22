@@ -1,0 +1,26 @@
+# Task registry — one active editor per file (handoffs.md §file ownership).
+# Locks are coordination hints only; Git remains the final conflict detector.
+# Managed by global/scripts/tasklock.py (claim / release / status / set-status).
+schema_version: 1
+
+tasks: []
+# Example entry:
+# - id: UX-014
+#   project: my-project
+#   role: ux
+#   owner: codex
+#   contributors: []
+#   scope: "Update emotion intensity research"
+#   files:
+#     - projects/my-project/ux/research/emotion-intensity.md
+#   status: in_progress        # open | in_progress | blocked | in_review | done | paused
+#   created: 2026-11-23T00:00:00+00:00
+#   updated: 2026-11-23T00:00:00+00:00
+
+locks: []
+# Example lock record (written by tasklock.py; default TTL 24 h):
+# - path: projects/my-project/ux/research/emotion-intensity.md
+#   task: UX-014
+#   owner: codex
+#   acquired: 2026-11-23T00:00:00+00:00
+#   expires: 2026-11-24T00:00:00+00:00

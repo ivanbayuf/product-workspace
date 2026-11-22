@@ -9,6 +9,7 @@ global/
   workflows/    # shared role workflows and handoff rules
   standards/    # approvals, documentation, coding, portfolio rules
   templates/    # manifest, brief, PRD, research, case study
+  scripts/      # task registry / file-lock helper (tasklock.py)
 projects/
   <project-slug>/
     manifest.yaml
