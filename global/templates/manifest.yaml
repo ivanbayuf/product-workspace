@@ -35,7 +35,7 @@ publication:
   notion: null                # {page_id, published_commit, published_at} — only after explicit approval
   portfolio: null             # {url, released_commit, released_at} — only after explicit public-release approval
 
-locks: []                     # active file locks (coordination hint only; Git is the conflict detector)
+locks: []                     # mirror of active locks (operational source: indexes/tasks.yaml via global/scripts/tasklock.py)
 # - path: projects/my-project/ux/research/emotion-intensity.md
 #   owner: UX-014
 #   expires: YYYY-MM-DDTHH:MM:SSZ

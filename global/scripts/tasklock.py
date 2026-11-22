@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Task registry + file-lock helper for product-workspace (Gate 4).
+
+Locks are coordination hints only — Git remains the final conflict detector.
+Single-process, no daemon: read-modify-write on indexes/tasks.yaml.
+
+Usage:
+  tasklock.py claim TASK_ID --file PATH --owner NAME [--ttl-hours N] [--registry PATH]
+  tasklock.py release TASK_ID [--file PATH] [--registry PATH]
+  tasklock.py status [--registry PATH]
+  tasklock.py set-status TASK_ID STATUS [--registry PATH]
+
+A claim is refused when another task holds an unexpired lock on the file.
+Expired locks are reclaimed automatically (with a warning).
+set-status 'done' releases that task's remaining locks.
+"""
+import argparse
+import datetime as dt
+import sys
+
+import yaml
+
+DEFAULT_REGISTRY = "indexes/tasks.yaml"
+DEFAULT_TTL_HOURS = 24
+STATUSES = ("open", "in_progress", "blocked", "in_review", "done", "paused")
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            data = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        sys.exit(f"ERROR: registry not found: {path}")
+    data.setdefault("tasks", [])
+    data.setdefault("locks", [])
+    return data
+
+
+def save(path, data):
+    with open(path, "w") as f:
+        yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
+
+
+def unexpired(lock, t):
+    return dt.datetime.fromisoformat(lock["expires"]) > t
+
+
+def cmd_claim(args):
+    data = load(args.registry)
+    t = now()
+    expires = t + dt.timedelta(hours=args.ttl_hours)
+
+    # Phase 1: check ALL requested files before writing anything (all-or-nothing).
+    conflicts = []
+    for path in args.file:
+        for lock in data["locks"]:
+            if lock["path"] == path and lock["task"] != args.task_id and unexpired(lock, t):
+                conflicts.append(lock)
+    if conflicts:
+        print("CLAIM REFUSED:")
+        for c in conflicts:
+            print(f"  {c['path']}")
+            print(f"    held by task {c['task']} (owner {c['owner']}), expires {c['expires']}")
+        print("  One active editor per file — request changes from the owner"
+              " or wait for expiry (global/workflows/handoffs.md).")
+        return 1
+
+    # Phase 2: drop expired locks on these paths, then write our locks.
+    data["locks"] = [l for l in data["locks"]
+                     if not (l["path"] in args.file and not unexpired(l, t))]
+    for path in args.file:
+        if any(l["path"] == path and l["task"] == args.task_id for l in data["locks"]):
+            data["locks"] = [l for l in data["locks"] if l["path"] != path]  # refresh
+        data["locks"].append({
+            "path": path, "task": args.task_id, "owner": args.owner,
+            "acquired": t.isoformat(timespec="seconds"),
+            "expires": expires.isoformat(timespec="seconds"),
+        })
+        print(f"LOCKED  {path}  (task {args.task_id}, expires {expires.isoformat(timespec='seconds')})")
+
+    task = next((x for x in data["tasks"] if x["id"] == args.task_id), None)
+    if task is None:
+        data["tasks"].append({
+            "id": args.task_id, "project": None, "role": None, "owner": args.owner,
+            "contributors": [], "scope": "", "files": list(args.file),
+            "status": "in_progress",
+            "created": t.isoformat(timespec="seconds"),
+            "updated": t.isoformat(timespec="seconds"),
+        })
+    else:
+        for path in args.file:
+            if path not in task["files"]:
+                task["files"].append(path)
+        task["owner"] = args.owner
+        task["updated"] = t.isoformat(timespec="seconds")
+    save(args.registry, data)
+    print(f"OK: claim recorded for task {args.task_id}")
+    return 0
+
+
+def cmd_release(args):
+    data = load(args.registry)
+    before = len(data["locks"])
+    data["locks"] = [
+        l for l in data["locks"]
+        if not (l["task"] == args.task_id and (args.file is None or l["path"] in args.file))
+    ]
+    released = before - len(data["locks"])
+    task = next((x for x in data["tasks"] if x["id"] == args.task_id), None)
+    if task:
+        task["updated"] = now().isoformat(timespec="seconds")
+    save(args.registry, data)
+    if released:
+        print(f"RELEASED {released} lock(s) for task {args.task_id}")
+    else:
+        print(f"NOTE: no locks held by task {args.task_id} (idempotent)")
+    return 0
+
+
+def cmd_status(args):
+    data = load(args.registry)
+    t = now()
+    print(f"Tasks ({len(data['tasks'])}):")
+    if not data["tasks"]:
+        print("  (none)")
+    for x in data["tasks"]:
+        print(f"  {x['id']:<12} {x['status']:<12} owner={x['owner']}  files={len(x['files'])}")
+    print(f"Locks ({len(data['locks'])}):")
+    if not data["locks"]:
+        print("  (none)")
+    for l in data["locks"]:
+        state = "active" if unexpired(l, t) else "EXPIRED"
+        print(f"  {l['path']:<60} {l['task']} ({l['owner']}) {state} until {l['expires']}")
+    return 0
+
+
+def cmd_set_status(args):
+    if args.status not in STATUSES:
+        print(f"ERROR: status must be one of {', '.join(STATUSES)}")
+        return 1
+    data = load(args.registry)
+    task = next((x for x in data["tasks"] if x["id"] == args.task_id), None)
+    if task is None:
+        print(f"ERROR: unknown task {args.task_id}")
+        return 1
+    task["status"] = args.status
+    task["updated"] = now().isoformat(timespec="seconds")
+    if args.status == "done":
+        n = len([l for l in data["locks"] if l["task"] == args.task_id])
+        data["locks"] = [l for l in data["locks"] if l["task"] != args.task_id]
+        print(f"RELEASED {n} lock(s): task marked done")
+    save(args.registry, data)
+    print(f"OK: {args.task_id} -> {args.status}")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--registry", default=DEFAULT_REGISTRY, help="path to tasks.yaml")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("claim", help="claim file lock(s) for a task")
+    c.add_argument("task_id")
+    c.add_argument("--file", action="append", required=True, help="repo-relative path (repeatable)")
+    c.add_argument("--owner", required=True)
+    c.add_argument("--ttl-hours", type=float, default=DEFAULT_TTL_HOURS)
+    c.set_defaults(func=cmd_claim)
+
+    r = sub.add_parser("release", help="release a task's lock(s)")
+    r.add_argument("task_id")
+    r.add_argument("--file", action="append", help="release only these files (default: all)")
+    r.set_defaults(func=cmd_release)
+
+    s = sub.add_parser("status", help="show tasks and locks")
+    s.set_defaults(func=cmd_status)
+
+    st = sub.add_parser("set-status", help="update task status")
+    st.add_argument("task_id")
+    st.add_argument("status", choices=STATUSES)
+    st.set_defaults(func=cmd_set_status)
+
+    args = p.parse_args()
+    sys.exit(args.func(args))
+
+
+if __name__ == "__main__":
+    main()
