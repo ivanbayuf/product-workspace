@@ -16,7 +16,10 @@ set-status 'done' releases that task's remaining locks.
 """
 import argparse
 import datetime as dt
+import fcntl
+import os
 import sys
+from contextlib import contextmanager
 
 import yaml
 
@@ -41,8 +44,21 @@ def load(path):
 
 
 def save(path, data):
-    with open(path, "w") as f:
+    # Atomic replace: readers never observe a half-written registry.
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
         yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
+    os.replace(tmp, path)
+
+
+@contextmanager
+def write_lock(path):
+    """Inter-process exclusion: serializes load -> check -> save across
+    claim/release/set-status, so two simultaneous claims cannot both pass
+    the conflict check. flock is released by the OS if the process dies."""
+    with open(path + ".lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def unexpired(lock, t):
@@ -50,6 +66,11 @@ def unexpired(lock, t):
 
 
 def cmd_claim(args):
+    with write_lock(args.registry):
+        return _claim(args)
+
+
+def _claim(args):
     data = load(args.registry)
     t = now()
     expires = t + dt.timedelta(hours=args.ttl_hours)
@@ -103,6 +124,11 @@ def cmd_claim(args):
 
 
 def cmd_release(args):
+    with write_lock(args.registry):
+        return _release(args)
+
+
+def _release(args):
     data = load(args.registry)
     before = len(data["locks"])
     data["locks"] = [
@@ -139,6 +165,11 @@ def cmd_status(args):
 
 
 def cmd_set_status(args):
+    with write_lock(args.registry):
+        return _set_status(args)
+
+
+def _set_status(args):
     if args.status not in STATUSES:
         print(f"ERROR: status must be one of {', '.join(STATUSES)}")
         return 1
