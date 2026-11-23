@@ -56,7 +56,11 @@ SUBSET_VERSION = "1.0"
 
 # Notion request hygiene
 RICH_TEXT_LIMIT = 2000          # max characters per rich_text element
-CHILDREN_CHUNK = 400            # block children per create/append request (API caps at 500)
+# Documented Notion limits (developers.notion.com): maxItems: 100 for children
+# arrays on both POST /v1/pages and PATCH /v1/blocks/{id}/children; POST /pages
+# children items must be FLAT (blockObjectRequest — no nested 'children' key);
+# PATCH allows one nested level (blockObjectWithSingleLevelOfChildrenRequest).
+CHILDREN_CHUNK = 100
 DEFAULT_PAUSE_S = 0.35          # pause between Notion calls (rate limiting; tests set 0)
 
 # Declared supported Markdown subset for subset version 1.0
@@ -145,11 +149,17 @@ class PlanMismatch(Exception):
 
 
 class ExecutionFailure(Exception):
-    """A Notion write/read failed during execution (exit 1)."""
+    """A Notion write/read failed during execution (exit 1).
 
-    def __init__(self, msg: str, stage: str):
+    page_id/attempt_id are attached when a partial publication exists so the
+    failure report and the journal preserve them for reconciliation."""
+
+    def __init__(self, msg: str, stage: str, page_id: str | None = None,
+                 attempt_id: str | None = None):
         super().__init__(msg)
         self.stage = stage
+        self.page_id = page_id
+        self.attempt_id = attempt_id
 
 
 # --------------------------------------------------------------------------- git helpers
@@ -315,7 +325,10 @@ class NotionClient:
 
     # --- writes (only ever reached from publish, after approval validation) --
     def create_page(self, parent_id: str, title: str, children: list[dict]) -> dict:
+        # POST /pages children must be FLAT (spec: blockObjectRequest), chunks
+        # capped at the documented maxItems:100 per request.
         first, rest = children[:CHILDREN_CHUNK], children[CHILDREN_CHUNK:]
+        validate_block_shape("POST /v1/pages children", first, allow_nested=False)
         payload = {
             "parent": {"type": "page_id", "page_id": parent_id},
             "properties": {"title": {"title": [{"type": "text", "text": {"content": title}}]}},
@@ -327,9 +340,14 @@ class NotionClient:
         return page
 
     def append_children(self, block_id: str, children: list[dict]) -> None:
+        # PATCH allows exactly ONE nested level (blockObjectWithSingleLevel...),
+        # chunks capped at the documented maxItems:100 per request.
         for i in range(0, len(children), CHILDREN_CHUNK):
+            chunk = children[i:i + CHILDREN_CHUNK]
+            validate_block_shape("PATCH /v1/blocks/{id}/children", chunk,
+                                 allow_nested=True)
             self.request("PATCH", f"/blocks/{block_id}/children",
-                         {"children": children[i:i + CHILDREN_CHUNK]})
+                         {"children": chunk})
 
     def archive_block(self, block_id: str) -> None:
         self.request("PATCH", f"/blocks/{block_id}", {"archived": True})
@@ -798,6 +816,20 @@ def build_plan(args, root: Path, hint: dict | None = None) -> dict:
     if not artifact_ref:
         raise Refusal("no artifact specified and none present in the preview hint")
     info = artifact_git_info(root, artifact_ref)
+
+    # --- partial-publication gate (recovery contract) ----------------------
+    journal = AttemptJournal(root)
+    blocking = journal.blocking_attempt(info["artifact_path"])
+    if blocking:
+        raise Refusal(
+            f"incomplete publication attempt {blocking['attempt_id']} for "
+            f"{info['artifact_path']} (status={blocking['status']}, page="
+            f"{blocking.get('page_id') or 'not created'}) blocks this artifact. "
+            f"Automatic resume and recreation are forbidden. After Ivan's review "
+            f"run: python3 tools/publish/notion_publish.py reconcile --attempt "
+            f"{blocking['attempt_id']} (read-only) — or --abandon to discard it — "
+            f"then re-run check. Any further write needs a new signed approval.")
+    recovery = journal.recovery_target(info["artifact_path"])
     artifact_path = root / info["artifact_path"]
     raw = artifact_path.read_text(encoding="utf-8")
     meta, body, offset = parse_frontmatter(raw)
@@ -863,6 +895,15 @@ def build_plan(args, root: Path, hint: dict | None = None) -> dict:
         warnings.append(
             f"destination {page_id_arg} given and artifact not in ledger — this will "
             f"UPDATE that existing page after a full read/diff (never blind-overwrite)")
+    elif recovery:
+        # partial publication recovered: NEVER recreate — converge on the page
+        # the failed attempt preserved (append-new-then-archive keeps the final
+        # state duplicate-free, including nested groups).
+        operation, target_page_id = "update", recovery["page_id"]
+        warnings.append(
+            f"recovery: reconciled attempt {recovery['attempt_id']} preserved page "
+            f"{recovery['page_id']} — publishing will UPDATE that page, never "
+            f"recreate it; nested groups are only appended where missing")
     elif parent_id:
         operation = "create"
     else:
@@ -943,6 +984,29 @@ def build_plan(args, root: Path, hint: dict | None = None) -> dict:
                 "search returned no existing page with this title — ledger remains the "
                 "primary duplicate guard (Notion search indexing can lag)")
 
+    # local spec validation at DRY-RUN time: a payload Notion would reject must
+    # fail `check`, never reach a signed publish (approval stays unburned).
+    if operation == "create":
+        vflat, vnested = strip_nested(blocks)
+        try:
+            validate_block_shape("POST /v1/pages children", vflat,
+                                 allow_nested=False)
+            for vi, vkids in vnested.items():
+                validate_block_shape(f"PATCH nested[{vi}]", vkids,
+                                     allow_nested=False)
+        except ExecutionFailure as e:
+            raise Refusal(
+                f"payload fails documented Notion constraints: {e} — fix the "
+                f"converter or artifact before requesting approval")
+    elif operation == "update":
+        try:
+            validate_block_shape("PATCH /v1/blocks/{id}/children", blocks,
+                                 allow_nested=True)
+        except ExecutionFailure as e:
+            raise Refusal(
+                f"payload fails documented Notion constraints: {e} — fix the "
+                f"converter or artifact before requesting approval")
+
     plan = {
         "plan_version": 1,
         "created_at": now_iso(),
@@ -967,6 +1031,7 @@ def build_plan(args, root: Path, hint: dict | None = None) -> dict:
         "diff": diff_text,
         "diff_summary": diff_summary,
         "ledger_hit": ledger_entry is not None,
+        "recovery_attempt_id": recovery["attempt_id"] if recovery else None,
         "skip_reason": skip_reason,
         "warnings": warnings,
     }
@@ -1002,6 +1067,227 @@ def save_ledger(path: Path, ledger: dict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+
+
+# --------------------------------------------------------------------------- attempt journal (recovery)
+
+class AttemptJournal:
+    """Append-only journal of publish attempts at docs/publish-attempts.json.
+
+    Purpose (partial-publication recovery, per Ivan's Phase 3 requirements):
+    - preserves the created page id the moment it exists,
+    - tracks every step (create / nested append) as done or failed,
+    - makes `check` REFUSE an unfinished attempt until explicit `reconcile`,
+    - ensures a partially published page is NEVER auto-recreated: after
+      reconciliation the artifact publishes as an update to the preserved page,
+      and nested groups are only ever appended where they are missing.
+    """
+
+    BLOCKING_STATUSES = {"in_progress", "failed_partial", "writes_done",
+                         "failed_verification"}
+
+    def __init__(self, root: Path):
+        self.path = root / "docs" / "publish-attempts.json"
+
+    def _load(self) -> dict:
+        if not self.path.is_file():
+            return {"version": 1, "attempts": []}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            raise Refusal(f"publish-attempts journal is corrupt ({e}): {self.path} "
+                          f"— inspect it manually (fail-closed, never publish on doubt)")
+        data.setdefault("version", 1)
+        data.setdefault("attempts", [])
+        return data
+
+    def _save(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def begin(self, plan: dict, approval_id: str, preview_path: str) -> str:
+        data = self._load()
+        attempt_id = uuid.uuid4().hex
+        data["attempts"].append({
+            "attempt_id": attempt_id,
+            "artifact_path": plan["artifact_path"],
+            "plan_hash": plan["plan_hash"],
+            "approval_id": approval_id,
+            "preview_path": preview_path,
+            "operation": plan["operation"],
+            "title": plan["title"],
+            "destination": plan["destination"],
+            "page_id": None,
+            "status": "in_progress",
+            "requires_reconciliation": True,
+            "steps": [],
+            "started_at": now_iso(),
+            "updated_at": now_iso(),
+        })
+        self._save(data)
+        return attempt_id
+
+    def _index(self, data: dict, attempt_id: str) -> int:
+        for i, a in enumerate(data["attempts"]):
+            if a["attempt_id"] == attempt_id:
+                return i
+        raise Refusal(f"attempt {attempt_id} not found in {self.path}")
+
+    def set_page_id(self, attempt_id: str, page_id: str) -> None:
+        data = self._load()
+        a = data["attempts"][self._index(data, attempt_id)]
+        a["page_id"] = page_id          # preserved immediately, before any nested push
+        a["updated_at"] = now_iso()
+        self._save(data)
+
+    def step(self, attempt_id: str, step: str, status: str, **extra) -> None:
+        data = self._load()
+        a = data["attempts"][self._index(data, attempt_id)]
+        a["steps"].append({"step": step, "status": status, "at": now_iso(), **extra})
+        a["updated_at"] = now_iso()
+        self._save(data)
+
+    def finish(self, attempt_id: str, status: str, error: str | None = None,
+               requires_reconciliation: bool = True) -> None:
+        data = self._load()
+        a = data["attempts"][self._index(data, attempt_id)]
+        a["status"] = status
+        a["requires_reconciliation"] = requires_reconciliation
+        if error:
+            a["error"] = error[:600]
+        a["updated_at"] = now_iso()
+        self._save(data)
+
+    def find(self, attempt_ref: str) -> dict | None:
+        data = self._load()
+        exact = [a for a in data["attempts"] if a["attempt_id"] == attempt_ref]
+        if exact:
+            return exact[-1]
+        pref = [a for a in data["attempts"]
+                if a["attempt_id"].startswith(attempt_ref)]
+        return pref[-1] if len(pref) == 1 else None
+
+    def blocking_attempt(self, artifact_path: str) -> dict | None:
+        """Latest unfinished attempt for this artifact, if any (check must stop)."""
+        data = self._load()
+        cands = [a for a in data["attempts"]
+                 if a["artifact_path"] == artifact_path
+                 and a.get("requires_reconciliation")]
+        return cands[-1] if cands else None
+
+    def recovery_target(self, artifact_path: str) -> dict | None:
+        """Latest reconciled attempt with a preserved page id (publish resumes
+        as an UPDATE to that page — never a recreate)."""
+        data = self._load()
+        cands = [a for a in data["attempts"]
+                 if a["artifact_path"] == artifact_path
+                 and a.get("status") == "reconciled" and a.get("page_id")]
+        return cands[-1] if cands else None
+
+    def mark(self, attempt_id: str, **fields) -> dict:
+        data = self._load()
+        i = self._index(data, attempt_id)
+        data["attempts"][i].update(fields)
+        data["attempts"][i]["updated_at"] = now_iso()
+        self._save(data)
+        return data["attempts"][i]
+
+
+# --------------------------------------------------------------------------- payload validation / flattening
+
+def validate_block_shape(kind: str, blocks: list[dict], allow_nested: bool) -> None:
+    """Local enforcement of documented Notion request constraints — refuse
+    BEFORE any network call instead of surfacing a remote 400:
+      * POST /v1/pages children items must be FLAT blockObjectRequest (no
+        'children' key) — spec: children.items = blockObjectRequest;
+      * PATCH /v1/blocks/{id}/children allows exactly ONE nested level
+        (blockObjectWithSingleLevelOfChildrenRequest, "up to two levels of
+        nesting in a single request");
+      * every child array <= 100 items (spec maxItems);
+      * rich_text content <= 2000 chars per segment; blocks well-formed."""
+    if len(blocks) > CHILDREN_CHUNK:
+        raise ExecutionFailure(
+            f"{kind}: {len(blocks)} children exceeds the documented max "
+            f"{CHILDREN_CHUNK} per request", stage="payload")
+    for i, b in enumerate(blocks):
+        if b.get("object") != "block":
+            raise ExecutionFailure(f"{kind}: children[{i}] missing object=block",
+                                   stage="payload")
+        t = b.get("type")
+        if not t or t not in b:
+            raise ExecutionFailure(
+                f"{kind}: children[{i}] has no type-specific key "
+                f"(body.children[{i}].{t or '?'} should be defined)", stage="payload")
+        if "children" in b:
+            if not allow_nested:
+                raise ExecutionFailure(
+                    f"{kind}: children[{i}].children should be not present — "
+                    f"POST /v1/pages children must be flat blockObjectRequest "
+                    f"items; nested content is pushed with "
+                    f"PATCH /v1/blocks/{{parent_id}}/children", stage="payload")
+            kids = b["children"]
+            if len(kids) > CHILDREN_CHUNK:
+                raise ExecutionFailure(
+                    f"{kind}: children[{i}].children has {len(kids)} items "
+                    f"(max {CHILDREN_CHUNK})", stage="payload")
+            for j, k in enumerate(kids):
+                if "children" in k:
+                    raise ExecutionFailure(
+                        f"{kind}: children[{i}].children[{j}] exceeds the single "
+                        f"nested level allowed per request", stage="payload")
+                _validate_flat_item(kind, f"children[{i}].children[{j}]", k)
+        else:
+            _validate_flat_item(kind, f"children[{i}]", b)
+
+
+# text-bearing block types in the declared subset (media/divider types differ)
+TEXT_RICH_TEXT_TYPES = {
+    "paragraph", "heading_1", "heading_2", "heading_3",
+    "bulleted_list_item", "numbered_list_item", "to_do", "quote", "code",
+    "toggle", "callout", "bookmark_preview_placeholder",
+}
+
+
+def _validate_flat_item(kind: str, where: str, b: dict) -> None:
+    if b.get("object") != "block":
+        raise ExecutionFailure(f"{kind}: {where} missing object=block", stage="payload")
+    t = b.get("type")
+    if not t or t not in b:
+        raise ExecutionFailure(f"{where} should be defined, instead missing "
+                               f"type-specific key", stage="payload")
+    obj = b[t]
+    if not isinstance(obj, dict):
+        raise ExecutionFailure(f"{kind}: {where}.{t} must be an object", stage="payload")
+    if t in TEXT_RICH_TEXT_TYPES and "rich_text" not in obj:
+        raise ExecutionFailure(f"{kind}: {where}.{t}.rich_text missing", stage="payload")
+    # segment length limit applies to rich_text AND caption arrays
+    for key in ("rich_text", "caption"):
+        for seg in obj.get(key) or []:
+            content = (seg.get("text") or {}).get("content", "")
+            if len(content) > 2000:
+                raise ExecutionFailure(
+                    f"{kind}: {where}.{key} segment is {len(content)} chars "
+                    f"(Notion max 2000)", stage="payload")
+
+
+def strip_nested(blocks: list[dict]) -> tuple[list[dict], dict[int, list[dict]]]:
+    """Split nested children out of a payload for POST /v1/pages (flat only).
+    Returns (flat_blocks, {top_index: kids}). Does NOT mutate the input plan."""
+    flat, nested = [], {}
+    for i, b in enumerate(blocks):
+        flat.append({k: v for k, v in b.items() if k != "children"})
+        kids = b.get("children")
+        if kids:
+            sub_flat, deeper = strip_nested(kids)
+            if deeper:
+                raise ExecutionFailure(
+                    "payload nests deeper than the converter's 2-level cap",
+                    stage="payload")
+            nested[i] = sub_flat
+    return flat, nested
 
 
 # --------------------------------------------------------------------------- preview / approval
@@ -1294,25 +1580,109 @@ def cmd_check(args) -> int:
     return 0
 
 
-def execute_write(client: NotionClient, plan: dict) -> dict:
-    """Perform the Notion write. Only ever called after approval validation + consumption."""
+def execute_write(client: NotionClient, plan: dict, journal: AttemptJournal,
+                  approval_id: str, preview_path: str) -> dict:
+    """Perform the Notion write for an approved plan, journaling every step.
+
+    Partial-publication recovery contract:
+    - payload shape is validated LOCALLY before any journal write or API call;
+    - the page id is journaled the instant a create succeeds, before any
+      nested push, and is preserved even if a later append fails;
+    - each nested append is journaled start/done/failed individually;
+    - a failure NEVER recreates the page and NEVER retries: it reports the
+      preserved page id and leaves the attempt blocking until `reconcile`.
+    """
     op, mode = plan["operation"], plan["mode"]
     blocks = plan["blocks"]
+
+    # --- pre-flight local validation (no journal entry, no network yet) ----
     if op == "create":
-        page = client.create_page(plan["destination"]["id"], plan["title"], blocks)
-        return {"page_id": page["id"], "url": page.get("url"), "mode": "create"}
-    if op == "update":
+        flat, nested = strip_nested(blocks)
+        validate_block_shape("POST /v1/pages children", flat, allow_nested=False)
+        for idx, kids in nested.items():
+            validate_block_shape(f"PATCH nested[{idx}]", kids, allow_nested=False)
+    elif op == "update":
+        validate_block_shape("PATCH /v1/blocks/{id}/children", blocks,
+                             allow_nested=True)
+        flat, nested = None, None
+    else:
+        raise ExecutionFailure(f"cannot execute operation '{op}'", stage="payload")
+
+    attempt_id = journal.begin(plan, approval_id, preview_path)
+    try:
+        if op == "create":
+            page = client.create_page(plan["destination"]["id"], plan["title"], flat)
+            journal.set_page_id(attempt_id, page["id"])   # preserved immediately
+            journal.step(attempt_id, "create_page", "done", block_count=len(flat))
+            if nested:
+                tops = client.get_children_page(page["id"])
+                for idx in sorted(nested):
+                    if idx >= len(tops):
+                        raise ExecutionFailure(
+                            f"page {page['id']} created but top-level block {idx} "
+                            f"missing on read-back", stage="write",
+                            page_id=page["id"], attempt_id=attempt_id)
+                    journal.step(attempt_id, f"append_nested_{idx}", "start",
+                                 parent_block_id=tops[idx]["id"],
+                                 child_count=len(nested[idx]))
+                    try:
+                        client.append_children(tops[idx]["id"], nested[idx])
+                    except ExecutionFailure as e:
+                        journal.step(attempt_id, f"append_nested_{idx}", "failed",
+                                     error=str(e)[:300])
+                        raise ExecutionFailure(
+                            f"page {page['id']} WAS CREATED AND PRESERVED; nested "
+                            f"append for top-level block {idx} failed: {e}. The page "
+                            f"will NOT be recreated and nothing is auto-retried — "
+                            f"after Ivan's review run `reconcile --attempt "
+                            f"{attempt_id}` (read-only), then a fresh check and a "
+                            f"new signed approval are required.", stage="write",
+                            page_id=page["id"], attempt_id=attempt_id)
+                    journal.step(attempt_id, f"append_nested_{idx}", "done")
+            return {"page_id": page["id"], "url": page.get("url"), "mode": "create",
+                    "attempt_id": attempt_id}
+
+        # update: PATCH accepts one nested level directly; append-first, then
+        # archive ONLY the pre-existing blocks (snapshot taken BEFORE the append,
+        # so replace-mode can never archive the freshly appended content).
         page_id = plan["target_page_id"]
-        old_children = client.get_children_page(page_id)
-        # append-first: never archive old content before the new content exists
-        client.append_children(page_id, blocks)
+        journal.set_page_id(attempt_id, page_id)
+        old_children = client.get_children_page(page_id)   # pre-append snapshot
+        journal.step(attempt_id, "append_new", "start", mode=mode,
+                     block_count=len(blocks), preexisting=len(old_children))
+        try:
+            client.append_children(page_id, blocks)
+        except ExecutionFailure as e:
+            journal.step(attempt_id, "append_new", "failed", error=str(e)[:300])
+            raise ExecutionFailure(
+                f"partial append on preserved page {page_id}: {e}. Nothing was "
+                f"archived and the page is NOT recreated — run `reconcile --attempt "
+                f"{attempt_id}` after Ivan's review; any further write needs a new "
+                f"signed approval.", stage="write", page_id=page_id,
+                attempt_id=attempt_id)
+        journal.step(attempt_id, "append_new", "done")
         if mode == "replace":
+            archived = 0
             for old in old_children:
                 if not old.get("archived"):
                     client.archive_block(old["id"])
+                    archived += 1
+            journal.step(attempt_id, "archive_old", "done", count=archived)
         page = client.get_page(page_id)
-        return {"page_id": page_id, "url": page.get("url"), "mode": f"update-{mode}"}
-    raise ExecutionFailure(f"cannot execute operation '{op}'", stage="write")
+        return {"page_id": page_id, "url": page.get("url"),
+                "mode": f"update-{mode}", "attempt_id": attempt_id}
+    except ExecutionFailure as e:
+        journal.finish(attempt_id, "failed_partial", error=str(e),
+                       requires_reconciliation=True)
+        if e.attempt_id is None:
+            e.attempt_id = attempt_id
+        raise
+    except Exception as e:  # unexpected: journal it, never auto-retry
+        journal.finish(attempt_id, "failed_partial",
+                       error=f"{type(e).__name__}: {e}",
+                       requires_reconciliation=True)
+        setattr(e, "attempt_id", attempt_id)
+        raise
 
 
 def cmd_publish(args) -> int:
@@ -1394,7 +1764,10 @@ def cmd_publish(args) -> int:
         stage = "write"
         token = load_token(getattr(args, "token_file", None))
         client = NotionClient(token)
-        result = execute_write(client, fresh)
+        journal = AttemptJournal(root)
+        result = execute_write(client, fresh, journal, approval["approval_id"],
+                               str(args.preview))
+        attempt_id = result.get("attempt_id")
 
         # ---- verify (read-back) -------------------------------------------
         stage = "verify"
@@ -1404,6 +1777,14 @@ def cmd_publish(args) -> int:
         verification["verified_at"] = now_iso()
         verification["method"] = "readback-structural-fingerprint"
 
+        # journal: verification outcome is the attempt's final state
+        if verification["result"] == "match":
+            journal.finish(attempt_id, "completed", requires_reconciliation=False)
+        else:
+            journal.finish(attempt_id, "failed_verification",
+                           error="read-back mismatch",
+                           requires_reconciliation=True)
+
         report = {
             "status": "published" if fresh["operation"] == "create" else "updated",
             "operation": fresh["operation"],
@@ -1412,6 +1793,7 @@ def cmd_publish(args) -> int:
             "git_commit_sha": fresh["git_commit_sha"],
             "plan_hash": fresh["plan_hash"],
             "approval_id": approval["approval_id"],
+            "attempt_id": attempt_id,
             "verification_key_fingerprint": vfp,
             "approval_consumed": True,
             "page_id": result["page_id"],
@@ -1493,6 +1875,9 @@ def cmd_publish(args) -> int:
             "status": "failed",
             "verification_key_fingerprint": vfp,
             "stage": e.stage,
+            "attempt_id": getattr(e, "attempt_id", None),
+            "page_id": getattr(e, "page_id", None),
+            "requires_reconciliation": getattr(e, "attempt_id", None) is not None,
             "error": str(e),
             "approval_consumed": approval_consumed,
             "requires_new_approval": approval_consumed,
@@ -1508,6 +1893,9 @@ def cmd_publish(args) -> int:
             "status": "failed",
             "verification_key_fingerprint": vfp,
             "stage": stage,
+            "attempt_id": getattr(e, "attempt_id", None),
+            "page_id": getattr(e, "page_id", None),
+            "requires_reconciliation": getattr(e, "attempt_id", None) is not None,
             "error": f"{type(e).__name__}: {e}",
             "approval_consumed": approval_consumed,
             "requires_new_approval": approval_consumed,
@@ -1563,6 +1951,132 @@ def cmd_ledger(args) -> int:
 
 # --------------------------------------------------------------------------- cli
 
+def cmd_reconcile(args) -> int:
+    """READ-ONLY reconciliation of an unfinished publication attempt.
+
+    Never writes to Notion. Marks the attempt 'reconciled' (so check may plan
+    an UPDATE against the preserved page) or records that no page was ever
+    created. --abandon discards the gate on Ivan's explicit instruction.
+    """
+    root = repo_root()
+    journal = AttemptJournal(root)
+    entry = journal.find(args.attempt)
+    if not entry:
+        raise Refusal(f"attempt '{args.attempt}' not found (exact id or unique "
+                      f"prefix required): {journal.path}")
+    aid = entry["attempt_id"]
+    terminal_states = {"completed", "abandoned", "no_page_found", "reconciled"}
+
+    if args.abandon:
+        if entry.get("status") == "completed":
+            raise Refusal("attempt already completed — nothing to abandon")
+        journal.mark(aid, status="abandoned", requires_reconciliation=False,
+                     abandoned_at=now_iso(),
+                     note="abandoned on Ivan's explicit instruction; any partial "
+                          "page stays as-is and normal search-adoption handles it "
+                          "on the next check")
+        out = {"status": "abandoned", "attempt_id": aid,
+               "page_id": entry.get("page_id"), "writes_performed": False}
+        print(json.dumps(out, indent=2) if args.json else
+              f"attempt {aid} abandoned — no Notion writes were made")
+        return 0
+
+    if entry.get("status") in ("completed", "abandoned", "no_page_found"):
+        raise Refusal(f"attempt is already in terminal state "
+                      f"'{entry.get('status')}' — nothing to reconcile")
+
+    token = load_token(getattr(args, "token_file", None))
+    client = NotionClient(token)
+    observed: dict = {}
+    page_id = entry.get("page_id")
+
+    if not page_id:
+        # nothing journaled as created: confirm via title search under parent
+        parent = (entry.get("destination") or {}).get("id")
+        cands = [c for c in client.search_by_title(entry.get("title") or "")
+                 if c.get("parent") == parent]
+        observed["search_candidates"] = cands
+        if not cands:
+            journal.mark(aid, status="no_page_found",
+                         requires_reconciliation=False, reconciled_at=now_iso(),
+                         observed=observed,
+                         note="read-only reconciliation: this attempt never "
+                              "created a page — a fresh check may create anew")
+            out = {"status": "no_page_found", "attempt_id": aid,
+                   "observed": observed, "writes_performed": False}
+            print(json.dumps(out, indent=2) if args.json else
+                  f"attempt {aid}: no page was ever created — gate cleared, "
+                  f"no Notion writes were made")
+            return 0
+        if len(cands) > 1:
+            out = {"status": "blocked", "attempt_id": aid,
+                   "reason": "multiple candidate pages found — Ivan must decide "
+                             "(re-run with --abandon only if he says so)",
+                   "observed": observed, "writes_performed": False}
+            print(json.dumps(out, indent=2))
+            return 3
+        page_id = cands[0]["id"]
+        journal.mark(aid, page_id=page_id)
+        entry = journal.find(aid)
+
+    # observe the preserved page (reads only)
+    try:
+        page = client.get_page(page_id)
+        tree = client.fetch_tree(page_id)
+    except ExecutionFailure as e:
+        observed["error"] = str(e)[:300]
+        out = {"status": "blocked", "attempt_id": aid, "page_id": page_id,
+               "reason": "preserved page could not be read — Ivan must decide",
+               "observed": observed, "writes_performed": False}
+        print(json.dumps(out, indent=2))
+        return 3
+    observed.update({
+        "page_exists": True,
+        "page_title": page_title(page),
+        "top_level_blocks": sum(1 for b in fingerprint(tree) if b["depth"] == 0),
+        "total_blocks": len(fingerprint(tree)),
+        "fingerprint_sha256": sha256_hex(canonical_json(fingerprint(tree))),
+    })
+
+    plan_cmp = None
+    pv_path = entry.get("preview_path")
+    if pv_path and Path(pv_path).is_file():
+        try:
+            pv = load_preview(Path(pv_path))
+            expected = fingerprint(payload_to_canonical(pv["plan"]["blocks"]))
+            exp_top = [(b["type"], b["text"]) for b in expected if b["depth"] == 0]
+            act_fp = fingerprint(tree)
+            act_top = [(b["type"], b["text"]) for b in act_fp if b["depth"] == 0]
+            plan_cmp = {
+                "expected_top_level": len(exp_top),
+                "actual_top_level": len(act_top),
+                "top_level_match": exp_top == act_top,
+                "expected_total": len(expected),
+                "actual_total": len(act_fp),
+                "content_match": expected == act_fp,
+            }
+        except Exception as e:
+            plan_cmp = {"error": f"{type(e).__name__}: {e}"}
+
+    journal.mark(aid, status="reconciled", requires_reconciliation=False,
+                 reconciled_at=now_iso(), observed=observed,
+                 plan_comparison=plan_cmp)
+    out = {"status": "reconciled", "attempt_id": aid, "page_id": page_id,
+           "observed": observed, "plan_comparison": plan_cmp,
+           "writes_performed": False,
+           "next": "re-run check — it will target the preserved page as an "
+                   "update (never a recreate); a NEW signed approval is required "
+                   "before any publish"}
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"attempt {aid} reconciled against preserved page {page_id}")
+        print(f"  observed: {observed}")
+        print(f"  plan comparison: {plan_cmp}")
+        print("  no Notion writes were made")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="notion_publish.py",
@@ -1600,6 +2114,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--preview", required=True)
     common(sp, with_artifact=False)
     sp.set_defaults(func=cmd_verify)
+
+    sp = sub.add_parser(
+        "reconcile",
+        help="READ-ONLY reconciliation of an unfinished publication attempt "
+             "(required before check/publish after a partial write)")
+    sp.add_argument("--attempt", required=True,
+                    help="attempt id (or unique prefix) from the failure report")
+    sp.add_argument("--abandon", action="store_true",
+                    help="explicitly discard the attempt (still zero Notion writes)")
+    sp.add_argument("--token-file", default=None)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_reconcile)
 
     sp = sub.add_parser("ledger", help="print the publishing ledger")
     sp.add_argument("--ledger-path", default=None,

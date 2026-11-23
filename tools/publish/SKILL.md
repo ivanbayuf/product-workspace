@@ -33,7 +33,11 @@ first use. This skill is the operational checklist.
 4. **Never print, log, or transmit the token** (`~/.codex/notion_token`). Do not
    pass it as an argument or environment variable; do not read it into chat.
 5. **Never retry a failed write automatically.** Report the JSON failure and
-   stop — a new approval is required for every retry.
+   stop — a new approval is required for every retry. If the report carries
+   `attempt_id`/`page_id`, the page was partially published and PRESERVED:
+   after Ivan's review, `reconcile --attempt <id>` (read-only) must clear the
+   gate before `check` may run again — never recreate the page, never append
+   nested content twice.
 6. **Never publish without the current artifact committed** — `check` refuses
    dirty/untracked artifacts for a reason: approvals bind to exact SHAs.
 7. Stay off `main`: run from the working branch Hermes dispatched you on, and
@@ -91,6 +95,7 @@ python3 tools/publish/notion_publish.py verify --preview <preview-file> --json
 | `status: refused`, exit 3 | Plan changed since approval (source, SHA, destination, or Notion content) | Report reason; a fresh `check` + Ivan approval is required |
 | `status: refused`, exit 2 | Missing/invalid approval, missing ack, dirty artifact | Report; fix only what Ivan asks |
 | `status: failed` (exit 1) | Write or API error; approval burned | Report JSON verbatim; **no retry** |
+| `status: failed` + `attempt_id`/`page_id` | Partial publication — page preserved, check gated | Report verbatim; NO retry, NO recreate; after Ivan's review run `reconcile --attempt <id>` (read-only), then fresh check + new approval |
 | `status: failed_verification` (exit 4) | Write landed but read-back differs | Report mismatches; do not touch the page further without a new approval |
 | `operation: skip` | Same artifact + SHA already published | Report; nothing to do, no duplicate possible |
 

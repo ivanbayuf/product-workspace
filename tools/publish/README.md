@@ -148,6 +148,49 @@ automatic retry anywhere.
    mid-failure never loses content.
 5. The ledger is written **only after a successful read-back verification**.
 
+## Nested publishing and partial-publication recovery
+
+Discovered the hard way (live HTTP 400) and now enforced against Notion's
+documented contract:
+
+- `POST /v1/pages` `children` items must be **flat** `blockObjectRequest`
+  blocks (a nested `children` key fails validation);
+- `PATCH /v1/blocks/{id}/children` allows **exactly one** nested level
+  (`blockObjectWithSingleLevelOfChildrenRequest`, "up to two levels of nesting
+  in a single request");
+- both endpoints cap children arrays at **100 items** (`maxItems`);
+- `rich_text` segments cap at **2000 characters**.
+
+The publisher therefore creates pages with flat top-level blocks and pushes
+each nested group with a follow-up `PATCH /blocks/{parent_id}/children`.
+`validate_block_shape()` enforces every constraint **locally before any
+network call** — and `check` runs the same validation, so a payload Notion
+would reject fails the dry-run instead of burning an approval.
+
+Every write is journaled write-ahead in `docs/publish-attempts.json`:
+
+- the **page id is recorded the instant a create succeeds**, before any
+  nested push, and survives a later append failure;
+- every step (`create_page`, `append_nested_N`, `append_new`, `archive_old`)
+  is recorded start/done/failed — successful operations are tracked;
+- a failure leaves the attempt `failed_partial` with
+  `requires_reconciliation: true`, and the failure report carries
+  `attempt_id` + `page_id`.
+
+Enforced recovery contract:
+
+- `check` **refuses** an artifact with an unfinished attempt — no automatic
+  resume, ever;
+- a partially published page is **never recreated**: after reconciliation the
+  artifact plans as an `update` against the preserved page id;
+- `reconcile` is **read-only** — it observes the live page, compares it with
+  the approved plan, and marks the attempt `reconciled` (or `no_page_found`
+  when nothing was created); `--abandon` discards the gate only on Ivan's
+  explicit word;
+- convergence cannot duplicate nested blocks: updates append the full new set
+  first and archive only the pre-append snapshot;
+- every further write still requires a **new signed approval**.
+
 ## Declared Markdown subset (v1.0)
 
 **Supported:** ATX `h1`–`h3` · paragraphs (consecutive lines merged) · inline
@@ -203,7 +246,7 @@ preview, in the `check` output, and in the `publish` report.
 python3 -m pytest tools/publish/test_notion_publish.py -v
 ```
 
-30 tests against an in-process mock Notion API and throwaway git repos — no
+35 tests against an in-process mock Notion API and throwaway git repos — no
 network, no live writes, no real token. Covered: zero-write dry-run, uncommitted
 artifact refusal, missing/tampered/missing-approval refusals, full
 create→verify→ledger flow, duplicate skip, approval invalidation on content
@@ -228,4 +271,11 @@ refusal, plan-mismatch, and write-failure reports — round 5 (inline fidelity):
 bold/italic/strikethrough/inline-code/links become real Notion annotations with
 marker-free content, fenced code stays byte-raw, snake_case survives, h4 and
 inline-image conversions are reported, and a marker-scan test proves no silent
-inline-formatting loss anywhere in a payload.
+inline-formatting loss anywhere in a payload — round 6 (nested publishing +
+recovery): POST /pages payloads are flat per spec with nested groups pushed via
+PATCH, payloads are validated locally against Notion's documented constraints
+(flat children, one nested level, maxItems 100, rich_text 2000) and the mock
+enforces the same rules, and the full partial-publication recovery contract is
+tested: page-id preservation, step tracking, check gating, read-only reconcile,
+abandon, no-page recovery, convergence as an update without recreation or
+duplicate nested blocks.

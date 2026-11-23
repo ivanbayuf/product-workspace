@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -74,6 +76,9 @@ class MockState:
         self.requests: list[tuple[str, str]] = []
         self.write_requests: list[tuple[str, str]] = []
         self.fail_next_create = False
+        self.append_call_count = 0
+        self.fail_append_at = None          # fail the Nth PATCH /children call
+        self.post_pages_children: list = []  # every children array sent to POST /pages
         self._n = 0
 
     def new_id(self, prefix: str) -> str:
@@ -188,10 +193,30 @@ def make_handler(state: MockState):
                     return self._send(500, {"object": "error",
                                             "message": f"boom {FAKE_TOKEN}"})
                 payload = self._body()
+                # Notion spec enforcement: POST /pages children are FLAT
+                # blockObjectRequest items, maxItems100 — mirroring the real API
+                # so any regression fails here, not against production.
+                children = payload.get("children", [])
+                if len(children) > 100:
+                    return self._send(400, {
+                        "object": "error", "status": 400, "code": "validation_error",
+                        "message": f"body.children has {len(children)} items; maxItems "
+                                   f"is100"})
+                for i, b in enumerate(children):
+                    if "children" in b:
+                        return self._send(400, {
+                            "object": "error", "status": 400,
+                            "code": "validation_error",
+                            "message": (f"body.children failed validation. Fix one: "
+                                        f"body.children[{i}].children should be not "
+                                        f"present, instead was present (POST /pages "
+                                        f"children must be flat blockObjectRequest "
+                                        f"items)")})
+                state.post_pages_children.append(children)
                 title = "".join(x.get("text", {}).get("content", "")
                                 for x in payload["properties"]["title"]["title"])
                 page = state.create_page(title, payload["parent"]["page_id"],
-                                         payload.get("children", []))
+                                         children)
                 return self._send(200, page_wire(page))
             self._send(404, {"message": f"no route {path}"})
 
@@ -230,7 +255,30 @@ def make_handler(state: MockState):
                 if page is None:
                     return self._send(404, {"message": "block not found"})
                 target = page["blocks"] if block is None else block.setdefault("children", [])
-                added = [state.store_block(c) for c in payload.get("children", [])]
+                items = payload.get("children", [])
+                # failure injection point for partial-publication recovery tests
+                state.append_call_count += 1
+                if (state.fail_append_at is not None
+                        and state.append_call_count == state.fail_append_at):
+                    state.fail_append_at = None
+                    return self._send(500, {"object": "error", "status": 500,
+                                            "message": "simulated append failure"})
+                # Notion spec: PATCH children maxItems100, single nested level
+                if len(items) > 100:
+                    return self._send(400, {
+                        "object": "error", "status": 400, "code": "validation_error",
+                        "message": f"body.children has {len(items)} items; maxItems "
+                                   f"is100"})
+                for i, b in enumerate(items):
+                    for j, gc in enumerate(b.get("children", [])):
+                        if "children" in gc:
+                            return self._send(400, {
+                                "object": "error", "status": 400,
+                                "code": "validation_error",
+                                "message": (f"body.children[{i}].children[{j}] should "
+                                            f"be not present — PATCH allows a single "
+                                            f"nested level")})
+                added = [state.store_block(c) for c in items]
                 target.extend(added)
                 return self._send(200, {"results": added})
             # archive a block
@@ -929,6 +977,10 @@ def test_documentation_matches_enforcement(ctx):
     assert "separately recorded," in readme
     assert "guaranteed present" in readme
     assert "aborts if the field is missing" in readme
+    # recovery contract documented where it is enforced
+    assert "publish-attempts.json" in readme
+    assert "never recreated" in readme
+    assert "reconcile --attempt" in skill
 
 
 def test_replay_survives_neither_env_override_nor_record_deletion(ctx):
@@ -1186,6 +1238,253 @@ def test_no_silent_inline_formatting_loss(ctx):
     assert plan["conversion_report"]["unsupported"] == []
     assert plan["conversion_report"]["substitutions"] == []
     assert res["unsupported_count"] == 0
+
+
+
+def test_post_pages_payload_flat_and_nested_built_via_patch(ctx):
+    """Spec compliance end-to-end: every POST /v1/pages children array is FLAT
+    (blockObjectRequest), nested groups arrive via PATCH, and the final stored
+    tree matches the plan (read-back verification included)."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    cp, r1 = do_publish(ctx, p1, Path(a1["approval_path"]))
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert r1["verification"]["result"] == "match"
+
+    # every POST /pages payload the mock received was flat
+    assert ctx.state.post_pages_children, "no POST /pages payload recorded"
+    for children in ctx.state.post_pages_children:
+        assert all("children" not in b for b in children), \
+            "POST /v1/pages received a nested children key (spec violation)"
+
+    # nested content was pushed with PATCH /blocks/{id}/children
+    assert any(m == "PATCH" and p.endswith("/children")
+               for m, p in ctx.state.write_requests)
+
+    # final stored structure: the nested groups exist exactly once
+    page = next(iter(ctx.state.pages.values()))
+
+    def find_block(blocks, needle):
+        for b in blocks:
+            text = "".join(s["text"]["content"]
+                           for s in b[b["type"]].get("rich_text", []))
+            if needle in text:
+                return b
+            hit = find_block(b.get("children", []), needle)
+            if hit:
+                return hit
+        return None
+
+    parent = find_block(page["blocks"], "item two")
+    assert parent is not None, "PAGE STRUCTURE: " + json.dumps(
+        [(b["type"], "".join(s["text"]["content"]
+                             for s in b[b["type"]].get("rich_text", [])),
+          len(b.get("children", []))) for b in page["blocks"]], indent=1)
+    assert len(parent.get("children", [])) == 1
+    kid_texts = ["".join(s["text"]["content"] for s in k[k["type"]]["rich_text"])
+                 for k in parent["children"]]
+    assert kid_texts == ["nested item"]
+    # to-do items are top-level (no nesting) in DOC_V1
+    open_task = find_block(page["blocks"], "open task")
+    assert open_task is not None and len(open_task.get("children", [])) == 0
+
+
+def test_payload_constraints_enforced_locally(ctx):
+    """The documented Notion constraints are enforced BEFORE any network call,
+    and the mock enforces them too (catches regressions end-to-end)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import notion_publish as npub
+
+    assert npub.CHILDREN_CHUNK == 100  # spec maxItems on both endpoints
+
+    def block(btype, text="x", **extra):
+        b = {"object": "block", "type": btype,
+             btype: {"rich_text": [{"type": "text", "text": {"content": text}}]}}
+        b.update(extra)
+        return b
+
+    nested = block("bulleted_list_item", "parent",
+                   children=[block("paragraph", "kid")])
+
+    # POST /pages must be flat
+    with pytest.raises(npub.ExecutionFailure, match="should be not present"):
+        npub.validate_block_shape("POST /v1/pages children", [nested],
+                                  allow_nested=False)
+    # PATCH allows exactly one nested level — not two
+    too_deep = block("paragraph", "top", children=[nested])
+    with pytest.raises(npub.ExecutionFailure, match="single nested level"):
+        npub.validate_block_shape("PATCH children", [too_deep], allow_nested=True)
+    # >100 children rejected
+    with pytest.raises(npub.ExecutionFailure, match="exceeds"):
+        npub.validate_block_shape("POST", [block("divider", "")] * 101,
+                                  allow_nested=False)
+    # rich_text over 2000 chars rejected
+    with pytest.raises(npub.ExecutionFailure, match="2000"):
+        npub.validate_block_shape("POST", [block("paragraph", "x" * 2001)],
+                                  allow_nested=False)
+    # strip_nested does not mutate the plan and returns the mapping
+    original_children = nested.get("children")
+    flat, mapping = npub.strip_nested([nested])
+    assert "children" not in flat[0]
+    assert len(mapping[0]) == 1
+    assert nested.get("children") == original_children
+
+    # the MOCK mirrors the same rules: raw nested POST ->400
+    body = json.dumps({
+        "parent": {"type": "page_id", "page_id": PARENT_ID},
+        "properties": {"title": {"title": [{"type": "text",
+                                            "text": {"content": "X"}}]}},
+        "children": [nested],
+    }).encode()
+    req = urllib.request.Request(f"{ctx.env['NOTION_API_BASE']}/pages",
+                                 data=body, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with pytest.raises(urllib.error.HTTPError) as ei:
+        urllib.request.urlopen(req, timeout=10)
+    assert ei.value.code == 400
+    assert "should be not present" in ei.value.read().decode()
+
+    # raw >100 POST -> 400
+    body2 = json.dumps({
+        "parent": {"type": "page_id", "page_id": PARENT_ID},
+        "properties": {"title": {"title": [{"type": "text",
+                                            "text": {"content": "X"}}]}},
+        "children": [block("divider", "")] * 101,
+    }).encode()
+    req2 = urllib.request.Request(f"{ctx.env['NOTION_API_BASE']}/pages",
+                                  data=body2, method="POST",
+                                  headers={"Content-Type": "application/json"})
+    with pytest.raises(urllib.error.HTTPError) as ei2:
+        urllib.request.urlopen(req2, timeout=10)
+    assert ei2.value.code == 400
+    assert "maxItems" in ei2.value.read().decode()
+
+
+def test_partial_publish_gated_then_reconciled_without_recreation(ctx):
+    """Ivan's recovery contract end-to-end: page id preserved on partial
+    failure, steps tracked, check gated, read-only reconcile, then convergence
+    as an UPDATE of the preserved page — never a recreate, never duplicates."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+
+    # DOC_V1 has one nested group ("item two" -> "nested item"); fail its push
+    # right after the page + all top-level blocks were created -> partial
+    ctx.state.fail_append_at = 1
+    cp, res = do_publish(ctx, p1, Path(a1["approval_path"]))
+    assert cp.returncode == 1, cp.stdout
+    assert res["status"] == "failed"
+    page_id, aid = res["page_id"], res["attempt_id"]
+    assert page_id and aid
+    assert res["requires_reconciliation"] is True
+    assert res["approval_consumed"] is True
+    assert ctx.state.page_count == 1
+    assert ctx.state.write_requests.count(("POST", "/v1/pages")) == 1
+
+    # journal: page id preserved + every step tracked
+    j = json.loads((ctx.repo / "docs" / "publish-attempts.json").read_text())
+    a = j["attempts"][-1]
+    assert a["attempt_id"] == aid and a["page_id"] == page_id
+    assert a["status"] == "failed_partial" and a["requires_reconciliation"] is True
+    steps = {(s["step"], s["status"]) for s in a["steps"]}
+    assert ("create_page", "done") in steps
+    assert ("append_nested_3", "failed") in steps
+    assert not any(s["step"] == "append_nested_3" and s["status"] == "done"
+                   for s in a["steps"])
+
+    # check is GATED until explicit reconciliation (zero Notion writes)
+    w = len(ctx.state.write_requests)
+    cp2, res2 = do_check(ctx)
+    assert cp2.returncode == 2
+    assert "reconcile" in res2["error"] and "recreation are forbidden" in res2["error"]
+    assert len(ctx.state.write_requests) == w
+
+    # reconcile is READ-ONLY and clears the gate
+    cpr = ctx.run("reconcile", "--attempt", aid, "--json")
+    rrec = json.loads(cpr.stdout)
+    assert cpr.returncode == 0 and rrec["status"] == "reconciled"
+    assert rrec["writes_performed"] is False
+    assert rrec["observed"]["page_exists"] is True
+    assert rrec["plan_comparison"]["top_level_match"] is True
+    assert len(ctx.state.write_requests) == w
+
+    # check now plans an UPDATE against the preserved page — never a create
+    cp3, res3 = do_check(ctx)
+    assert cp3.returncode == 0, cp3.stdout
+    assert res3["operation"] == "update"
+    assert res3["target_page_id"] == page_id
+    assert any("recovery" in warning for warning in res3["warnings"])
+
+    # NEW approval (old one burned), then convergence without recreation
+    p3 = ctx.preview_of(res3)
+    _, a2 = do_approve(ctx, p3)
+    posts_before = ctx.state.write_requests.count(("POST", "/v1/pages"))
+    cp4, r4 = do_publish(ctx, p3, Path(a2["approval_path"]))
+    assert cp4.returncode == 0, cp4.stdout + cp4.stderr
+    assert r4["status"] == "updated" and r4["page_id"] == page_id
+    assert r4["verification"]["result"] == "match"
+    # NEVER recreated: no second POST /pages, still exactly one page
+    assert ctx.state.write_requests.count(("POST", "/v1/pages")) == posts_before == 1
+    assert ctx.state.page_count == 1
+    # journal completed; ledger records the preserved page
+    j2 = json.loads((ctx.repo / "docs" / "publish-attempts.json").read_text())
+    assert j2["attempts"][-1]["status"] == "completed"
+    led = json.loads((ctx.repo / "docs" / "publish-ledger.json").read_text())
+    assert led["entries"]["docs/test-doc.md"]["notion_page_id"] == page_id
+
+
+def test_reconcile_abandon_unblocks_with_zero_writes(ctx):
+    """--abandon is Ivan's explicit discard path: gate clears, check proceeds,
+    and the existing partial page is adopted (still never recreated)."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    ctx.state.fail_append_at = 1
+    cp, res = do_publish(ctx, p1, Path(a1["approval_path"]))
+    assert cp.returncode == 1
+    page_id, aid = res["page_id"], res["attempt_id"]
+
+    w = len(ctx.state.write_requests)
+    cpr = ctx.run("reconcile", "--attempt", aid, "--abandon", "--json")
+    rrec = json.loads(cpr.stdout)
+    assert cpr.returncode == 0 and rrec["status"] == "abandoned"
+    assert rrec["writes_performed"] is False
+
+    cp2, res2 = do_check(ctx)
+    assert cp2.returncode == 0, cp2.stdout
+    # the partial page exists under the parent -> search adopts it as update
+    assert res2["operation"] == "update"
+    assert res2["target_page_id"] == page_id
+    assert len(ctx.state.write_requests) == w  # reconcile + check did zero writes
+
+
+def test_reconcile_no_page_clears_gate_for_fresh_create(ctx):
+    """A failure BEFORE any page exists: reconcile confirms nothing was
+    created, clears the gate, and a fresh check may plan a create again."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    ctx.state.fail_next_create = True
+    cp, res = do_publish(ctx, p1, Path(a1["approval_path"]))
+    assert cp.returncode == 1
+    assert res["page_id"] is None and res["attempt_id"]
+    assert res["requires_reconciliation"] is True
+
+    w = len(ctx.state.write_requests)
+    cp2, res2 = do_check(ctx)
+    assert cp2.returncode == 2 and "reconcile" in res2["error"]
+    assert len(ctx.state.write_requests) == w
+
+    cpr = ctx.run("reconcile", "--attempt", res["attempt_id"], "--json")
+    rrec = json.loads(cpr.stdout)
+    assert cpr.returncode == 0 and rrec["status"] == "no_page_found"
+    assert rrec["writes_performed"] is False
+
+    cp3, res3 = do_check(ctx)
+    assert cp3.returncode == 0
+    assert res3["operation"] == "create"   # nothing exists -> fresh create is safe
+    assert len(ctx.state.write_requests) == w
 
 
 def test_plan_hash_is_deterministic_across_recompute(ctx):
