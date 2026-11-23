@@ -1,0 +1,13 @@
+Notion publishing — trusted verification key (record of trust)
+recorded_at: 2026-11-23T20:40:00+08:00
+public_key: ~/.config/notion-publish/verify_key.pem
+key_type: RSA-3072
+fingerprint_sha256_of_der: 691c6c0a787acb060b1d515cfcbe47471e75c710b4dd3c105597c5f12ce239ae
+created_by: tools/publish/notion_approve.py keygen (Phase 3 start, authorized by Ivan)
+
+Purpose: Hermes compares verification_key_fingerprint from every
+check/publish/verify report against this value before relaying any result to
+Ivan, and aborts if the field is missing, null, or different. This file is the
+Git-committed half of the fingerprint-of-record; Ivan's chat history holds the
+other half. Rotating the key (keygen --force) invalidates every outstanding
+approval and requires re-recording this file with the new fingerprint.
