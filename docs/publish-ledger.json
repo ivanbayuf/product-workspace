@@ -1,4 +1,32 @@
 {
   "version": 1,
-  "entries": {}
+  "entries": {
+    "docs/knowledge-base-page.md": {
+      "artifact_path": "docs/knowledge-base-page.md",
+      "title": "Knowledge Base",
+      "history": [
+        {
+          "at": "2026-11-23T13:14:28+00:00",
+          "operation": "create",
+          "mode": "none",
+          "git_commit_sha": "c05aa48f177289b6e2a7468ff435ac7825038af3",
+          "plan_hash": "15ff30695bf0cebaa9a545083c0e9947a0775480c93657132947e244e1b4df88",
+          "approval_id": "201f6cf9f25e4dd081f8c334cb261ccf",
+          "verification": "match"
+        }
+      ],
+      "notion_page_id": "421d3564-4db7-816d-abee-e1cbb1c492a3",
+      "notion_url": "https://app.notion.com/p/Knowledge-Base-421d35644db7816dabeee1cbb1c492a3",
+      "current_git_commit_sha": "c05aa48f177289b6e2a7468ff435ac7825038af3",
+      "current_git_blob_sha": "d871c6873f60ed82cd8e7fdac4fe92914a75dc09",
+      "status": "published",
+      "verification": {
+        "result": "match",
+        "verified_at": "2026-11-23T13:14:28+00:00",
+        "checked_blocks": 0
+      },
+      "updated_at": "2026-11-23T13:14:28+00:00"
+    }
+  },
+  "updated_at": "2026-11-23T13:14:28+00:00"
 }

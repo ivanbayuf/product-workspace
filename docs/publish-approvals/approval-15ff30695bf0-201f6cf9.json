@@ -1,0 +1,32 @@
+{
+  "payload": {
+    "approval_version": 2,
+    "approval_id": "201f6cf9f25e4dd081f8c334cb261ccf",
+    "plan_hash": "15ff30695bf0cebaa9a545083c0e9947a0775480c93657132947e244e1b4df88",
+    "preview_file": "preview-15ff30695bf0.json",
+    "artifact_path": "docs/knowledge-base-page.md",
+    "git_commit_sha": "c05aa48f177289b6e2a7468ff435ac7825038af3",
+    "git_blob_sha": "d871c6873f60ed82cd8e7fdac4fe92914a75dc09",
+    "content_sha256": "c78798a6f1eb387528b989bcb599e5aed5d003466725ff029c16fe8dad155931",
+    "operation": "create",
+    "mode": "none",
+    "destination_id": "421d3564-4db7-80ae-8ee7-f77af47252b6",
+    "target_page_id": null,
+    "title": "Knowledge Base",
+    "acknowledge_unsupported": false,
+    "unsupported_count": 0,
+    "approved_by": "ivan",
+    "issued_at": "2026-11-23T13:13:56+00:00",
+    "expires_at": "2026-11-24T13:13:56+00:00",
+    "signing_key_fingerprint": "691c6c0a787acb060b1d515cfcbe47471e75c710b4dd3c105597c5f12ce239ae",
+    "rules": "signed authorization: single-use, expires at expires_at, bound to the exact plan_hash/artifact/SHA/destination/content above; any change invalidates it; a failed write also consumes it, so every retry requires a new approval"
+  },
+  "signature": "L7VrMN0PMEbjThCfrgfrW8DH0J0vAA0dTVXwpGnV9Mi3Xuh4eY3IrBDHcCUIRgvsDLH+EuJf/85Uyv9s8kSucWHjDstQrrnPreuQx3bl4dH1NpE39wGq9MnAUj4IZHE7HvoKe6TI/t7hIMBvmVMKeStG9G4WBXYMJ77cHu22rRm6O5h+5inrb3aBk9soH1IAcntEYlHyS4vrT1rygU/DD1PyV8nCUAEa3zvMZjjiP9RKD/mjqK0faziK8t+gZOShPxGXZ2p5FtASDXGm0IwEhmZHd1rv4TiecnfTpFw2bx530LRrQe61LU7jmPXCvKpSGk50GAJgTGWoNFvcQcO+uAHVKbUa8Uen8Iih0lWznzD46GKIAnMwqBnWsvp1B9s7MDgX/g8QPgu3RAMdzIwu6i8C9a/ZfblKFwmT7mVUlG5X+1D8B+XrmpiOlWmJEVzG02jjePevQxmgBecpVIyOXo0+q98VkY/v/v+TgIsn79oK8B+8CIzAwOKp+YrTWymA",
+  "used": true,
+  "consumed_at": "2026-11-23T13:14:27+00:00",
+  "consumed_by_operation": {
+    "artifact_path": "docs/knowledge-base-page.md",
+    "operation": "create",
+    "plan_hash": "15ff30695bf0cebaa9a545083c0e9947a0775480c93657132947e244e1b4df88"
+  }
+}
