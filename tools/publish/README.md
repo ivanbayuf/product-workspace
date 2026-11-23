@@ -203,7 +203,7 @@ preview, in the `check` output, and in the `publish` report.
 python3 -m pytest tools/publish/test_notion_publish.py -v
 ```
 
-27 tests against an in-process mock Notion API and throwaway git repos — no
+30 tests against an in-process mock Notion API and throwaway git repos — no
 network, no live writes, no real token. Covered: zero-write dry-run, uncommitted
 artifact refusal, missing/tampered/missing-approval refusals, full
 create→verify→ledger flow, duplicate skip, approval invalidation on content
@@ -222,6 +222,10 @@ or record-path overrides, publish/verify reports carry
 `verification_key_fingerprint`, and a documentation test pins SKILL.md/README
 to the enforced behavior — round 4: replay stays rejected when `--ledger-path`
 is aimed at a fresh empty ledger (the flag no longer exists on publish, and the
-canonical ledger history blocks it regardless), and
+canonical ledger history blocks it), and
 `verification_key_fingerprint` is asserted present and correct across check,
-refusal, plan-mismatch, and write-failure reports.
+refusal, plan-mismatch, and write-failure reports — round 5 (inline fidelity):
+bold/italic/strikethrough/inline-code/links become real Notion annotations with
+marker-free content, fenced code stays byte-raw, snake_case survives, h4 and
+inline-image conversions are reported, and a marker-scan test proves no silent
+inline-formatting loss anywhere in a payload.

@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1052,6 +1053,139 @@ def test_fingerprint_present_and_correct_in_all_reports(ctx):
     assert cp_d.returncode == 2
     assert res_d.get("verification_key_fingerprint") == expected
     assert ctx.state.page_count <= 1
+
+
+
+DOC_INLINE = """---
+title: Inline Fidelity
+---
+
+# Inline Fidelity
+
+Paragraph: **bold text**, *italic text*, ~~struck text~~, `code text`, [link text](https://example.com/x), and snake_case_word kept.
+
+- bullet with **strength**
+1. ordered with *emphasis*
+> quote with `tick` and [ref](https://ref.test)
+"""
+
+DOC_RAW = """---
+title: Raw Check
+---
+
+#### Heading four with **markers**
+
+Inline image ![alt](https://img.test/a.png) here.
+
+```python
+raw = "**bold** *i* [link](https://raw.test)"
+```
+"""
+
+
+def _segs(block: dict) -> list:
+    return block[block["type"]]["rich_text"]
+
+
+def _joined(block: dict) -> str:
+    return "".join(s["text"]["content"] for s in _segs(block))
+
+
+def _seg(block: dict, content: str) -> dict:
+    return next(s for s in _segs(block) if s["text"]["content"] == content)
+
+
+def test_inline_markdown_becomes_rich_text_annotations(ctx):
+    """bold/italic/strike/inline-code/links convert to real Notion annotations
+    with marker-free content — the round-5 defect regression test."""
+    commit_file(ctx.repo, "docs/test-doc.md", DOC_INLINE)
+    cp, res = do_check(ctx)
+    assert cp.returncode == 0, cp.stderr
+    plan = json.loads(ctx.preview_of(res).read_text())["plan"]
+    blocks = plan["blocks"]
+
+    para = next(b for b in blocks if b["type"] == "paragraph")
+    assert _joined(para) == ("Paragraph: bold text, italic text, struck text, "
+                             "code text, link text, and snake_case_word kept.")
+    assert _seg(para, "bold text")["annotations"]["bold"] is True
+    assert _seg(para, "italic text")["annotations"]["italic"] is True
+    assert _seg(para, "struck text")["annotations"]["strikethrough"] is True
+    assert _seg(para, "code text")["annotations"]["code"] is True
+    assert _seg(para, "link text")["text"]["link"]["url"] == "https://example.com/x"
+    # snake_case must survive untouched (word-bounded underscore italic)
+    snake = next(s for s in _segs(para) if "snake_case_word" in s["text"]["content"])
+    assert snake["annotations"]["italic"] is False
+
+    bullet = next(b for b in blocks if b["type"] == "bulleted_list_item")
+    assert _seg(bullet, "strength")["annotations"]["bold"] is True
+    numbered = next(b for b in blocks if b["type"] == "numbered_list_item")
+    assert _seg(numbered, "emphasis")["annotations"]["italic"] is True
+    quote = next(b for b in blocks if b["type"] == "quote")
+    assert _seg(quote, "tick")["annotations"]["code"] is True
+    assert _seg(quote, "ref")["text"]["link"]["url"] == "https://ref.test"
+
+    # no markers anywhere outside code blocks
+    for b in blocks:
+        assert "**" not in _joined(b) and "~~" not in _joined(b) and "`" not in _joined(b)
+
+
+def test_code_blocks_stay_raw_and_conversions_are_reported(ctx):
+    """Fenced code is byte-exact (markers intact by design); h4 downgrade and
+    inline images are REPORTED as substitutions — never silent."""
+    commit_file(ctx.repo, "docs/test-doc.md", DOC_RAW)
+    cp, res = do_check(ctx)
+    assert cp.returncode == 0, cp.stderr
+    plan = json.loads(ctx.preview_of(res).read_text())["plan"]
+    blocks = plan["blocks"]
+
+    # h4 -> bold paragraph, markers parsed, substitution reported
+    h4 = blocks[0]
+    assert h4["type"] == "paragraph"
+    assert _joined(h4) == "Heading four with **markers**".replace("**", "")
+    assert all(s["annotations"]["bold"] is True for s in _segs(h4))
+    types = [e["type"] for e in plan["conversion_report"]["substitutions"]]
+    assert "heading_4" in types
+    assert "inline_image_in_paragraph" in types
+    assert plan["conversion_report"]["unsupported"] == []
+
+    # inline image -> literal text + real link, reported as substitution
+    img_para = blocks[1]
+    assert _joined(img_para) == "Inline image !alt here."
+    assert _seg(img_para, "alt")["text"]["link"]["url"] == "https://img.test/a.png"
+
+    # code block: byte-raw, markers intact, no annotations
+    code = blocks[2]
+    assert code["type"] == "code"
+    raw_content = code["code"]["rich_text"][0]["text"]["content"]
+    assert raw_content == 'raw = "**bold** *i* [link](https://raw.test)"'
+    assert code["code"]["language"] == "python"
+    assert all(s["annotations"].get("code") is False for s in code["code"]["rich_text"])
+
+
+def test_no_silent_inline_formatting_loss(ctx):
+    """Marker-scan guard: after conversion, NO markdown markers may survive in
+    any non-code block, and the report must be empty only when nothing was lost."""
+    extra = "\nExtra **bold** and `code` and [l](https://e.test) and snake_case_x end.\n"
+    commit_file(ctx.repo, "docs/test-doc.md", DOC_V1 + extra)
+    cp, res = do_check(ctx)
+    assert cp.returncode == 0, cp.stderr
+    plan = json.loads(ctx.preview_of(res).read_text())["plan"]
+
+    marker_re = re.compile(r"\*\*|~~|`|\]\(|(?<!\w)\*|(?<!\w)_(?!\w)_")
+    offenders = []
+    for i, b in enumerate(plan["blocks"], 1):
+        if b["type"] == "code":
+            continue
+        m = marker_re.search("".join(
+            s["text"]["content"] for s in b[b["type"]].get("rich_text", [])))
+        if m:
+            offenders.append((i, b["type"], m.group(0)))
+    assert offenders == [], f"markers survived conversion: {offenders}"
+
+    # report is empty because nothing was lost — not because loss is silent
+    assert plan["conversion_report"]["unsupported"] == []
+    assert plan["conversion_report"]["substitutions"] == []
+    assert res["unsupported_count"] == 0
 
 
 def test_plan_hash_is_deterministic_across_recompute(ctx):

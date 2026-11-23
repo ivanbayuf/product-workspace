@@ -419,7 +419,7 @@ INLINE_RE = re.compile(
     r"|~~(.+?)~~"                      # strike
     r"|`([^`]+)`"                      # code
     r"|\*([^*\n]+)\*"                  # italic *
-    r"|_([^_\n]+)_"                    # italic _
+    r"|(?<!\w)_([^_\n]+)_(?!\w)"      # italic _ (word-bounded: snake_case stays literal)
 )
 
 
@@ -522,7 +522,9 @@ def convert_markdown(body: str, line_offset: int = 0) -> tuple[list[dict], dict]
             note("substitutions", {
                 "type": "inline_image_in_paragraph", "line": paragraph_line,
                 "excerpt": text[:80],
-                "action": "inline images cannot be embedded mid-paragraph; rendered as literal text",
+                "action": "inline images cannot be embedded mid-paragraph; the marker "
+                          "renders as literal text plus a plain link (Notion supports "
+                          "images only as standalone blocks)",
             })
         blocks.append(block)
         bump("paragraph")
@@ -745,12 +747,16 @@ def convert_markdown(body: str, line_offset: int = 0) -> tuple[list[dict], dict]
 
 
 def rich_block(btype: str, text: str, bold: bool = False) -> dict:
-    ann = {"bold": bold, "italic": False, "strikethrough": False, "code": False,
-           "color": "default"}
-    rt = split_rich_text(text, ann, None) if not bold else []
-    if bold:
-        # bold whole paragraph: single rich_text with bold annotation
-        rt = split_rich_text(text, ann, None)
+    """Build a text block with inline Markdown parsed into Notion annotations.
+
+    **bold** / *italic* / ~~strike~~ / `code` / [link](url) become real rich_text
+    annotations with marker-free content. bold=True forces every segment bold
+    (the h4-h6 downgrade path) while still parsing nested markers. Fenced code
+    blocks never reach this function — their content stays raw by construction.
+    """
+    base = {"bold": bold, "italic": False, "strikethrough": False, "code": False,
+            "color": "default"}
+    rt = parse_inline(text, base)
     return {"object": "block", "type": btype, btype: {"rich_text": rt}}
 
 
