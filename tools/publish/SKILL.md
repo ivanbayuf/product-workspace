@@ -18,9 +18,12 @@ first use. This skill is the operational checklist.
    retry, not because Hermes "already approved" in chat. The only thing that
    authorizes a write is a file produced by `approve --approved-by ivan` whose
    `plan_hash` matches a freshly recomputed plan.
-2. **Never edit, regenerate, or fabricate an approval file.** You may run
-   `approve` only to transcribe Ivan's explicit chat approval for one exact
-   preview — the tool rejects any approver name other than `ivan`.
+2. **You have no approval-minting capability — never try to gain one.**
+   `notion_publish.py` has no `approve` subcommand and no `--approved-by` flag
+   by design. Never run `notion_approve.py`, never edit or recreate an approval
+   file, never copy a signature from another approval. An approval is valid
+   only as an RSA signature that verifies against the pinned public key; the
+   private signing key is not part of your environment and must not be sought.
 3. **Never modify or weaken the script** to bypass a refusal. If `publish`
    refuses, report the refusal and its reason verbatim.
 4. **Never print, log, or transmit the token** (`~/.codex/notion_token`). Do not
@@ -47,13 +50,16 @@ full `conversion_report.unsupported` list with a clear statement of what will be
 missing if he approves. Include the `plan_hash` and preview path.
 
 ```bash
-# 2. Only AFTER Ivan's explicit approval of THAT exact preview:
-python3 tools/publish/notion_publish.py approve \
-  --preview <preview-file> --approved-by ivan [--acknowledge-unsupported]
+# 2. ONLY after Ivan's explicit approval of THAT exact preview, the trusted
+#    handler (Hermes, holding the private signing key) runs — NOT you:
+python3 tools/publish/notion_approve.py sign \
+  --preview <preview-file> [--acknowledge-unsupported]
 ```
 
-`--acknowledge-unsupported` only when Ivan explicitly says he accepts publishing
-without the unsupported elements.
+If you were dispatched a publish task without a signed approval file, stop and
+report that — you cannot authorize the work yourself. `--acknowledge-unsupported`
+is added only when Ivan explicitly says he accepts publishing without the
+unsupported elements.
 
 ```bash
 # 3. Execute

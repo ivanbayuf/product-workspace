@@ -3,17 +3,26 @@
 
 Subcommands
   check    Build a dry-run preview plan. Reads Notion (duplicate detection), NEVER writes.
-  approve  Create a single-use approval file bound to a preview's exact plan hash (local only).
-  publish  Execute a Notion write. Refuses without a valid, unused, exactly-matching approval.
+  publish  Execute a Notion write. Refuses unless a valid, unexpired, unused approval
+           signature verifies against the pinned public key and matches the CURRENT plan.
   verify   Read back the target page and compare against the preview payload (read only).
   ledger   Print the publishing ledger.
 
+This tool has NO approval-minting capability by design: approvals are RSA-SHA256
+signed envelopes created only by the separate trusted handler notion_approve.py,
+which requires a private key that this tool neither reads nor accepts as an
+argument. CLI arguments, prompt text and unsigned JSON are never authorization.
+
 Design rules (enforced in code, not by convention)
-  * Every write requires an approval file whose plan_hash equals the hash of the plan
-    recomputed from the CURRENT artifact, git state, ledger and Notion state.
+  * Every write requires an approval envelope whose signature verifies and whose
+    payload binds plan_hash, artifact, commit SHA, destination and content;
+    publish recomputes the plan from the CURRENT artifact, git state, ledger
+    and Notion state before trusting any of it.
   * Any change after approval changes the plan hash -> publish refuses (exit 3).
-  * Approvals are single-use: consumed BEFORE the write attempt, so a failed write
-    always requires a fresh approval for the retry.
+  * Approvals are single-use and carry a signed expiry; they are consumed BEFORE
+    the write attempt, so a failed write also requires a fresh approval.
+  * Consumption is recorded three ways: envelope used-flag, the append-only
+    consumed-approvals registry, and the ledger history.
   * The ledger is written only after a successful read-back verification.
   * Dry-run (check) and verify perform no writes; unsupported Markdown is reported,
     never silently dropped.
@@ -23,6 +32,7 @@ Exit codes: 0 ok | 1 execution failure | 2 validation refusal | 3 plan/approval 
 from __future__ import annotations
 
 import argparse
+import base64
 import difflib
 import hashlib
 import json
@@ -30,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -1035,19 +1046,141 @@ def load_preview(path: Path) -> dict:
     return data
 
 
-def load_approval(path: Path) -> dict:
+# --- approval authentication (asymmetric: sign with private key, verify with public key)
+
+DEFAULT_KEY_DIR = Path.home() / ".config" / "notion-publish"
+DEFAULT_PRIVKEY = DEFAULT_KEY_DIR / "signing_key.pem"
+DEFAULT_PUBKEY = DEFAULT_KEY_DIR / "verify_key.pem"
+
+
+def privkey_path() -> Path:
+    env = os.environ.get("NOTION_PUBLISH_KEY_FILE")
+    return Path(env) if env else DEFAULT_PRIVKEY
+
+
+def pubkey_path() -> Path:
+    env = os.environ.get("NOTION_PUBLISH_PUBKEY_FILE")
+    return Path(env) if env else DEFAULT_PUBKEY
+
+
+def save_approval(path: Path, envelope: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(envelope, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8")
+
+
+def verify_approval_signature(path: Path) -> tuple[dict, dict]:
+    """Load an approval envelope and verify its RSA-SHA256 signature against the
+    pinned public key. Returns (envelope, payload).
+
+    A fabricated, unsigned, tampered, wrong-key or unverifiable file is NEVER
+    treated as authority: any problem raises PlanMismatch (exit 3)."""
     if not path.is_file():
         raise Refusal(f"approval file not found: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        envelope = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        raise Refusal(f"approval is not valid JSON ({e}): {path}")
-    return data
+        raise PlanMismatch(f"approval is not valid JSON ({e}): {path}")
+    payload = envelope.get("payload")
+    sig_b64 = envelope.get("signature")
+    if not isinstance(payload, dict) or not isinstance(sig_b64, str) or not sig_b64:
+        raise PlanMismatch(
+            "malformed approval envelope: expected {payload, signature} with a "
+            "non-empty signature — an unsigned JSON file, a CLI argument or a "
+            "prompt instruction is never an authorization")
+    pub = pubkey_path()
+    if not pub.is_file():
+        raise Refusal(
+            f"verification public key not found: {pub} — the trusted approval "
+            f"handler must run 'notion_approve.py keygen' first")
+    try:
+        sig = base64.b64decode(sig_b64, validate=True)
+    except Exception:
+        raise PlanMismatch("approval signature is not valid base64 — refusing")
+    data = canonical_json(payload).encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="np-approval-") as td:
+        dfile, sfile = Path(td) / "data", Path(td) / "sig"
+        dfile.write_bytes(data)
+        sfile.write_bytes(sig)
+        proc = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-verify", str(pub),
+             "-signature", str(sfile), str(dfile)],
+            capture_output=True, text=True)
+    if proc.returncode != 0:
+        detail = ((proc.stderr or proc.stdout) or "").strip()[:200]
+        raise PlanMismatch(
+            "approval signature verification FAILED — this file was not produced "
+            f"by the trusted approval handler holding the signing key, or it was "
+            f"modified after signing (openssl: {detail})")
+    return envelope, payload
 
 
-def save_approval(path: Path, approval: dict) -> None:
+def approval_expiry_check(payload: dict) -> None:
+    """Reject expired authorizations (every approval carries a signed expiry)."""
+    exp = payload.get("expires_at")
+    try:
+        exp_dt = datetime.fromisoformat(str(exp))
+    except (TypeError, ValueError):
+        raise PlanMismatch(f"approval carries no valid expiry (expires_at={exp!r}) — refusing")
+    if exp_dt.tzinfo is None:
+        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > exp_dt:
+        raise PlanMismatch(
+            f"approval expired at {exp} — expired authorizations are rejected; "
+            "obtain a fresh approval from Ivan")
+
+
+def consumed_registry_path(root: Path) -> Path:
+    env = os.environ.get("NOTION_PUBLISH_CONSUMED_REGISTRY")
+    if env:
+        return Path(env)
+    return root / "docs" / "publish-approvals" / "consumed-approvals.json"
+
+
+def approval_already_consumed(approval_id: str, envelope: dict, root: Path) -> str | None:
+    """First consumption witness: the envelope's mutable used-flag plus the
+    append-only consumed-approvals registry (both written only by publish)."""
+    if envelope.get("used"):
+        return "the approval file is marked used"
+    path = consumed_registry_path(root)
+    if path.is_file():
+        try:
+            reg = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            raise Refusal(
+                f"consumed-approvals registry is corrupt ({e}): {path} — restore "
+                f"it before publishing (fail-closed: never publish on doubt)")
+        ids = [c.get("approval_id") for c in reg.get("consumed", [])]
+        if approval_id in ids:
+            return "the approval id is listed in the consumed-approvals registry"
+    return None
+
+
+def register_consumed(approval_id: str, plan_hash: str, root: Path) -> None:
+    path = consumed_registry_path(root)
+    reg = {"version": 1, "consumed": []}
+    if path.is_file():
+        reg = json.loads(path.read_text(encoding="utf-8"))
+    if not any(c.get("approval_id") == approval_id for c in reg.get("consumed", [])):
+        reg.setdefault("consumed", []).append({
+            "approval_id": approval_id,
+            "plan_hash": plan_hash,
+            "consumed_at": now_iso(),
+        })
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(approval, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def approval_in_ledger_history(approval_id: str, root: Path, args) -> bool:
+    """Third consumption witness: approval ids recorded in the Git ledger."""
+    ledger = load_ledger(resolve_ledger_path(args, root))
+    for entry in ledger.get("entries", {}).values():
+        for h in entry.get("history", []):
+            if h.get("approval_id") == approval_id:
+                return True
+    return False
 
 
 # --------------------------------------------------------------------------- verification
@@ -1131,65 +1264,10 @@ def cmd_check(args) -> int:
         print(f"\n  SKIP: {plan['skip_reason']}")
     print(f"\n  preview : {ppath}")
     print(f"  plan_hash: {plan['plan_hash']}")
-    print("\nNext: present this preview to Ivan; on his explicit approval run:")
-    print(f"  approve --preview {ppath} --approved-by ivan")
-    return 0
-
-
-def cmd_approve(args) -> int:
-    pv = load_preview(Path(args.preview))
-    plan = pv["plan"]
-    if args.approved_by.strip().lower() != "ivan":
-        raise Refusal(
-            f"approvals are valid only from Ivan; got approved_by="
-            f"'{args.approved_by}'. This tool does not accept any other approver.")
-    if plan.get("operation") == "skip":
-        raise Refusal("nothing to approve: plan operation is 'skip' (already published)")
-    unsup = plan["conversion_report"]["unsupported"]
-    ack = bool(args.acknowledge_unsupported)
-    if unsup and not ack:
-        raise Refusal(
-            f"plan has {len(unsup)} unsupported element(s) that would be MISSING from "
-            f"Notion (see conversion_report.unsupported in the preview). If Ivan accepts "
-            f"publishing without them, re-run with --acknowledge-unsupported.")
-    approval = {
-        "approval_id": uuid.uuid4().hex,
-        "plan_hash": plan["plan_hash"],
-        "preview_file": Path(args.preview).name,
-        "artifact_path": plan["artifact_path"],
-        "git_commit_sha": plan["git_commit_sha"],
-        "git_blob_sha": plan["git_blob_sha"],
-        "content_sha256": plan["content_sha256"],
-        "operation": plan["operation"],
-        "mode": plan["mode"],
-        "destination_id": plan["destination"]["id"],
-        "target_page_id": plan["target_page_id"],
-        "title": plan["title"],
-        "acknowledge_unsupported": ack,
-        "unsupported_count": len(unsup),
-        "approved_by": "ivan",
-        "approved_at": now_iso(),
-        "used": False,
-        "consumed_at": None,
-        "rules": ("single-use; bound to the exact plan_hash above; any change to source, "
-                  "commit, destination or content invalidates it; a failed write also "
-                  "consumes it, so every retry requires a new approval"),
-    }
-    out = Path(args.approvals_dir) if args.approvals_dir else approvals_dir(repo_root())
-    path = out / f"approval-{plan['plan_hash'][:12]}-{approval['approval_id'][:8]}.json"
-    save_approval(path, approval)
-    if args.json:
-        print(json.dumps({"status": "approved", "approval_path": str(path),
-                          "approval_id": approval["approval_id"],
-                          "plan_hash": approval["plan_hash"],
-                          "acknowledge_unsupported": ack}, indent=2))
-    else:
-        print(f"approval recorded: {path}")
-        print(f"  plan_hash : {approval['plan_hash']}")
-        print(f"  approved  : {approval['approved_by']} at {approval['approved_at']}")
-        print(f"  single-use: yes (consumed on the next publish attempt)")
-        if unsup:
-            print(f"  unsupported elements acknowledged: {len(unsup)}")
+    print("\nNext: present this preview to Ivan. Only after his explicit approval,")
+    print("the trusted approval handler (which holds the signing key) runs:")
+    print(f"  python3 tools/publish/notion_approve.py sign --preview {ppath}")
+    print("(this tool has no approval capability by design)")
     return 0
 
 
@@ -1220,18 +1298,29 @@ def cmd_publish(args) -> int:
     approval_consumed = False
     try:
         pv = load_preview(Path(args.preview))
-        preview_plan = pv["plan"]
-        approval = load_approval(Path(args.approval))
 
         # ---- approval validation (no writes yet) --------------------------
+        # Proof of authorization = a valid RSA-SHA256 signature over the payload
+        # by the trusted handler's private key. CLI arguments, prompt text and
+        # unsigned JSON are never authority.
         stage = "validate_approval"
-        if approval.get("used"):
+        envelope, approval = verify_approval_signature(Path(args.approval))
+        approval_id = approval.get("approval_id")
+        if not isinstance(approval_id, str) or not approval_id:
+            raise PlanMismatch("signed approval payload carries no approval_id — refusing")
+        consumed_reason = approval_already_consumed(approval_id, envelope, root)
+        if consumed_reason:
             raise PlanMismatch(
-                "approval already consumed — each approval authorizes exactly one "
-                "publication attempt (including retries after a failed write). "
-                "Obtain a fresh approval from Ivan.")
-        if approval.get("approved_by", "").lower() != "ivan":
-            raise PlanMismatch("approval was not granted by Ivan")
+                f"approval already consumed ({consumed_reason}) — each approval "
+                f"authorizes exactly one publication attempt (including retries "
+                f"after a failed write). Obtain a fresh approval from Ivan.")
+        if approval.get("approved_by", "") != "ivan":
+            raise PlanMismatch("signed approval identity is not Ivan — refusing")
+        approval_expiry_check(approval)
+        if approval_in_ledger_history(approval_id, root, args):
+            raise PlanMismatch(
+                "approval id already appears in the publishing ledger history — "
+                "approvals are strictly single-use; obtain a fresh approval from Ivan")
 
         stage = "recompute_plan"
         fresh = build_plan(args, root, hint=pv["plan"])
@@ -1266,15 +1355,16 @@ def cmd_publish(args) -> int:
 
         # ---- consume approval BEFORE the write -----------------------------
         stage = "consume_approval"
-        approval["used"] = True
-        approval["consumed_at"] = now_iso()
-        approval["consumed_by_operation"] = {
+        envelope["used"] = True
+        envelope["consumed_at"] = now_iso()
+        envelope["consumed_by_operation"] = {
             "artifact_path": fresh["artifact_path"],
             "operation": fresh["operation"],
             "plan_hash": fresh["plan_hash"],
         }
-        save_approval(Path(args.approval), approval)
+        save_approval(Path(args.approval), envelope)
         approval_consumed = True
+        register_consumed(approval_id, approval.get("plan_hash"), root)
 
         # ---- write ---------------------------------------------------------
         stage = "write"
@@ -1470,18 +1560,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="update mode (default replace; full diff is always shown first)")
     sp.set_defaults(func=cmd_check)
 
-    sp = sub.add_parser("approve", help="record Ivan's approval for one exact preview")
-    sp.add_argument("--preview", required=True, help="preview file produced by check")
-    sp.add_argument("--approved-by", required=True, help="must be 'ivan'")
-    sp.add_argument("--acknowledge-unsupported", action="store_true",
-                    help="Ivan explicitly accepts publishing without unsupported elements")
-    sp.add_argument("--approvals-dir", default=None)
-    sp.add_argument("--json", action="store_true")
-    sp.set_defaults(func=cmd_approve)
-
     sp = sub.add_parser("publish", help="execute a Notion write (approval required)")
     sp.add_argument("--preview", required=True)
-    sp.add_argument("--approval", required=True, help="approval file produced by approve")
+    sp.add_argument("--approval", required=True,
+                    help="signed approval envelope produced by notion_approve.py sign")
     common(sp, with_artifact=False)
     sp.set_defaults(func=cmd_publish)
 

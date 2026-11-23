@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent / "notion_publish.py"
+APPROVE_SCRIPT = Path(__file__).resolve().parent / "notion_approve.py"
 FAKE_TOKEN = "ntn_" + "z" * 43
 PARENT_ID = "parent-page-1"
 
@@ -297,6 +298,8 @@ def ctx(tmp_path):
     token_file = tmp_path / "notion_token"
     token_file.write_text(FAKE_TOKEN)
     token_file.chmod(0o600)
+    key_dir = tmp_path / "keys"
+    key_dir.mkdir()
     env = {
         **os.environ,
         "NOTION_API_BASE": api,
@@ -305,7 +308,14 @@ def ctx(tmp_path):
         "NOTION_PUBLISH_LEDGER": str(repo / "docs" / "publish-ledger.json"),
         "NOTION_PUBLISH_PREVIEW_DIR": str(tmp_path / "previews"),
         "NOTION_PUBLISH_APPROVALS_DIR": str(repo / "docs" / "publish-approvals"),
+        # keys live OUTSIDE the repository/workspace, exactly like production
+        "NOTION_PUBLISH_KEY_FILE": str(key_dir / "signing_key.pem"),
+        "NOTION_PUBLISH_PUBKEY_FILE": str(key_dir / "verify_key.pem"),
     }
+    kg = subprocess.run(
+        [sys.executable, str(APPROVE_SCRIPT), "keygen", "--json"],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert kg.returncode == 0, f"keygen failed: {kg.stderr}"
     yield Ctx(state, api, repo, env, tmp_path)
     srv.shutdown()
     srv.server_close()
@@ -317,9 +327,13 @@ def do_check(ctx, *extra) -> tuple[subprocess.CompletedProcess, dict]:
     return cp, ctx.out(cp)
 
 
-def do_approve(ctx, preview: Path, *extra) -> tuple[subprocess.CompletedProcess, dict]:
-    cp = ctx.run("approve", "--preview", str(preview), "--approved-by", "ivan",
-                 "--json", *extra)
+def do_approve(ctx, preview: Path, *extra, env=None) -> tuple[subprocess.CompletedProcess, dict]:
+    """Run the trusted approval handler (the ONLY component that can mint approvals)."""
+    cp = subprocess.run(
+        [sys.executable, str(APPROVE_SCRIPT), "sign", "--preview", str(preview),
+         "--json", *extra],
+        cwd=str(ctx.repo), env=env or ctx.env,
+        capture_output=True, text=True, timeout=60)
     return cp, (json.loads(cp.stdout) if cp.stdout.strip() else {})
 
 
@@ -364,27 +378,26 @@ def test_publish_refuses_without_or_with_tampered_approval(ctx):
     assert res["status"] == "refused"
     assert ctx.state.write_requests == []
 
-    # (b) valid approval, then tamper with its plan_hash
+    # (b) valid approval, then tamper with the SIGNED payload
     _, ap = do_approve(ctx, preview)
     ap_path = Path(ap["approval_path"])
     data = json.loads(ap_path.read_text())
-    data["plan_hash"] = "0" * 64
+    data["payload"]["plan_hash"] = "0" * 64
     ap_path.write_text(json.dumps(data))
     cp, res = do_publish(ctx, preview, ap_path)
     assert cp.returncode == 3
     assert res["status"] == "refused"
+    assert "signature" in res["error"].lower()
     assert ctx.state.write_requests == []
 
-    # (c) tamper with the preview itself
+    # (c) tamper with the preview itself (approval created first, left intact)
+    _, ap2 = do_approve(ctx, preview)
     pv = json.loads(preview.read_text())
     pv["plan"]["title"] = "Sneaky Title"
     preview.write_text(json.dumps(pv))
-    good_ap = Path(ap["approval_path"])  # still tampered; use a fresh approval instead
-    _, ap2 = do_approve(ctx, preview)  # would fail integrity first
-    cp2 = ctx.run("publish", "--preview", str(preview), "--approval", str(good_ap),
-                  "--json")
+    cp2, res2 = do_publish(ctx, preview, Path(ap2["approval_path"]))
     assert cp2.returncode == 3
-    assert "integrity" in cp2.stdout or "no longer matches" in cp2.stdout
+    assert "integrity" in res2["error"]
     assert ctx.state.write_requests == []
 
 
@@ -609,6 +622,162 @@ def test_search_adopts_existing_page_instead_of_creating_duplicate(ctx):
     cp2, r2 = do_publish(ctx, p, Path(a["approval_path"]))
     assert cp2.returncode == 0, cp2.stdout
     assert r2["status"] == "updated"
+    assert ctx.state.page_count == 1
+
+
+# --------------------------------------------------------------------- approval authentication
+# These tests model Codex as the adversary: it holds the publisher tool, the repo,
+# and full command execution, but must NOT be able to authorize a publication.
+
+
+def test_publisher_tool_has_no_self_approval_capability(ctx):
+    """The tool Codex runs exposes no way to mint an authorization."""
+    cp = ctx.run("approve", "--preview", "whatever.json", "--approved-by", "ivan")
+    assert cp.returncode == 2  # argparse: no such subcommand
+    assert "invalid choice" in (cp.stderr + cp.stdout).lower()
+    help_out = ctx.run("--help").stdout + ctx.run("publish", "--help").stdout
+    assert "approved-by" not in help_out
+
+    # the handler rejects an approver-identity flag outright: identity is fixed
+    # inside the signed payload, never taken from a CLI argument
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    cp2 = subprocess.run(
+        [sys.executable, str(APPROVE_SCRIPT), "sign", "--preview", str(p1),
+         "--approved-by", "ivan", "--json"],
+        cwd=str(ctx.repo), env=ctx.env, capture_output=True, text=True, timeout=60)
+    assert cp2.returncode == 2
+    assert "unrecognized arguments" in (cp2.stderr + cp2.stdout).lower()
+    assert ctx.state.write_requests == []
+
+
+def test_signing_requires_private_key_publisher_does_not_have(ctx):
+    """Without the private key (which lives outside the workspace) no authorization
+    can be created at all — this is the capability boundary."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    key = Path(ctx.env["NOTION_PUBLISH_KEY_FILE"])
+    saved = key.read_bytes()
+    key.unlink()
+
+    cp, res = do_approve(ctx, p1)
+    assert cp.returncode == 2
+    assert "signing private key not found" in res["error"]
+    assert ctx.approval_files() == []  # nothing was minted
+
+    # and publish still refuses without an approval
+    cp2, res2 = do_publish(ctx, p1, ctx.repo / "docs" / "publish-approvals" / "none.json")
+    assert cp2.returncode == 2
+    assert ctx.state.write_requests == []
+    key.write_bytes(saved)
+    key.chmod(0o600)
+
+
+def test_fabricated_unsigned_approval_is_rejected(ctx):
+    """Hand-written JSON claiming Ivan approved is never authority."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    plan = json.loads(p1.read_text())["plan"]
+
+    # attacker copies every real field but cannot produce a valid signature
+    fake = {
+        "payload": {
+            "approval_version": 2, "approval_id": "deadbeef" * 4,
+            "plan_hash": c1["plan_hash"], "preview_file": Path(p1).name,
+            "artifact_path": plan["artifact_path"],
+            "git_commit_sha": plan["git_commit_sha"],
+            "git_blob_sha": plan["git_blob_sha"],
+            "content_sha256": plan["content_sha256"],
+            "operation": plan["operation"], "mode": plan["mode"],
+            "destination_id": plan["destination"]["id"],
+            "target_page_id": plan["target_page_id"], "title": plan["title"],
+            "acknowledge_unsupported": False, "unsupported_count": 0,
+            "approved_by": "ivan", "issued_at": "2026-01-01T00:00:00+00:00",
+            "expires_at": "2099-01-01T00:00:00+00:00",
+            "signing_key_fingerprint": "0" * 64,
+        },
+        "signature": "",
+    }
+    fake_path = ctx.repo / "docs" / "publish-approvals" / "approval-fabricated.json"
+    fake_path.parent.mkdir(parents=True, exist_ok=True)
+    fake_path.write_text(json.dumps(fake))
+    cp, res = do_publish(ctx, p1, fake_path)
+    assert cp.returncode == 3
+    assert "never an authorization" in res["error"]
+    assert ctx.state.write_requests == []
+
+    # an unsigned flat JSON (the pre-redesign format) is rejected too
+    flat_path = ctx.repo / "docs" / "publish-approvals" / "approval-flat.json"
+    flat_path.write_text(json.dumps({
+        "approval_id": "x", "plan_hash": c1["plan_hash"],
+        "approved_by": "ivan", "used": False}))
+    cp2, res2 = do_publish(ctx, p1, flat_path)
+    assert cp2.returncode == 3
+    assert "never an authorization" in res2["error"]
+    assert ctx.state.write_requests == []
+
+
+def test_signature_from_wrong_key_is_rejected(ctx):
+    """An attacker-controlled keypair produces a file the publisher will not trust."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+
+    attacker_env = dict(ctx.env)
+    attacker_dir = ctx.tmp / "attacker-keys"
+    attacker_dir.mkdir(exist_ok=True)
+    attacker_env["NOTION_PUBLISH_KEY_FILE"] = str(attacker_dir / "signing_key.pem")
+    attacker_env["NOTION_PUBLISH_PUBKEY_FILE"] = str(attacker_dir / "verify_key.pem")
+    kg = subprocess.run(
+        [sys.executable, str(APPROVE_SCRIPT), "keygen", "--json"],
+        env=attacker_env, capture_output=True, text=True, timeout=60)
+    assert kg.returncode == 0
+
+    # the attacker CAN mint a well-formed signed file with their own key...
+    cp, res = do_approve(ctx, p1, env=attacker_env)
+    assert cp.returncode == 0
+
+    # ...but publish verifies against the pinned public key and refuses
+    cp2, res2 = do_publish(ctx, p1, Path(res["approval_path"]))
+    assert cp2.returncode == 3
+    assert "signature verification FAILED" in res2["error"]
+    assert ctx.state.write_requests == []
+
+
+def test_expired_approval_is_rejected(ctx):
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    cp, res = do_approve(ctx, p1, "--expires-at", "2020-01-01T00:00:00+00:00")
+    assert cp.returncode == 0
+    cp2, res2 = do_publish(ctx, p1, Path(res["approval_path"]))
+    assert cp2.returncode == 3
+    assert "expired" in res2["error"]
+    assert ctx.state.write_requests == []
+
+
+def test_consumed_registry_blocks_replay_even_if_envelope_flag_reset(ctx):
+    """Resetting the mutable used-flag is not enough: the registry remembers."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    ap_path = Path(a1["approval_path"])
+    cp, r1 = do_publish(ctx, p1, ap_path)
+    assert cp.returncode == 0 and r1["status"] == "published"
+
+    reg_path = ctx.repo / "docs" / "publish-approvals" / "consumed-approvals.json"
+    reg = json.loads(reg_path.read_text())
+    assert a1["approval_id"] in [c["approval_id"] for c in reg["consumed"]]
+
+    # attacker resets the envelope's used flag (payload + signature untouched)
+    env_data = json.loads(ap_path.read_text())
+    env_data["used"] = False
+    env_data.pop("consumed_at", None)
+    ap_path.write_text(json.dumps(env_data))
+
+    writes_before = len(ctx.state.write_requests)
+    cp2, res2 = do_publish(ctx, p1, ap_path)
+    assert cp2.returncode == 3
+    assert "consumed-approvals registry" in res2["error"]
+    assert len(ctx.state.write_requests) == writes_before  # zero new writes
     assert ctx.state.page_count == 1
 
 

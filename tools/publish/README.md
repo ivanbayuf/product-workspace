@@ -9,7 +9,7 @@ research, drafting, or intermediate workspace.
 | Who | Role |
 |---|---|
 | **Codex** | Sole Notion publisher. Runs this script, converts content, verifies, reports. |
-| **Hermes / MiMo** | Dispatcher + tracker only. Dispatches publish runs, records Ivan's approval, reads JSON reports and the ledger. Never touches Notion. |
+| **Hermes / MiMo** | Dispatcher + trusted approval handler. Dispatches publish runs, mints the signed authorization via `notion_approve.py` only after Ivan's explicit chat approval, reads JSON reports and the ledger. Never touches Notion. |
 | **Product / UX / UI / Developer** | Work in Git only. Never publish to Notion. |
 | **Ivan** | Approves **every individual publication** — create and update alike. |
 
@@ -22,8 +22,10 @@ python3 tools/publish/notion_publish.py check \
 #    -> writes a preview file and prints {plan_hash, preview_path, diff_summary, ...}
 
 # 2. Ivan reviews the preview in chat and approves THAT exact plan.
-python3 tools/publish/notion_publish.py approve \
-  --preview <preview-file> --approved-by ivan [--acknowledge-unsupported]
+#    The trusted handler (Hermes, holding the private signing key) then mints
+#    ONE signed, expiring authorization for that exact plan:
+python3 tools/publish/notion_approve.py sign \
+  --preview <preview-file> [--acknowledge-unsupported]
 
 # 3. Execute the write (refuses unless the approval matches the CURRENT plan).
 python3 tools/publish/notion_publish.py publish \
@@ -39,29 +41,62 @@ python3 tools/publish/notion_publish.py ledger
 Exit codes: `0` ok/skip · `1` execution failure · `2` validation refusal ·
 `3` plan/approval mismatch · `4` verification mismatch.
 
-## Approval enforcement (technical, not conventional)
+## Approval authentication (asymmetric signatures)
 
-The approval is a file in `docs/publish-approvals/` that binds, cryptographically
-via SHA-256 (`plan_hash`), to everything in the dry-run plan: artifact path, git
-commit SHA, blob SHA, content SHA-256, operation (`create`/`update`), mode
-(`replace`/`append`), destination page id, title, the full converted block
-payload, the diff against the existing Notion page, and the conversion report.
+Authorization is **not** a CLI argument, a prompt instruction, or an arbitrary
+JSON file. `publish` only accepts an approval whose **RSA-SHA256 signature**
+verifies against a pinned public key.
 
-`publish` **recomputes the plan from current state** and refuses (exit 3) unless
-all of the following hold:
+- **`notion_approve.py`** — the trusted approval handler, run by Hermes only
+  after Ivan's explicit approval in chat. It is the *only* component that can
+  mint approvals, and it requires the private signing key
+  (`~/.config/notion-publish/signing_key.pem`, mode 600, **outside every
+  workspace**), created once with `notion_approve.py keygen`.
+- **`notion_publish.py`** — the tool Codex runs. It has **no approval
+  capability at all**: no `approve` subcommand, no `--approved-by` flag. It can
+  only *verify* signatures with the public key
+  (`~/.config/notion-publish/verify_key.pem`, safe to read).
+- The signed payload binds: `plan_hash`, artifact path, commit SHA, blob SHA,
+  content SHA-256, operation, mode, destination, title, unsupported-content
+  acknowledgement, approver identity (`ivan`), issue time and **expiry**
+  (`expires_at`, default TTL 24 h).
+- `publish` refuses (exit 3) on: missing file · malformed/unsigned envelope ·
+  invalid base64 · signature failure (fabricated or wrong key) · tampered
+  payload · plan/field mismatch · non-Ivan identity · **expired** approval ·
+  previously consumed approval.
+- Consumption is recorded in **three witnesses** — the envelope's `used` flag,
+  the append-only `consumed-approvals.json` registry, and the ledger history —
+  and is written **before** the write attempt, so a failed write burns the
+  approval: every retry requires a fresh one.
+- Any change to source, commit, destination, existing Notion content, or the
+  proposed payload changes the plan hash and invalidates the approval.
 
-- the approval is present, parseable, `used: false`, and `approved_by == ivan`;
-- preview hash, approval hash, and freshly-recomputed hash are all identical;
-- every individual field (SHA, destination, operation, content hash…) matches;
-- if the plan contains unsupported elements, the approval explicitly carries
-  `acknowledge_unsupported: true` (set only via the explicit flag).
+There is no code path from `check` or `verify` to a Notion write, and no
+automatic retry anywhere.
 
-Any change after approval — source, commit, destination, existing Notion content,
-or proposed payload — changes the hash and invalidates the approval.
+## Trust model and residual limitations (shared OS account)
 
-The approval is marked `used` **before** the write attempt, so a failed write
-also burns it: every retry requires a fresh approval. There is no code path from
-`check` or `verify` to a Notion write, and no automatic retry anywhere.
+- **Guaranteed mechanically (20 tests):** without the private key no *new*
+  authorization can be minted; the publisher tool contains no signing path;
+  fabricated, expired, mismatched and replayed approvals are rejected.
+- **Key custody = approval authority.** The private key sits under the shared
+  `ubuntu` account. The workspace-write sandbox blocks *writes* outside the
+  workspace (a dispatched Codex cannot overwrite the keys or the script's
+  out-of-tree anchors), but **reads are not restricted** — a Codex instance that
+  deliberately disobeys its written rules could read the key file and forge
+  approvals. Same-UID filesystem separation is therefore a **policy boundary,
+  not a hard OS boundary**. Closing this requires either a separate OS user for
+  the key (not introduced — needs Ivan's explicit approval) or a
+  read-restricting sandbox profile for Codex.
+- **Root of trust** remains Ivan's explicit approval in chat as relayed by
+  Hermes: the signature proves "the key holder asserted Ivan's approval for
+  this exact plan", not Ivan's literal keystroke. Compromise of Hermes equals
+  compromise of the approval channel.
+- Expiry relies on the VPS clock; single-use relies on files under the shared
+  account (three witnesses make silent replay non-trivial, not impossible for a
+  determined same-UID attacker).
+- Key creation (`notion_approve.py keygen`) runs once at Phase 3 start; the
+  public-key fingerprint is reported to Ivan for the record.
 
 ## Duplicate prevention
 
@@ -130,10 +165,15 @@ preview, in the `check` output, and in the `publish` report.
 python3 -m pytest tools/publish/test_notion_publish.py -v
 ```
 
-14 tests against an in-process mock Notion API and throwaway git repos — no
+20 tests against an in-process mock Notion API and throwaway git repos — no
 network, no live writes, no real token. Covered: zero-write dry-run, uncommitted
 artifact refusal, missing/tampered/missing-approval refusals, full
 create→verify→ledger flow, duplicate skip, approval invalidation on content
 change, update-to-same-page, unsupported acknowledgement, failed-write
 approval burn + no-retry, token redaction, token permission enforcement,
-verify tamper detection, search adoption, plan-hash determinism.
+verify tamper detection, search adoption, plan-hash determinism — plus the
+approval-authentication suite: publisher has no approve capability, signing
+impossible without the private key, fabricated/unsigned approvals rejected,
+wrong-key signatures rejected, payload tampering rejected, expired approvals
+rejected, replay blocked via the consumed-approvals registry even when the
+envelope flag is reset.
