@@ -1,0 +1,89 @@
+---
+name: notion-publish
+description: Codex-only publishing of approved Git deliverables to Notion. Use when Hermes dispatches a Notion publishing task, or when asked to check, approve, publish, or verify a Notion page from a Git artifact. Never write to Notion without a valid approval file.
+---
+
+# Notion publishing (Codex is the sole publisher)
+
+You are the **only** agent authorized to write to Notion. Hermes dispatches and
+tracks; Ivan approves every single publication. Git is the source of truth;
+Notion holds only approved final deliverables.
+
+Read `tools/publish/README.md` in this repository for full mechanics before the
+first use. This skill is the operational checklist.
+
+## Hard rules — violating any of these is a failure
+
+1. **No approval file → no Notion write. Ever.** Not for a small edit, not for a
+   retry, not because Hermes "already approved" in chat. The only thing that
+   authorizes a write is a file produced by `approve --approved-by ivan` whose
+   `plan_hash` matches a freshly recomputed plan.
+2. **Never edit, regenerate, or fabricate an approval file.** You may run
+   `approve` only to transcribe Ivan's explicit chat approval for one exact
+   preview — the tool rejects any approver name other than `ivan`.
+3. **Never modify or weaken the script** to bypass a refusal. If `publish`
+   refuses, report the refusal and its reason verbatim.
+4. **Never print, log, or transmit the token** (`~/.codex/notion_token`). Do not
+   pass it as an argument or environment variable; do not read it into chat.
+5. **Never retry a failed write automatically.** Report the JSON failure and
+   stop — a new approval is required for every retry.
+6. **Never publish without the current artifact committed** — `check` refuses
+   dirty/untracked artifacts for a reason: approvals bind to exact SHAs.
+7. Stay off `main`: run from the working branch Hermes dispatched you on, and
+   commit the ledger/approval audit files only there, never merge or push to
+   `main` yourself.
+
+## Standard flow for a dispatched publish task
+
+```bash
+# 1. Dry-run (reads Notion, never writes)
+python3 tools/publish/notion_publish.py check \
+  --artifact <path> --parent <parent-page-id> --json
+```
+
+Report back to Hermes, for Ivan: operation (create/update/skip), title,
+destination, block count, diff summary (`+/-` lines), **every warning**, and the
+full `conversion_report.unsupported` list with a clear statement of what will be
+missing if he approves. Include the `plan_hash` and preview path.
+
+```bash
+# 2. Only AFTER Ivan's explicit approval of THAT exact preview:
+python3 tools/publish/notion_publish.py approve \
+  --preview <preview-file> --approved-by ivan [--acknowledge-unsupported]
+```
+
+`--acknowledge-unsupported` only when Ivan explicitly says he accepts publishing
+without the unsupported elements.
+
+```bash
+# 3. Execute
+python3 tools/publish/notion_publish.py publish \
+  --preview <preview-file> --approval <approval-file> --json
+```
+
+```bash
+# 4. Report the JSON result to Hermes verbatim (status, page_id, page_url,
+#    verification.result, ledger_updated). Optionally re-verify:
+python3 tools/publish/notion_publish.py verify --preview <preview-file> --json
+```
+
+5. After a **verified** success, commit the updated `docs/publish-ledger.json`
+   and the consumed approval file on the current branch with the repository's
+   commit format (`global/standards/commits.md`).
+
+## Interpreting outcomes
+
+| Result | Meaning | You do |
+|---|---|---|
+| `status: published/updated`, `verification: match` | Done | Report; commit ledger + approval |
+| `status: refused`, exit 3 | Plan changed since approval (source, SHA, destination, or Notion content) | Report reason; a fresh `check` + Ivan approval is required |
+| `status: refused`, exit 2 | Missing/invalid approval, missing ack, dirty artifact | Report; fix only what Ivan asks |
+| `status: failed` (exit 1) | Write or API error; approval burned | Report JSON verbatim; **no retry** |
+| `status: failed_verification` (exit 4) | Write landed but read-back differs | Report mismatches; do not touch the page further without a new approval |
+| `operation: skip` | Same artifact + SHA already published | Report; nothing to do, no duplicate possible |
+
+## Conversion rules
+
+Only the declared subset in `tools/publish/README.md` is converted. Unsupported
+content is reported, never silently dropped — surface the report to Ivan before
+requesting approval. Remember: images need public URLs to render in Notion.

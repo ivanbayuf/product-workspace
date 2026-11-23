@@ -1,0 +1,1524 @@
+#!/usr/bin/env python3
+"""Git -> Notion publishing utility. Codex is the sole publisher.
+
+Subcommands
+  check    Build a dry-run preview plan. Reads Notion (duplicate detection), NEVER writes.
+  approve  Create a single-use approval file bound to a preview's exact plan hash (local only).
+  publish  Execute a Notion write. Refuses without a valid, unused, exactly-matching approval.
+  verify   Read back the target page and compare against the preview payload (read only).
+  ledger   Print the publishing ledger.
+
+Design rules (enforced in code, not by convention)
+  * Every write requires an approval file whose plan_hash equals the hash of the plan
+    recomputed from the CURRENT artifact, git state, ledger and Notion state.
+  * Any change after approval changes the plan hash -> publish refuses (exit 3).
+  * Approvals are single-use: consumed BEFORE the write attempt, so a failed write
+    always requires a fresh approval for the retry.
+  * The ledger is written only after a successful read-back verification.
+  * Dry-run (check) and verify perform no writes; unsupported Markdown is reported,
+    never silently dropped.
+
+Exit codes: 0 ok | 1 execution failure | 2 validation refusal | 3 plan/approval mismatch | 4 verify mismatch
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+NOTION_API_VERSION = "2022-06-28"
+DEFAULT_API_BASE = "https://api.notion.com/v1"
+DEFAULT_TOKEN_FILE = Path.home() / ".codex" / "notion_token"
+TOKEN_RE = re.compile(r"^(secret_|ntn_)[A-Za-z0-9_-]+$")
+SUBSET_VERSION = "1.0"
+
+# Notion request hygiene
+RICH_TEXT_LIMIT = 2000          # max characters per rich_text element
+CHILDREN_CHUNK = 400            # block children per create/append request (API caps at 500)
+DEFAULT_PAUSE_S = 0.35          # pause between Notion calls (rate limiting; tests set 0)
+
+# Declared supported Markdown subset for subset version 1.0
+SUPPORTED_SUBSET = [
+    "ATX headings h1-h3 (h4-h6 downgraded to bold paragraph + report)",
+    "paragraphs (consecutive lines merged with newline)",
+    "inline: bold, italic, strikethrough, inline code, links (non-recursive beyond 3 levels)",
+    "bulleted lists, ordered lists (renumbered by position), nesting depth <= 2",
+    "to-do items (- [ ] / - [x])",
+    "block quotes (consecutive > lines merged)",
+    "fenced code blocks ``` with language (unknown language -> plain text + report)",
+    "horizontal rules (---, ***, ___)",
+    "images on their own line with http(s) URL (external embed)",
+]
+UNSUPPORTED_SUBSET_V1 = [
+    "tables (dropped, reported, requires --acknowledge-unsupported)",
+    "raw HTML (dropped, reported, requires --acknowledge-unsupported)",
+    "images with relative/local paths (cannot be uploaded via API; dropped, reported)",
+    "headings deeper than h3 (converted to bold paragraph, reported as substitution)",
+    "list nesting deeper than 2 levels (flattened, reported as substitution)",
+    "footnotes, definition lists, frontmatter body rendering (frontmatter parsed for title only)",
+]
+
+CODE_LANG_MAP = {
+    "": "plain text", "text": "plain text", "txt": "plain text", "plain": "plain text",
+    "sh": "bash", "shell": "bash", "zsh": "bash", "bash": "bash",
+    "py": "python", "python": "python", "python3": "python",
+    "js": "javascript", "javascript": "javascript", "node": "javascript",
+    "ts": "typescript", "typescript": "typescript",
+    "yml": "yaml", "yaml": "yaml", "json": "json", "md": "markdown", "markdown": "markdown",
+    "html": "html", "css": "css", "sql": "sql", "go": "go", "rust": "rust",
+    "rb": "ruby", "ruby": "ruby", "php": "php", "java": "java", "c": "c",
+    "cpp": "c++", "c++": "c++", "csharp": "c#", "cs": "c#", "c#": "c#",
+    "dockerfile": "dockerfile", "docker": "dockerfile", "diff": "diff", "patch": "diff",
+    "powershell": "powershell", "ps1": "powershell", "perl": "perl", "lua": "lua",
+    "r": "r", "swift": "swift", "kotlin": "kotlin", "scala": "scala", "jsonc": "json",
+}
+
+HTML_LINE_RE = re.compile(r"^\s*<[/]?[a-zA-Z][a-zA-Z0-9-]*(\s|>|/|$)")
+HR_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+BULLET_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+TASK_RE = re.compile(r"^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$")
+ORDERED_RE = re.compile(r"^(\s*)(\d+)[.)]\s+(.*)$")
+QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
+TABLE_ROW_RE = re.compile(r"^\s*\|")
+IMAGE_LINE_RE = re.compile(r"^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$")
+
+LIST_TYPES = {"bulleted_list_item", "numbered_list_item", "to_do"}
+
+
+# --------------------------------------------------------------------------- utilities
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def canonical_json(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_hex(data) -> str:
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def log(msg: str) -> None:
+    print(msg, file=sys.stderr)
+
+
+class Refusal(Exception):
+    """Validation refusal: no write was attempted (exit 2)."""
+
+    def __init__(self, msg: str, code: int = 2):
+        super().__init__(msg)
+        self.code = code
+
+
+class PlanMismatch(Exception):
+    """Plan/approval mismatch: approval invalid for current state (exit 3)."""
+
+    def __init__(self, msg: str):
+        super().__init__(msg)
+        self.code = 3
+
+
+class ExecutionFailure(Exception):
+    """A Notion write/read failed during execution (exit 1)."""
+
+    def __init__(self, msg: str, stage: str):
+        super().__init__(msg)
+        self.stage = stage
+
+
+# --------------------------------------------------------------------------- git helpers
+
+def run_git(root: Path, *args: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True, text=True, check=True,
+    )
+    return out.stdout.strip()
+
+
+def repo_root() -> Path:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, check=True, cwd=os.getcwd(),
+        )
+        root = out.stdout.strip()
+        if root:
+            return Path(root)
+    except Exception:
+        pass
+    # fallback: this script lives at <repo>/tools/publish/notion_publish.py
+    return Path(__file__).resolve().parents[2]
+
+
+def artifact_git_info(root: Path, artifact: str) -> dict:
+    """Resolve artifact path and require it to be committed and clean at HEAD."""
+    path = (root / artifact).resolve()
+    if not str(path).startswith(str(root.resolve())):
+        raise Refusal(f"artifact escapes repository: {artifact}")
+    if not path.is_file():
+        raise Refusal(f"artifact not found: {artifact}")
+    rel = path.relative_to(root.resolve()).as_posix()
+    try:
+        run_git(root, "ls-files", "--error-unmatch", "--", rel)
+    except subprocess.CalledProcessError:
+        raise Refusal(f"artifact is not tracked by git — commit it first: {rel}")
+    dirty = run_git(root, "status", "--porcelain", "--", rel)
+    if dirty:
+        raise Refusal(
+            f"artifact has uncommitted changes — commit it first so the approval "
+            f"binds to an exact SHA: {rel}"
+        )
+    head = run_git(root, "rev-parse", "HEAD")
+    blob = run_git(root, "rev-parse", f"HEAD:{rel}")
+    return {"artifact_path": rel, "git_commit_sha": head, "git_blob_sha": blob,
+            "artifact_clean": True}
+
+
+# --------------------------------------------------------------------------- token / HTTP
+
+def load_token(explicit: str | None = None) -> str:
+    token_file = Path(explicit or os.environ.get("NOTION_TOKEN_FILE", str(DEFAULT_TOKEN_FILE)))
+    if not token_file.is_file():
+        raise Refusal(
+            f"token file not found: {token_file} (create it with chmod 600; "
+            f"never pass the token as an argument or env var)"
+        )
+    mode = token_file.stat().st_mode & 0o777
+    if mode & 0o077:
+        raise Refusal(f"token file permissions too open ({oct(mode)}): {token_file} — run: chmod 600 {token_file}")
+    token = token_file.read_text().strip()
+    if not TOKEN_RE.match(token):
+        raise Refusal(
+            f"token file content does not look like a Notion internal integration "
+            f"secret (expected ntn_/secret_ prefix): {token_file}"
+        )
+    return token
+
+
+def _redact(msg: str, token: str | None) -> str:
+    if token:
+        msg = msg.replace(token, "***TOKEN***")
+    return msg
+
+
+class NotionClient:
+    def __init__(self, token: str, api_base: str | None = None):
+        self.token = token
+        self.base = (api_base or os.environ.get("NOTION_API_BASE", DEFAULT_API_BASE)).rstrip("/")
+        self.pause = float(os.environ.get("NOTION_PUBLISH_PAUSE", str(DEFAULT_PAUSE_S)))
+
+    def request(self, method: str, path: str, payload: dict | None = None) -> dict:
+        url = f"{self.base}{path}"
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=body, method=method)
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("Notion-Version", NOTION_API_VERSION)
+        if body is not None:
+            req.add_header("Content-Type", "application/json")
+        if self.pause > 0:
+            time.sleep(self.pause)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:500]
+            raise ExecutionFailure(
+                _redact(f"Notion API {method} {path} -> HTTP {e.code}: {detail}", self.token),
+                stage="notion_api",
+            )
+        except urllib.error.URLError as e:
+            raise ExecutionFailure(
+                _redact(f"Notion API {method} {path} unreachable: {e.reason}", self.token),
+                stage="notion_api",
+            )
+
+    # --- reads -------------------------------------------------------------
+    def get_page(self, page_id: str) -> dict:
+        return self.request("GET", f"/pages/{page_id}")
+
+    def get_children_page(self, block_id: str, max_pages: int = 40) -> list[dict]:
+        results, cursor, pages = [], None, 0
+        while pages < max_pages:
+            path = f"/blocks/{block_id}/children?page_size=1000"
+            if cursor:
+                path += f"&start_cursor={cursor}"
+            data = self.request("GET", path)
+            results.extend(data.get("results", []))
+            if not data.get("has_more"):
+                break
+            cursor = data.get("next_cursor")
+            pages += 1
+        return results
+
+    def fetch_tree(self, block_id: str, depth: int = 0) -> list[dict]:
+        """Fetch children recursively and canonicalize to {type,text,extra,children}."""
+        out = []
+        for wire in self.get_children_page(block_id):
+            can = wire_to_canonical(wire)
+            if wire.get("has_children") and depth < 6:
+                can["children"] = self.fetch_tree(wire["id"], depth + 1)
+            out.append(can)
+        return out
+
+    def search_by_title(self, title: str, max_pages: int = 10) -> list[dict]:
+        results, cursor, pages = [], None, 0
+        while pages < max_pages:
+            payload: dict = {
+                "query": title,
+                "filter": {"property": "object", "value": "page"},
+                "page_size": 100,
+            }
+            if cursor:
+                payload["start_cursor"] = cursor
+            data = self.request("POST", "/search", payload)
+            results.extend(data.get("results", []))
+            if not data.get("has_more"):
+                break
+            cursor = data.get("next_cursor")
+            pages += 1
+        out = []
+        for r in results:
+            out.append({
+                "id": r.get("id"),
+                "title": page_title(r),
+                "parent": (r.get("parent") or {}).get("page_id"),
+            })
+        out.sort(key=lambda c: c["id"] or "")
+        return out[:10]
+
+    # --- writes (only ever reached from publish, after approval validation) --
+    def create_page(self, parent_id: str, title: str, children: list[dict]) -> dict:
+        first, rest = children[:CHILDREN_CHUNK], children[CHILDREN_CHUNK:]
+        payload = {
+            "parent": {"type": "page_id", "page_id": parent_id},
+            "properties": {"title": {"title": [{"type": "text", "text": {"content": title}}]}},
+            "children": first,
+        }
+        page = self.request("POST", "/pages", payload)
+        if rest:
+            self.append_children(page["id"], rest)
+        return page
+
+    def append_children(self, block_id: str, children: list[dict]) -> None:
+        for i in range(0, len(children), CHILDREN_CHUNK):
+            self.request("PATCH", f"/blocks/{block_id}/children",
+                         {"children": children[i:i + CHILDREN_CHUNK]})
+
+    def archive_block(self, block_id: str) -> None:
+        self.request("PATCH", f"/blocks/{block_id}", {"archived": True})
+
+
+# --------------------------------------------------------------------------- canonical blocks
+
+def rt_text(x: dict) -> str:
+    if "plain_text" in x:
+        return x["plain_text"]
+    return (x.get("text") or {}).get("content", "")
+
+
+def wire_to_canonical(b: dict) -> dict:
+    t = b.get("type", "paragraph")
+    obj = b.get(t) or {}
+    rt = obj.get("rich_text") or []
+    text = "".join(rt_text(x) for x in rt)
+    extra = ""
+    if t == "code":
+        extra = str(obj.get("language", ""))
+    elif t == "to_do":
+        extra = "checked" if obj.get("checked") else "unchecked"
+    elif t == "image":
+        extra = ((obj.get("external") or {}).get("url")
+                 or (obj.get("file") or {}).get("url") or "")
+    can = {"type": t, "text": text, "extra": extra}
+    if b.get("children"):
+        can["children"] = [wire_to_canonical(c) for c in b["children"]]
+    return can
+
+
+def payload_to_canonical(blocks: list[dict]) -> list[dict]:
+    return [wire_to_canonical(b) for b in blocks]
+
+
+def fingerprint(blocks: list[dict], depth: int = 0) -> list[dict]:
+    out = []
+    for b in blocks:
+        out.append({"depth": depth, "type": b["type"], "text": b["text"], "extra": b.get("extra", "")})
+        out.extend(fingerprint(b.get("children", []), depth + 1))
+    return out
+
+
+def canonical_to_text_lines(blocks: list[dict], depth: int = 0) -> list[str]:
+    lines = []
+    for b in blocks:
+        prefix = "  " * depth
+        lines.append(f"{prefix}{b['type']}: {b['text']}")
+        lines.extend(canonical_to_text_lines(b.get("children", []), depth + 1))
+    return lines
+
+
+def page_title(page: dict) -> str:
+    props = page.get("properties") or {}
+    for key in ("title", "Name", "name"):
+        if key in props:
+            arr = props[key].get("title") or []
+            return "".join(rt_text(x) for x in arr)
+    return ""
+
+
+# --------------------------------------------------------------------------- markdown frontmatter
+
+def parse_frontmatter(text: str) -> tuple[dict, str, int]:
+    """Return (meta, body, offset_lines). Offset = number of consumed lines."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}, text, 0
+    meta, i = {}, 1
+    while i < len(lines) and lines[i].strip() != "---":
+        m = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", lines[i])
+        if m:
+            meta[m.group(1).lower()] = m.group(2).strip().strip("'\"")
+        i += 1
+    if i >= len(lines):
+        return {}, text, 0  # unclosed frontmatter: treat as content
+    body = "\n".join(lines[i + 1:])
+    return meta, body, i + 1
+
+
+# --------------------------------------------------------------------------- inline parsing
+
+INLINE_RE = re.compile(
+    r"\[([^\]]+)\]\(([^)\s]+)\)"       # link
+    r"|\*\*(.+?)\*\*"                  # bold
+    r"|~~(.+?)~~"                      # strike
+    r"|`([^`]+)`"                      # code
+    r"|\*([^*\n]+)\*"                  # italic *
+    r"|_([^_\n]+)_"                    # italic _
+)
+
+
+def split_rich_text(content: str, ann: dict, link: str | None) -> list[dict]:
+    """Split into rich_text elements respecting Notion's 2000-char limit."""
+    out = []
+    for i in range(0, len(content), RICH_TEXT_LIMIT):
+        chunk = content[i:i + RICH_TEXT_LIMIT]
+        seg = {"type": "text", "text": {"content": chunk}, "annotations": dict(ann)}
+        if link:
+            seg["text"]["link"] = {"url": link}
+        out.append(seg)
+    return out
+
+
+def parse_inline(text: str, base_ann: dict | None = None, depth: int = 0) -> list[dict]:
+    """Parse inline Markdown into Notion rich_text. Non-nested beyond depth 3."""
+    ann = {"bold": False, "italic": False, "strikethrough": False, "code": False,
+           "color": "default"}
+    if base_ann:
+        ann.update({k: v for k, v in base_ann.items() if k != "color"})
+    out: list[dict] = []
+    pos = 0
+    while pos < len(text):
+        m = INLINE_RE.search(text, pos)
+        if not m:
+            out.extend(split_rich_text(text[pos:], ann, None))
+            break
+        if m.start() > pos:
+            out.extend(split_rich_text(text[pos:m.start()], ann, None))
+        if m.group(1) is not None:  # link
+            inner, url = m.group(1), m.group(2)
+            if depth < 3:
+                for seg in parse_inline(inner, ann, depth + 1):
+                    seg["text"]["link"] = {"url": url}
+                    out.append(seg)
+            else:
+                out.extend(split_rich_text(inner, {**ann}, url))
+        elif m.group(3) is not None:  # bold
+            out.extend(parse_inline(m.group(3), {**ann, "bold": True}, depth + 1)
+                       if depth < 3 else split_rich_text(m.group(3), {**ann, "bold": True}, None))
+        elif m.group(4) is not None:  # strike
+            out.extend(parse_inline(m.group(4), {**ann, "strikethrough": True}, depth + 1)
+                       if depth < 3 else split_rich_text(m.group(4), {**ann, "strikethrough": True}, None))
+        elif m.group(5) is not None:  # code
+            out.extend(split_rich_text(m.group(5), {**ann, "code": True}, None))
+        elif m.group(6) is not None:  # italic *
+            out.extend(parse_inline(m.group(6), {**ann, "italic": True}, depth + 1)
+                       if depth < 3 else split_rich_text(m.group(6), {**ann, "italic": True}, None))
+        elif m.group(7) is not None:  # italic _
+            out.extend(parse_inline(m.group(7), {**ann, "italic": True}, depth + 1)
+                       if depth < 3 else split_rich_text(m.group(7), {**ann, "italic": True}, None))
+        pos = m.end()
+    return out or split_rich_text("", ann, None)
+
+
+def plain_from_rich(rt: list[dict]) -> str:
+    return "".join(rt_text(x) for x in rt)
+
+
+# --------------------------------------------------------------------------- markdown -> blocks
+
+def convert_markdown(body: str, line_offset: int = 0) -> tuple[list[dict], dict]:
+    """Convert the declared Markdown subset to Notion blocks.
+
+    Returns (blocks, report). report = {subset_version, supported, substitutions,
+    unsupported, notes}. Nothing unsupported is ever dropped without a report entry.
+    """
+    lines = body.replace("\t", "    ").split("\n")
+    report = {
+        "subset_version": SUBSET_VERSION,
+        "supported": {},
+        "substitutions": [],   # converted approximately — content preserved, structure changed
+        "unsupported": [],     # dropped from payload — requires approval acknowledgement
+        "notes": [],
+    }
+    blocks: list[dict] = []
+
+    def note(kind_list: str, entry: dict):
+        entry["line"] = entry.get("line", 0) + line_offset  # body-relative -> file line
+        report[kind_list].append(entry)
+
+    def bump(t: str):
+        report["supported"][t] = report["supported"].get(t, 0) + 1
+
+    # list nesting state: stack of parent blocks by depth (0 = top level, 1 = nested)
+    list_stack: dict[int, dict] = {}
+    ordered_runs: dict[int, int] = {}
+    paragraph_buf: list[str] = []
+    paragraph_line = 0
+    has_ordered = False
+
+    def flush_paragraph():
+        nonlocal paragraph_buf, paragraph_line
+        if not paragraph_buf:
+            return
+        text = "\n".join(paragraph_buf)
+        block = rich_block("paragraph", text)
+        if "![" in text:
+            note("substitutions", {
+                "type": "inline_image_in_paragraph", "line": paragraph_line,
+                "excerpt": text[:80],
+                "action": "inline images cannot be embedded mid-paragraph; rendered as literal text",
+            })
+        blocks.append(block)
+        bump("paragraph")
+        paragraph_buf, paragraph_line = [], 0
+
+    def top_append(block: dict, depth: int):
+        """Append a list item at depth (0 or 1), clamping deeper nesting."""
+        if depth <= 0:
+            blocks.append(block)
+            list_stack.clear()
+            list_stack[0] = block
+            return
+        parent = list_stack.get(0)
+        if parent is not None and parent.get("type") in LIST_TYPES:
+            parent.setdefault("children", []).append(block)
+            list_stack[1] = block
+        else:
+            blocks.append(block)
+            list_stack.clear()
+            list_stack[0] = block
+
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line_no = i + 1
+
+        # fenced code
+        m = re.match(r"^```(\S*)\s*$", raw)
+        if m:
+            flush_paragraph()
+            lang = m.group(1).lower()
+            code_lines = []
+            i += 1
+            while i < len(lines) and not re.match(r"^```\s*$", lines[i]):
+                code_lines.append(lines[i])
+                i += 1
+            if i >= len(lines):
+                note("unsupported", {"type": "unclosed_code_fence", "line": line_no,
+                                     "excerpt": raw[:80],
+                                     "reason": "fenced code block never closed"})
+                break
+            notion_lang = CODE_LANG_MAP.get(lang, "plain text")
+            if lang and notion_lang == "plain text" and lang not in ("text", "plain"):
+                note("substitutions", {"type": "code_language", "line": line_no,
+                                       "excerpt": lang,
+                                       "action": f"language '{lang}' not in Notion enum -> plain text"})
+            content = "\n".join(code_lines)
+            blocks.append(code_block(content, notion_lang))
+            bump("code_block")
+            i += 1
+            continue
+
+        # blank line
+        if not raw.strip():
+            flush_paragraph()
+            list_stack.clear()
+            ordered_runs.clear()
+            i += 1
+            continue
+
+        # horizontal rule
+        if HR_RE.match(raw):
+            flush_paragraph()
+            blocks.append({"object": "block", "type": "divider", "divider": {}})
+            bump("divider")
+            i += 1
+            continue
+
+        # heading
+        m = HEADING_RE.match(raw)
+        if m:
+            flush_paragraph()
+            level, text = len(m.group(1)), m.group(2).strip()
+            if level <= 3:
+                blocks.append(rich_block(f"heading_{level}", text))
+                bump(f"heading_{level}")
+            else:
+                blocks.append(rich_block("paragraph", text, bold=True))
+                note("substitutions", {"type": f"heading_{level}", "line": line_no,
+                                       "excerpt": text[:80],
+                                       "action": "Notion has no h4-h6; rendered as bold paragraph"})
+                bump("paragraph_from_heading")
+            list_stack.clear()
+            i += 1
+            continue
+
+        # image on its own line
+        m = IMAGE_LINE_RE.match(raw)
+        if m:
+            flush_paragraph()
+            alt, url = m.group(1), m.group(2)
+            if re.match(r"^https?://", url):
+                img: dict = {"object": "block", "type": "image",
+                             "image": {"type": "external", "external": {"url": url}}}
+                if alt:
+                    img["image"]["caption"] = [{"type": "text", "text": {"content": alt}}]
+                blocks.append(img)
+                bump("image_external")
+                report["notes"].append({
+                    "type": "image_public_url_required", "line": line_no + line_offset,
+                    "excerpt": url[:120],
+                    "note": "Notion embeds this URL; it must be publicly reachable or the "
+                            "image will not render (the API cannot host uploads)",
+                })
+            else:
+                note("unsupported", {"type": "image_local_path", "line": line_no,
+                                     "excerpt": url[:120],
+                                     "reason": "Notion API cannot upload files; only public "
+                                               "http(s) URLs render. Upload the image to a "
+                                               "public host and update the Markdown."})
+            i += 1
+            continue
+
+        # blockquote run
+        if QUOTE_RE.match(raw):
+            flush_paragraph()
+            quoted = []
+            while i < len(lines) and QUOTE_RE.match(lines[i]):
+                quoted.append(QUOTE_RE.match(lines[i]).group(1))
+                i += 1
+            blocks.append(rich_block("quote", "\n".join(quoted)))
+            bump("quote")
+            continue
+
+        # table run -> unsupported (reported once for the whole table)
+        if TABLE_ROW_RE.match(raw):
+            flush_paragraph()
+            start = line_no
+            first = raw.strip()[:80]
+            while i < len(lines) and TABLE_ROW_RE.match(lines[i]):
+                i += 1
+            note("unsupported", {"type": "table", "line": start,
+                                 "excerpt": first,
+                                 "reason": "table conversion is not implemented in subset "
+                                           "v1.0 — the table content is NOT published. "
+                                           "Convert it to a list, or extend the converter "
+                                           "and re-run check."})
+            continue
+
+        # raw HTML line -> unsupported (reported per line)
+        if HTML_LINE_RE.match(raw):
+            flush_paragraph()
+            note("unsupported", {"type": "raw_html", "line": line_no,
+                                 "excerpt": raw.strip()[:80],
+                                 "reason": "raw HTML is not converted in subset v1.0 — the "
+                                           "line is NOT published."})
+            i += 1
+            continue
+
+        # to-do item
+        m = TASK_RE.match(raw)
+        if m:
+            flush_paragraph()
+            indent = len(m.group(1))
+            depth = 0 if indent == 0 else 1
+            if indent > 4:
+                note("substitutions", {"type": "list_depth", "line": line_no,
+                                       "excerpt": raw.strip()[:80],
+                                       "action": "nesting deeper than 2 levels flattened"})
+            checked = m.group(2).lower() == "x"
+            block = rich_block("to_do", m.group(3))
+            block["to_do"]["checked"] = checked
+            top_append(block, depth)
+            bump("to_do")
+            i += 1
+            continue
+
+        # bulleted item
+        m = BULLET_RE.match(raw)
+        if m:
+            flush_paragraph()
+            indent = len(m.group(1))
+            depth = 0 if indent == 0 else 1
+            if indent > 4:
+                note("substitutions", {"type": "list_depth", "line": line_no,
+                                       "excerpt": raw.strip()[:80],
+                                       "action": "nesting deeper than 2 levels flattened"})
+            block = rich_block("bulleted_list_item", m.group(2))
+            top_append(block, depth)
+            bump("bulleted_list_item")
+            i += 1
+            continue
+
+        # ordered item
+        m = ORDERED_RE.match(raw)
+        if m:
+            flush_paragraph()
+            indent = len(m.group(1))
+            depth = 0 if indent == 0 else 1
+            if indent > 4:
+                note("substitutions", {"type": "list_depth", "line": line_no,
+                                       "excerpt": raw.strip()[:80],
+                                       "action": "nesting deeper than 2 levels flattened"})
+            block = rich_block("numbered_list_item", m.group(3))
+            top_append(block, depth)
+            bump("numbered_list_item")
+            has_ordered = True
+            i += 1
+            continue
+
+        # default: paragraph accumulation
+        if not paragraph_buf:
+            paragraph_line = line_no
+        paragraph_buf.append(raw)
+        i += 1
+
+    flush_paragraph()
+    if has_ordered:
+        report["notes"].append({
+            "type": "ordered_list_renumbered", "line": 0,
+            "excerpt": "",
+            "note": "ordered list numbers are renumbered by position; source digits ignored",
+        })
+    report["notes"].append({
+        "type": "frontmatter_metadata", "line": 0, "excerpt": "",
+        "note": "frontmatter (if any) is parsed for the page title only and is not "
+                "rendered into the Notion body; it stays in Git",
+    })
+    return blocks, report
+
+
+def rich_block(btype: str, text: str, bold: bool = False) -> dict:
+    ann = {"bold": bold, "italic": False, "strikethrough": False, "code": False,
+           "color": "default"}
+    rt = split_rich_text(text, ann, None) if not bold else []
+    if bold:
+        # bold whole paragraph: single rich_text with bold annotation
+        rt = split_rich_text(text, ann, None)
+    return {"object": "block", "type": btype, btype: {"rich_text": rt}}
+
+
+def code_block(content: str, language: str) -> dict:
+    rt = split_rich_text(content, {"bold": False, "italic": False, "strikethrough": False,
+                                   "code": False, "color": "default"}, None)
+    return {"object": "block", "type": "code",
+            "code": {"rich_text": rt, "language": language}}
+
+
+# --------------------------------------------------------------------------- plan building
+
+def resolve_title(explicit: str | None, meta: dict, body: str, artifact_rel: str) -> tuple[str, str]:
+    """Return (title, body_after_h1_removal)."""
+    if explicit:
+        return explicit, body
+    if meta.get("title"):
+        return meta["title"], body
+    lines = body.split("\n")
+    for idx, ln in enumerate(lines):
+        m = re.match(r"^#\s+(.*)$", ln)
+        if m:
+            rest = "\n".join(lines[:idx] + lines[idx + 1:])
+            return m.group(1).strip(), rest
+        if ln.strip():
+            break  # first non-empty line is not an H1 -> fall through to filename
+    return Path(artifact_rel).stem.replace("-", " ").replace("_", " ").title(), body
+
+
+def plan_hash_of(plan: dict) -> str:
+    volatile = {"created_at", "plan_hash"}
+    return sha256_hex(canonical_json({k: v for k, v in plan.items() if k not in volatile}))
+
+
+def resolve_ledger_path(args, root: Path) -> Path:
+    if getattr(args, "ledger_path", None):
+        return Path(args.ledger_path)
+    return default_ledger_path(root)
+
+
+def build_plan(args, root: Path, hint: dict | None = None) -> dict:
+    # `check` takes the artifact from the CLI; `publish` takes it from the approved
+    # preview (publish has no --artifact flag and must not aim anywhere else).
+    artifact_ref = (hint or {}).get("artifact_path") or getattr(args, "artifact", None)
+    if not artifact_ref:
+        raise Refusal("no artifact specified and none present in the preview hint")
+    info = artifact_git_info(root, artifact_ref)
+    artifact_path = root / info["artifact_path"]
+    raw = artifact_path.read_text(encoding="utf-8")
+    meta, body, offset = parse_frontmatter(raw)
+
+    # Destination/title inputs come from the CLI for `check`, and from the approved
+    # preview for `publish` — publish can never aim at a different destination than
+    # the one Ivan approved.
+    if hint:
+        title_explicit = hint.get("title_explicit")
+        mode = hint.get("mode") or "replace"
+        # Replay the ORIGINAL request that produced this plan so the recompute
+        # follows the identical decision path (ledger hit, search adoption, ...)
+        # and yields an identical plan hash when nothing changed on either side.
+        req = hint.get("requested") or {}
+        parent_id = req.get("parent")
+        page_id_arg = req.get("page_id")
+        requested = {"parent": parent_id, "page_id": page_id_arg}
+    else:
+        title_explicit = args.title
+        mode = args.mode
+        parent_id = args.parent
+        page_id_arg = args.page_id
+        requested = {"parent": args.parent, "page_id": args.page_id}
+    title, body = resolve_title(title_explicit, meta, body, info["artifact_path"])
+    blocks, report = convert_markdown(body, line_offset=offset)
+
+    ledger = load_ledger(resolve_ledger_path(args, root))
+    entries = ledger.get("entries", {})
+    ledger_entry = entries.get(info["artifact_path"])
+
+    warnings: list[str] = []
+    token = load_token(getattr(args, "token_file", None))
+    client = NotionClient(token)
+
+    # --- destination / duplicate resolution --------------------------------
+    target_page_id = None
+    operation = None
+    existing = None
+    search_candidates = []
+    skip_reason = None
+
+    if ledger_entry:
+        ledger_page = ledger_entry.get("notion_page_id")
+        if page_id_arg and page_id_arg != ledger_page:
+            raise Refusal(
+                f"destination conflict: this artifact is already published to page "
+                f"{ledger_page} in the ledger, but the requested destination says {page_id_arg}. "
+                f"Refusing to pick a destination implicitly."
+            )
+        if (ledger_entry.get("current_git_blob_sha") == info["git_blob_sha"]
+                and ledger_entry.get("current_git_commit_sha") == info["git_commit_sha"]):
+            operation, skip_reason = "skip", (
+                "artifact content already published at this exact commit "
+                f"(page {ledger_page}) — nothing to do, no duplicate will be created")
+            target_page_id = ledger_page
+        else:
+            operation, target_page_id = "update", ledger_page
+            warnings.append(
+                f"ledger shows a previous publication of this artifact to page "
+                f"{ledger_page}; this publish will UPDATE that page (never create a second one)")
+    elif page_id_arg:
+        operation, target_page_id = "update", page_id_arg
+        warnings.append(
+            f"destination {page_id_arg} given and artifact not in ledger — this will "
+            f"UPDATE that existing page after a full read/diff (never blind-overwrite)")
+    elif parent_id:
+        operation = "create"
+    else:
+        raise Refusal(
+            "no destination: pass --parent <notion-page-id> for a new page, or "
+            "--page-id <id> for an existing one (or publish the artifact once so the "
+            "ledger can remember its page)"
+        )
+
+    # --- read destination state --------------------------------------------
+    diff_text = None
+    diff_summary = None
+    if operation == "update":
+        page = client.get_page(target_page_id)
+        existing_can = client.fetch_tree(target_page_id)
+        existing_fingerprint = fingerprint(existing_can)
+        existing = {
+            "page_id": target_page_id,
+            "title": page_title(page),
+            "block_count": len(existing_fingerprint),
+            "fingerprint": existing_fingerprint,
+        }
+        proposed_fp = fingerprint(payload_to_canonical(blocks))
+        if existing["title"] and existing["title"] != title:
+            warnings.append(
+                f"existing Notion title '{existing['title']}' differs from artifact title "
+                f"'{title}' — v1 does not rename Notion pages; title change stays in Git only")
+        diff_lines = list(difflib.unified_diff(
+            canonical_to_text_lines(existing_can),
+            canonical_to_text_lines(payload_to_canonical(blocks)),
+            fromfile="existing-notion", tofile="proposed", lineterm="",
+        ))
+        diff_text = "\n".join(diff_lines)[:50000]
+        added = sum(1 for l in diff_lines if l.startswith("+") and not l.startswith("+++"))
+        removed = sum(1 for l in diff_lines if l.startswith("-") and not l.startswith("---"))
+        diff_summary = {"added": added, "removed": removed, "total_lines": len(diff_lines)}
+        if not diff_lines:
+            warnings.append("proposed content is byte-identical to the existing page — "
+                            "publishing would be a no-op")
+    elif operation == "create":
+        search_candidates = client.search_by_title(title)
+        adopted = [c for c in search_candidates if c.get("parent") == parent_id]
+        if adopted:
+            # an existing page with this title already lives under the parent:
+            # switch to update instead of creating a duplicate
+            operation = "update"
+            target_page_id = adopted[0]["id"]
+            mode = getattr(args, "mode", None) or "replace"
+            warnings.append(
+                f"search found an existing page with the same title under the target "
+                f"parent ({target_page_id}) — plan switched to UPDATE that page so no "
+                f"duplicate is created")
+            page = client.get_page(target_page_id)
+            existing_can = client.fetch_tree(target_page_id)
+            existing_fingerprint = fingerprint(existing_can)
+            existing = {
+                "page_id": target_page_id,
+                "title": page_title(page),
+                "block_count": len(existing_fingerprint),
+                "fingerprint": existing_fingerprint,
+            }
+            diff_lines = list(difflib.unified_diff(
+                canonical_to_text_lines(existing_can),
+                canonical_to_text_lines(payload_to_canonical(blocks)),
+                fromfile="existing-notion", tofile="proposed", lineterm="",
+            ))
+            diff_text = "\n".join(diff_lines)[:50000]
+            added = sum(1 for l in diff_lines if l.startswith("+") and not l.startswith("+++"))
+            removed = sum(1 for l in diff_lines if l.startswith("-") and not l.startswith("---"))
+            diff_summary = {"added": added, "removed": removed, "total_lines": len(diff_lines)}
+        elif search_candidates:
+            warnings.append(
+                "search found similarly-titled pages NOT under the chosen parent — "
+                "creating a new page under the requested parent; ledger remains the "
+                "primary duplicate guard (Notion search indexing can lag)")
+        else:
+            warnings.append(
+                "search returned no existing page with this title — ledger remains the "
+                "primary duplicate guard (Notion search indexing can lag)")
+
+    plan = {
+        "plan_version": 1,
+        "created_at": now_iso(),
+        "artifact_path": info["artifact_path"],
+        "git_commit_sha": info["git_commit_sha"],
+        "git_blob_sha": info["git_blob_sha"],
+        "artifact_clean": info["artifact_clean"],
+        "title": title,
+        "title_explicit": title_explicit,
+        "requested": requested,
+        "operation": operation,
+        "mode": mode if operation == "update" else "none",
+        "destination": {"type": "page" if (target_page_id and operation == "update") else "parent",
+                        "id": target_page_id if operation == "update" else parent_id},
+        "target_page_id": target_page_id,
+        "content_sha256": sha256_hex(raw),
+        "block_count": len(blocks),
+        "blocks": blocks,
+        "conversion_report": report,
+        "existing": existing,
+        "search_candidates": search_candidates,
+        "diff": diff_text,
+        "diff_summary": diff_summary,
+        "ledger_hit": ledger_entry is not None,
+        "skip_reason": skip_reason,
+        "warnings": warnings,
+    }
+    plan["plan_hash"] = plan_hash_of(plan)
+    return plan
+
+
+# --------------------------------------------------------------------------- ledger
+
+def default_ledger_path(root: Path) -> Path:
+    env = os.environ.get("NOTION_PUBLISH_LEDGER")
+    if env:
+        return Path(env)
+    return root / "docs" / "publish-ledger.json"
+
+
+def load_ledger(path: Path) -> dict:
+    if not path.is_file():
+        return {"version": 1, "entries": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise Refusal(f"ledger is not valid JSON ({e}): {path}")
+    data.setdefault("version", 1)
+    data.setdefault("entries", {})
+    return data
+
+
+def save_ledger(path: Path, ledger: dict) -> None:
+    ledger["updated_at"] = now_iso()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# --------------------------------------------------------------------------- preview / approval
+
+def preview_dir() -> Path:
+    env = os.environ.get("NOTION_PUBLISH_PREVIEW_DIR")
+    if env:
+        return Path(env)
+    return Path.home() / ".local" / "state" / "notion_publish" / "previews"
+
+
+def approvals_dir(root: Path) -> Path:
+    env = os.environ.get("NOTION_PUBLISH_APPROVALS_DIR")
+    if env:
+        return Path(env)
+    return root / "docs" / "publish-approvals"
+
+
+def save_preview(plan: dict, pdir: Path) -> Path:
+    pdir.mkdir(parents=True, exist_ok=True)
+    path = pdir / f"preview-{plan['plan_hash'][:12]}.json"
+    payload = {"plan": plan, "plan_hash": plan["plan_hash"], "created_at": plan["created_at"]}
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def load_preview(path: Path) -> dict:
+    if not path.is_file():
+        raise Refusal(f"preview file not found: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise Refusal(f"preview is not valid JSON ({e}): {path}")
+    plan = data.get("plan")
+    if not isinstance(plan, dict):
+        raise Refusal(f"preview has no plan object: {path}")
+    expected = plan_hash_of(plan)
+    if data.get("plan_hash") != expected:
+        raise PlanMismatch(
+            f"preview integrity check failed: embedded plan_hash "
+            f"{str(data.get('plan_hash'))[:12]} != recomputed {expected[:12]} — "
+            f"the preview was modified after check; run check again")
+    return data
+
+
+def load_approval(path: Path) -> dict:
+    if not path.is_file():
+        raise Refusal(f"approval file not found: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise Refusal(f"approval is not valid JSON ({e}): {path}")
+    return data
+
+
+def save_approval(path: Path, approval: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(approval, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- verification
+
+def compare_fingerprints(expected: list[dict], actual: list[dict]) -> dict:
+    mismatches = []
+    n = max(len(expected), len(actual))
+    for i in range(n):
+        e = expected[i] if i < len(expected) else None
+        a = actual[i] if i < len(actual) else None
+        if e != a:
+            mismatches.append({"index": i, "expected": e, "actual": a})
+            if len(mismatches) >= 20:
+                break
+    return {
+        "result": "match" if not mismatches else "mismatch",
+        "expected_blocks": len(expected),
+        "actual_blocks": len(actual),
+        "mismatches": mismatches,
+    }
+
+
+# --------------------------------------------------------------------------- commands
+
+def cmd_check(args) -> int:
+    root = repo_root()
+    plan = build_plan(args, root)
+    ppath = save_preview(plan, Path(args.preview_dir) if args.preview_dir else preview_dir())
+
+    report = plan["conversion_report"]
+    unsup = len(report["unsupported"])
+    subs = len(report["substitutions"])
+
+    if args.json:
+        out = {
+            "status": "ok",
+            "operation": plan["operation"],
+            "plan_hash": plan["plan_hash"],
+            "preview_path": str(ppath),
+            "artifact_path": plan["artifact_path"],
+            "git_commit_sha": plan["git_commit_sha"],
+            "title": plan["title"],
+            "destination": plan["destination"],
+            "target_page_id": plan["target_page_id"],
+            "block_count": plan["block_count"],
+            "unsupported_count": unsup,
+            "substitution_count": subs,
+            "diff_summary": plan["diff_summary"],
+            "warnings": plan["warnings"],
+            "skip_reason": plan["skip_reason"],
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+
+    print(f"DRY RUN — no Notion writes were performed.")
+    print(f"  operation   : {plan['operation']}"
+          + (f" (mode={plan['mode']})" if plan["operation"] == "update" else ""))
+    print(f"  artifact    : {plan['artifact_path']}")
+    print(f"  commit      : {plan['git_commit_sha']}")
+    print(f"  title       : {plan['title']}")
+    print(f"  destination : {plan['destination']['type']} {plan['destination']['id']}")
+    if plan["target_page_id"]:
+        print(f"  target page : {plan['target_page_id']}")
+    print(f"  blocks      : {plan['block_count']} "
+          f"(supported: {sum(report['supported'].values())}, "
+          f"substitutions: {subs}, unsupported: {unsup})")
+    if plan["diff_summary"]:
+        d = plan["diff_summary"]
+        print(f"  diff        : +{d['added']} / -{d['removed']} lines "
+              f"(full diff is inside the preview file)")
+    for w in plan["warnings"]:
+        print(f"  warning     : {w}")
+    for e in report["unsupported"]:
+        print(f"  UNSUPPORTED : {e['type']} at line {e['line']} — {e['reason'][:100]}")
+    for e in report["substitutions"][:10]:
+        print(f"  substituted : {e['type']} at line {e['line']} — {e['action'][:100]}")
+    if unsup:
+        print(f"\n  ⚠ {unsup} unsupported element(s) will be MISSING from the Notion page.")
+        print("    Publishing requires --acknowledge-unsupported on the approval.")
+    if plan["skip_reason"]:
+        print(f"\n  SKIP: {plan['skip_reason']}")
+    print(f"\n  preview : {ppath}")
+    print(f"  plan_hash: {plan['plan_hash']}")
+    print("\nNext: present this preview to Ivan; on his explicit approval run:")
+    print(f"  approve --preview {ppath} --approved-by ivan")
+    return 0
+
+
+def cmd_approve(args) -> int:
+    pv = load_preview(Path(args.preview))
+    plan = pv["plan"]
+    if args.approved_by.strip().lower() != "ivan":
+        raise Refusal(
+            f"approvals are valid only from Ivan; got approved_by="
+            f"'{args.approved_by}'. This tool does not accept any other approver.")
+    if plan.get("operation") == "skip":
+        raise Refusal("nothing to approve: plan operation is 'skip' (already published)")
+    unsup = plan["conversion_report"]["unsupported"]
+    ack = bool(args.acknowledge_unsupported)
+    if unsup and not ack:
+        raise Refusal(
+            f"plan has {len(unsup)} unsupported element(s) that would be MISSING from "
+            f"Notion (see conversion_report.unsupported in the preview). If Ivan accepts "
+            f"publishing without them, re-run with --acknowledge-unsupported.")
+    approval = {
+        "approval_id": uuid.uuid4().hex,
+        "plan_hash": plan["plan_hash"],
+        "preview_file": Path(args.preview).name,
+        "artifact_path": plan["artifact_path"],
+        "git_commit_sha": plan["git_commit_sha"],
+        "git_blob_sha": plan["git_blob_sha"],
+        "content_sha256": plan["content_sha256"],
+        "operation": plan["operation"],
+        "mode": plan["mode"],
+        "destination_id": plan["destination"]["id"],
+        "target_page_id": plan["target_page_id"],
+        "title": plan["title"],
+        "acknowledge_unsupported": ack,
+        "unsupported_count": len(unsup),
+        "approved_by": "ivan",
+        "approved_at": now_iso(),
+        "used": False,
+        "consumed_at": None,
+        "rules": ("single-use; bound to the exact plan_hash above; any change to source, "
+                  "commit, destination or content invalidates it; a failed write also "
+                  "consumes it, so every retry requires a new approval"),
+    }
+    out = Path(args.approvals_dir) if args.approvals_dir else approvals_dir(repo_root())
+    path = out / f"approval-{plan['plan_hash'][:12]}-{approval['approval_id'][:8]}.json"
+    save_approval(path, approval)
+    if args.json:
+        print(json.dumps({"status": "approved", "approval_path": str(path),
+                          "approval_id": approval["approval_id"],
+                          "plan_hash": approval["plan_hash"],
+                          "acknowledge_unsupported": ack}, indent=2))
+    else:
+        print(f"approval recorded: {path}")
+        print(f"  plan_hash : {approval['plan_hash']}")
+        print(f"  approved  : {approval['approved_by']} at {approval['approved_at']}")
+        print(f"  single-use: yes (consumed on the next publish attempt)")
+        if unsup:
+            print(f"  unsupported elements acknowledged: {len(unsup)}")
+    return 0
+
+
+def execute_write(client: NotionClient, plan: dict) -> dict:
+    """Perform the Notion write. Only ever called after approval validation + consumption."""
+    op, mode = plan["operation"], plan["mode"]
+    blocks = plan["blocks"]
+    if op == "create":
+        page = client.create_page(plan["destination"]["id"], plan["title"], blocks)
+        return {"page_id": page["id"], "url": page.get("url"), "mode": "create"}
+    if op == "update":
+        page_id = plan["target_page_id"]
+        old_children = client.get_children_page(page_id)
+        # append-first: never archive old content before the new content exists
+        client.append_children(page_id, blocks)
+        if mode == "replace":
+            for old in old_children:
+                if not old.get("archived"):
+                    client.archive_block(old["id"])
+        page = client.get_page(page_id)
+        return {"page_id": page_id, "url": page.get("url"), "mode": f"update-{mode}"}
+    raise ExecutionFailure(f"cannot execute operation '{op}'", stage="write")
+
+
+def cmd_publish(args) -> int:
+    root = repo_root()
+    stage = "load_inputs"
+    approval_consumed = False
+    try:
+        pv = load_preview(Path(args.preview))
+        preview_plan = pv["plan"]
+        approval = load_approval(Path(args.approval))
+
+        # ---- approval validation (no writes yet) --------------------------
+        stage = "validate_approval"
+        if approval.get("used"):
+            raise PlanMismatch(
+                "approval already consumed — each approval authorizes exactly one "
+                "publication attempt (including retries after a failed write). "
+                "Obtain a fresh approval from Ivan.")
+        if approval.get("approved_by", "").lower() != "ivan":
+            raise PlanMismatch("approval was not granted by Ivan")
+
+        stage = "recompute_plan"
+        fresh = build_plan(args, root, hint=pv["plan"])
+        if fresh["operation"] == "skip":
+            raise Refusal(f"nothing to publish: {fresh['skip_reason']}")
+
+        checks = [
+            ("plan_hash", approval.get("plan_hash"), fresh["plan_hash"]),
+            ("preview plan_hash", pv.get("plan_hash"), fresh["plan_hash"]),
+            ("artifact_path", approval.get("artifact_path"), fresh["artifact_path"]),
+            ("git_commit_sha", approval.get("git_commit_sha"), fresh["git_commit_sha"]),
+            ("git_blob_sha", approval.get("git_blob_sha"), fresh["git_blob_sha"]),
+            ("content_sha256", approval.get("content_sha256"), fresh["content_sha256"]),
+            ("operation", approval.get("operation"), fresh["operation"]),
+            ("mode", approval.get("mode"), fresh["mode"]),
+            ("destination_id", approval.get("destination_id"), fresh["destination"]["id"]),
+            ("target_page_id", approval.get("target_page_id"), fresh["target_page_id"]),
+        ]
+        mismatches = [f"{name}: approved={a!r} current={b!r}"
+                      for name, a, b in checks if a != b]
+        if mismatches:
+            raise PlanMismatch(
+                "approval no longer matches the current publication plan — it is "
+                "invalidated (any change to source, commit, destination or proposed "
+                "content requires a new approval): " + "; ".join(mismatches))
+
+        unsup = fresh["conversion_report"]["unsupported"]
+        if unsup and not approval.get("acknowledge_unsupported"):
+            raise PlanMismatch(
+                f"plan contains {len(unsup)} unsupported element(s) but the approval "
+                f"does not acknowledge them — refusing so nothing is dropped silently")
+
+        # ---- consume approval BEFORE the write -----------------------------
+        stage = "consume_approval"
+        approval["used"] = True
+        approval["consumed_at"] = now_iso()
+        approval["consumed_by_operation"] = {
+            "artifact_path": fresh["artifact_path"],
+            "operation": fresh["operation"],
+            "plan_hash": fresh["plan_hash"],
+        }
+        save_approval(Path(args.approval), approval)
+        approval_consumed = True
+
+        # ---- write ---------------------------------------------------------
+        stage = "write"
+        token = load_token(getattr(args, "token_file", None))
+        client = NotionClient(token)
+        result = execute_write(client, fresh)
+
+        # ---- verify (read-back) -------------------------------------------
+        stage = "verify"
+        expected_fp = fingerprint(payload_to_canonical(fresh["blocks"]))
+        actual_fp = fingerprint(client.fetch_tree(result["page_id"]))
+        verification = compare_fingerprints(expected_fp, actual_fp)
+        verification["verified_at"] = now_iso()
+        verification["method"] = "readback-structural-fingerprint"
+
+        report = {
+            "status": "published" if fresh["operation"] == "create" else "updated",
+            "operation": fresh["operation"],
+            "mode": fresh["mode"],
+            "artifact_path": fresh["artifact_path"],
+            "git_commit_sha": fresh["git_commit_sha"],
+            "plan_hash": fresh["plan_hash"],
+            "approval_id": approval["approval_id"],
+            "approval_consumed": True,
+            "page_id": result["page_id"],
+            "page_url": result["url"],
+            "verification": verification,
+            "unsupported_count": len(unsup),
+            "substitution_count": len(fresh["conversion_report"]["substitutions"]),
+            "warnings": fresh["warnings"],
+            "requires_new_approval": False,
+            "error": None,
+        }
+
+        if verification["result"] != "match":
+            report["status"] = "failed_verification"
+            report["requires_new_approval"] = True  # a write happened; retry needs approval
+            report["ledger_updated"] = False
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            return 4
+
+        # ---- ledger update (only after successful verification) ------------
+        stage = "ledger"
+        try:
+            ledger_path = Path(args.ledger_path) if args.ledger_path else default_ledger_path(root)
+            ledger = load_ledger(ledger_path)
+            entry = ledger["entries"].get(fresh["artifact_path"], {
+                "artifact_path": fresh["artifact_path"],
+                "title": fresh["title"],
+                "history": [],
+            })
+            entry.update({
+                "notion_page_id": result["page_id"],
+                "notion_url": result["url"],
+                "current_git_commit_sha": fresh["git_commit_sha"],
+                "current_git_blob_sha": fresh["git_blob_sha"],
+                "status": "published",
+                "verification": {
+                    "result": "match",
+                    "verified_at": verification["verified_at"],
+                    "checked_blocks": verification["expected_blocks"],
+                },
+                "updated_at": now_iso(),
+            })
+            entry["history"].append({
+                "at": now_iso(),
+                "operation": fresh["operation"],
+                "mode": fresh["mode"],
+                "git_commit_sha": fresh["git_commit_sha"],
+                "plan_hash": fresh["plan_hash"],
+                "approval_id": approval["approval_id"],
+                "verification": "match",
+            })
+            ledger["entries"][fresh["artifact_path"]] = entry
+            save_ledger(ledger_path, ledger)
+            report["ledger_updated"] = True
+            report["ledger_path"] = str(ledger_path)
+        except Exception as e:  # local file problem: report, do not hide
+            report["ledger_updated"] = False
+            report["ledger_error"] = str(e)
+
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+
+    except (Refusal, PlanMismatch) as e:
+        report = {
+            "status": "refused",
+            "stage": stage,
+            "error": str(e),
+            "approval_consumed": approval_consumed,
+            "requires_new_approval": approval_consumed,
+            "ledger_updated": False,
+            "writes_performed": False,
+        }
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        log(f"REFUSED ({e.code}): {e}")
+        return e.code
+    except ExecutionFailure as e:
+        report = {
+            "status": "failed",
+            "stage": e.stage,
+            "error": str(e),
+            "approval_consumed": approval_consumed,
+            "requires_new_approval": approval_consumed,
+            "ledger_updated": False,
+            "writes_performed": stage == "write",
+            "no_automatic_retry": True,
+        }
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        log(f"FAILED at stage {e.stage}: {e}")
+        return 1
+    except Exception as e:  # unexpected: still report, never retry
+        report = {
+            "status": "failed",
+            "stage": stage,
+            "error": f"{type(e).__name__}: {e}",
+            "approval_consumed": approval_consumed,
+            "requires_new_approval": approval_consumed,
+            "ledger_updated": False,
+            "no_automatic_retry": True,
+        }
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        log(f"UNEXPECTED FAILURE at stage {stage}: {type(e).__name__}: {e}")
+        return 1
+
+
+def cmd_verify(args) -> int:
+    root = repo_root()
+    pv = load_preview(Path(args.preview))
+    plan = pv["plan"]
+    if plan.get("operation") == "skip":
+        raise Refusal("nothing to verify: plan operation is 'skip'")
+    target = plan.get("target_page_id")
+    token = load_token(getattr(args, "token_file", None))
+    client = NotionClient(token)
+    if not target:
+        # a create: locate the page by title (read-only)
+        candidates = [c for c in client.search_by_title(plan["title"])
+                      if c.get("parent") == plan["destination"]["id"]]
+        if not candidates:
+            print(json.dumps({"status": "not_found",
+                              "error": "page not found by title under the parent; "
+                                       "run check again"}, indent=2))
+            return 4
+        target = candidates[0]["id"]
+    expected_fp = fingerprint(payload_to_canonical(plan["blocks"]))
+    actual_fp = fingerprint(client.fetch_tree(target))
+    verification = compare_fingerprints(expected_fp, actual_fp)
+    verification["page_id"] = target
+    verification["verified_at"] = now_iso()
+    verification["method"] = "readback-structural-fingerprint"
+    out = {"status": "verified" if verification["result"] == "match" else "mismatch",
+           "verification": verification, "ledger_updated": False}
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0 if verification["result"] == "match" else 4
+
+
+def cmd_ledger(args) -> int:
+    root = repo_root()
+    path = Path(args.ledger_path) if args.ledger_path else default_ledger_path(root)
+    ledger = load_ledger(path)
+    print(json.dumps(ledger, indent=2, ensure_ascii=False))
+    return 0
+
+
+# --------------------------------------------------------------------------- cli
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="notion_publish.py",
+        description="Git -> Notion publishing with per-publication approval enforcement.",
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def common(sp, with_artifact: bool):
+        if with_artifact:
+            sp.add_argument("--artifact", required=True,
+                            help="artifact path relative to the repository root")
+        sp.add_argument("--ledger-path", default=None,
+                        help="override ledger path (default docs/publish-ledger.json)")
+        sp.add_argument("--preview-dir", default=None, help="override preview directory")
+        sp.add_argument("--token-file", default=None,
+                        help="override token file (default ~/.codex/notion_token; "
+                             "never pass the token itself)")
+        sp.add_argument("--json", action="store_true", help="machine-readable stdout")
+
+    sp = sub.add_parser("check", help="dry-run preview; reads Notion, never writes")
+    common(sp, with_artifact=True)
+    sp.add_argument("--title", default=None, help="page title (default: frontmatter/first H1)")
+    sp.add_argument("--parent", default=None, help="parent page id for creation")
+    sp.add_argument("--page-id", default=None, help="existing page id to update")
+    sp.add_argument("--mode", choices=["replace", "append"], default="replace",
+                    help="update mode (default replace; full diff is always shown first)")
+    sp.set_defaults(func=cmd_check)
+
+    sp = sub.add_parser("approve", help="record Ivan's approval for one exact preview")
+    sp.add_argument("--preview", required=True, help="preview file produced by check")
+    sp.add_argument("--approved-by", required=True, help="must be 'ivan'")
+    sp.add_argument("--acknowledge-unsupported", action="store_true",
+                    help="Ivan explicitly accepts publishing without unsupported elements")
+    sp.add_argument("--approvals-dir", default=None)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_approve)
+
+    sp = sub.add_parser("publish", help="execute a Notion write (approval required)")
+    sp.add_argument("--preview", required=True)
+    sp.add_argument("--approval", required=True, help="approval file produced by approve")
+    common(sp, with_artifact=False)
+    sp.set_defaults(func=cmd_publish)
+
+    sp = sub.add_parser("verify", help="read back and compare (no writes)")
+    sp.add_argument("--preview", required=True)
+    common(sp, with_artifact=False)
+    sp.set_defaults(func=cmd_verify)
+
+    sp = sub.add_parser("ledger", help="print the publishing ledger")
+    sp.add_argument("--ledger-path", default=None)
+    sp.set_defaults(func=cmd_ledger)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except Refusal as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"status": "refused", "error": str(e),
+                              "writes_performed": False}, indent=2))
+        log(f"REFUSED: {e}")
+        return e.code
+    except PlanMismatch as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"status": "refused", "error": str(e),
+                              "writes_performed": False}, indent=2))
+        log(f"MISMATCH: {e}")
+        return e.code
+    except ExecutionFailure as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"status": "failed", "stage": e.stage, "error": str(e)},
+                             indent=2))
+        log(f"FAILED: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

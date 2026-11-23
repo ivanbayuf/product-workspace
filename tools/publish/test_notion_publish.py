@@ -1,0 +1,619 @@
+#!/usr/bin/env python3
+"""Tests for notion_publish.py.
+
+Everything runs against an in-process mock Notion API and throwaway git repos:
+no network, no live Notion writes, no real token. Run with:
+    python3 -m pytest tools/publish/test_notion_publish.py -v
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent / "notion_publish.py"
+FAKE_TOKEN = "ntn_" + "z" * 43
+PARENT_ID = "parent-page-1"
+
+DOC_V1 = """---
+status: final
+---
+
+# Test Doc
+
+Intro paragraph with **bold**, *italic*, `code`, and [a link](https://example.com).
+
+## Section Two
+
+- item one
+- item two
+  - nested item
+
+1. first
+2. second
+
+- [ ] open task
+- [x] done task
+
+> a quote line
+
+```python
+print("hi")
+```
+
+---
+
+![diagram](https://example.com/img.png)
+"""
+
+DOC_V2 = DOC_V1.replace("Intro paragraph with", "Revised intro paragraph with")
+
+DOC_WITH_TABLE = DOC_V1 + """
+| Col A | Col B |
+|-------|-------|
+| 1     | 2     |
+"""
+
+
+# --------------------------------------------------------------------- mock Notion
+
+class MockState:
+    def __init__(self):
+        self.pages: dict[str, dict] = {}
+        self.requests: list[tuple[str, str]] = []
+        self.write_requests: list[tuple[str, str]] = []
+        self.fail_next_create = False
+        self._n = 0
+
+    def new_id(self, prefix: str) -> str:
+        self._n += 1
+        return f"{prefix}-{self._n}"
+
+    def store_block(self, b: dict) -> dict:
+        nb = json.loads(json.dumps(b))
+
+        def assign(x):
+            x["id"] = self.new_id("blk")
+            x["archived"] = False
+            for c in x.get("children", []):
+                assign(c)
+
+        assign(nb)
+        return nb
+
+    def create_page(self, title: str, parent: str, children: list[dict]) -> dict:
+        pid = self.new_id("page")
+        page = {
+            "id": pid,
+            "title": title,
+            "parent": parent,
+            "url": f"https://notion.so/{pid.replace('-', '')}",
+            "blocks": [self.store_block(c) for c in children],
+        }
+        self.pages[pid] = page
+        return page
+
+    def iter_blocks(self, blocks):
+        for b in blocks:
+            yield b
+            yield from self.iter_blocks(b.get("children", []))
+
+    def find_block(self, bid: str):
+        for page in self.pages.values():
+            for b in self.iter_blocks(page["blocks"]):
+                if b["id"] == bid:
+                    return page, b
+        return None, None
+
+    def tamper(self, page_id: str) -> None:
+        """Simulate an out-of-band edit on Notion (for verify-mismatch test)."""
+        self.pages[page_id]["blocks"].append(
+            self.store_block({"object": "block", "type": "paragraph",
+                              "paragraph": {"rich_text": [
+                                  {"type": "text", "text": {"content": "ROGUE EDIT"}}]}})
+        )
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pages)
+
+
+def page_wire(p: dict) -> dict:
+    return {
+        "object": "page",
+        "id": p["id"],
+        "url": p["url"],
+        "parent": {"type": "page_id", "page_id": p["parent"]},
+        "properties": {"title": {"title": [
+            {"type": "text", "text": {"content": p["title"]}, "plain_text": p["title"]}]}},
+    }
+
+
+def block_wire(b: dict) -> dict:
+    kids = [c for c in b.get("children", []) if not c.get("archived")]
+    return {"object": "block", "id": b["id"], "type": b["type"],
+            b["type"]: b[b["type"]], "has_children": bool(kids)}
+
+
+def make_handler(state: MockState):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code: int, obj: dict):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n) if n else b"{}"
+            return json.loads(raw or b"{}")
+
+        def _record(self, is_write: bool):
+            method = self.command
+            path = urlparse(self.path).path
+            state.requests.append((method, path))
+            if is_write:
+                state.write_requests.append((method, path))
+
+        def do_POST(self):
+            path = urlparse(self.path).path
+            if path == "/v1/search":
+                self._record(False)
+                q = (self._body().get("query") or "").lower()
+                results = [page_wire(p) for p in state.pages.values()
+                           if q in p["title"].lower()]
+                return self._send(200, {"results": results, "has_more": False,
+                                        "next_cursor": None})
+            if path == "/v1/pages":
+                self._record(True)
+                if state.fail_next_create:
+                    state.fail_next_create = False
+                    # worst case: server echoes the token back — must be redacted
+                    return self._send(500, {"object": "error",
+                                            "message": f"boom {FAKE_TOKEN}"})
+                payload = self._body()
+                title = "".join(x.get("text", {}).get("content", "")
+                                for x in payload["properties"]["title"]["title"])
+                page = state.create_page(title, payload["parent"]["page_id"],
+                                         payload.get("children", []))
+                return self._send(200, page_wire(page))
+            self._send(404, {"message": f"no route {path}"})
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            self._record(False)
+            if path.startswith("/v1/pages/"):
+                pid = path.rsplit("/", 1)[-1]
+                if pid in state.pages:
+                    return self._send(200, page_wire(state.pages[pid]))
+                return self._send(404, {"message": "page not found"})
+            if path.startswith("/v1/blocks/"):
+                bid = path.split("/")[3]
+                if bid in state.pages:
+                    page, block = state.pages[bid], None
+                else:
+                    page, block = state.find_block(bid)
+                if page is None:
+                    return self._send(404, {"message": "block not found"})
+                children = page["blocks"] if block is None else block.get("children", [])
+                results = [block_wire(c) for c in children if not c.get("archived")]
+                return self._send(200, {"results": results, "has_more": False,
+                                        "next_cursor": None})
+            self._send(404, {"message": f"no route {path}"})
+
+        def do_PATCH(self):
+            path = urlparse(self.path).path
+            payload = self._body()
+            if path.endswith("/children"):
+                self._record(True)
+                bid = path.split("/")[3]
+                if bid in state.pages:
+                    page, block = state.pages[bid], None
+                else:
+                    page, block = state.find_block(bid)
+                if page is None:
+                    return self._send(404, {"message": "block not found"})
+                target = page["blocks"] if block is None else block.setdefault("children", [])
+                added = [state.store_block(c) for c in payload.get("children", [])]
+                target.extend(added)
+                return self._send(200, {"results": added})
+            # archive a block
+            self._record(True)
+            bid = path.rsplit("/", 1)[-1]
+            page, block = state.find_block(bid)
+            if block is None:
+                return self._send(404, {"message": "block not found"})
+            block["archived"] = bool(payload.get("archived"))
+            return self._send(200, block_wire(block))
+
+    return Handler
+
+
+# --------------------------------------------------------------------- fixtures
+
+def init_repo(root: Path) -> Path:
+    repo = root / "repo"
+    (repo / "docs").mkdir(parents=True)
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
+                                  capture_output=True, text=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "ivan@example.com")
+    g("config", "user.name", "Ivan")
+    (repo / "docs" / "test-doc.md").write_text(DOC_V1)
+    g("add", "-A")
+    g("commit", "-qm", "init test doc")
+    return repo
+
+
+def commit_file(repo: Path, rel: str, content: str):
+    (repo / rel).write_text(content)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "update"], check=True,
+                   capture_output=True)
+
+
+class Ctx:
+    def __init__(self, state, api, repo, env, tmp):
+        self.state, self.api, self.repo, self.env, self.tmp = state, api, repo, env, tmp
+
+    def run(self, *args, cwd=None):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=str(cwd or self.repo), env=self.env,
+            capture_output=True, text=True, timeout=120,
+        )
+
+    @staticmethod
+    def out(cp) -> dict:
+        return json.loads(cp.stdout)
+
+    def preview_of(self, res: dict) -> Path:
+        return Path(res["preview_path"])
+
+    def approval_files(self) -> list[Path]:
+        d = self.repo / "docs" / "publish-approvals"
+        return sorted(d.glob("approval-*.json")) if d.is_dir() else []
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    state = MockState()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    api = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+    repo = init_repo(tmp_path)
+    token_file = tmp_path / "notion_token"
+    token_file.write_text(FAKE_TOKEN)
+    token_file.chmod(0o600)
+    env = {
+        **os.environ,
+        "NOTION_API_BASE": api,
+        "NOTION_PUBLISH_PAUSE": "0",
+        "NOTION_TOKEN_FILE": str(token_file),
+        "NOTION_PUBLISH_LEDGER": str(repo / "docs" / "publish-ledger.json"),
+        "NOTION_PUBLISH_PREVIEW_DIR": str(tmp_path / "previews"),
+        "NOTION_PUBLISH_APPROVALS_DIR": str(repo / "docs" / "publish-approvals"),
+    }
+    yield Ctx(state, api, repo, env, tmp_path)
+    srv.shutdown()
+    srv.server_close()
+
+
+def do_check(ctx, *extra) -> tuple[subprocess.CompletedProcess, dict]:
+    cp = ctx.run("check", "--artifact", "docs/test-doc.md", "--parent", PARENT_ID,
+                 "--json", *extra)
+    return cp, ctx.out(cp)
+
+
+def do_approve(ctx, preview: Path, *extra) -> tuple[subprocess.CompletedProcess, dict]:
+    cp = ctx.run("approve", "--preview", str(preview), "--approved-by", "ivan",
+                 "--json", *extra)
+    return cp, (json.loads(cp.stdout) if cp.stdout.strip() else {})
+
+
+def do_publish(ctx, preview: Path, approval: Path) -> tuple[subprocess.CompletedProcess, dict]:
+    cp = ctx.run("publish", "--preview", str(preview), "--approval", str(approval),
+                 "--json")
+    return cp, json.loads(cp.stdout)
+
+
+# --------------------------------------------------------------------- tests
+
+def test_check_is_dry_run_with_zero_writes(ctx):
+    cp, res = do_check(ctx)
+    assert cp.returncode == 0, cp.stderr
+    assert res["status"] == "ok"
+    assert res["operation"] == "create"
+    assert res["plan_hash"] and res["preview_path"]
+    assert res["unsupported_count"] == 0
+    # the ONLY permitted request during check is the read-only search
+    assert ctx.state.write_requests == [], f"check performed writes: {ctx.state.write_requests}"
+    assert ("POST", "/v1/search") in ctx.state.requests
+    # ledger must not exist yet
+    assert not (ctx.repo / "docs" / "publish-ledger.json").exists()
+
+
+def test_check_refuses_uncommitted_artifact(ctx):
+    (ctx.repo / "docs" / "test-doc.md").write_text(DOC_V2)  # no commit
+    cp, res = do_check(ctx)
+    assert cp.returncode == 2
+    assert res["status"] == "refused"
+    assert "commit it first" in res["error"]
+    assert ctx.state.write_requests == []
+
+
+def test_publish_refuses_without_or_with_tampered_approval(ctx):
+    _, check_res = do_check(ctx)
+    preview = ctx.preview_of(check_res)
+
+    # (a) missing approval file
+    cp, res = do_publish(ctx, preview, ctx.repo / "docs" / "nope.json")
+    assert cp.returncode == 2
+    assert res["status"] == "refused"
+    assert ctx.state.write_requests == []
+
+    # (b) valid approval, then tamper with its plan_hash
+    _, ap = do_approve(ctx, preview)
+    ap_path = Path(ap["approval_path"])
+    data = json.loads(ap_path.read_text())
+    data["plan_hash"] = "0" * 64
+    ap_path.write_text(json.dumps(data))
+    cp, res = do_publish(ctx, preview, ap_path)
+    assert cp.returncode == 3
+    assert res["status"] == "refused"
+    assert ctx.state.write_requests == []
+
+    # (c) tamper with the preview itself
+    pv = json.loads(preview.read_text())
+    pv["plan"]["title"] = "Sneaky Title"
+    preview.write_text(json.dumps(pv))
+    good_ap = Path(ap["approval_path"])  # still tampered; use a fresh approval instead
+    _, ap2 = do_approve(ctx, preview)  # would fail integrity first
+    cp2 = ctx.run("publish", "--preview", str(preview), "--approval", str(good_ap),
+                  "--json")
+    assert cp2.returncode == 3
+    assert "integrity" in cp2.stdout or "no longer matches" in cp2.stdout
+    assert ctx.state.write_requests == []
+
+
+def test_full_publish_flow_creates_verifies_ledgers(ctx):
+    _, check_res = do_check(ctx)
+    preview = ctx.preview_of(check_res)
+    _, ap = do_approve(ctx, preview)
+    ap_path = Path(ap["approval_path"])
+
+    cp, res = do_publish(ctx, preview, ap_path)
+    assert cp.returncode == 0, cp.stdout + cp.stderr
+    assert res["status"] == "published"
+    assert res["verification"]["result"] == "match"
+    assert res["ledger_updated"] is True
+    assert res["approval_consumed"] is True
+    assert ctx.state.page_count == 1
+
+    # approval is now single-use
+    ap_data = json.loads(ap_path.read_text())
+    assert ap_data["used"] is True and ap_data["consumed_at"]
+
+    # ledger records page + sha + verification
+    ledger = json.loads((ctx.repo / "docs" / "publish-ledger.json").read_text())
+    entry = ledger["entries"]["docs/test-doc.md"]
+    assert entry["notion_page_id"] == res["page_id"]
+    assert entry["current_git_commit_sha"] == res["git_commit_sha"]
+    assert entry["verification"]["result"] == "match"
+    assert entry["status"] == "published"
+    assert len(entry["history"]) == 1
+
+
+def test_repeat_publish_is_skipped_no_duplicate_page(ctx):
+    _, check_res = do_check(ctx)
+    preview = ctx.preview_of(check_res)
+    _, ap = do_approve(ctx, preview)
+    cp, res = do_publish(ctx, preview, Path(ap["approval_path"]))
+    assert cp.returncode == 0 and res["status"] == "published"
+
+    # same artifact, same SHA again
+    cp2, res2 = do_check(ctx)
+    assert cp2.returncode == 0
+    assert res2["operation"] == "skip"
+    assert "already published" in res2["skip_reason"]
+
+    # approve refuses to approve a skip plan
+    cp3, res3 = do_approve(ctx, ctx.preview_of(res2))
+    assert cp3.returncode == 2
+    assert "nothing to approve" in res3["error"]
+
+    # the consumed approval cannot be replayed
+    cp4, res4 = do_publish(ctx, preview, Path(ap["approval_path"]))
+    assert cp4.returncode == 3
+    assert "already consumed" in res4["error"]
+    assert ctx.state.page_count == 1  # still exactly one page
+
+
+def test_approval_invalidated_by_content_change(ctx):
+    _, check_res = do_check(ctx)
+    preview = ctx.preview_of(check_res)
+    _, ap = do_approve(ctx, preview)
+    ap_path = Path(ap["approval_path"])
+
+    commit_file(ctx.repo, "docs/test-doc.md", DOC_V2)  # source changed AFTER approval
+
+    cp, res = do_publish(ctx, preview, ap_path)
+    assert cp.returncode == 3
+    assert res["status"] == "refused"
+    assert "invalidated" in res["error"] or "no longer matches" in res["error"]
+    assert res["approval_consumed"] is False  # refused before any write attempt
+    assert ctx.state.write_requests == []
+    # approval file untouched (still usable only for the OLD, now-stale plan)
+    assert json.loads(ap_path.read_text())["used"] is False
+
+
+def test_update_goes_to_same_page_never_a_duplicate(ctx):
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    _, r1 = do_publish(ctx, p1, Path(a1["approval_path"]))
+    first_page = r1["page_id"]
+    assert r1["status"] == "published"
+
+    commit_file(ctx.repo, "docs/test-doc.md", DOC_V2)
+
+    cp, c2 = do_check(ctx)
+    assert cp.returncode == 0
+    assert c2["operation"] == "update"
+    assert c2["target_page_id"] == first_page
+    assert c2["diff_summary"]["added"] >= 1
+    assert any("UPDATE that page" in w for w in c2["warnings"])
+
+    p2 = ctx.preview_of(c2)
+    _, a2 = do_approve(ctx, p2)
+    cp2, r2 = do_publish(ctx, p2, Path(a2["approval_path"]))
+    assert cp2.returncode == 0, cp2.stdout + cp2.stderr
+    assert r2["status"] == "updated"
+    assert r2["page_id"] == first_page
+    assert r2["verification"]["result"] == "match"
+    assert ctx.state.page_count == 1  # THE duplicate-prevention proof
+
+    ledger = json.loads((ctx.repo / "docs" / "publish-ledger.json").read_text())
+    entry = ledger["entries"]["docs/test-doc.md"]
+    assert entry["notion_page_id"] == first_page
+    assert len(entry["history"]) == 2
+    assert entry["history"][-1]["operation"] == "update"
+
+
+def test_unsupported_content_requires_explicit_acknowledgement(ctx):
+    commit_file(ctx.repo, "docs/test-doc.md", DOC_WITH_TABLE)
+
+    cp, res = do_check(ctx)
+    assert cp.returncode == 0
+    assert res["unsupported_count"] == 1  # the table
+    preview = ctx.preview_of(res)
+    pv = json.loads(preview.read_text())
+    kinds = [e["type"] for e in pv["plan"]["conversion_report"]["unsupported"]]
+    assert "table" in kinds
+
+    # approval without acknowledgement is refused
+    cp2, res2 = do_approve(ctx, preview)
+    assert cp2.returncode == 2
+    assert "acknowledge" in res2["error"]
+
+    # approval with explicit acknowledgement succeeds
+    cp3, res3 = do_approve(ctx, preview, "--acknowledge-unsupported")
+    assert cp3.returncode == 0
+    assert res3["acknowledge_unsupported"] is True
+
+    cp4, r4 = do_publish(ctx, preview, Path(res3["approval_path"]))
+    assert cp4.returncode == 0, cp4.stdout
+    assert r4["unsupported_count"] == 1  # published, but the gap is on record
+
+
+def test_failed_write_consumes_approval_and_never_retries(ctx):
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    ap_path = Path(a1["approval_path"])
+
+    ledger_path = ctx.repo / "docs" / "publish-ledger.json"
+    ctx.state.fail_next_create = True
+
+    cp, res = do_publish(ctx, p1, ap_path)
+    assert cp.returncode == 1
+    assert res["status"] == "failed"
+    assert res["stage"] == "notion_api"
+    assert res["approval_consumed"] is True
+    assert res["requires_new_approval"] is True
+    assert res["ledger_updated"] is False
+    assert res.get("no_automatic_retry") is True
+    assert ctx.state.write_requests.count(("POST", "/v1/pages")) == 1  # exactly one attempt
+
+    # ledger untouched
+    assert not ledger_path.exists()
+
+    # retry with the SAME approval is refused — a failed write burns the approval
+    cp2, res2 = do_publish(ctx, p1, ap_path)
+    assert cp2.returncode == 3
+    assert "already consumed" in res2["error"]
+    assert ctx.state.write_requests.count(("POST", "/v1/pages")) == 1  # no second attempt
+
+
+def test_token_never_appears_in_any_output(ctx):
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+
+    # worst case: server echoes the token in an error body
+    ctx.state.fail_next_create = True
+    cp, _ = do_publish(ctx, p1, Path(a1["approval_path"]))
+    assert cp.returncode == 1
+    combined = cp.stdout + cp.stderr
+    assert FAKE_TOKEN not in combined
+    assert "***TOKEN***" in combined  # redaction actually exercised
+
+    # and the normal dry-run path never prints it either
+    cp2, _ = do_check(ctx)
+    assert FAKE_TOKEN not in (cp2.stdout + cp2.stderr)
+
+
+def test_token_file_permissions_enforced(ctx):
+    token_file = Path(ctx.env["NOTION_TOKEN_FILE"])
+    token_file.chmod(0o644)
+    cp, res = do_check(ctx)
+    assert cp.returncode == 2
+    assert "permissions too open" in res["error"]
+    assert ctx.state.write_requests == []
+
+
+def test_verify_detects_out_of_band_tamper(ctx):
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    _, r1 = do_publish(ctx, p1, Path(a1["approval_path"]))
+
+    cp, res = ctx.run("verify", "--preview", str(p1), "--json"), None
+    res = json.loads(cp.stdout)
+    assert cp.returncode == 0
+    assert res["status"] == "verified"
+
+    ctx.state.tamper(r1["page_id"])  # someone edits the page directly on Notion
+    cp2 = ctx.run("verify", "--preview", str(p1), "--json")
+    res2 = json.loads(cp2.stdout)
+    assert cp2.returncode == 4
+    assert res2["status"] == "mismatch"
+    assert res2["verification"]["mismatches"]
+
+
+def test_search_adopts_existing_page_instead_of_creating_duplicate(ctx):
+    # a page with the same title already exists under the parent (e.g. created
+    # outside the ledger) — check must switch to update, never create a twin
+    existing = ctx.state.create_page("Test Doc", PARENT_ID, [])
+
+    cp, res = do_check(ctx)
+    assert cp.returncode == 0
+    assert res["operation"] == "update"
+    assert res["target_page_id"] == existing["id"]
+    assert any("no duplicate" in w for w in res["warnings"])
+
+    p = ctx.preview_of(res)
+    _, a = do_approve(ctx, p)
+    cp2, r2 = do_publish(ctx, p, Path(a["approval_path"]))
+    assert cp2.returncode == 0, cp2.stdout
+    assert r2["status"] == "updated"
+    assert ctx.state.page_count == 1
+
+
+def test_plan_hash_is_deterministic_across_recompute(ctx):
+    """check twice on unchanged state -> identical plan_hash (publish recompute must match)."""
+    _, r1 = do_check(ctx)
+    _, r2 = do_check(ctx)
+    assert r1["plan_hash"] == r2["plan_hash"]
