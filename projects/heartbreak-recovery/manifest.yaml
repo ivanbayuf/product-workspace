@@ -1,0 +1,87 @@
+# Project manifest — Heartbreak Recovery
+schema_version: 1
+
+project:
+  slug: heartbreak-recovery
+  name: Heartbreak Recovery App
+  status: active
+  created: 2026-11-23
+  summary: "A Bahasa-first self-help app for people whose breakup disrupts daily life; helps them take manageable steps toward rebuilding daily life and finding support."
+
+owners:
+  product: Ivan
+  ux: Ivan
+  ui: null
+  developer: null
+
+deliverables:
+  - id: REVIEW-2.1-2.4
+    role: ux
+    path: projects/heartbreak-recovery/ux/findings/review-2.1-to-2.4-intensity-gap.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: DEFINE-2.1-v4
+    role: ux
+    path: projects/heartbreak-recovery/ux/findings/2.1-pattern-prioritization.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: DEFINE-2.2-v5.9
+    role: ux
+    path: projects/heartbreak-recovery/ux/journeys/2.2-user-groups-journey.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: DEFINE-2.3-v6.9
+    role: product
+    path: projects/heartbreak-recovery/product/2.3-problem-statement-hmw.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: DEFINE-2.4-v0.4
+    role: product
+    path: projects/heartbreak-recovery/product/2.4-positioning-principles-metrics.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: DECISION-RULES-INTENSITY
+    role: ux
+    path: projects/heartbreak-recovery/ux/research/decision-rules-intensity.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: IMPACT-ON-DESIGN-PROCESS
+    role: ux
+    path: projects/heartbreak-recovery/ux/findings/impact-on-design-process.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+  - id: EVIDENCE-SCOPUS-INTENSITY
+    role: ux
+    path: projects/heartbreak-recovery/evidence/scopus-intensity-register.md
+    status: draft
+    approved_commit: null
+    approved_at: null
+
+sources:
+  - label: "Notion — Heartbreak Recovery App (home)"
+    url: "https://app.notion.com/p/3fad35644db781efa462d844aab00fc8"
+  - label: "Notion — Design Process (index)"
+    url: "https://app.notion.com/p/3fad35644db781b09c7ce2cd3f74e9a9"
+  - label: "Notion — Define 2.1 Pattern prioritization (v3, 11 Nov 2026)"
+    url: "https://app.notion.com/p/411d35644db781d584eed1e07058087e"
+  - label: "Notion — Define 2.2 User groups + journey (v5.8, 11 Nov 2026)"
+    url: "https://app.notion.com/p/412d35644db78128b3f8f2be737cbe3c"
+  - label: "Notion — Define 2.3 Problem statement + HMW (v6.8, 11 Nov 2026)"
+    url: "https://app.notion.com/p/413d35644db78105bb15ff51eb5e8338"
+  - label: "Notion — Define 2.4 Positioning, principles + metrics (v0.3, 11 Nov 2026)"
+    url: "https://app.notion.com/p/415d35644db7812e85c5c260b221b5c3"
+
+approvals: []
+
+publication:
+  notion: null
+  portfolio: null
+
+locks: []

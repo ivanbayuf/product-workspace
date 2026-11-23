@@ -1,3 +1,9 @@
 # Registry of projects in this workspace.
 # Schema is provisional; per-project detail lives in projects/<slug>/manifest.yaml.
-projects: []
+projects:
+  - slug: heartbreak-recovery
+    name: Heartbreak Recovery App
+    status: active
+    created: 2026-11-23
+    manifest: projects/heartbreak-recovery/manifest.yaml
+    notes: "Define 2.1–2.4 revisions (intensity / emotion delivery layer) on branch define/intensity-emotion-selection; draft, not approved, not published to Notion."
