@@ -1048,19 +1048,37 @@ def load_preview(path: Path) -> dict:
 
 # --- approval authentication (asymmetric: sign with private key, verify with public key)
 
+# Fixed trust-anchor location, resolved from the account home. Deliberately
+# NOT overridable by environment variables or arguments: the publisher must
+# verify against the exact public key established by the trusted handler.
 DEFAULT_KEY_DIR = Path.home() / ".config" / "notion-publish"
 DEFAULT_PRIVKEY = DEFAULT_KEY_DIR / "signing_key.pem"
 DEFAULT_PUBKEY = DEFAULT_KEY_DIR / "verify_key.pem"
 
 
 def privkey_path() -> Path:
-    env = os.environ.get("NOTION_PUBLISH_KEY_FILE")
-    return Path(env) if env else DEFAULT_PRIVKEY
+    """Fixed handler-only location. No environment/argument override exists."""
+    return DEFAULT_PRIVKEY
 
 
 def pubkey_path() -> Path:
-    env = os.environ.get("NOTION_PUBLISH_PUBKEY_FILE")
-    return Path(env) if env else DEFAULT_PUBKEY
+    """Fixed verification anchor. No environment/argument override exists."""
+    return DEFAULT_PUBKEY
+
+
+def pubkey_fingerprint() -> str | None:
+    """SHA-256 of the verification public key's DER. Included in publish and
+    verify reports so Ivan/Hermes can compare it against the fingerprint
+    recorded at keygen - substitution is then detectable even if attempted."""
+    pub = pubkey_path()
+    if not pub.is_file():
+        return None
+    proc = subprocess.run(
+        ["openssl", "pkey", "-pubin", "-in", str(pub), "-outform", "DER"],
+        capture_output=True)
+    if proc.returncode != 0:
+        return None
+    return hashlib.sha256(proc.stdout).hexdigest()
 
 
 def save_approval(path: Path, envelope: dict) -> None:
@@ -1304,6 +1322,7 @@ def cmd_publish(args) -> int:
         # by the trusted handler's private key. CLI arguments, prompt text and
         # unsigned JSON are never authority.
         stage = "validate_approval"
+        vfp = pubkey_fingerprint()   # recorded in the report for key-pin auditing
         envelope, approval = verify_approval_signature(Path(args.approval))
         approval_id = approval.get("approval_id")
         if not isinstance(approval_id, str) or not approval_id:
@@ -1388,6 +1407,7 @@ def cmd_publish(args) -> int:
             "git_commit_sha": fresh["git_commit_sha"],
             "plan_hash": fresh["plan_hash"],
             "approval_id": approval["approval_id"],
+            "verification_key_fingerprint": vfp,
             "approval_consumed": True,
             "page_id": result["page_id"],
             "page_url": result["url"],
@@ -1517,7 +1537,8 @@ def cmd_verify(args) -> int:
     verification["verified_at"] = now_iso()
     verification["method"] = "readback-structural-fingerprint"
     out = {"status": "verified" if verification["result"] == "match" else "mismatch",
-           "verification": verification, "ledger_updated": False}
+           "verification": verification, "ledger_updated": False,
+           "verification_key_fingerprint": pubkey_fingerprint()}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0 if verification["result"] == "match" else 4
 

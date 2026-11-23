@@ -55,7 +55,11 @@ verifies against a pinned public key.
 - **`notion_publish.py`** — the tool Codex runs. It has **no approval
   capability at all**: no `approve` subcommand, no `--approved-by` flag. It can
   only *verify* signatures with the public key
-  (`~/.config/notion-publish/verify_key.pem`, safe to read).
+  (`~/.config/notion-publish/verify_key.pem`, safe to read). That path is a
+  **fixed constant**: key-path environment variables do not exist in the
+  publisher, so the verification anchor cannot be re-pointed at run time. Every
+  publish/verify report includes `verification_key_fingerprint` for comparison
+  against the fingerprint recorded at keygen.
 - The signed payload binds: `plan_hash`, artifact path, commit SHA, blob SHA,
   content SHA-256, operation, mode, destination, title, unsupported-content
   acknowledgement, approver identity (`ivan`), issue time and **expiry**
@@ -81,11 +85,15 @@ automatic retry anywhere.
   fabricated, expired, mismatched and replayed approvals are rejected.
 - **Key custody = approval authority.** The private key sits under the shared
   `ubuntu` account. The workspace-write sandbox blocks *writes* outside the
-  workspace (a dispatched Codex cannot overwrite the keys or the script's
-  out-of-tree anchors), but **reads are not restricted** — a Codex instance that
-  deliberately disobeys its written rules could read the key file and forge
-  approvals. Same-UID filesystem separation is therefore a **policy boundary,
-  not a hard OS boundary**. Closing this requires either a separate OS user for
+  workspace-write sandbox (a dispatched Codex cannot overwrite the keys), but
+  **reads are not restricted** — a Codex instance that deliberately disobeys
+  its written rules could read the key file and forge approvals, and manipulating
+  `HOME` or editing the script when invoking the publisher would re-point the
+  anchor. These are deliberate violations of the dispatch contract (they leave
+  the written rules and the git diff — detectable in review), not silent flag
+  flips — the casual env-var bypass found in the previous review round has been
+  removed. Same-UID filesystem separation is therefore a **policy boundary, not
+  a hard OS boundary**. Closing it fully requires either a separate OS user for
   the key (not introduced — needs Ivan's explicit approval) or a
   read-restricting sandbox profile for Codex.
 - **Root of trust** remains Ivan's explicit approval in chat as relayed by
@@ -165,7 +173,7 @@ preview, in the `check` output, and in the `publish` report.
 python3 -m pytest tools/publish/test_notion_publish.py -v
 ```
 
-20 tests against an in-process mock Notion API and throwaway git repos — no
+24 tests against an in-process mock Notion API and throwaway git repos — no
 network, no live writes, no real token. Covered: zero-write dry-run, uncommitted
 artifact refusal, missing/tampered/missing-approval refusals, full
 create→verify→ledger flow, duplicate skip, approval invalidation on content
@@ -176,4 +184,7 @@ approval-authentication suite: publisher has no approve capability, signing
 impossible without the private key, fabricated/unsigned approvals rejected,
 wrong-key signatures rejected, payload tampering rejected, expired approvals
 rejected, replay blocked via the consumed-approvals registry even when the
-envelope flag is reset.
+envelope flag is reset — plus trust-anchor tests: public-key substitution
+via environment override is refused, the publisher source contains no key-path
+overrides, publish/verify reports carry `verification_key_fingerprint`, and a
+documentation test pins SKILL.md/README to the enforced behavior.

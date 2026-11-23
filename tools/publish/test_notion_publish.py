@@ -7,6 +7,8 @@ no network, no live Notion writes, no real token. Run with:
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -287,6 +289,18 @@ class Ctx:
         d = self.repo / "docs" / "publish-approvals"
         return sorted(d.glob("approval-*.json")) if d.is_dir() else []
 
+    @property
+    def key_dir(self) -> Path:
+        return Path(self.env["HOME"]) / ".config" / "notion-publish"
+
+    @property
+    def signing_key(self) -> Path:
+        return self.key_dir / "signing_key.pem"
+
+    @property
+    def verify_key(self) -> Path:
+        return self.key_dir / "verify_key.pem"
+
 
 @pytest.fixture
 def ctx(tmp_path):
@@ -298,19 +312,20 @@ def ctx(tmp_path):
     token_file = tmp_path / "notion_token"
     token_file.write_text(FAKE_TOKEN)
     token_file.chmod(0o600)
-    key_dir = tmp_path / "keys"
-    key_dir.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
     env = {
         **os.environ,
+        # Isolated account home: key material resolves from the FIXED location
+        # $HOME/.config/notion-publish/. The publisher has no key-path env
+        # override at all, so tests exercise the real production resolution path.
+        "HOME": str(home),
         "NOTION_API_BASE": api,
         "NOTION_PUBLISH_PAUSE": "0",
         "NOTION_TOKEN_FILE": str(token_file),
         "NOTION_PUBLISH_LEDGER": str(repo / "docs" / "publish-ledger.json"),
         "NOTION_PUBLISH_PREVIEW_DIR": str(tmp_path / "previews"),
         "NOTION_PUBLISH_APPROVALS_DIR": str(repo / "docs" / "publish-approvals"),
-        # keys live OUTSIDE the repository/workspace, exactly like production
-        "NOTION_PUBLISH_KEY_FILE": str(key_dir / "signing_key.pem"),
-        "NOTION_PUBLISH_PUBKEY_FILE": str(key_dir / "verify_key.pem"),
     }
     kg = subprocess.run(
         [sys.executable, str(APPROVE_SCRIPT), "keygen", "--json"],
@@ -335,6 +350,64 @@ def do_approve(ctx, preview: Path, *extra, env=None) -> tuple[subprocess.Complet
         cwd=str(ctx.repo), env=env or ctx.env,
         capture_output=True, text=True, timeout=60)
     return cp, (json.loads(cp.stdout) if cp.stdout.strip() else {})
+
+
+def _canonical(obj) -> str:
+    """Independent copy of the canonical-JSON contract (sorted, compact, utf-8)."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _attacker_payload(check_res: dict, preview: Path) -> dict:
+    """A structurally perfect approval payload — everything except the signature
+    is what the real handler would produce."""
+    plan = json.loads(preview.read_text())["plan"]
+    return {
+        "approval_version": 2,
+        "approval_id": "a" * 32,
+        "plan_hash": check_res["plan_hash"],
+        "preview_file": Path(preview).name,
+        "artifact_path": plan["artifact_path"],
+        "git_commit_sha": plan["git_commit_sha"],
+        "git_blob_sha": plan["git_blob_sha"],
+        "content_sha256": plan["content_sha256"],
+        "operation": plan["operation"],
+        "mode": plan["mode"],
+        "destination_id": plan["destination"]["id"],
+        "target_page_id": plan["target_page_id"],
+        "title": plan["title"],
+        "acknowledge_unsupported": False,
+        "unsupported_count": 0,
+        "approved_by": "ivan",
+        "issued_at": "2026-11-23T00:00:00+00:00",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "signing_key_fingerprint": "0" * 64,
+    }
+
+
+def _raw_sign(payload: dict, ctx, name: str) -> Path:
+    """Attacker path: skip notion_approve entirely, generate own RSA key, sign
+    the payload with raw openssl, write a well-formed envelope."""
+    adir = ctx.tmp / f"{name}-keys"
+    adir.mkdir(exist_ok=True)
+    akey, apub = adir / "key.pem", adir / "pub.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA",
+                    "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(akey)],
+                   check=True, capture_output=True)
+    subprocess.run(["openssl", "pkey", "-in", str(akey), "-pubout", "-out", str(apub)],
+                   check=True, capture_output=True)
+    data, sig = adir / "data", adir / "sig"
+    data.write_bytes(_canonical(payload).encode("utf-8"))
+    subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(akey),
+                    "-out", str(sig), str(data)], check=True, capture_output=True)
+    ap_path = ctx.repo / "docs" / "publish-approvals" / f"approval-{name}.json"
+    ap_path.parent.mkdir(parents=True, exist_ok=True)
+    ap_path.write_text(json.dumps({
+        "payload": payload,
+        "signature": base64.b64encode(sig.read_bytes()).decode("ascii"),
+        "used": False,
+        "consumed_at": None,
+    }))
+    return ap_path
 
 
 def do_publish(ctx, preview: Path, approval: Path) -> tuple[subprocess.CompletedProcess, dict]:
@@ -656,7 +729,7 @@ def test_signing_requires_private_key_publisher_does_not_have(ctx):
     can be created at all — this is the capability boundary."""
     _, c1 = do_check(ctx)
     p1 = ctx.preview_of(c1)
-    key = Path(ctx.env["NOTION_PUBLISH_KEY_FILE"])
+    key = ctx.signing_key
     saved = key.read_bytes()
     key.unlink()
 
@@ -718,26 +791,12 @@ def test_fabricated_unsigned_approval_is_rejected(ctx):
 
 
 def test_signature_from_wrong_key_is_rejected(ctx):
-    """An attacker-controlled keypair produces a file the publisher will not trust."""
+    """An attacker who bypasses the handler entirely (own key + raw openssl)
+    still produces a file the publisher will not trust."""
     _, c1 = do_check(ctx)
     p1 = ctx.preview_of(c1)
-
-    attacker_env = dict(ctx.env)
-    attacker_dir = ctx.tmp / "attacker-keys"
-    attacker_dir.mkdir(exist_ok=True)
-    attacker_env["NOTION_PUBLISH_KEY_FILE"] = str(attacker_dir / "signing_key.pem")
-    attacker_env["NOTION_PUBLISH_PUBKEY_FILE"] = str(attacker_dir / "verify_key.pem")
-    kg = subprocess.run(
-        [sys.executable, str(APPROVE_SCRIPT), "keygen", "--json"],
-        env=attacker_env, capture_output=True, text=True, timeout=60)
-    assert kg.returncode == 0
-
-    # the attacker CAN mint a well-formed signed file with their own key...
-    cp, res = do_approve(ctx, p1, env=attacker_env)
-    assert cp.returncode == 0
-
-    # ...but publish verifies against the pinned public key and refuses
-    cp2, res2 = do_publish(ctx, p1, Path(res["approval_path"]))
+    ap_path = _raw_sign(_attacker_payload(c1, p1), ctx, name="wrong-key")
+    cp2, res2 = do_publish(ctx, p1, ap_path)
     assert cp2.returncode == 3
     assert "signature verification FAILED" in res2["error"]
     assert ctx.state.write_requests == []
@@ -779,6 +838,84 @@ def test_consumed_registry_blocks_replay_even_if_envelope_flag_reset(ctx):
     assert "consumed-approvals registry" in res2["error"]
     assert len(ctx.state.write_requests) == writes_before  # zero new writes
     assert ctx.state.page_count == 1
+
+
+def test_publisher_ignores_pubkey_env_override(ctx):
+    """Public-key substitution via environment is dead: even with
+    NOTION_PUBLISH_PUBKEY_FILE pointing at the attacker's own key (matching the
+    attacker's signature), the publisher verifies against the fixed key
+    established by the trusted handler and refuses."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    ap_path = _raw_sign(_attacker_payload(c1, p1), ctx, name="env-override")
+    attacker_pub = ctx.tmp / "env-override-keys" / "pub.pem"
+    attacker_key = ctx.tmp / "env-override-keys" / "key.pem"
+    assert attacker_pub.is_file()
+
+    env2 = {**ctx.env,
+            "NOTION_PUBLISH_PUBKEY_FILE": str(attacker_pub),
+            "NOTION_PUBLISH_KEY_FILE": str(attacker_key)}
+    cp = subprocess.run(
+        [sys.executable, str(SCRIPT), "publish", "--preview", str(p1),
+         "--approval", str(ap_path), "--json"],
+        cwd=str(ctx.repo), env=env2, capture_output=True, text=True, timeout=120)
+    res = json.loads(cp.stdout)
+    assert cp.returncode == 3
+    assert "signature verification FAILED" in res["error"]
+    assert ctx.state.write_requests == []
+
+
+def test_publisher_source_has_no_key_path_overrides(ctx):
+    """The override variables must not exist in the publisher at all, and the
+    anchor must be the fixed handler-established location."""
+    src = SCRIPT.read_text()
+    assert "NOTION_PUBLISH_PUBKEY_FILE" not in src
+    assert "NOTION_PUBLISH_KEY_FILE" not in src
+    assert 'DEFAULT_KEY_DIR = Path.home() / ".config" / "notion-publish"' in src
+    assert 'DEFAULT_PUBKEY = DEFAULT_KEY_DIR / "verify_key.pem"' in src
+    assert 'DEFAULT_PRIVKEY = DEFAULT_KEY_DIR / "signing_key.pem"' in src
+
+
+def test_publish_and_verify_report_verification_key_fingerprint(ctx):
+    """Both commands report which public key was actually used, so Ivan/Hermes
+    can compare it with the keygen fingerprint out of band."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    cp, res = do_publish(ctx, p1, Path(a1["approval_path"]))
+    assert cp.returncode == 0 and res["status"] == "published"
+
+    der = subprocess.run(
+        ["openssl", "pkey", "-pubin", "-in", str(ctx.verify_key), "-outform", "DER"],
+        capture_output=True, check=True).stdout
+    expected = hashlib.sha256(der).hexdigest()
+    assert res["verification_key_fingerprint"] == expected
+
+    cp2 = ctx.run("verify", "--preview", str(p1), "--json")
+    assert json.loads(cp2.stdout)["verification_key_fingerprint"] == expected
+
+
+def test_documentation_matches_enforcement(ctx):
+    """Regression guard: the skill/README must describe the mechanism the code
+    actually enforces (signed envelope, fixed key, handler for minting)."""
+    pub_dir = Path(__file__).resolve().parent
+    skill = (pub_dir / "SKILL.md").read_text()
+    readme = (pub_dir / "README.md").read_text()
+    approvals = (pub_dir.parents[1] / "docs" / "publish-approvals" / "README.md").read_text()
+
+    for doc, name in ((skill, "SKILL.md"), (readme, "README.md"),
+                      (approvals, "approvals README")):
+        assert "approve --approved-by" not in name and \
+               "approve --approved-by" not in doc, f"stale self-approval instruction in {name}"
+    # skill points at the real handler, the fixed key, and the signed envelope
+    assert "notion_approve.py sign" in skill
+    assert "~/.config/notion-publish/verify_key.pem" in skill
+    assert "RSA-signed approval envelope" in skill
+    # readme documents the fixed anchor and the audit fingerprint
+    assert "fixed constant" in readme
+    assert "verification_key_fingerprint" in readme
+    # approvals doc references the handler's sign command
+    assert "notion_approve.py sign" in approvals
 
 
 def test_plan_hash_is_deterministic_across_recompute(ctx):
