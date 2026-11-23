@@ -16,6 +16,18 @@ both sides preserved, notification file for the Hermes cron poller.
 Invariants: never force-push, never `reset --clean`, never discard work, never
 trust the payload (always re-fetch), at-most-once per delivery id.
 
+## Delivery durability (crash/restart recovery)
+
+Accepted deliveries are persisted to `state/pending/<id>.json` (write + fsync +
+atomic rename) **before** the 200 acknowledgement, and the id is appended to
+`state/completed-deliveries` (fsync) **only after** processing finishes. On
+startup the listener re-enqueues every pending record. Syncs are serialized
+(`flock`) and idempotent (`last-synced-commit`), so a resumed delivery can
+never reconcile the same change twice. Outcomes `synced` / `skipped` /
+`conflict` / `paused` complete the delivery; `error` keeps it pending for the
+next restart or a manual `--sync-now`. Delivery ids are validated
+(`[A-Za-z0-9-]{1,64}`) before use as filenames.
+
 ## Install (each step needs approval)
 
 1. Merge the Gate 5 PR (code into the repo — still not running).

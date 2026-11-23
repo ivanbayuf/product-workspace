@@ -11,6 +11,12 @@ Implements architecture handoff section 6:
 Security: HMAC-SHA256 signature check (constant-time), secrets read from a
 0600 file and never logged, listener binds 127.0.0.1 only (Caddy fronts it).
 
+Durability: accepted deliveries are persisted to state/pending/ (fsync +
+atomic rename) BEFORE the 200 acknowledgement, and recorded in
+state/completed-deliveries only AFTER processing. A restart re-enqueues every
+pending record; syncs are flock-serialized and idempotent via
+last-synced-commit, so a resume never reconciles the same change twice.
+
 Manual catch-up (no webhook):  python3 listener.py --sync-now
 """
 import argparse
@@ -20,6 +26,7 @@ import hmac
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -39,8 +46,10 @@ EXPECTED_REF = "refs/heads/main"
 MAX_BODY = 5 * 1024 * 1024
 BACKUP_KEEP = 10                    # recovery points retained (open item: retention)
 
-SEEN_FILE = os.path.join(STATE_DIR, "seen-deliveries")
-SEEN_LOCK = os.path.join(STATE_DIR, "seen.lock")
+PENDING_DIR = os.path.join(STATE_DIR, "pending")
+COMPLETED_FILE = os.path.join(STATE_DIR, "completed-deliveries")
+COMPLETED_LOCK = os.path.join(STATE_DIR, "completed.lock")
+DELIVERY_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")   # safe filenames only
 LAST_SYNC_FILE = os.path.join(STATE_DIR, "last-synced-commit")
 LOG_FILE = os.path.join(STATE_DIR, "sync.log")
 NOTIFY_DIR = os.path.join(STATE_DIR, "notifications")
@@ -112,22 +121,75 @@ def sha_exists(sha):
     return git("cat-file", "-e", f"{sha}^{{commit}}")[0] == 0
 
 
-# ------------------------------------------------------- dedupe (at-most-once)
-def already_seen(delivery_id):
-    """True if this GitHub delivery id was processed before. Check-and-mark
-    is atomic under an flock, so concurrent duplicates collapse to one."""
-    os.makedirs(STATE_DIR, exist_ok=True)
-    with open(SEEN_LOCK, "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        seen = set()
-        if os.path.exists(SEEN_FILE):
-            with open(SEEN_FILE) as f:
-                seen = set(line.strip() for line in f if line.strip())
-        if delivery_id in seen:
-            return True
-        with open(SEEN_FILE, "a") as f:
-            f.write(delivery_id + "\n")
+# ------------------------------------------- delivery durability (pending -> complete)
+def atomic_write(path, data):
+    """Publish a file durably: write tmp, fsync, atomic rename."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _fault(point):
+    """Test-only fault injection: GIT_SYNC_FAULT=<point> crashes the process
+    there (used by the dry-run crash tests; never set in production)."""
+    if os.environ.get("GIT_SYNC_FAULT") == point:
+        os._exit(13)
+
+
+def is_completed(delivery_id):
+    if not os.path.exists(COMPLETED_FILE):
         return False
+    with open(COMPLETED_FILE) as f:
+        return delivery_id in {line.strip() for line in f if line.strip()}
+
+
+def persist_pending(delivery_id, after):
+    """Pending record MUST hit disk before we acknowledge (contract with GitHub):
+    an ack means the delivery can never be lost, only processed."""
+    os.makedirs(PENDING_DIR, exist_ok=True)
+    atomic_write(os.path.join(PENDING_DIR, delivery_id + ".json"),
+                 json.dumps({"delivery": delivery_id, "after": after,
+                             "received_at": utcnow()}))
+
+
+def mark_completed(delivery_id):
+    """Complete only after processing: append id (fsync) under lock, then drop
+    the pending record. Crash in between -> resume sees completed and cleans up."""
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(COMPLETED_LOCK, "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        with open(COMPLETED_FILE, "a") as f:
+            f.write(delivery_id + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    pending = os.path.join(PENDING_DIR, delivery_id + ".json")
+    if os.path.exists(pending):
+        os.unlink(pending)
+
+
+def resume_pending():
+    """Startup: re-enqueue every pending delivery (crash recovery).
+    Records already marked completed are cleaned up, never reprocessed."""
+    os.makedirs(PENDING_DIR, exist_ok=True)
+    n = 0
+    for name in sorted(os.listdir(PENDING_DIR)):
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(PENDING_DIR, name)) as f:
+                rec = json.load(f)
+        except (ValueError, OSError):
+            continue                                   # corrupt record: leave for inspection
+        did = rec.get("delivery", "")
+        if is_completed(did):
+            os.unlink(os.path.join(PENDING_DIR, name))
+            continue
+        _queue.put((did, rec.get("after", "")))
+        n += 1
+    return n
 
 
 # ------------------------------------------------------------ sync worker
@@ -271,10 +333,14 @@ class Handler(BaseHTTPRequestHandler):
             log(f"outcome=ignored ref={payload.get('ref')} delivery={delivery}")
             return self._reply(200, "ref ignored")
 
-        # 3. dedupe (at-most-once), then enqueue; respond fast
-        if already_seen(delivery):
+        # 3. durable accept: validate id, persist pending BEFORE the ack, enqueue
+        if not DELIVERY_ID_RE.match(delivery):
+            log(f"outcome=rejected reason=bad-delivery-id delivery={delivery[:40]}")
+            return self._reply(400, "bad delivery id")
+        if is_completed(delivery):
             log(f"outcome=duplicate delivery={delivery}")
             return self._reply(200, "duplicate ignored")
+        persist_pending(delivery, payload.get("after", ""))
         _queue.put((delivery, payload.get("after", "")))
         return self._reply(200, "accepted")
 
@@ -283,10 +349,15 @@ def worker():
     while True:
         delivery, after = _queue.get()
         try:
-            do_sync(f"delivery={delivery} after={after[:7]}")
+            outcome = do_sync(f"delivery={delivery} after={after[:7]}")
         except Exception as e:                      # never die silently
             log(f"outcome=error reason=exception detail={type(e).__name__}: {e}")
             notify("sync-error", f"Hermes sync exception: {e}. See {LOG_FILE}")
+            continue                                # stays pending -> resumed on restart
+        if outcome in ("synced", "skipped", "conflict", "paused"):
+            _fault("before-complete")               # crash-test point: done but not yet completed
+            mark_completed(delivery)
+        # outcome "error" stays pending: a restart or --sync-now retries it
 
 
 def main():
@@ -304,6 +375,9 @@ def main():
         return
 
     threading.Thread(target=worker, daemon=True).start()
+    resumed = resume_pending()                      # crash recovery: re-enqueue pending
+    if resumed:
+        log(f"resume pending={resumed}")
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     try:
         server.serve_forever()
