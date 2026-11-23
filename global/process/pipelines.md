@@ -119,7 +119,7 @@ Dev steps that edit code run in order, never in parallel on the same files.
 ## Fallbacks (`fallback`)
 | Stopped | Use | Then |
 |---|---|---|
-| `codex` (limit) | `codex-ds` | `codex-glm` |
+| `codex` (limit) | `ds-flash` (OpenCode; lighter than Codex running the same model) | `glm-flash` |
 | `claude-opus` (limit) | `claude` (Sonnet) | Wait for reset. Never drop a quality gate to a cheap model |
 | `ds-flash` (drift, loop, allowance) | `glm-flash` | `nemotron` → `agnes` |
 | `glm-flash` | `ds-flash` | `nemotron` → `agnes` |
