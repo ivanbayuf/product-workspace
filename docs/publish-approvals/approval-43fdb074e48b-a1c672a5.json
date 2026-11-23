@@ -1,0 +1,32 @@
+{
+  "payload": {
+    "approval_version": 2,
+    "approval_id": "a1c672a55ebf49ddab1e8b31c1ef9cbe",
+    "plan_hash": "43fdb074e48b41be1ef9ff77eb20809358a0ae25211cbcb97908131797409eb9",
+    "preview_file": "preview-43fdb074e48b.json",
+    "artifact_path": "docs/notion-publish-test.md",
+    "git_commit_sha": "d8790e5499c9773d3879e11944b40ea8e6cf77c9",
+    "git_blob_sha": "4e694293f1a40e1bfa30531e71cbeb6e305ccf78",
+    "content_sha256": "f6464bcbe811c2c9a3169fec5ba3f801c2738ae2568fd9e7f7a9f2f6a0d7239e",
+    "operation": "create",
+    "mode": "none",
+    "destination_id": "421d3564-4db7-816d-abee-e1cbb1c492a3",
+    "target_page_id": null,
+    "title": "Notion Publishing Smoke Test",
+    "acknowledge_unsupported": false,
+    "unsupported_count": 0,
+    "approved_by": "ivan",
+    "issued_at": "2026-11-23T13:51:12+00:00",
+    "expires_at": "2026-11-24T13:51:12+00:00",
+    "signing_key_fingerprint": "691c6c0a787acb060b1d515cfcbe47471e75c710b4dd3c105597c5f12ce239ae",
+    "rules": "signed authorization: single-use, expires at expires_at, bound to the exact plan_hash/artifact/SHA/destination/content above; any change invalidates it; a failed write also consumes it, so every retry requires a new approval"
+  },
+  "signature": "ZjsJM3bupWBsAnC9IB1XiP+wTtR7JXsIeBfm6usYpv4Q7NQ5yEOewqW/vhFfRQE4kTFBYtrMy8I1G7X40mNV4TMOiduL8Q6vUBLgd9yA+tzockbdwASJ27nYYgu4qZ03Xb3b2VKsMmiqIs1vOugRU9ois28urrmeciS+XaNxY0WIf5jFQchJ+WgppGNtZf+4qUGA2Wib6CuuyIh4jIfXXamZ8QZnelrCtu/4AFIgwie/3Jh6cJShwxNzm6y6SdEprkdZq+WC4o4FENTiJZp1UX7vhFnJc7JfshtL8fG8I+zfGnbdbLhsuDXsC9Zcx+XDlTt8lY0RTS2fsO0n5CxpsZzwp1M+HUN2rX00xd1YMALzyFiBXKQyNn2rr6gOmhAIG5rbDfuUYZWse0mLWGKsT//dQvvtPu9bjnt5su+K9s9SHBt0rdvxg9zBiRW7WsvkEl8kaZ9vLjF8GrQLos0XIFkUQmEVfE4glELAt3NQx7TbRsycwVru1BHRiHnoD0FT",
+  "used": true,
+  "consumed_at": "2026-11-23T13:51:45+00:00",
+  "consumed_by_operation": {
+    "artifact_path": "docs/notion-publish-test.md",
+    "operation": "create",
+    "plan_hash": "43fdb074e48b41be1ef9ff77eb20809358a0ae25211cbcb97908131797409eb9"
+  }
+}

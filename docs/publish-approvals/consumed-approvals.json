@@ -5,6 +5,11 @@
       "approval_id": "201f6cf9f25e4dd081f8c334cb261ccf",
       "plan_hash": "15ff30695bf0cebaa9a545083c0e9947a0775480c93657132947e244e1b4df88",
       "consumed_at": "2026-11-23T13:14:27+00:00"
+    },
+    {
+      "approval_id": "a1c672a55ebf49ddab1e8b31c1ef9cbe",
+      "plan_hash": "43fdb074e48b41be1ef9ff77eb20809358a0ae25211cbcb97908131797409eb9",
+      "consumed_at": "2026-11-23T13:51:45+00:00"
     }
   ]
 }
