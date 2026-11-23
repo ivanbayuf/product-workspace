@@ -1,0 +1,25 @@
+--- /etc/caddy/Caddyfile (current)
++++ /etc/caddy/Caddyfile (proposed)
+@@ -1,7 +1,10 @@
+ 43.128.84.30.sslip.io {
+     handle /portfolio* {
+         uri strip_prefix /portfolio
+         root * /var/www/portfolio
+         file_server
+     }
++    handle /webhooks/git {
++        reverse_proxy 127.0.0.1:9876
++    }
+     reverse_proxy 127.0.0.1:8300
+ }
+ :8301 {
+     root * /var/www/portfolio
+     file_server
+ }
+
+Application steps (only after user approval):
+  1. sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-<date>
+  2. apply the 3-line addition above
+  3. sudo caddy validate --config /etc/caddy/Caddyfile   (must pass BEFORE reload)
+  4. sudo systemctl reload caddy                        (graceful; NOT a restart, no downtime)
+Rollback: restore the .bak file (or remove the handle block), then steps 3-4 again.
