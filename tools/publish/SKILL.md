@@ -1,6 +1,6 @@
 ---
 name: notion-publish
-description: Codex-only publishing of approved Git deliverables to Notion. Use when Hermes dispatches a Notion publishing task, or when asked to check, approve, publish, or verify a Notion page from a Git artifact. Never write to Notion without a valid approval file.
+description: Use when Hermes dispatches a Notion publishing task for a Git deliverable. Codex prepares dry-run previews and publishes only when handed a valid RSA-signed approval envelope from the trusted handler — Codex can never approve, mint, or substitute an approval itself.
 ---
 
 # Notion publishing (Codex is the sole publisher)
@@ -73,7 +73,9 @@ python3 tools/publish/notion_publish.py publish \
 
 ```bash
 # 4. Report the JSON result to Hermes verbatim (status, page_id, page_url,
-#    verification.result, ledger_updated). Optionally re-verify:
+#    verification.result, ledger_updated, verification_key_fingerprint —
+#    Hermes compares that fingerprint against the trusted keygen record).
+#    Optionally re-verify:
 python3 tools/publish/notion_publish.py verify --preview <preview-file> --json
 ```
 

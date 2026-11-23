@@ -27,7 +27,12 @@ Each approval is:
   by the handler; no CLI flag can set it.
 
 This directory also holds `consumed-approvals.json`, the append-only registry
-of used approval ids (written by `publish` before each write attempt).
+of used approval ids — written by `publish` **before** the Notion write, along
+with the envelope's `used` flag; ledger history is checked pre-write but only
+recorded after verified success. These are repository files under the shared
+account: they make replay tamper-*evident* (cross-checked + git history), not
+tamper-proof against a process that can edit or restore them — see the README
+trust model.
 
 Files here are the audit trail of who approved what, when. Commit them together
 with the updated `docs/publish-ledger.json` after a verified publication.

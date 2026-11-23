@@ -866,14 +866,17 @@ def test_publisher_ignores_pubkey_env_override(ctx):
 
 
 def test_publisher_source_has_no_key_path_overrides(ctx):
-    """The override variables must not exist in the publisher at all, and the
-    anchor must be the fixed handler-established location."""
+    """No trust-anchor or record-path override variables may exist in the
+    publisher at all, and the key anchor must be the fixed handler location."""
     src = SCRIPT.read_text()
     assert "NOTION_PUBLISH_PUBKEY_FILE" not in src
     assert "NOTION_PUBLISH_KEY_FILE" not in src
+    assert "NOTION_PUBLISH_CONSUMED_REGISTRY" not in src
     assert 'DEFAULT_KEY_DIR = Path.home() / ".config" / "notion-publish"' in src
     assert 'DEFAULT_PUBKEY = DEFAULT_KEY_DIR / "verify_key.pem"' in src
     assert 'DEFAULT_PRIVKEY = DEFAULT_KEY_DIR / "signing_key.pem"' in src
+    assert ('return root / "docs" / "publish-approvals" / "consumed-approvals.json"'
+            in src)
 
 
 def test_publish_and_verify_report_verification_key_fingerprint(ctx):
@@ -916,6 +919,52 @@ def test_documentation_matches_enforcement(ctx):
     assert "verification_key_fingerprint" in readme
     # approvals doc references the handler's sign command
     assert "notion_approve.py sign" in approvals
+    # the skill description must not suggest Codex can approve or mint
+    assert "check, approve, publish" not in skill
+    assert "Codex can never approve, mint, or substitute an approval" in skill
+    # README documents the separately-recorded fingerprint hardening
+    assert "trusted-key.txt" in readme
+    assert "separately recorded," in readme
+
+
+def test_replay_survives_neither_env_override_nor_record_deletion(ctx):
+    """The consumed-registry path cannot be re-pointed by environment, and even
+    destroying both pre-write records leaves the ledger-history witness."""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    ap_path = Path(a1["approval_path"])
+    cp, r1 = do_publish(ctx, p1, ap_path)
+    assert cp.returncode == 0 and r1["status"] == "published"
+
+    reg_path = ctx.repo / "docs" / "publish-approvals" / "consumed-approvals.json"
+    assert reg_path.is_file()
+
+    # (a) reset the envelope flag AND point the registry env var at a fresh path
+    env_data = json.loads(ap_path.read_text())
+    env_data["used"] = False
+    env_data.pop("consumed_at", None)
+    ap_path.write_text(json.dumps(env_data))
+    fresh_reg = ctx.tmp / "fresh-registry.json"
+    env2 = {**ctx.env, "NOTION_PUBLISH_CONSUMED_REGISTRY": str(fresh_reg)}
+    cp2 = subprocess.run(
+        [sys.executable, str(SCRIPT), "publish", "--preview", str(p1),
+         "--approval", str(ap_path), "--json"],
+        cwd=str(ctx.repo), env=env2, capture_output=True, text=True, timeout=120)
+    res2 = json.loads(cp2.stdout)
+    assert cp2.returncode == 3
+    # the override was ignored: the default registry still holds the id
+    assert "consumed-approvals registry" in res2["error"]
+    assert not fresh_reg.exists()
+
+    # (b) destroy the registry file as well -> ledger history still blocks
+    reg_path.unlink()
+    writes_before = len(ctx.state.write_requests)
+    cp3, res3 = do_publish(ctx, p1, ap_path)
+    assert cp3.returncode == 3
+    assert "ledger history" in res3["error"]
+    assert len(ctx.state.write_requests) == writes_before
+    assert ctx.state.page_count == 1
 
 
 def test_plan_hash_is_deterministic_across_recompute(ctx):

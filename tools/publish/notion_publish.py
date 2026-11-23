@@ -1149,9 +1149,8 @@ def approval_expiry_check(payload: dict) -> None:
 
 
 def consumed_registry_path(root: Path) -> Path:
-    env = os.environ.get("NOTION_PUBLISH_CONSUMED_REGISTRY")
-    if env:
-        return Path(env)
+    """Fixed location beside the approvals. No environment or flag override:
+    a publish run must not be able to re-point its own consumption records."""
     return root / "docs" / "publish-approvals" / "consumed-approvals.json"
 
 

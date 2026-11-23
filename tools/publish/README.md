@@ -68,10 +68,12 @@ verifies against a pinned public key.
   invalid base64 · signature failure (fabricated or wrong key) · tampered
   payload · plan/field mismatch · non-Ivan identity · **expired** approval ·
   previously consumed approval.
-- Consumption is recorded in **three witnesses** — the envelope's `used` flag,
-  the append-only `consumed-approvals.json` registry, and the ledger history —
-  and is written **before** the write attempt, so a failed write burns the
-  approval: every retry requires a fresh one.
+- Replay protection cross-checks three records, written at **different times**:
+  **before** the Notion write, `publish` sets the envelope's `used` flag and
+  appends to `consumed-approvals.json` (those two are written pre-write, so a
+  failed write still burns the approval and every retry needs a fresh one); the
+  **ledger history** is *checked* before the write but only *recorded* after
+  successful read-back verification. Nothing claims three pre-write records.
 - Any change to source, commit, destination, existing Notion content, or the
   proposed payload changes the plan hash and invalidates the approval.
 
@@ -80,31 +82,54 @@ automatic retry anywhere.
 
 ## Trust model and residual limitations (shared OS account)
 
-- **Guaranteed mechanically (20 tests):** without the private key no *new*
+- **Guaranteed mechanically (25 tests):** without the private key no *new*
   authorization can be minted; the publisher tool contains no signing path;
   fabricated, expired, mismatched and replayed approvals are rejected.
+- **What the signature actually proves:** that the holder of the private key
+  signed this exact plan payload — nothing more. It does **not** prove Ivan
+  approved it in chat. The link "Ivan approves in chat → the handler signs" is
+  maintained by process only: Hermes runs `notion_approve.py sign` solely after
+  Ivan's explicit approval, and the key stays in Hermes's custody. Those are
+  process guarantees, not cryptographic ones; they fail together if Hermes or
+  the key is compromised.
 - **Key custody = approval authority.** The private key sits under the shared
   `ubuntu` account. The workspace-write sandbox blocks *writes* outside the
-  workspace-write sandbox (a dispatched Codex cannot overwrite the keys), but
-  **reads are not restricted** — a Codex instance that deliberately disobeys
-  its written rules could read the key file and forge approvals, and manipulating
-  `HOME` or editing the script when invoking the publisher would re-point the
-  anchor. These are deliberate violations of the dispatch contract (they leave
-  the written rules and the git diff — detectable in review), not silent flag
-  flips — the casual env-var bypass found in the previous review round has been
-  removed. Same-UID filesystem separation is therefore a **policy boundary, not
-  a hard OS boundary**. Closing it fully requires either a separate OS user for
-  the key (not introduced — needs Ivan's explicit approval) or a
-  read-restricting sandbox profile for Codex.
-- **Root of trust** remains Ivan's explicit approval in chat as relayed by
-  Hermes: the signature proves "the key holder asserted Ivan's approval for
-  this exact plan", not Ivan's literal keystroke. Compromise of Hermes equals
-  compromise of the approval channel.
-- Expiry relies on the VPS clock; single-use relies on files under the shared
-  account (three witnesses make silent replay non-trivial, not impossible for a
-  determined same-UID attacker).
+  workspace (a dispatched Codex cannot overwrite the keys), but **reads are not
+  restricted** — a Codex instance that deliberately disobeys its written rules
+  could read the key file and forge approvals. These are deliberate violations
+  of the dispatch contract (they leave the written rules and the git diff —
+  detectable in review), not silent flag flips: the casual env-var bypasses
+  found in earlier review rounds have been removed. Same-UID filesystem
+  separation is therefore a **policy boundary, not a hard OS boundary**.
+- **`HOME` selects the trusted key.** Key paths resolve through `Path.home()`,
+  so whoever controls the `HOME` variable of a publish process controls which
+  public key the publisher trusts. `verification_key_fingerprint` only helps
+  *detect* such a change when compared against a **separately recorded,
+  trusted** fingerprint — a fingerprint generated and compared within the same
+  run proves nothing. Concrete hardening for this deployment: (1) at keygen,
+  record the public-key fingerprint outside Codex's reach — in Ivan's chat
+  history and in a Git-committed record, `docs/publish-approvals/trusted-key.txt`;
+  (2) Hermes compares `verification_key_fingerprint` from every check/publish/
+  verify report against that recorded value before relaying any result to Ivan
+  and aborts on mismatch; (3) optionally dispatch Codex with `HOME` pinned
+  explicitly and `--sandbox workspace-write`. Full closure would need a
+  dedicated OS user for the private key (e.g. `notion-signer`, key dir mode
+  700) so the `ubuntu` account cannot read it even deliberately — **not
+  introduced; requires Ivan's explicit approval**.
+- **Replay records are mutable, not tamper-proof.** The approval envelope, the
+  `consumed-approvals.json` registry, and the ledger are plain repository files
+  under the shared account: anyone able to edit or restore them (including via
+  `git checkout`) can roll replay protection back. The three cross-checked
+  records plus git history make replay *tamper-evident* and non-trivial — not
+  impossible — against a same-UID process with write access to the workspace.
+  The consumed-registry path therefore has **no** environment or flag override
+  (tested); ledger-path selection exists for operations only and is not a
+  security control.
+- Expiry relies on the VPS clock.
 - Key creation (`notion_approve.py keygen`) runs once at Phase 3 start; the
-  public-key fingerprint is reported to Ivan for the record.
+  public-key fingerprint is reported to Ivan, committed to
+  `docs/publish-approvals/trusted-key.txt`, and used as the comparison anchor
+  described above.
 
 ## Duplicate prevention
 
@@ -173,7 +198,7 @@ preview, in the `check` output, and in the `publish` report.
 python3 -m pytest tools/publish/test_notion_publish.py -v
 ```
 
-24 tests against an in-process mock Notion API and throwaway git repos — no
+25 tests against an in-process mock Notion API and throwaway git repos — no
 network, no live writes, no real token. Covered: zero-write dry-run, uncommitted
 artifact refusal, missing/tampered/missing-approval refusals, full
 create→verify→ledger flow, duplicate skip, approval invalidation on content
@@ -184,7 +209,10 @@ approval-authentication suite: publisher has no approve capability, signing
 impossible without the private key, fabricated/unsigned approvals rejected,
 wrong-key signatures rejected, payload tampering rejected, expired approvals
 rejected, replay blocked via the consumed-approvals registry even when the
-envelope flag is reset — plus trust-anchor tests: public-key substitution
+envelope flag is reset and the registry path override is ignored — including
+the case where the registry file itself is deleted and the ledger history
+witness still blocks replay — plus trust-anchor tests: public-key substitution
 via environment override is refused, the publisher source contains no key-path
-overrides, publish/verify reports carry `verification_key_fingerprint`, and a
-documentation test pins SKILL.md/README to the enforced behavior.
+or record-path overrides, publish/verify reports carry
+`verification_key_fingerprint`, and a documentation test pins SKILL.md/README
+to the enforced behavior.
