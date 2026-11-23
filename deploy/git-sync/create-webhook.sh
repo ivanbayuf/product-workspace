@@ -19,7 +19,7 @@ import json, sys
 secret_file, url, out = sys.argv[1:4]
 secret = open(secret_file).read().strip()
 json.dump({
-    "name": "webhook",
+    "name": "web",
     "config": {"url": url, "content_type": "json", "secret": secret},
     "events": ["push"],
     "active": True,
