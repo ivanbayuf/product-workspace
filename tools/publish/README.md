@@ -110,8 +110,11 @@ automatic retry anywhere.
   record the public-key fingerprint outside Codex's reach — in Ivan's chat
   history and in a Git-committed record, `docs/publish-approvals/trusted-key.txt`;
   (2) Hermes compares `verification_key_fingerprint` from every check/publish/
-  verify report against that recorded value before relaying any result to Ivan
-  and aborts on mismatch; (3) optionally dispatch Codex with `HOME` pinned
+  verify report — the field is **guaranteed present** in success, refusal and
+  failure reports alike (it can only be `null` if the key file itself is
+  unreadable) — against that recorded value before relaying any result to Ivan,
+  and **aborts if the field is missing, `null`, or different**; (3) optionally
+  dispatch Codex with `HOME` pinned
   explicitly and `--sandbox workspace-write`. Full closure would need a
   dedicated OS user for the private key (e.g. `notion-signer`, key dir mode
   700) so the `ubuntu` account cannot read it even deliberately — **not
@@ -122,9 +125,11 @@ automatic retry anywhere.
   `git checkout`) can roll replay protection back. The three cross-checked
   records plus git history make replay *tamper-evident* and non-trivial — not
   impossible — against a same-UID process with write access to the workspace.
-  The consumed-registry path therefore has **no** environment or flag override
-  (tested); ledger-path selection exists for operations only and is not a
-  security control.
+  The consumed-registry path therefore has **no** environment override, and
+  `check`/`publish`/`verify` always read the canonical
+  `docs/publish-ledger.json`: no environment variable and no flag can redirect
+  a replay-history or duplicate-prevention decision (tested). `--ledger-path`
+  exists only on the read-only `ledger` display command.
 - Expiry relies on the VPS clock.
 - Key creation (`notion_approve.py keygen`) runs once at Phase 3 start; the
   public-key fingerprint is reported to Ivan, committed to
@@ -198,7 +203,7 @@ preview, in the `check` output, and in the `publish` report.
 python3 -m pytest tools/publish/test_notion_publish.py -v
 ```
 
-25 tests against an in-process mock Notion API and throwaway git repos — no
+27 tests against an in-process mock Notion API and throwaway git repos — no
 network, no live writes, no real token. Covered: zero-write dry-run, uncommitted
 artifact refusal, missing/tampered/missing-approval refusals, full
 create→verify→ledger flow, duplicate skip, approval invalidation on content
@@ -215,4 +220,8 @@ witness still blocks replay — plus trust-anchor tests: public-key substitution
 via environment override is refused, the publisher source contains no key-path
 or record-path overrides, publish/verify reports carry
 `verification_key_fingerprint`, and a documentation test pins SKILL.md/README
-to the enforced behavior.
+to the enforced behavior — round 4: replay stays rejected when `--ledger-path`
+is aimed at a fresh empty ledger (the flag no longer exists on publish, and the
+canonical ledger history blocks it regardless), and
+`verification_key_fingerprint` is asserted present and correct across check,
+refusal, plan-mismatch, and write-failure reports.

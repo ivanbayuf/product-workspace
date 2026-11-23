@@ -785,12 +785,6 @@ def plan_hash_of(plan: dict) -> str:
     return sha256_hex(canonical_json({k: v for k, v in plan.items() if k not in volatile}))
 
 
-def resolve_ledger_path(args, root: Path) -> Path:
-    if getattr(args, "ledger_path", None):
-        return Path(args.ledger_path)
-    return default_ledger_path(root)
-
-
 def build_plan(args, root: Path, hint: dict | None = None) -> dict:
     # `check` takes the artifact from the CLI; `publish` takes it from the approved
     # preview (publish has no --artifact flag and must not aim anywhere else).
@@ -824,7 +818,7 @@ def build_plan(args, root: Path, hint: dict | None = None) -> dict:
     title, body = resolve_title(title_explicit, meta, body, info["artifact_path"])
     blocks, report = convert_markdown(body, line_offset=offset)
 
-    ledger = load_ledger(resolve_ledger_path(args, root))
+    ledger = load_ledger(default_ledger_path(root))
     entries = ledger.get("entries", {})
     ledger_entry = entries.get(info["artifact_path"])
 
@@ -977,9 +971,10 @@ def build_plan(args, root: Path, hint: dict | None = None) -> dict:
 # --------------------------------------------------------------------------- ledger
 
 def default_ledger_path(root: Path) -> Path:
-    env = os.environ.get("NOTION_PUBLISH_LEDGER")
-    if env:
-        return Path(env)
+    """Canonical ledger. No environment override, and check/publish/verify accept
+    no path flag for it: replay-history and duplicate-prevention decisions must
+    always read this exact file (only the read-only `ledger` display command
+    offers --ledger-path, purely for inspection)."""
     return root / "docs" / "publish-ledger.json"
 
 
@@ -1190,9 +1185,11 @@ def register_consumed(approval_id: str, plan_hash: str, root: Path) -> None:
     os.replace(tmp, path)
 
 
-def approval_in_ledger_history(approval_id: str, root: Path, args) -> bool:
-    """Third consumption witness: approval ids recorded in the Git ledger."""
-    ledger = load_ledger(resolve_ledger_path(args, root))
+def approval_in_ledger_history(approval_id: str, root: Path) -> bool:
+    """Third consumption witness: approval ids recorded in the CANONICAL git
+    ledger (always docs/publish-ledger.json — never a caller-chosen path or an
+    environment-selected file)."""
+    ledger = load_ledger(default_ledger_path(root))
     for entry in ledger.get("entries", {}).values():
         for h in entry.get("history", []):
             if h.get("approval_id") == approval_id:
@@ -1224,6 +1221,7 @@ def compare_fingerprints(expected: list[dict], actual: list[dict]) -> dict:
 
 def cmd_check(args) -> int:
     root = repo_root()
+    vfp = pubkey_fingerprint()   # guaranteed present in check reports too
     plan = build_plan(args, root)
     ppath = save_preview(plan, Path(args.preview_dir) if args.preview_dir else preview_dir())
 
@@ -1234,6 +1232,7 @@ def cmd_check(args) -> int:
     if args.json:
         out = {
             "status": "ok",
+            "verification_key_fingerprint": vfp,
             "operation": plan["operation"],
             "plan_hash": plan["plan_hash"],
             "preview_path": str(ppath),
@@ -1281,6 +1280,7 @@ def cmd_check(args) -> int:
         print(f"\n  SKIP: {plan['skip_reason']}")
     print(f"\n  preview : {ppath}")
     print(f"  plan_hash: {plan['plan_hash']}")
+    print(f"  key fingerprint (verify against your keygen record): {vfp}")
     print("\nNext: present this preview to Ivan. Only after his explicit approval,")
     print("the trusted approval handler (which holds the signing key) runs:")
     print(f"  python3 tools/publish/notion_approve.py sign --preview {ppath}")
@@ -1313,6 +1313,7 @@ def cmd_publish(args) -> int:
     root = repo_root()
     stage = "load_inputs"
     approval_consumed = False
+    vfp = pubkey_fingerprint()   # guaranteed present in every publish report
     try:
         pv = load_preview(Path(args.preview))
 
@@ -1321,7 +1322,6 @@ def cmd_publish(args) -> int:
         # by the trusted handler's private key. CLI arguments, prompt text and
         # unsigned JSON are never authority.
         stage = "validate_approval"
-        vfp = pubkey_fingerprint()   # recorded in the report for key-pin auditing
         envelope, approval = verify_approval_signature(Path(args.approval))
         approval_id = approval.get("approval_id")
         if not isinstance(approval_id, str) or not approval_id:
@@ -1335,7 +1335,7 @@ def cmd_publish(args) -> int:
         if approval.get("approved_by", "") != "ivan":
             raise PlanMismatch("signed approval identity is not Ivan — refusing")
         approval_expiry_check(approval)
-        if approval_in_ledger_history(approval_id, root, args):
+        if approval_in_ledger_history(approval_id, root):
             raise PlanMismatch(
                 "approval id already appears in the publishing ledger history — "
                 "approvals are strictly single-use; obtain a fresh approval from Ivan")
@@ -1428,7 +1428,7 @@ def cmd_publish(args) -> int:
         # ---- ledger update (only after successful verification) ------------
         stage = "ledger"
         try:
-            ledger_path = Path(args.ledger_path) if args.ledger_path else default_ledger_path(root)
+            ledger_path = default_ledger_path(root)
             ledger = load_ledger(ledger_path)
             entry = ledger["entries"].get(fresh["artifact_path"], {
                 "artifact_path": fresh["artifact_path"],
@@ -1471,6 +1471,7 @@ def cmd_publish(args) -> int:
     except (Refusal, PlanMismatch) as e:
         report = {
             "status": "refused",
+            "verification_key_fingerprint": vfp,
             "stage": stage,
             "error": str(e),
             "approval_consumed": approval_consumed,
@@ -1484,6 +1485,7 @@ def cmd_publish(args) -> int:
     except ExecutionFailure as e:
         report = {
             "status": "failed",
+            "verification_key_fingerprint": vfp,
             "stage": e.stage,
             "error": str(e),
             "approval_consumed": approval_consumed,
@@ -1498,6 +1500,7 @@ def cmd_publish(args) -> int:
     except Exception as e:  # unexpected: still report, never retry
         report = {
             "status": "failed",
+            "verification_key_fingerprint": vfp,
             "stage": stage,
             "error": f"{type(e).__name__}: {e}",
             "approval_consumed": approval_consumed,
@@ -1526,7 +1529,9 @@ def cmd_verify(args) -> int:
         if not candidates:
             print(json.dumps({"status": "not_found",
                               "error": "page not found by title under the parent; "
-                                       "run check again"}, indent=2))
+                                       "run check again",
+                              "verification_key_fingerprint": pubkey_fingerprint()},
+                             indent=2))
             return 4
         target = candidates[0]["id"]
     expected_fp = fingerprint(payload_to_canonical(plan["blocks"]))
@@ -1563,8 +1568,6 @@ def build_parser() -> argparse.ArgumentParser:
         if with_artifact:
             sp.add_argument("--artifact", required=True,
                             help="artifact path relative to the repository root")
-        sp.add_argument("--ledger-path", default=None,
-                        help="override ledger path (default docs/publish-ledger.json)")
         sp.add_argument("--preview-dir", default=None, help="override preview directory")
         sp.add_argument("--token-file", default=None,
                         help="override token file (default ~/.codex/notion_token; "
@@ -1593,7 +1596,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_verify)
 
     sp = sub.add_parser("ledger", help="print the publishing ledger")
-    sp.add_argument("--ledger-path", default=None)
+    sp.add_argument("--ledger-path", default=None,
+                    help="READ-ONLY display of an alternate ledger file. Never "
+                         "affects check/publish/verify, which always use "
+                         "docs/publish-ledger.json")
     sp.set_defaults(func=cmd_ledger)
     return p
 
@@ -1605,18 +1611,21 @@ def main(argv: list[str] | None = None) -> int:
     except Refusal as e:
         if getattr(args, "json", False):
             print(json.dumps({"status": "refused", "error": str(e),
+                              "verification_key_fingerprint": pubkey_fingerprint(),
                               "writes_performed": False}, indent=2))
         log(f"REFUSED: {e}")
         return e.code
     except PlanMismatch as e:
         if getattr(args, "json", False):
             print(json.dumps({"status": "refused", "error": str(e),
+                              "verification_key_fingerprint": pubkey_fingerprint(),
                               "writes_performed": False}, indent=2))
         log(f"MISMATCH: {e}")
         return e.code
     except ExecutionFailure as e:
         if getattr(args, "json", False):
-            print(json.dumps({"status": "failed", "stage": e.stage, "error": str(e)},
+            print(json.dumps({"status": "failed", "stage": e.stage, "error": str(e),
+                              "verification_key_fingerprint": pubkey_fingerprint()},
                              indent=2))
         log(f"FAILED: {e}")
         return 1

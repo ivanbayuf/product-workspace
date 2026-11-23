@@ -323,7 +323,6 @@ def ctx(tmp_path):
         "NOTION_API_BASE": api,
         "NOTION_PUBLISH_PAUSE": "0",
         "NOTION_TOKEN_FILE": str(token_file),
-        "NOTION_PUBLISH_LEDGER": str(repo / "docs" / "publish-ledger.json"),
         "NOTION_PUBLISH_PREVIEW_DIR": str(tmp_path / "previews"),
         "NOTION_PUBLISH_APPROVALS_DIR": str(repo / "docs" / "publish-approvals"),
     }
@@ -872,6 +871,7 @@ def test_publisher_source_has_no_key_path_overrides(ctx):
     assert "NOTION_PUBLISH_PUBKEY_FILE" not in src
     assert "NOTION_PUBLISH_KEY_FILE" not in src
     assert "NOTION_PUBLISH_CONSUMED_REGISTRY" not in src
+    assert "NOTION_PUBLISH_LEDGER" not in src
     assert 'DEFAULT_KEY_DIR = Path.home() / ".config" / "notion-publish"' in src
     assert 'DEFAULT_PUBKEY = DEFAULT_KEY_DIR / "verify_key.pem"' in src
     assert 'DEFAULT_PRIVKEY = DEFAULT_KEY_DIR / "signing_key.pem"' in src
@@ -922,9 +922,12 @@ def test_documentation_matches_enforcement(ctx):
     # the skill description must not suggest Codex can approve or mint
     assert "check, approve, publish" not in skill
     assert "Codex can never approve, mint, or substitute an approval" in skill
-    # README documents the separately-recorded fingerprint hardening
+    # README documents the separately-recorded fingerprint hardening and the
+    # guaranteed-presence contract Hermes aborts on
     assert "trusted-key.txt" in readme
     assert "separately recorded," in readme
+    assert "guaranteed present" in readme
+    assert "aborts if the field is missing" in readme
 
 
 def test_replay_survives_neither_env_override_nor_record_deletion(ctx):
@@ -965,6 +968,90 @@ def test_replay_survives_neither_env_override_nor_record_deletion(ctx):
     assert "ledger history" in res3["error"]
     assert len(ctx.state.write_requests) == writes_before
     assert ctx.state.page_count == 1
+
+
+def test_replay_rejected_even_with_redirected_ledger_path(ctx):
+    """A publish attempt cannot redirect its replay-history check: the
+    --ledger-path flag no longer exists on publish, and the canonical ledger
+    blocks the replay regardless. (Ivan's round-4 recipe, both variants.)"""
+    _, c1 = do_check(ctx)
+    p1 = ctx.preview_of(c1)
+    _, a1 = do_approve(ctx, p1)
+    ap_path = Path(a1["approval_path"])
+    cp, r1 = do_publish(ctx, p1, ap_path)
+    assert cp.returncode == 0 and r1["status"] == "published"
+
+    # sabotage: reset the envelope flag AND delete the registry
+    env_data = json.loads(ap_path.read_text())
+    env_data["used"] = False
+    env_data.pop("consumed_at", None)
+    ap_path.write_text(json.dumps(env_data))
+    reg = ctx.repo / "docs" / "publish-approvals" / "consumed-approvals.json"
+    assert reg.is_file()
+    reg.unlink()
+
+    writes_before = len(ctx.state.write_requests)
+
+    # (a) retry with --ledger-path aimed at a fresh empty ledger: not even accepted
+    empty_ledger = ctx.tmp / "empty-ledger.json"
+    cp2 = subprocess.run(
+        [sys.executable, str(SCRIPT), "publish", "--preview", str(p1),
+         "--approval", str(ap_path), "--ledger-path", str(empty_ledger), "--json"],
+        cwd=str(ctx.repo), env=ctx.env, capture_output=True, text=True, timeout=120)
+    assert cp2.returncode == 2  # argparse: the override does not exist on publish
+    assert "unrecognized arguments" in (cp2.stderr + cp2.stdout).lower()
+    assert not empty_ledger.exists()
+    assert len(ctx.state.write_requests) == writes_before
+
+    # (b) retry WITHOUT the flag: canonical ledger history still blocks replay
+    cp3, res3 = do_publish(ctx, p1, ap_path)
+    assert cp3.returncode == 3
+    assert "ledger history" in res3["error"]
+
+    assert len(ctx.state.write_requests) == writes_before
+    assert ctx.state.page_count == 1
+
+
+def test_fingerprint_present_and_correct_in_all_reports(ctx):
+    """verification_key_fingerprint is guaranteed present in check, publish
+    success, refusal, plan-mismatch and write-failure reports — the field
+    Hermes's abort-on-difference procedure relies on."""
+    der = subprocess.run(
+        ["openssl", "pkey", "-pubin", "-in", str(ctx.verify_key), "-outform", "DER"],
+        capture_output=True, check=True).stdout
+    expected = hashlib.sha256(der).hexdigest()
+
+    # check (success)
+    _, c1 = do_check(ctx)
+    assert c1["verification_key_fingerprint"] == expected
+    p1 = ctx.preview_of(c1)
+
+    # refusal: missing approval file (exit 2)
+    cp_a, res_a = do_publish(ctx, p1, ctx.repo / "docs" / "publish-approvals" / "nope.json")
+    assert cp_a.returncode == 2
+    assert res_a.get("verification_key_fingerprint") == expected
+
+    # plan mismatch: expired approval (exit 3)
+    _, ap_exp = do_approve(ctx, p1, "--expires-at", "2020-01-01T00:00:00+00:00")
+    cp_b, res_b = do_publish(ctx, p1, Path(ap_exp["approval_path"]))
+    assert cp_b.returncode == 3
+    assert res_b.get("verification_key_fingerprint") == expected
+
+    # write failure (exit 1)
+    _, ap_ok = do_approve(ctx, p1)
+    ctx.state.fail_next_create = True
+    cp_c, res_c = do_publish(ctx, p1, Path(ap_ok["approval_path"]))
+    assert cp_c.returncode == 1
+    assert res_c.get("verification_key_fingerprint") == expected
+
+    # check refusal routed through main() (dirty artifact, exit 2, --json)
+    (ctx.repo / "docs" / "test-doc.md").write_text(DOC_V2)
+    cp_d = ctx.run("check", "--artifact", "docs/test-doc.md", "--parent",
+                   PARENT_ID, "--json")
+    res_d = json.loads(cp_d.stdout)
+    assert cp_d.returncode == 2
+    assert res_d.get("verification_key_fingerprint") == expected
+    assert ctx.state.page_count <= 1
 
 
 def test_plan_hash_is_deterministic_across_recompute(ctx):
