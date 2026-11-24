@@ -35,26 +35,45 @@ Names in `code` are agent aliases from `~/.config/orca-kit/models.env`. Open one
 
 ## UX (owner: `codex`)
 
-**Path A**
+In this UX pipeline, `glm-flash` means GLM-5.3-Flash, never GLM-5.3.
+
+**Task size (propose at the start; You confirm)**
+- Small (one screen or flow, no new evidence): `codex` does it, **You** approve.
+- Normal: full Path A.
+- Big research (new interview round, discovery): full Path A with `claude-opus` on research steps.
+
+**Path A: a worker starts the task**
 | # | Alias | Step |
 |---|---|---|
-| 1 | `codex` | Frame research: decision to inform, sources, questions, evidence needs |
-| 2 | `claude` | Findings, personas, journeys, with evidence and uncertainty |
-| 3 ∥ | `critique` → `agy` (interpretations, overlooked users, accessibility, edge cases), `codex` (evidence traceability); optional `nemotron` | Critiques |
-| 4 | `codex` | Synthesize problems, opportunities, IA, flows; record open issues |
-| 5 ∥ | `critique` on gaps only | Second round, only if needed |
-| 6 | **You** | Approve findings and framing |
-
-Test builds are a loop with Dev (`dev.md` Phase 3), not a fixed step. Usability testing is run by you; agents draft the plan and turn your notes into the issue log.
-
-**Path B**
-| # | Alias | Step |
-|---|---|---|
-| 1 | — | Pin commit, integration branch |
-| 2 | `codex` | Traceability: every finding sourced? contradicts approved framing? |
-| 3 ∥ | `critique` → `agy`, `codex`; optional `nemotron` | Critiques |
-| 4 | `codex` | Synthesize into problems, IA, flows |
+| 1 | `codex` | (Luna, falls back to 6) Frame the decision, questions and evidence needs. Write an evidence pack containing only the interview excerpts relevant to those questions. Fallback: `glm-flash`, flagged |
+| 2a | `agy` | Only if new outside evidence is needed: desk research with links and source strength. `claude-opus` for big research. Fallback: `claude` |
+| 2b | `claude` | Findings, personas, journeys from the evidence pack. `claude-opus` for big research. Fallback: `glm-flash`, flagged |
+| 3 ∥ | `codex` + `ds-flash` | `codex`: every finding traces to a source. `ds-flash`: interpretations, overlooked users, accessibility, edge cases. Fallback: `codex` alone (never `glm-flash` here; self-review if it wrote 2b) |
+| 4 | `codex` | Synthesize problems, opportunities, IA, flows; record open issues. Fallback: `glm-flash`, flagged |
 | 5 | **You** | Approve |
+
+**Path B: contributors (`muse/*` and `claude/*` branches)**
+| # | Alias | Step |
+|---|---|---|
+| 1 | `codex` | Brief with decision, questions and evidence pack. Muse and Claude Code both work from it. Add the line: "Interview excerpts to Muse? Ivan's call." |
+| 2 | Muse, Claude Code | Work on their own branches on your Mac, each with a log entry. Agents do not run this step |
+| 3 | `codex` | When you say the branches are ready, `git fetch`, record both commit hashes in the log, create local branch `ux/<task>-integration` |
+| 4 ∥ | `codex` + `glm-flash` | Critique both branches. `codex`: traceability, contradictions with approved framing. `glm-flash`: interpretations, overlooked users, accessibility, edge cases. Fallback: `codex` alone |
+| 5 | `codex` | Combine both branches; list where Muse and Claude disagree. Optional if you combine them yourself |
+| 6 | `claude` (`claude-opus` if you ask) | Finalize wording and structure only. Then compare findings before and after, and flag any finding removed or changed. If Claude is out, skip and send Codex's output to you |
+| 7 | **You** | Approve and decide the disagreements |
+
+**Rules**
+- Critique runs at most 2 models in parallel. Never add a third critic; to use a different model, replace one of the two.
+- Every finding has an ID (F-01, F-02…) that stays the same through every step.
+- Interview evidence and desk research stay separate until synthesis.
+- Personas are hypotheses unless the interviews back them.
+- Finalize cannot add or delete findings or settle disagreements.
+- Interview material never goes to `agy`, `nemotron` or `agnes`. Only public desk research goes to `agy`.
+- Critics are always a different model family from the writer.
+- Claude runs at normal effort, never max.
+- Every log entry records the model actually used, including Luna vs 6 and any fallback.
+- Usability testing is run by you; workers draft the plan and turn your notes into the issue log. The test-build loop with Dev stays as it is.
 
 ---
 
@@ -117,6 +136,7 @@ Dev steps that edit code run in order, never in parallel on the same files.
 - Parallel: independent work (Dev setup during Product, design system during UX research, different features, different projects).
 
 ## Fallbacks (`fallback`)
+A role's own fallbacks override this list.
 | Stopped | Use | Then |
 |---|---|---|
 | `codex` (limit) | `ds-flash` (OpenCode; lighter than Codex running the same model) | `glm-flash` |
@@ -128,4 +148,4 @@ Dev steps that edit code run in order, never in parallel on the same files.
 Switch on a clear signal: a limit error, or looping/drifting for more than a couple of turns.
 
 ## Data rule
-Raw research (interviews, participant details) goes only to `claude*` and `codex*`. Free models (`agy`, `nemotron`, `agnes`) get redacted summaries.
+Raw research (interviews, participant details) goes only to paid models: Claude, Codex, DeepSeek V4.1 Flash, GLM-5.3-Flash. Free models (Antigravity, Nemotron, Agnes) get redacted summaries only.
