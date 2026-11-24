@@ -98,6 +98,8 @@ In this UX pipeline, `glm-flash` means GLM-5.3-Flash, never GLM-5.3.
 - Design QA checklist (step 6): states covered, contrast, touch targets, matches tokens, what you want changed.
 - Talking a design through with Sonnet before a gate is not a review step and is not logged as one. You are the check.
 - UI fallbacks (override the list below): `codex` (limit) → `claude` (Sonnet) for 5c, never `ds-flash`/`glm-flash`; `claude-opus` (limit) → `claude` (Sonnet) or wait for the reset. A screen built by a fallback is flagged in the log and you re-check it against the pilot.
+- The tokens must include the font source (provider and link), so every screen loads the same fonts.
+- Never state a contrast ratio without computing it. Estimates are not allowed; run a script and record the number.
 - Claude runs at normal effort, never max. Interview-derived input goes to paid models only (see Data rule).
 - The log records the model that actually ran, including fallbacks.
 
