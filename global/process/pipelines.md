@@ -77,18 +77,29 @@ In this UX pipeline, `glm-flash` means GLM-5.3-Flash, never GLM-5.3.
 
 ---
 
-## UI (owner: `claude`) — no model critique; you critique and you do Design QA
+## UI (owner: `claude`) — no model critique; you review and do Design QA
 
 **Path A**
 | # | Alias | Step |
 |---|---|---|
 | 0 | **You** | Moodboards and references |
-| 1 | `glm-flash` | 2–3 visual direction options from the moodboards |
+| 1 | `claude` (Sonnet) | 2–3 visual direction options from the moodboards and the approved UX synthesis |
 | 2 | **You** | Pick or mix |
-| 3 | `claude-opus` | Design system: tokens, components |
+| 3 | `claude-opus` | Design system: tokens, components, spec |
 | 4 | **You** | Approve |
-| 5 ∥ | `codex` per screen (`kimi-code` for very hard screens) | Build screens, following the design skill files |
+| 5a | `claude` (Sonnet) | Build one pilot screen (sets the pattern) |
+| 5b | **You** | Approve the pilot |
+| 5c ∥ | `codex` per screen (`kimi-code` for very hard screens) | Build the remaining screens from tokens + spec + the approved pilot |
+| 5d | **You** | Check the first 5c screen against the pilot (the model changed here) |
 | 6 | **You** | Review, Design QA |
+
+**UI rules**
+- Step 5c gets only: tokens, spec, the approved pilot, and the screen brief. A screen that drifts from the pilot goes back with the difference named; a screen that keeps failing is rebuilt by `claude`.
+- Design QA checklist (step 6): states covered, contrast, touch targets, matches tokens, what you want changed.
+- Talking a design through with Sonnet before a gate is not a review step and is not logged as one. You are the check.
+- UI fallbacks (override the list below): `codex` (limit) → `claude` (Sonnet) for 5c, never `ds-flash`/`glm-flash`; `claude-opus` (limit) → `claude` (Sonnet) or wait for the reset. A screen built by a fallback is flagged in the log and you re-check it against the pilot.
+- Claude runs at normal effort, never max. Interview-derived input goes to paid models only (see Data rule).
+- The log records the model that actually ran, including fallbacks.
 
 **Path B**
 | # | Alias | Step |
