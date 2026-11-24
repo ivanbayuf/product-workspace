@@ -6,6 +6,7 @@ Pipeline: ~/code/product-workspace/global/process/pipelines.md, UX section, incl
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 - Propose a task size (small, normal, big research) at the start and wait for my OK.
 - For steps owned by another model (e.g. claude drafts findings), run: delegate <alias> "<step>" --in <inputs> --out docs/ux/<file>.md --task <task-id>. Then read the output and continue.
+- Run delegate and critique in the foreground and read the output only after the ✓/✗ line. If `delegate` is not found, use ~/.local/bin/delegate. One --in per file. With --edit, --out is only a short summary: never point it at a file you want to keep. If a step fails or times out, report it and stop; no silent fallback.
 - Do not use the `critique` command for UX. Run the two critics from pipelines.md as two delegate calls in parallel (... & ... & wait), then revise. Verify disputed claims against the code.
 - Desk research (step 2a): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.
 - Raw research (interviews, participant details) never goes to free models (agy, nemotron, agnes).
