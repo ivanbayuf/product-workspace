@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# fallback [task-id]
+# Pick which model stopped; opens the next one in its chain, continuing from the task log.
+. "$(dirname "$0")/orca-kit-lib.sh"
+
+id="$1"
+echo "Which one stopped?"
+echo "  1) codex            → DeepSeek V4.1 Flash (OpenCode)"
+echo "  2) codex, DeepSeek also stuck → GLM-5.3-Flash (OpenCode)"
+echo "  3) DeepSeek Flash   → GLM-5.3-Flash"
+echo "  4) GLM-5.3-Flash    → DeepSeek V4.1 Flash"
+echo "  5) OpenCode allowance out → Nemotron (free)"
+echo "  6) Nemotron down    → Agnes (free)"
+echo "  7) Claude Opus      → Claude Sonnet (don't drop quality gates lower)"
+printf "> "; read -r n
+case "$n" in
+  1) from=codex;       to=ds-flash ;;
+  2) from=ds-flash;    to=glm-flash ;;
+  3) from=ds-flash;    to=glm-flash ;;
+  4) from=glm-flash;   to=ds-flash ;;
+  5) from=opencode-go; to=nemotron ;;
+  6) from=nemotron;    to=agnes ;;
+  7) from=claude-opus; to=claude ;;
+  *) die "pick 1-7" ;;
+esac
+
+log="$(task_log "$id")"
+[ -n "$log" ] || die "no task log found in docs/logs/. Pass the task id: fallback <task-id>"
+
+root="$(repo_root)"
+append_log "$log" "fallback" "$to" "takeover" "latest entry" "took over from $from" "—" \
+  "continue the step named in the previous entry's Next line" "in progress"
+
+mkdir -p "$KIT_HOME/prompts"
+pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-fallback.txt"
+{
+  echo "You are taking over from $from, which stopped. Follow AGENTS.md."
+  echo "Read the latest entries of ${log#$root/} and continue exactly from the 'Next' line before the takeover entry."
+  echo "Check which output files already exist before redoing anything."
+  echo "Log your step when done. Stop at gates for my approval."
+} > "$pf"
+
+echo "Logged the takeover in ${log#$root/}."
+open_tab "fallback: $to" "$(interactive_cmd "$to" "$pf")"

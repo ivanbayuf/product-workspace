@@ -28,6 +28,12 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 - `muse/<topic>` — independent Muse proposals; user review before integration.
 - `claude/<topic>` — independent Claude Code work; direct `main` changes only with explicit user authorization.
 
+## Checkout and worktrees
+
+- The main checkout (`~/code/product-workspace`) stays on `main`.
+- New work branches start from the current `main`.
+- Do branch work in a separate git worktree, never by switching the main checkout, because the tooling in `global/bin/` and `global/config/models.env` is symlinked into this checkout from `~/.local/bin` and `~/.config/orca-kit`.
+
 ## Rules
 
 1. Git is the canonical source for documentation, decisions, and change history.

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# orca-kit-doctor [--live]
+# Checks tools, logins, keys (names only), model IDs, and config. --live also sends
+# one tiny prompt to each model (uses a few tokens).
+. "$(dirname "$0")/orca-kit-lib.sh"
+
+live=0; [ "$1" = "--live" ] && live=1
+ok()   { printf "  ✓ %s\n" "$*"; }
+bad()  { printf "  ✗ %s\n" "$*"; issues=$((issues+1)); }
+warn() { printf "  ! %s\n" "$*"; }
+issues=0
+
+echo "Tools"
+for t in git node perl orca-kit-clean "$ORCA_BIN" claude codex opencode agy rtk graphify; do
+  if command -v "$t" >/dev/null 2>&1; then ok "$t"; else bad "$t not found"; fi
+done
+"$ORCA_BIN" status --json >/dev/null 2>&1 && ok "Orca running" || warn "Orca not running (open the app)"
+
+echo "Keys (names only)"
+for k in OPENCODE_API_KEY NVIDIA_API_KEY NVIDIA_BASE_URL AGNES_API_KEY; do
+  eval "v=\${$k}"; [ -n "$v" ] && ok "$k set" || bad "$k missing in $KIT_HOME/keys.env"
+done
+
+echo "OpenCode Go model IDs"
+if [ -n "$OPENCODE_API_KEY" ] && command -v curl >/dev/null; then
+  list="$(curl -fsS https://opencode.ai/zen/go/v1/models -H "Authorization: Bearer $OPENCODE_API_KEY" 2>/dev/null)"
+  if [ -n "$list" ]; then
+    for m in "$M_DS_FLASH" "$M_GLM_FLASH" "$M_GLM" "$M_KIMI_CODE" "$M_LUNA" "opencode-go/$CODEX_DS_MODEL" "opencode-go/$CODEX_GLM_MODEL"; do
+      id="${m#opencode-go/}"
+      echo "$list" | grep -q "\"$id\"" && ok "$id" || bad "$id not offered: run 'opencode models' and fix models.env"
+    done
+  else warn "couldn't fetch the model list (key or network)"; fi
+fi
+
+echo "Codex profiles"
+cfg="$HOME/.codex/config.toml"
+for p in mimo ds-flash glm-flash; do
+  [ -f "$HOME/.codex/$p.config.toml" ] && ok "profile $p" || bad "profile $p missing: $HOME/.codex/$p.config.toml"
+done
+grep -q "^\[profiles\." "$cfg" 2>/dev/null && bad "config.toml still has old [profiles.*] tables (newer Codex refuses them)"
+grep -q 'wire_api = "chat"' "$cfg" 2>/dev/null && bad 'config.toml has wire_api = "chat" (newer Codex needs "responses")'
+
+echo "Process docs"
+for f in prd ux ui dev pipelines task-logs; do
+  [ -f "$PROCESS_DIR/$f.md" ] && ok "$f.md" || bad "$PROCESS_DIR/$f.md missing"
+done
+
+echo "This repo"
+root="$(repo_root)"
+[ -f "$root/AGENTS.md" ] && ok "AGENTS.md" || warn "no AGENTS.md in $root"
+[ -d "$root/graphify-out" ] && ok "Graphify graph built" || warn "no Graphify graph yet: run /graphify . in a Claude or Codex tab"
+
+echo "Tasklock"
+pw="$(dirname "$(dirname "$PROCESS_DIR")")"
+tl="$pw/global/scripts/tasklock.py"
+if [ -f "$tl" ]; then
+  if ( cd "$pw" && python3 "$tl" status >/dev/null 2>&1 ); then
+    ok "tasklock.py runs (stdlib only)"
+  else
+    bad "tasklock.py failed: $(cd "$pw" && python3 "$tl" status 2>&1 | tail -n 1)"
+  fi
+else
+  bad "$tl missing"
+fi
+
+if [ "$live" -eq 1 ]; then
+  echo "Live checks (a few tokens each)"
+  try() { name="$1"; shift; out="$("$@" 2>&1 | tail -n 5)"; echo "$out" | grep -qi "OK" && ok "$name" || bad "$name: $(echo "$out" | tail -n 1)"; }
+  try "codex"           codex exec --sandbox read-only "Reply with exactly: OK"
+  try "codex ds-flash"  codex exec --sandbox read-only --profile ds-flash "Reply with exactly: OK"
+  try "codex glm-flash" codex exec --sandbox read-only --profile glm-flash "Reply with exactly: OK"
+  try "codex mimo"      codex exec --sandbox read-only --profile mimo "Reply with exactly: OK"
+  for m in "$M_DS_FLASH" "$M_GLM_FLASH" "$M_NEMOTRON" "$M_AGNES"; do
+    try "opencode $m" opencode run --model "$m" "Reply with exactly: OK"
+  done
+  try "agy" agy --print "Reply with exactly: OK"
+  try "claude" claude --model "$CLAUDE_MODEL" -p "Reply with exactly: OK"
+fi
+
+echo
+[ "$issues" -eq 0 ] && echo "All good." || echo "$issues issue(s) above."
+[ "$issues" -eq 0 ]
