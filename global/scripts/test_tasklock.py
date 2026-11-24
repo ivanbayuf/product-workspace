@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for tasklock.py's stdlib YAML subset (run: python3 global/scripts/test_tasklock.py)."""
+"""Tests for the JSON task registry (run: python3 global/scripts/test_tasklock.py)."""
 import importlib.util
+import json
 import os
+import shutil
 import tempfile
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -10,130 +13,93 @@ spec = importlib.util.spec_from_file_location("tasklock", os.path.join(HERE, "ta
 tl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tl)
 
+EMPTY = {"schema_version": 1, "tasks": [], "locks": []}
 
-class TasklockYamlTest(unittest.TestCase):
+
+class TasklockJsonTest(unittest.TestCase):
     def setUp(self):
-        fd, self.path = tempfile.mkstemp(suffix=".yaml")
-        os.close(fd)
+        self.tmp = tempfile.mkdtemp()
+        self.registry = os.path.join(self.tmp, "tasks.json")
 
     def tearDown(self):
-        if os.path.exists(self.path):
-            os.unlink(self.path)
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def write(self, text):
-        with open(self.path, "w") as f:
-            f.write(text)
+    def write_json(self, data):
+        with open(self.registry, "w") as f:
+            json.dump(data, f, indent=2)
 
-    def read(self):
-        with open(self.path) as f:
+    def read_json(self):
+        with open(self.registry) as f:
+            return json.load(f)
+
+    def read_text(self):
+        with open(self.registry) as f:
             return f.read()
 
-    def test_quotes_and_colons(self):
-        self.write(
-            'schema_version: 1\n'
-            'tasks:\n'
-            '  - id: "A: 1"\n'
-            "    scope: 'x # y'\n"
-            '    created: 2026-11-23T00:00:00+00:00\n'
-            'locks: []\n'
-        )
-        task = tl.load(self.path)["tasks"][0]
-        self.assertEqual(task["id"], "A: 1")
-        self.assertEqual(task["scope"], "x # y")
-        self.assertEqual(task["created"], "2026-11-23T00:00:00+00:00")
+    def test_claim_then_release(self):
+        self.write_json(EMPTY)
+        claim = types.SimpleNamespace(registry=self.registry, task_id="T1",
+                                      file=["a.md", "b.md"], owner="tester", ttl_hours=24)
+        self.assertEqual(tl.cmd_claim(claim), 0)
+        data = self.read_json()
+        self.assertEqual(len(data["locks"]), 2)
+        self.assertEqual(data["tasks"][0]["id"], "T1")
 
-    def test_empty_lists(self):
-        self.write("schema_version: 1\ntasks: []\nlocks: []\n")
-        data = tl.load(self.path)
-        self.assertEqual(data["tasks"], [])
+        release = types.SimpleNamespace(registry=self.registry, task_id="T1", file=None)
+        self.assertEqual(tl.cmd_release(release), 0)
+        data = self.read_json()
         self.assertEqual(data["locks"], [])
-        self.write(
-            "schema_version: 1\n"
-            "tasks:\n"
-            "  - id: T\n"
-            "    contributors: []\n"
-            "    files:\n"
-            "      - a.md\n"
-            "locks: []\n"
-        )
-        task = tl.load(self.path)["tasks"][0]
-        self.assertEqual(task["contributors"], [])
-        self.assertEqual(task["files"], ["a.md"])
+        self.assertEqual([t["id"] for t in data["tasks"]], ["T1"])
 
-    def test_comments_preserved_on_rewrite(self):
-        self.write(
-            "# header line\n"
-            "schema_version: 1\n"
-            "\n"
-            "tasks: []\n"
-            "# Example entry:\n"
-            "#   - id: UX-014\n"
-            "locks: []\n"
-            "# Example lock:\n"
-        )
-        data = tl.load(self.path)
-        data["tasks"].append({"id": "T1", "files": ["a.md"]})
-        tl.save(self.path, data)
-        text = self.read()
-        self.assertIn("# header line", text)
-        self.assertIn("# Example entry:", text)
-        self.assertIn("# Example lock:", text)
-        self.assertEqual(text.count("# Example entry:"), 1)
-        reloaded = tl.load(self.path)["tasks"][0]
-        self.assertEqual(reloaded["id"], "T1")
-        self.assertEqual(reloaded["files"], ["a.md"])
-
-    def test_timestamps_and_colons_unquoted(self):
-        self.write(
-            "schema_version: 1\n"
-            "tasks:\n"
-            "  - id: T\n"
-            "    created: 2026-11-23T00:00:00+00:00\n"
-            "    url: a:b\n"
-            "locks: []\n"
-        )
-        task = tl.load(self.path)["tasks"][0]
-        self.assertEqual(task["created"], "2026-11-23T00:00:00+00:00")
-        self.assertEqual(task["url"], "a:b")
-
-    def test_inline_comment_stripped(self):
-        self.write(
-            "schema_version: 1\n"
-            "tasks:\n"
-            "  - id: T\n"
-            "    owner: Alice # assigned\n"
-            "    scope: 'a # b' # trailing\n"
-            "locks: []\n"
-        )
-        task = tl.load(self.path)["tasks"][0]
-        self.assertEqual(task["owner"], "Alice")
-        self.assertEqual(task["scope"], "a # b")
-
-    def test_unsupported_structure_aborts(self):
-        self.write("schema_version: 1\ntasks: []\nlocks: []\nmetadata:\n  owner: x\n")
+    def test_missing_registry_errors(self):
         with self.assertRaises(SystemExit):
-            tl.load(self.path)
-
-    def test_unknown_top_level_key_aborts(self):
-        self.write("schema_version: 1\ntasks: []\nlocks: []\nmetadata: value\n")
+            tl.load(self.registry)
+        claim = types.SimpleNamespace(registry=self.registry, task_id="T1",
+                                      file=["a.md"], owner="tester", ttl_hours=24)
         with self.assertRaises(SystemExit):
-            tl.load(self.path)
+            tl.cmd_claim(claim)
 
-    def test_escaped_quote_comment(self):
-        self.write(
-            "schema_version: 1\n"
-            "tasks:\n"
-            "  - id: T\n"
-            '    owner: "Alice \\" # assigned"\n'
-            "locks: []\n"
-        )
-        self.assertEqual(tl.load(self.path)["tasks"][0]["owner"], 'Alice " # assigned')
+    def test_missing_registry_parent_errors_cleanly(self):
+        nested = os.path.join(self.tmp, "no", "such", "tasks.json")
+        claim = types.SimpleNamespace(registry=nested, task_id="T1",
+                                      file=["a.md"], owner="tester", ttl_hours=24)
+        with self.assertRaises(SystemExit):
+            tl.cmd_claim(claim)
 
-    def test_noop_save_is_verbatim(self):
-        original = "# header\nschema_version: 1\ntasks: []\nlocks: []\n"
-        self.write(original)
-        tl.save(self.path, tl.load(self.path))
-        self.assertEqual(self.read(), original)
+    def test_invalid_json_errors(self):
+        with open(self.registry, "w") as f:
+            f.write('{"tasks": [}')
+        with self.assertRaises(SystemExit):
+            tl.load(self.registry)
+
+    def test_malformed_entries_error(self):
+        for bad in ({"tasks": [None], "locks": []},
+                    {"tasks": [], "locks": ["x"]},
+                    {"tasks": [{"name": "no-id"}], "locks": []},
+                    {"tasks": [{"id": "T1"}], "locks": []}):
+            with open(self.registry, "w") as f:
+                json.dump(bad, f)
+            with self.assertRaises(SystemExit):
+                tl.load(self.registry)
+
+    def test_nonfinite_exponent_error(self):
+        with open(self.registry, "w") as f:
+            f.write('{"schema_version": 1, "tasks": [], "locks": [], "x": 1e999}')
+        with self.assertRaises(SystemExit):
+            tl.load(self.registry)
+
+    def test_nonstandard_json_constants_error(self):
+        with open(self.registry, "w") as f:
+            f.write('{"schema_version": 1, "tasks": [], "locks": [], "x": NaN}')
+        with self.assertRaises(SystemExit):
+            tl.load(self.registry)
+
+    def test_noop_save_leaves_file_unchanged(self):
+        self.write_json(EMPTY)
+        before = self.read_text()
+        data = tl.load(self.registry)
+        tl.save(self.registry, data)
+        self.assertEqual(self.read_text(), before)
 
 
 if __name__ == "__main__":

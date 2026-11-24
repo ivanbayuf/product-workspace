@@ -17,7 +17,7 @@ projects/
     product/  ux/  ui/  engineering/  decisions/  evidence/  portfolio/
 indexes/
   projects.yaml    # project registry
-  tasks.yaml       # task registry + file locks (managed by tasklock.py)
+  tasks.json       # task registry + file locks (managed by tasklock.py; tasks.yaml kept as legacy backup)
 docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ```
 
