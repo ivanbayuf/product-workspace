@@ -77,7 +77,7 @@ run_d() { # <dir> <fake-now> <delegate args...>
 
 NOW=1800000000                                                   # 2027-01-15T08:00:00Z
 FUTURE_ISO="2027-01-20T09:30:00Z"
-FUTURE_EPOCH="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 09:30:00" "+%s")"
+FUTURE_EPOCH="$(date -u -d "2027-01-20 09:30:00" "+%s" 2>/dev/null || date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 09:30:00" "+%s")"
 
 say "=== PIPE-007 delegate fallback tests (offline) ==="
 
@@ -207,7 +207,7 @@ end_case
 d="$(new_case 11)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00+02:00" codex; plan "$d" ok luna-oc
 run_d "$d" "$NOW" codex "do the step" --out out/c11.md --task C11 --fallback "luna-oc"
 st=$?
-OFFSET_EPOCH="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 07:30:00" "+%s")"
+OFFSET_EPOCH="$(date -u -d "2027-01-20 07:30:00" "+%s" 2>/dev/null || date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 07:30:00" "+%s")"
 begin_case 11 "quota, numeric offset -> UTC deadline shifted by the offset"
 ck "exit 0" 0 "$st"
 ck "note stored as 07:30Z epoch" "$OFFSET_EPOCH" "$(block_epoch "$d" codex)"
@@ -215,32 +215,48 @@ ck_has "switch line shows 07:30Z" "blocked until 2027-01-20T07:30:00Z" "$(cat "$
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
 end_case
 
-# 12 the real codex usage-limit line: curly apostrophe, ordinal day, local 12h time.
-d="$(new_case 12)"; plan "$d" "quota:You’ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again at Dec 15th, 2026 3:24 PM." codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c12.md --task C12 --fallback "luna-oc"
+# 12 codex's real usage-limit wording (month name + 12h clock) -> quota, parsed reset,
+#    switch to luna-oc; rerun after the reset (faked clock) -> return to codex, note cleared.
+EXACT_ERR="You've hit your usage limit ... or try again at Dec 15th, 2026 3:24 PM."
+RESET_EPOCH="$(date -d "2026-12-15 15:24:00" "+%s" 2>/dev/null || date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-15 15:24:00" "+%s")"
+RESET_UTC="$(date -u -d "@$RESET_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$RESET_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
+d="$(new_case 12)"; plan "$d" "quota:$EXACT_ERR" codex; plan "$d" ok luna-oc
+run_d "$d" 1765000000 codex "do the step" --out out/c12.md --task C12 --fallback "luna-oc"
 st=$?
-LOCAL_EPOCH="$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-15 15:24:00" "+%s")"
-begin_case 12 "codex usage-limit line (ordinal day, local 12h) -> local epoch"
+begin_case 12 "codex real usage-limit line -> quota, reset parsed, switch, return after faked clock"
 ck "exit 0" 0 "$st"
-ck "note saved with local 15:24 epoch" "$LOCAL_EPOCH" "$(block_epoch "$d" codex)"
-ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+ck "reset parsed as Dec 15th, 2026 3:24 PM" "$RESET_EPOCH" "$(block_epoch "$d" codex)"
+ck "note remembers who took over" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
+ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $RESET_UTC)" "$(cat "$d/stdout")"
+ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c12.md" ] && echo ok || echo missing )"
 end_case
 
-# 13 no regression: an ISO UTC reset still stores the same instant.
-d="$(new_case 13)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00Z" codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c13.md --task C13 --fallback "luna-oc"
+# 13 the case 12 codex block, rerun after the reset (faked clock): codex first, note
+#    cleared, the takeover model was not called, and the return is logged.
+d="$(new_case 13)"; note "$d" "$RESET_EPOCH" codex luna-oc; plan "$d" ok codex; plan "$d" ok luna-oc
+run_d "$d" "$((RESET_EPOCH + 60))" codex "do the step" --out out/c13.md --task C13 --fallback "luna-oc"
 st=$?
-begin_case 13 "no regression: ISO UTC reset -> same UTC epoch"
+begin_case 13 "case 12 rerun after the reset (faked clock) -> codex first, note cleared, return logged"
 ck "exit 0" 0 "$st"
-ck "note still 2027-01-20T09:30:00Z epoch" "$FUTURE_EPOCH" "$(block_epoch "$d" codex)"
+ck "codex ran alone" "codex" "$(calls_of "$d")"
+ck "note cleared" "no" "$( block_has "$d" codex && echo yes || echo no )"
+ck_has "return line" "return: luna-oc -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
 end_case
 
-# 14 lowercase am/pm with an ordinal day must parse exactly like the uppercase form.
-d="$(new_case 14)"; plan "$d" "quota:You’ve hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c14.md --task C14 --fallback "luna-oc"
+# 14 the codex command override: DELEGATE_CODEX_EXEC rewrites the codex exec prefix.
+d="$(new_case 14)"
+got="$(KIT_HOME="$d/kit" DELEGATE_CODEX_EXEC="pipeline-codex" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null')"
+begin_case 14 "DELEGATE_CODEX_EXEC override -> codex alias runs via pipeline-codex"
+ck_has "prefix swapped" "pipeline-codex --sandbox read-only --output-last-message '/tmp/out.md'" "$got"
+ck_no "plain codex exec gone" "codex exec" "$got"
+end_case
+
+# 15 lowercase am/pm with an ordinal day must parse exactly like the uppercase form.
+d="$(new_case 15)"; plan "$d" "quota:You've hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok luna-oc
+run_d "$d" 1765000000 codex "do the step" --out out/c15.md --task C15 --fallback "luna-oc"
 st=$?
-LOWER_EPOCH="$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-03 15:24:00" "+%s")"
-begin_case 14 "codex line lowercase pm (ordinal day) -> same local epoch as PM"
+LOWER_EPOCH="$(date -d "2026-12-03 15:24:00" "+%s" 2>/dev/null || date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-03 15:24:00" "+%s")"
+begin_case 15 "codex line lowercase pm (ordinal day) -> same local epoch as PM"
 ck "exit 0" 0 "$st"
 ck "note saved with local 15:24 epoch" "$LOWER_EPOCH" "$(block_epoch "$d" codex)"
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
