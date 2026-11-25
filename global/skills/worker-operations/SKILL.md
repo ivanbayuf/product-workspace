@@ -36,6 +36,24 @@ Operational content moved from the old worker-routing skill (Variant A, general 
 - **DeepSeek whole-file rewrites:** assemble the prompt in Python from disk (embed the FULL current file(s) + spec — never transcribe by hand), demand a strict output format (one fenced block per whole file; a second file as numbered blocks of EXACT current code followed by its replacement), save the raw response to a file, parse the fences with a regex, and grep every "exact current code" snippet against the file on disk before applying — the model sometimes quotes slightly stale code; apply verbatim-matching blocks, reconcile the rest by hand.
 - Ivan's Claude Code has Emil Kowalski's skill pack installed at `~/.claude/skills/`; Claude Code sessions pick up user-level skills automatically, so design/motion finishing passes get Emil's rules without pasting them into the prompt. The pack differs per machine and gets renamed/updated over time (server had: animate, apple-design, write-swift, choreograph, review-animations, ui-ux-pro-max, impeccable; Mac had: animate-expo, choreograph, review-animations, accessibility-review, ponytail, ui-ux-pro-max — no write-swift). Run `ls ~/.claude/skills/` on the machine Claude actually runs on before naming skills in a prompt, and reference only names that exist there.
 
+## Codex sandbox & pipeline-codex wrapper (this server)
+
+- **`pipeline-codex` wrapper** (`/usr/local/bin/pipeline-codex <codex exec args...>`): sources `/etc/hermes/.env` (shared managed API keys, e.g. `OPENCODE_API_KEY` for provider fallbacks), then runs codex as the dedicated `codexrun` user (`sudo -u codexrun`, HOME=/home/codexrun) with cwd `/home/pipeline-work`. Pipeline Codex work goes through this wrapper, never as the ubuntu user.
+- **Sandbox quirk**: `codex exec --sandbox read-only` FAILS on this server — the bundled bwrap cannot set up loopback networking. Do not fight it, do not install bubblewrap. Use `--sandbox danger-full-access` with the guard moved into the prompt: `codex exec --sandbox danger-full-access "STRICT REVIEW-ONLY..."` (review-only instruction is the guard). For WRITER passes (file-ownership model) the guard becomes the prompt's file scope — "you may ONLY modify <owned files>; do not touch the rest". Do NOT pass `-m gpt-5.1-codex` — ChatGPT-account Codex rejects it with 'model is not supported'; use the account default.
+
+## Artifact handoff contract (preserved from pipeline-roles)
+
+Artifacts are FILES, not context: downstream pipelines read them via `read_file`, never rely on conversational context from upstream. Absolute paths under `~/`, pattern `~/pipeline_<role>_<name>.<ext>`. Missing artifact = pipeline failure (verify with `ls -la ~/pipeline_*.md` after the run).
+
+| Pipeline | Inputs (upstream) | Outputs (downstream) |
+|----------|-------------------|----------------------|
+| Product | — | `pipeline_product_spec.md`, `pipeline_user_stories.md`, `pipeline_acceptance_criteria.md` → Designer, Developer, QA |
+| Designer | Product's 3 | `pipeline_design_spec.md`, `pipeline_design_tokens.json`, `pipeline_prototype.html` → Developer, QA |
+| Developer | Designer's 3 + Product's 2 | `pipeline_implementation.py`, `pipeline_test_results.json`, `pipeline_implementation_report.md` → QA |
+| QA | Developer's 3 + Product's 2 + Designer's 1 | `pipeline_test_plan.md`, `pipeline_test_report.md`, `pipeline_regression_findings.md` → Developer, Release |
+
+Run/stage/attempt provenance for these handoffs is in `references/pipeline-execution-identity.md`.
+
 ## RTK + Graphify MCP Integration (Token Optimization)
 
 **Every worker pass should use both RTK (command output compression) and Graphify MCP (code exploration) for ~90% token reduction.**
