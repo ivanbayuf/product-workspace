@@ -49,3 +49,9 @@
 - Found: suite 54/54 checks, 14/14 cases; owner spot-checks: exact line OK, lowercase dec/3rd/pm OK, no-match returns empty (6h default intact), bash -n clean.
 - Next: Ivan's plain-language summary delivered; awaiting "approved" (merge) or change orders.
 - Status: in_review
+
+## 2026-11-26 00:45 · orchestration (owner session) · claude · Merge + close-out
+- Decided (Ivan): approved — merge and push.
+- Did: ff-merged parse-codex-limit into main (f8cdb3a..3901510), pushed to origin. Suite re-run on main: 54/54. Worktree ~/parser-extend-wt + branch parse-codex-limit left in place pending cleanup order.
+- Next: nothing open.
+- Status: done
