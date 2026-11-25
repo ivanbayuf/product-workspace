@@ -215,6 +215,37 @@ ck_has "switch line shows 07:30Z" "blocked until 2027-01-20T07:30:00Z" "$(cat "$
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
 end_case
 
+# 12 the real codex usage-limit line: curly apostrophe, ordinal day, local 12h time.
+d="$(new_case 12)"; plan "$d" "quota:You’ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again at Dec 15th, 2026 3:24 PM." codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c12.md --task C12 --fallback "luna-oc"
+st=$?
+LOCAL_EPOCH="$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-15 15:24:00" "+%s")"
+begin_case 12 "codex usage-limit line (ordinal day, local 12h) -> local epoch"
+ck "exit 0" 0 "$st"
+ck "note saved with local 15:24 epoch" "$LOCAL_EPOCH" "$(block_epoch "$d" codex)"
+ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+end_case
+
+# 13 no regression: an ISO UTC reset still stores the same instant.
+d="$(new_case 13)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00Z" codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c13.md --task C13 --fallback "luna-oc"
+st=$?
+begin_case 13 "no regression: ISO UTC reset -> same UTC epoch"
+ck "exit 0" 0 "$st"
+ck "note still 2027-01-20T09:30:00Z epoch" "$FUTURE_EPOCH" "$(block_epoch "$d" codex)"
+end_case
+
+# 14 lowercase am/pm with an ordinal day must parse exactly like the uppercase form.
+d="$(new_case 14)"; plan "$d" "quota:You’ve hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c14.md --task C14 --fallback "luna-oc"
+st=$?
+LOWER_EPOCH="$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-03 15:24:00" "+%s")"
+begin_case 14 "codex line lowercase pm (ordinal day) -> same local epoch as PM"
+ck "exit 0" 0 "$st"
+ck "note saved with local 15:24 epoch" "$LOWER_EPOCH" "$(block_epoch "$d" codex)"
+ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
