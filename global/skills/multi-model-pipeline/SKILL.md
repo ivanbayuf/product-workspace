@@ -71,7 +71,7 @@ Small tasks: claude does it in one pass → user approves.
 | 2 | Swarm ∥: extract candidate insights, split by source  | ds-flash + luna-oc, third glm-flash | glm-flash (if not running) → agnes / nemotron → agy |
 | 3 | Draft findings, personas, journeys (with IDs; read originals) | claude       | claude-opus             |
 | 4 | Critique ∥                                            | ds-flash + glm-flash | agnes / nemotron → agy  |
-| 5 | Merge: problems, IA, flows (cite finding IDs)         | codex                | agy → claude-opus       |
+| 5 | Merge: problems, IA, flows (cite finding IDs)         | codex                | luna-oc → agy → claude      |
 | 6 | Polish ★ (Big only)                                   | claude-opus          | ask user                |
 | 7 | Approve                                               | user                 |                         |
 
