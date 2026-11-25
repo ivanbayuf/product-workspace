@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared helpers for orca-kit commands. Bash 3.2 compatible (macOS default).
 
-KIT_HOME="${ORCA_KIT_HOME:-$HOME/.config/orca-kit}"
+# A caller-provided KIT_HOME wins (the tests point it inside the worktree).
+KIT_HOME="${KIT_HOME:-${ORCA_KIT_HOME:-$HOME/.config/orca-kit}}"
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
 # shellcheck source=/dev/null
@@ -28,6 +29,62 @@ repo_root() { git rev-parse --show-toplevel 2>/dev/null || pwd; }
 
 today() { date +%Y-%m-%d; }
 now()   { date "+%Y-%m-%d %H:%M"; }
+
+# Current epoch. DELEGATE_NOW_EPOCH overrides it (tests with fake dates only).
+now_epoch() {
+  if [ -n "${DELEGATE_NOW_EPOCH:-}" ]; then printf '%s\n' "$DELEGATE_NOW_EPOCH"; else date +%s; fi
+}
+iso_utc() { date -u -r "$1" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null; }
+
+# parse_reset_epoch "<model error text>" -> epoch, or nothing when no reset time is readable.
+# Understands ISO dates/times (with or without Z), a date alone (midnight UTC) and a bare
+# "03:00 UTC" / "03:00 GMT" / "03:00Z" time (today UTC, or tomorrow if already past).
+parse_reset_epoch() {
+  prt="$1"
+  prd="$(printf '%s' "$prt" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:?[0-9]{2})?' | head -n1)"
+  if [ -n "$prd" ]; then
+    prn="$(printf '%s' "$prd" | tr ' ' 'T' | sed -E 's/(Z|[+-][0-9]{2}:?[0-9]{2})$//')"
+    case "$prn" in *:*:* ) ;; *) prn="$prn:00" ;; esac
+    pre="$(date -u -j -f "%Y-%m-%dT%H:%M:%S" "$prn" "+%s" 2>/dev/null)" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
+  fi
+  prd="$(printf '%s' "$prt" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -n1)"
+  if [ -n "$prd" ]; then
+    pre="$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "${prd}T00:00:00Z" "+%s" 2>/dev/null)" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
+  fi
+  prt2="$(printf '%s' "$prt" | grep -oiE '[0-9]{1,2}:[0-9]{2}[[:space:]]*(UTC|GMT|Z)' | head -n1 | grep -oE '[0-9]{1,2}:[0-9]{2}')"
+  if [ -n "$prt2" ]; then
+    hh="${prt2%%:*}"; mm="${prt2##*:}"; hh="${hh#0}"; [ -n "$hh" ] || hh=0
+    hh="$(printf '%02d' "$hh")"
+    du="$(date -u "+%Y-%m-%d")"
+    pre="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "$du $hh:$mm:00" "+%s" 2>/dev/null)" && [ -n "$pre" ] || return 1
+    [ "$pre" -le "$(now_epoch)" ] && pre=$((pre + 86400))
+    printf '%s\n' "$pre"; return 0
+  fi
+  return 1
+}
+
+# Blocked-until notes live in $KIT_HOME (runtime state, never in the repo):
+#   <alias>=<epoch>|<alias that took over, or none>
+block_file() { printf '%s\n' "$KIT_HOME/model-blocks.env"; }
+block_get() {
+  bf="$(block_file)"; [ -f "$bf" ] || return 0
+  sed -n "s/^$1=\([0-9][0-9]*\).*$/\1/p" "$bf" | tail -n1
+}
+block_taken_by() {
+  bf="$(block_file)"; [ -f "$bf" ] || return 0
+  sed -n "s/^$1=[0-9][0-9]*|\(.*\)$/\1/p" "$bf" | tail -n1
+}
+block_set() {
+  bf="$(block_file)"; mkdir -p "$KIT_HOME"; bft="$bf.tmp.$$"
+  { [ -f "$bf" ] && sed "/^$1=/d" "$bf"; printf '%s=%s|%s\n' "$1" "$2" "${3:-none}"; } > "$bft" && mv "$bft" "$bf"
+}
+block_clear() {
+  bf="$(block_file)"; [ -f "$bf" ] || return 0
+  bft="$bf.tmp.$$"; sed "/^$1=/d" "$bf" > "$bft" && mv "$bft" "$bf"
+}
+
+# Free models may only see redacted material (AGENTS.md rule 7).
+is_free_model() { case "$1" in agy|nemotron|agnes) return 0 ;; esac; return 1; }
 
 # Known aliases, for menus and validation.
 ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm kimi-code nemotron agnes agy"

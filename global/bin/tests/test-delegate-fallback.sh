@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Offline tests for delegate's automatic fallback + automatic return (PIPE-007).
+# No model calls, no network. Fake errors come from a stub that DELEGATE_TEST_RUN points at;
+# fake dates come from DELEGATE_NOW_EPOCH. Everything (KIT_HOME, notes, logs, outputs) lives
+# in .scratch/pipe007-tests/ INSIDE the worktree, never in ~/.config.
+#
+# Run: bash global/bin/tests/test-delegate-fallback.sh
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+WT="$(cd "$HERE/../../.." && pwd)"
+DELEGATE="$WT/global/bin/delegate"
+LIB="$WT/global/bin/orca-kit-lib.sh"
+SB="$WT/.scratch/pipe007-tests"
+
+PASS=0; FAIL=0
+ROWS="$SB/rows.md"
+
+say()  { printf '%s\n' "$*"; }
+fail() { FAIL=$((FAIL + 1)); CASE_FAIL=$((CASE_FAIL + 1)); say "  FAIL: $*"; }
+ck()   { if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); say "  ok   $1"
+         else fail "$1"; say "         expected: [$2]"; say "         actual:   [$3]"; fi; }
+ck_has() { case "$3" in *"$2"*) PASS=$((PASS + 1)); say "  ok   $1" ;;
+           *) fail "$1 (missing '$2' in output)";; esac; }
+ck_no()  { case "$3" in *"$2"*) fail "$1 (found '$2')" ;;
+           *) PASS=$((PASS + 1)); say "  ok   $1";; esac; }
+
+begin_case() { CASE_N="$1"; CASE_DESC="$2"; CASE_FAIL=0; say ""; say "case $CASE_N: $CASE_DESC"; }
+end_case() {
+  if [ "$CASE_FAIL" -eq 0 ]; then printf '| %s | %s | pass |\n' "$CASE_N" "$CASE_DESC" >> "$ROWS"
+  else printf '| %s | %s | FAIL (%s checks) |\n' "$CASE_N" "$CASE_DESC" "$CASE_FAIL" >> "$ROWS"; fi
+}
+
+rm -rf "$SB"; mkdir -p "$SB/repo"
+: > "$ROWS"
+( cd "$SB/repo" && git init -q ) || { say "cannot init the scratch git repo"; exit 2; }
+mkdir -p "$SB/repo/docs/logs"
+
+# --- stub model runner: reads <plan>/<alias>, exits 1 with the fake error on stderr ---
+STUB="$SB/stub.sh"
+cat > "$STUB" <<'EOS'
+#!/usr/bin/env bash
+alias_name="$1"; out="$2"
+printf '%s\n' "$alias_name" >> "$STUB_CALLS"
+mode="ok"
+[ -f "$STUB_PLAN/$alias_name" ] && IFS= read -r mode < "$STUB_PLAN/$alias_name"
+case "$mode" in
+  ok)      printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
+  quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
+  temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+  *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
+esac
+EOS
+chmod +x "$STUB"
+
+new_case() { # <n> -> prints the case dir
+  d="$SB/c$1"; rm -rf "$d"; mkdir -p "$d/plan"; : > "$d/calls"; printf '%s\n' "$d"
+}
+plan()  { printf '%s\n' "$2" > "$1/plan/$3"; }        # <dir> <mode> <alias>
+note()  { mkdir -p "$1/kit"; printf '%s=%s|%s\n' "$3" "$2" "$4" >> "$1/kit/model-blocks.env"; }
+block_epoch() { sed -n "s/^$2=\([0-9][0-9]*\)|.*/\1/p" "$1/kit/model-blocks.env" 2>/dev/null; }
+block_has()   { grep -q "^$2=" "$1/kit/model-blocks.env" 2>/dev/null; }
+calls_of()    { tr '\n' ' ' < "$1/calls" | sed 's/ *$//'; }
+
+run_d() { # <dir> <fake-now> <delegate args...>
+  d="$1"; n="$2"; shift 2
+  ( cd "$SB/repo" &&
+    env -u ORCA_KIT_HOME KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
+        DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
+        STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
+        "$DELEGATE" "$@" ) > "$d/stdout" 2> "$d/stderr"
+}
+
+NOW=1800000000                                                   # 2027-01-15T08:00:00Z
+FUTURE_ISO="2027-01-20T09:30:00Z"
+FUTURE_EPOCH="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 09:30:00" "+%s")"
+
+say "=== PIPE-007 delegate fallback tests (offline) ==="
+
+# Precheck: the lib must honor a caller-provided KIT_HOME (tests depend on it).
+got="$(KIT_HOME="$SB/probe-kit" bash -c '. "$1"; printf "%s" "$KIT_HOME"' _ "$LIB")"
+begin_case 0 "precheck: lib honors caller KIT_HOME (isolation)"
+ck "KIT_HOME is the caller value" "$SB/probe-kit" "$got"
+case "$got" in "$HOME"/.config/*) fail "KIT_HOME escaped to \$HOME/.config";; esac
+end_case
+
+# 1 quota error with a parseable reset time.
+d="$(new_case 1)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00Z" codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c1.md --task C1 --fallback "luna-oc"
+st=$?
+begin_case 1 "quota, parseable reset -> note saved, next model, switch logged"
+ck "exit 0" 0 "$st"
+ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+ck "note saved with parsed reset" "$FUTURE_EPOCH" "$(block_epoch "$d" codex)"
+ck "note remembers who took over" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
+ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $FUTURE_ISO)" "$(cat "$d/stdout")"
+ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c1.md" ] && echo ok || echo missing )"
+end_case
+
+# 2 after the reset date: original tried first, note cleared, return logged.
+d="$(new_case 2)"; note "$d" "$FUTURE_EPOCH" codex luna-oc; plan "$d" ok codex; plan "$d" ok luna-oc
+run_d "$d" "$((FUTURE_EPOCH + 60))" codex "do the step" --out out/c2.md --task C2 --fallback "luna-oc"
+st=$?
+begin_case 2 "reset passed (fake clock) -> original first, note cleared, return logged"
+ck "exit 0" 0 "$st"
+ck "original ran alone" "codex" "$(calls_of "$d")"
+ck "note cleared" "no" "$( block_has "$d" codex && echo yes || echo no )"
+ck_has "return line" "return: luna-oc -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
+end_case
+
+# 3 quota error with no parseable reset -> 6 hours.
+d="$(new_case 3)"; plan "$d" "quota:quota exceeded for codex, please wait" codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c3.md --task C3 --fallback "luna-oc"
+st=$?
+SIXH="$(date -u -r "$((NOW + 21600))" "+%Y-%m-%dT%H:%M:%SZ")"
+begin_case 3 "quota, unparseable reset -> note expires in 6h"
+ck "exit 0" 0 "$st"
+ck "note is now+6h" "$((NOW + 21600))" "$(block_epoch "$d" codex)"
+ck_has "switch line shows the 6h deadline" "blocked until $SIXH" "$(cat "$d/stdout")"
+end_case
+
+# 4 temporary 5xx -> retry same once, then next for this call only, no note.
+d="$(new_case 4)"; plan "$d" "temp:503 Service Unavailable" codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c4.md --task C4 --fallback "luna-oc"
+st=$?
+begin_case 4 "temporary 5xx -> one retry, then next for this call, no note"
+ck "exit 0" 0 "$st"
+ck "codex retried once then luna" "codex codex luna-oc" "$(calls_of "$d")"
+ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
+ck_has "retry line" "retry: codex" "$(cat "$d/stdout")"
+ck_has "switch line" "fallback: codex -> luna-oc (temporary, no note)" "$(cat "$d/stdout")"
+end_case
+
+# 5 unknown error -> treated as temporary.
+d="$(new_case 5)"; plan "$d" "temp:frobnicator exploded unexpectedly" codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c5.md --task C5 --fallback "luna-oc"
+st=$?
+begin_case 5 "unknown error -> treated as temporary"
+ck "exit 0" 0 "$st"
+ck "retry then next" "codex codex luna-oc" "$(calls_of "$d")"
+ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
+end_case
+
+# 6 guard (a): raw inputs (no --redacted), free model in the list is skipped.
+d="$(new_case 6)"; plan "$d" "quota:quota exceeded; resets 2027-01-20T09:30:00Z" codex
+plan "$d" ok nemotron; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c6.md --task C6 --fallback "nemotron luna-oc"
+st=$?
+begin_case 6 "guard (a): free model skipped on raw inputs, next allowed used"
+ck "exit 0" 0 "$st"
+ck "nemotron never ran" "codex luna-oc" "$(calls_of "$d")"
+ck_has "skip note" "skipping free model nemotron" "$(cat "$d/stdout")"
+ck "note points at the allowed model" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
+end_case
+
+# 7 guard (b): ★ step, primary claude-opus -> park, never switch.
+d="$(new_case 7)"; plan "$d" "quota:usage limit reached; resets 2027-01-20T09:30:00Z" claude-opus
+plan "$d" ok luna-oc
+run_d "$d" "$NOW" claude-opus "do the step" --out out/c7.md --task C7 --star --fallback "luna-oc"
+st=$?
+begin_case 7 "guard (b): ★ step, claude-opus fails -> park, no switch"
+ck "non-zero exit" "nonzero" "$( [ "$st" -ne 0 ] && echo nonzero || echo zero )"
+ck "no switch happened" "claude-opus" "$(calls_of "$d")"
+ck_has "park message" "parked" "$(cat "$d/stdout")"
+ck "no answer written" "missing" "$( [ -e "$SB/repo/out/c7.md" ] && echo present || echo missing )"
+end_case
+
+# 8 guard (c): every list entry blocked -> park, non-zero exit.
+d="$(new_case 8)"; note "$d" "$((NOW + 99999))" codex none; note "$d" "$((NOW + 99999))" luna-oc none
+plan "$d" ok codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c8.md --task C8 --fallback "luna-oc"
+st=$?
+begin_case 8 "guard (c): all entries blocked -> park, non-zero exit"
+ck "non-zero exit" "nonzero" "$( [ "$st" -ne 0 ] && echo nonzero || echo zero )"
+ck "nothing ran" "" "$(calls_of "$d")"
+ck_has "park message" "parked" "$(cat "$d/stdout")"
+end_case
+
+# 9 no --fallback -> unchanged behavior: fail, no switch, no note.
+d="$(new_case 9)"; plan "$d" "quota:quota exceeded; resets 2027-01-20T09:30:00Z" codex
+run_d "$d" "$NOW" codex "do the step" --out out/c9.md --task C9
+st=$?
+begin_case 9 "no --fallback -> unchanged single-model failure"
+ck "non-zero exit" "nonzero" "$( [ "$st" -ne 0 ] && echo nonzero || echo zero )"
+ck "one attempt only" "codex" "$(calls_of "$d")"
+ck_has "failure line" "failed after" "$(cat "$d/stdout")"
+ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
+ck "no answer written" "missing" "$( [ -e "$SB/repo/out/c9.md" ] && echo present || echo missing )"
+end_case
+
+# 10 a model already blocked at call start is skipped without a failed attempt.
+d="$(new_case 10)"; note "$d" "$((NOW + 99999))" codex none; plan "$d" ok codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c10.md --task C10 --fallback "luna-oc"
+st=$?
+begin_case 10 "blocked model skipped at call start"
+ck "exit 0" 0 "$st"
+ck "only luna ran (no failed codex attempt)" "luna-oc" "$(calls_of "$d")"
+ck_has "skip line" "skipping codex (blocked until" "$(cat "$d/stdout")"
+ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c10.md" ] && echo ok || echo missing )"
+end_case
+
+say ""
+say "=== results ==="
+cat "$ROWS"
+say ""
+say "checks passed: $PASS, failed: $FAIL"
+if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi
