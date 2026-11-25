@@ -1,5 +1,28 @@
 {
   "schema_version": 1,
-  "tasks": [],
+  "tasks": [
+    {
+      "id": "PIPE-001",
+      "project": null,
+      "role": null,
+      "owner": "opencode",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/process/pipelines.md",
+        "global/bots/dev.md",
+        "global/bots/product.md",
+        "global/bots/ux.md",
+        "global/bots/ui.md",
+        "global/bin/orca-kit-doctor",
+        "global/config/models.env",
+        "AGENTS.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T03:41:47+00:00",
+      "updated": "2026-11-25T07:00:07+00:00"
+    }
+  ],
   "locks": []
 }
