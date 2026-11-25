@@ -2,7 +2,7 @@
 """Task registry + file-lock helper for product-workspace (Gate 4).
 
 Locks are coordination hints only — Git remains the final conflict detector.
-Single-process, no daemon: read-modify-write on indexes/tasks.yaml.
+Single-process, no daemon: read-modify-write on indexes/tasks.json.
 
 Usage:
   tasklock.py claim TASK_ID --file PATH --owner NAME [--ttl-hours N] [--registry PATH]
@@ -11,44 +11,112 @@ Usage:
   tasklock.py set-status TASK_ID STATUS [--registry PATH]
 
 A claim is refused when another task holds an unexpired lock on the file.
-Expired locks are reclaimed automatically (with a warning).
+Expired locks are reclaimed automatically.
 set-status 'done' releases that task's remaining locks.
 """
 import argparse
+import copy
 import datetime as dt
 import fcntl
+import json
+import math
 import os
+import subprocess
 import sys
 from contextlib import contextmanager
 
-import yaml
 
-DEFAULT_REGISTRY = "indexes/tasks.yaml"
+def _default_registry():
+    # Resolve against the git root so subdirectory invocations work.
+    try:
+        root = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            stderr=subprocess.DEVNULL,
+        ).decode().strip()
+        return os.path.join(root, "indexes/tasks.json")
+    except (OSError, subprocess.CalledProcessError):
+        return "indexes/tasks.json"
+
+
+DEFAULT_REGISTRY = _default_registry()
 DEFAULT_TTL_HOURS = 24
 STATUSES = ("open", "in_progress", "blocked", "in_review", "done", "paused")
+
+# Last loaded state per registry path, for no-op saves.
+_SNAPSHOT = {}
 
 
 def now():
     return dt.datetime.now(dt.timezone.utc)
 
 
+# --- Registry I/O ---------------------------------------------------------
+
+def _write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False, allow_nan=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def _reject_constant(value):
+    raise ValueError(f"non-standard JSON constant {value}")
+
+
+def _parse_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"non-finite JSON number {value}")
+    return number
+
+
+TASK_FIELDS = ("id", "status", "owner", "files")
+LOCK_FIELDS = ("path", "task", "owner", "expires")
+
+
 def load(path):
     try:
         with open(path) as f:
-            data = yaml.safe_load(f) or {}
+            text = f.read()
     except FileNotFoundError:
         sys.exit(f"ERROR: registry not found: {path}")
-    data.setdefault("tasks", [])
-    data.setdefault("locks", [])
+    try:
+        data = json.loads(text, parse_float=_parse_float,
+                          parse_constant=_reject_constant)
+    except json.JSONDecodeError as exc:
+        sys.exit(f"ERROR: invalid JSON in {path}: {exc.msg} "
+                 f"(line {exc.lineno}, column {exc.colno})")
+    except ValueError as exc:
+        sys.exit(f"ERROR: invalid JSON in {path}: {exc}")
+    if not isinstance(data, dict):
+        sys.exit(f"ERROR: invalid registry {path}: expected a JSON object")
+    tasks = data.setdefault("tasks", [])
+    locks = data.setdefault("locks", [])
+    if not isinstance(tasks, list):
+        sys.exit(f"ERROR: invalid registry {path}: tasks must be a list")
+    if not isinstance(locks, list):
+        sys.exit(f"ERROR: invalid registry {path}: locks must be a list")
+    for task in tasks:
+        if not isinstance(task, dict) or any(k not in task for k in TASK_FIELDS):
+            sys.exit(f"ERROR: invalid registry {path}: each task needs "
+                     f"{', '.join(TASK_FIELDS)}")
+        if not isinstance(task["files"], list):
+            sys.exit(f"ERROR: invalid registry {path}: task {task['id']} files must be a list")
+    for lock in locks:
+        if not isinstance(lock, dict) or any(k not in lock for k in LOCK_FIELDS):
+            sys.exit(f"ERROR: invalid registry {path}: each lock needs "
+                     f"{', '.join(LOCK_FIELDS)}")
+    _SNAPSHOT[path] = copy.deepcopy(data)
     return data
 
 
 def save(path, data):
-    # Atomic replace: readers never observe a half-written registry.
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
-    os.replace(tmp, path)
+    # Unchanged data is not rewritten, so a load/save round-trip is a no-op.
+    if path in _SNAPSHOT and data == _SNAPSHOT[path]:
+        return
+    _write(path, data)
+    _SNAPSHOT[path] = copy.deepcopy(data)
 
 
 @contextmanager
@@ -56,7 +124,11 @@ def write_lock(path):
     """Inter-process exclusion: serializes load -> check -> save across
     claim/release/set-status, so two simultaneous claims cannot both pass
     the conflict check. flock is released by the OS if the process dies."""
-    with open(path + ".lock", "w") as f:
+    try:
+        f = open(path + ".lock", "w")
+    except FileNotFoundError:
+        sys.exit(f"ERROR: registry not found: {path}")
+    with f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -191,7 +263,7 @@ def _set_status(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--registry", default=DEFAULT_REGISTRY, help="path to tasks.yaml")
+    p.add_argument("--registry", default=DEFAULT_REGISTRY, help="path to tasks.json")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("claim", help="claim file lock(s) for a task")

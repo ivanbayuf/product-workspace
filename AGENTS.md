@@ -1,0 +1,46 @@
+# product-workspace — agent rules
+
+Shared, Git-centered documentation workspace for multi-product development through Hermes-managed specialist workers (Product → UX → UI → Dev), with independent contributions from Muse and Claude Code. Full context: `README.md`.
+
+## Layout
+
+```text
+global/            # shared process docs, standards, templates, bots, scripts
+  workflows/       # role workflows and handoff rules
+  standards/       # approvals, documentation, coding, portfolio rules
+  templates/       # manifest, brief, PRD, research, case study
+  scripts/         # tasklock.py — task registry + file locks
+  process/         # role docs: prd.md, ux.md, ui.md, dev.md, pipelines.md, task-logs.md
+projects/
+  <project-slug>/
+    manifest.yaml
+    product/  ux/  ui/  engineering/  decisions/  evidence/  portfolio/
+indexes/
+  projects.yaml    # project registry
+  tasks.json       # task registry + file locks (managed by tasklock.py; tasks.yaml kept as legacy backup)
+docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
+```
+
+## Branches
+
+- `main` — canonical approved state. Merged only with explicit user approval.
+- `hermes/work` — shared working branch for Hermes workers. Task-scoped commits only; never force-pushed.
+- `muse/<topic>` — independent Muse proposals; user review before integration.
+- `claude/<topic>` — independent Claude Code work; direct `main` changes only with explicit user authorization.
+
+## Checkout and worktrees
+
+- The main checkout (`~/code/product-workspace`) stays on `main`.
+- New work branches start from the current `main`.
+- Do branch work in a separate git worktree, never by switching the main checkout, because the tooling in `global/bin/` and `global/config/models.env` is symlinked into this checkout from `~/.local/bin` and `~/.config/orca-kit`.
+
+## Rules
+
+1. Git is the canonical source for documentation, decisions, and change history.
+2. Workers own execution and quality; the user alone approves stages, merges, Notion publication, and public releases. No agent approves anything.
+3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
+4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`. A step is not done until its log entry is written.
+5. One active editor per file: claim it with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>` and release it when finished.
+6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
+7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM). Free models (agy, Nemotron, Agnes) get redacted summaries only.
+8. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.

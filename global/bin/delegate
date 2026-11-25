@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker]
+#
+# Hands one pipeline step to another model, in the background, and waits for it.
+# The model's answer is saved to --out, and a task-log entry is added automatically.
+#   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
+#   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
+#   Free models (agy, nemotron, agnes) are refused on Product/UX steps unless you pass
+#   --redacted, confirming the inputs hold no raw research or participant details.
+#   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
+#   because search queries leave your machine.
+#   Safety: a step is stopped after 300s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
+#   end with a finish marker, otherwise the step counts as failed and the text is kept as <file>.partial
+#   (--no-marker turns that check off). A short answer saying it could not read or access its inputs also counts as failed; terminal junk, the opencode banner and a wrapping ```fence are
+#   removed; an existing --out is never overwritten (a -v2 file is written).
+#
+# Run it in the foreground and read the output file only after the ✓/✗ line appears.
+# One --in per file. If `delegate` isn't found: ~/.local/bin/delegate
+#
+# Example (from a bot or a terminal, inside the app repo):
+#   delegate claude-opus "Analyze the opportunity and trade-offs" \
+#     --in docs/product/framing.md --in docs/product/critiques \
+#     --out docs/product/analysis.md --task PRD-001
+. "$(dirname "$0")/orca-kit-lib.sh"
+
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker]
+aliases: $ALIASES"; }
+
+a="$1"; shift || usage
+is_alias "$a" || usage
+instr="$1"; shift || usage
+[ -n "$instr" ] || usage
+
+out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out)       out="$2"; shift 2 ;;
+    --task)      id="$2"; shift 2 ;;
+    --role)      r="$2"; shift 2 ;;
+    --in)        ins="$ins $2"; shift 2 ;;
+    --edit)      mode=edit; shift ;;
+    --redacted)  redacted=1; shift ;;
+    --web)       web=1; shift ;;
+    --timeout)   tmo="$2"; shift 2 ;;
+    --no-marker) marker_check=0; shift ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+[ -n "$out" ] || die "--out <file> is required (where the result is saved)"
+case "$tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
+[ "$a" = agy ] && [ "$mode" = edit ] && die "agy can only run read-only steps here; use codex or glm-flash for --edit"
+if [ "$web" -eq 1 ]; then
+  case "$a" in claude|claude-opus) ;; *) die "--web works with claude or claude-opus only. For desk research use: delegate claude-opus ... --web --redacted, or run it in the Antigravity app." ;; esac
+fi
+
+root="$(repo_root)"
+case "$out" in /*) outabs="$out" ;; *) outabs="$root/$out" ;; esac
+mkdir -p "$(dirname "$outabs")"
+
+# --out must never be one of the inputs (with --edit it would be overwritten by the model's chat reply).
+for i in $ins; do
+  case "$i" in /*) iabs="$i" ;; *) iabs="$PWD/$i" ;; esac
+  [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
+done
+rel="${outabs#$root/}"
+
+# Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
+if [ -z "$r" ]; then
+  r="$(infer_role "$rel")"
+fi
+
+# Data rule, non-interactive so it never hangs inside a bot.
+case "$a" in agy|nemotron|agnes)
+  if { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
+    die "$a is a free model. For $r steps it may only see redacted material. Re-run with --redacted if the inputs contain no raw research or participant details, or use claude/codex."
+  fi ;;
+esac
+if [ "$web" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
+  die "--web sends search queries off your machine. For $r steps add --redacted to confirm the inputs hold no raw research or participant details."
+fi
+
+log="$(task_log "$id")"
+[ -n "$log" ] || die "no task log found. Pass --task <id>"
+
+# Never overwrite earlier output silently (both modes).
+if [ -e "$outabs" ]; then
+  n=2; base="${outabs%.*}"; ext="${outabs##*.}"
+  [ "$base" = "$outabs" ] && ext="" || ext=".$ext"
+  while [ -e "$base-v$n$ext" ]; do n=$((n+1)); done
+  outabs="$base-v$n$ext"; rel="${outabs#$root/}"
+  echo "note: output exists; writing $rel instead"
+fi
+
+inputs=""
+for i in $ins; do inputs="$inputs
+- $i"; done
+[ -n "$inputs" ] || inputs="
+- (none named: use AGENTS.md and the task log to find what you need)"
+
+mkdir -p "$KIT_HOME/prompts" "$KIT_HOME/runs"
+stamp="$(date +%Y%m%d-%H%M%S)"
+pf="$KIT_HOME/prompts/$stamp-delegate-$a.txt"
+runlog="$KIT_HOME/runs/$stamp-delegate-$a.log"
+if [ "$mode" = edit ]; then
+  rules="You may edit code in this repo to do the step. Do not commit, push, or delete branches. Your final answer must be a short Markdown summary: files changed (one line each, with why), how you verified it, and anything left open."
+else
+  rules="Do not edit, create, or delete any files. Your final answer IS the deliverable: complete, ready to save as $rel. No preamble, no chat."
+fi
+[ "$web" -eq 1 ] && rules="$rules
+You may search the web and fetch pages. Cite every outside claim with its URL; mark anything you could not verify."
+cat > "$pf" <<EOP
+You are doing one step of the ${r} pipeline, delegated by the ${r} worker.
+Repo: $root. Follow AGENTS.md there. Process doc: $(role_doc "$r") (current phase only).
+Task log: ${log#$root/} (read its latest entry for context).
+
+Step: $instr
+
+Read these inputs:$inputs
+
+$rules
+Never invent facts, sources, users, or numbers. Mark unknowns as unknown.
+Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read.
+If you cannot open an input, or cannot do the step, do not guess and do not answer from the instructions alone: say in 1-3 sentences what you could not do and why, and finish with a last line containing exactly ===FAILED=== instead.
+Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
+EOP
+
+export DELEGATE_WEB="$web"
+cmd="$(headless_cmd "$a" "$pf" "$outabs" "$mode" "$runlog")" || die "no background mode for '$a'"
+echo "▶ $a ($(alias_model "$a"), $mode, limit ${tmo}s) → $rel"
+start=$(date +%s)
+( cd "$root" && run_limited "$tmo" "$cmd" )
+st=$?; secs=$(( $(date +%s) - start ))
+
+short="$(printf '%s' "$instr" | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-120)"; [ "${#instr}" -gt 120 ] && short="$short..."
+readlist="$(printf '%s' "${ins# }" | sed 's/ /, /g')"; [ -n "$readlist" ] || readlist="see task log"
+
+# Actual model: codex says so in its banner; opencode prints it before the answer; claude is pinned by --model.
+actual="$(alias_model "$a")"
+if [ "$a" = codex ] || [ "$a" = codex-ds ] || [ "$a" = codex-glm ]; then
+  m="$(grep -m1 -i -E '^model:' "$runlog" 2>/dev/null | sed 's/^[Mm]odel:[[:space:]]*//')"
+  [ -n "$m" ] && actual="$a ($m)"
+fi
+
+fail_reason=""
+if [ "$st" -eq 142 ]; then
+  fail_reason="timed out after ${tmo}s and was stopped"
+elif [ "$st" -ne 0 ]; then
+  fail_reason="exit $st (limit, login, or model ID)"
+elif [ ! -s "$outabs" ]; then
+  fail_reason="no output"
+else
+  info="$("$(dirname "$0")/orca-kit-clean" "$outabs")"
+  bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
+  mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"
+  heading="$(printf '%s\n' "$info" | sed -n 's/^heading=//p')"
+  sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+  nbytes="$(printf '%s\n' "$info" | sed -n 's/^bytes=//p')"
+  [ -n "$bm" ] && actual="$a ($bm)"
+  if [ "$mk" = failed ]; then
+    mv "$outabs" "$outabs.partial"
+    fail_reason="the model said it could not do the step: ${heading:-no reason given}. Kept as ${rel}.partial"
+  elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
+    mv "$outabs" "$outabs.partial"
+    fail_reason="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
+  elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
+    mv "$outabs" "$outabs.partial"
+    fail_reason="the answer says the model could not read or access its inputs (not a real answer): ${heading:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
+  fi
+fi
+
+export LOG_MODEL="$actual"
+if [ -z "$fail_reason" ]; then
+  echo "✓ $a done in ${secs}s → $rel   [model: $actual]"
+  append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
+    "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${nbytes:-?} bytes, ${secs}s)" \
+    "${heading:-no heading}" \
+    "$r owner reviews $rel and continues the pipeline" "done"
+else
+  [ -s "$outabs" ] || rm -f "$outabs"
+  echo "✗ $a failed after ${secs}s: $fail_reason"
+  echo "  Try: fallback, or delegate with another alias."
+  append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed → $rel" "$fail_reason" \
+    "retry with another alias (see pipelines.md fallbacks)" "failed"
+  exit 1
+fi

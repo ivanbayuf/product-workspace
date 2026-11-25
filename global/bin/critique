@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias]
+# Max 2 critics. --swap replaces the second critic (e.g. UX Path B: --swap glm-flash).
+# Runs the role's critics in parallel, read-only. Each writes its own file in
+# docs/<role>/critiques/, and each gets a task-log entry automatically.
+. "$(dirname "$0")/orca-kit-lib.sh"
+
+target="$1"; shift || true
+[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias]"
+
+id=""; r=""; swap=""; only=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --task)  id="$2"; shift 2 ;;
+    --role)  r="$2"; shift 2 ;;
+    --swap)  swap="$2"; shift 2 ;;
+    --extra) die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
+    --only)  only="$2"; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+
+root="$(repo_root)"
+abs="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
+rel="${abs#$root/}"
+
+# Infer role from docs/<role>/..., projects/<slug>/<role>/..., or code → dev.
+if [ -z "$r" ]; then
+  r="$(infer_role "$rel")"
+fi
+[ "$r" = "ui" ] && die "UI has no model critique by design. You critique UI work."
+
+critics_var="CRITICS_$(echo "$r" | tr '[:lower:]' '[:upper:]')"
+eval "critics=\${$critics_var}"
+[ -n "$only" ] && critics="$only"
+if [ -n "$swap" ]; then set -- $critics; critics="$1 $swap"; fi
+set -- $critics; [ $# -le 2 ] || die "max 2 critics (got: $critics)"
+
+focus() {
+  case "$r:$1" in
+    product:agy)   echo "other perspectives, overlooked users, feasibility and implementation constraints" ;;
+    product:codex) echo "evidence gaps, scope clarity, requirements structure" ;;
+    ux:agy)        echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
+    ux:ds-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
+    ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
+    dev:codex)     echo "security, code quality, patterns, defects" ;;
+    dev:agy)       echo "architecture and testability" ;;
+    *)             echo "the weakest assumptions, reasoning gaps, and the strongest counterargument" ;;
+  esac
+}
+
+# Data rule: free critics on UX/Product docs need a redacted file.
+free=""
+for c in $critics; do case "$c" in agy|nemotron|agnes) free="$free $c";; esac; done
+if [ -n "$free" ] && { [ "$r" = "ux" ] || [ "$r" = "product" ]; }; then
+  printf "Free models (%s ) will read %s.\nIt must not contain raw interview data or participant details. Continue? [y/N] " "$free" "$rel"
+  read -r ok; case "$ok" in y|Y) ;; *) die "stopped. Make a redacted summary and critique that instead.";; esac
+fi
+
+log="$(task_log "$id")"
+[ -n "$log" ] || { printf "Task id for the log (e.g. UX-014): "; read -r id; log="$(task_log "$id")"; }
+
+outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts"
+pids=""; outs=""
+for c in $critics; do
+  is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
+  out="$outdir/$(today)-$c.md"; n=2
+  while [ -e "$out" ]; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
+  pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-critique-$c.txt"
+  cat > "$pf" <<EOF
+You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.
+Review: $abs
+Focus: $(focus "$c")
+Context if needed: AGENTS.md in $root, and $(role_doc "$r") (current phase only).
+
+Reply in concise Markdown:
+## Top issues (max 7)
+For each: what's wrong · evidence (quote the line or name the section) · why it matters · suggested fix.
+## Keep (max 3)
+## Confidence
+One line: how sure you are and what you couldn't check.
+Never invent facts, sources, or numbers. Mark unknowns as unknown.
+Open and read the file under review before you answer. If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
+Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
+EOF
+  cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }
+  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) &
+  pids="$pids $!"; outs="$outs $c=$out"
+  echo "▶ $c → ${out#$root/}"
+done
+
+[ -n "$pids" ] || die "no critics ran"
+echo "Running in parallel…"
+fail=0; i=0
+for p in $pids; do
+  i=$((i+1))
+  pair="$(echo $outs | cut -d' ' -f$i)"; c="${pair%%=*}"; out="${pair#*=}"
+  ok=0
+  if wait "$p" && [ -s "$out" ]; then
+    info="$("$(dirname "$0")/orca-kit-clean" "$out")"
+    mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+    if [ "$mk" = ok ] && [ "$sus" != yes ]; then ok=1
+    else
+      mv "$out" "$out.partial"
+      if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial"
+      elif [ "$sus" = yes ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#$root/}.partial"
+      else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#$root/}.partial"; fi
+    fi
+  fi
+  if [ "$ok" -eq 1 ]; then
+    echo "✓ $c"
+    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/}" "see file" \
+      "$r owner revises using docs/$r/critiques/$(today)-*" "done"
+  else
+    [ -s "$out" ] || rm -f "$out"
+    echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
+    if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
+    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed" "$why" \
+      "rerun with another critic" "failed"
+    fail=$((fail+1))
+  fi
+done
+echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"
+[ "$fail" -eq 0 ]

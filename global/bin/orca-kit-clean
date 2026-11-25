@@ -1,0 +1,35 @@
+#!/usr/bin/env perl
+# orca-kit-clean <file>
+# Cleans a model's saved answer in place and prints what it found:
+#   - removes terminal color codes
+#   - removes the "> build · <model>" banner that `opencode run` prints, and reports the model
+#   - removes a wrapping ```fence the model added around the whole answer
+#   - checks the final "===END===" line (the finish marker) or "===FAILED===" (the model says it could not do the step) and removes it
+#   - flags short answers that say they could not read or access something (suspect=yes)
+# Prints: model=...  marker=ok|failed|missing  bytes=N  suspect=yes|no  heading=...
+use strict; use warnings;
+my $f = shift or die "usage: orca-kit-clean <file>\n";
+open(my $in, '<', $f) or die "cannot read $f\n";
+local $/; my $t = <$in>; close $in;
+$t = '' unless defined $t;
+$t =~ s/\e\[[0-9;]*[A-Za-z]//g;
+my @l = split /\n/, $t, -1;
+my $model = '';
+shift @l while @l && $l[0] =~ /^\s*$/;
+if (@l && $l[0] =~ /^>\s+\S+\s+\x{C2}\x{B7}\s+(\S+)\s*$/) { $model = $1; shift @l; }
+elsif (@l && $l[0] =~ /^>\s+\S+\s+\S\s+(\S+)\s*$/) { $model = $1; shift @l; }
+shift @l while @l && $l[0] =~ /^\s*$/;
+pop @l while @l && $l[-1] =~ /^\s*$/;
+my $marker = 'missing';
+if (@l && $l[-1] =~ /^\s*===END===\s*$/) { pop @l; $marker = 'ok'; pop @l while @l && $l[-1] =~ /^\s*$/; }
+elsif (@l && $l[-1] =~ /^\s*===FAILED===\s*$/) { pop @l; $marker = 'failed'; pop @l while @l && $l[-1] =~ /^\s*$/; }
+if (@l >= 2 && $l[0] =~ /^```[A-Za-z0-9_-]*\s*$/ && $l[-1] =~ /^```\s*$/) { shift @l; pop @l; }
+my $out = join("\n", @l); $out .= "\n" if length $out;
+open(my $o, '>', $f) or die "cannot write $f\n"; print $o $out; close $o;
+my $h = ''; for (@l) { if ($_ =~ /\S/) { $h = $_; last } }
+$h =~ s/^[#*\s]+//; $h =~ s/[|\r]//g; $h = substr($h, 0, 80);
+# A short answer saying it could not read / open / access something is a non-answer, even with a finish marker.
+my $suspect = 'no';
+if (length($out) < 1500 && $out =~ /(can['\x{2019}]?t|cannot|could not|couldn['\x{2019}]?t|unable to|not available|(?:do not|don['\x{2019}]?t) have access|were not (?:provided|supplied))[^.\n]{0,90}(access|read|open|find|inspect|see|available|provided|supplied|contents)/i) { $suspect = 'yes'; }
+my $first = ''; for (@l) { if ($_ =~ /\S/) { $first = $_; last } } $first = substr($first, 0, 160); $first =~ s/[\r|]//g;
+printf "model=%s\nmarker=%s\nbytes=%d\nsuspect=%s\nheading=%s\n", $model, $marker, length($out), $suspect, $h;

@@ -1,4 +1,7 @@
 # transient files from global/scripts/tasklock.py (never commit)
-indexes/tasks.yaml.lock
-indexes/tasks.yaml.tmp
+indexes/tasks.json.lock
+indexes/tasks.json.tmp
 __pycache__/
+
+# local secrets (never commit)
+global/config/keys.env
