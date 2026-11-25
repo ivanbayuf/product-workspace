@@ -1,7 +1,7 @@
 ---
 name: multi-model-pipeline
 description: "Run the multi-model Product → UX → UI → Dev pipeline."
-version: 1.1.0
+version: 1.1.1
 author: Ivan Bayu
 license: MIT
 metadata:
@@ -152,6 +152,7 @@ Rules:
 6. Tests change only with codex approval in Dev step 3.
 7. Claude runs at normal effort, never max. The log records the model that actually ran.
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
+9. Code changes are made only by the model assigned to the step. A bot that is not the assigned model never edits source files itself.
 
 ## Data rule
 
