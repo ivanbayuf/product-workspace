@@ -1,7 +1,7 @@
 ---
 name: multi-model-pipeline
 description: "Run the multi-model Product → UX → UI → Dev pipeline."
-version: 1.1.1
+version: 1.2.0
 author: Ivan Bayu
 license: MIT
 metadata:
@@ -102,9 +102,9 @@ Small tasks: ds-flash → glm-flash fix loop → user approves.
 
 Hermes bots: run CLI workers (codex, claude, agy) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps.
 
-## 4. Fallbacks: the user approves every one
+## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below
 
-- Never switch models automatically. When a model fails, PARK the step and ask. One exception: when codex fails (quota, error, timeout), switch to luna-oc automatically without asking, and report the switch afterwards.
+- Never switch models automatically. When a model fails, PARK the step and ask. One exception: when the step's §3 fallback list was provided to the runner, it may switch automatically without asking, by failure class: quota or usage limit -> save a "blocked until" note per model (parsed reset time, else 6 hours), use the next model in the list, and when the date passes try the original again and clear the note; temporary errors (timeout, overload, 5xx) -> retry once, then use the next model for that call only. Guards, never violated: raw-research steps never auto-switch to free models (agy, nemotron, agnes); claude-opus is never auto-dropped on a ★ step; if no allowed model remains in the list, park and ask. Every switch, in either direction, is logged in the task log and reported; no asking.
 - Recommended option = the first model in that step's fallback list that hasn't failed and didn't write the work being checked.
 - Batch: if several models in the same parallel group fail, ask once for the whole group. Phases run sequentially, so decisions are never collected across the whole pipeline.
 - Swarm: if a worker fails, park and ask, with "continue with fewer workers" as an option.
