@@ -22,6 +22,51 @@
       "status": "done",
       "created": "2026-11-25T03:41:47+00:00",
       "updated": "2026-11-25T07:00:07+00:00"
+    },
+    {
+      "id": "PIPE-002",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        ".pipeline/plans/backlog.md",
+        "docs/logs/PIPE-002.md"
+      ],
+      "status": "in_progress",
+      "created": "2026-11-25T07:00:41+00:00",
+      "updated": "2026-11-25T16:06:46+00:00"
+    },
+    {
+      "id": "PIPE-004",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T09:00:49+00:00",
+      "updated": "2026-11-25T09:10:16+00:00"
+    },
+    {
+      "id": "PIPE-005",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/config/models.env",
+        "global/bin/fallback",
+        ".pipeline/plans/backlog.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T15:54:27+00:00",
+      "updated": "2026-11-25T16:14:54+00:00"
     }
   ],
   "locks": []

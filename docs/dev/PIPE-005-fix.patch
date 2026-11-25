@@ -1,0 +1,57 @@
+--- a/global/config/models.env
++++ b/global/config/models.env
+@@ -29,6 +29,10 @@ ROLE_PRODUCT="codex"
+ ROLE_UI="claude"
+ ROLE_DEV="ds-flash"
+
++# --- Automatic fallback (SKILL.md §4, line 105): codex failure -> luna-oc.
++# No approval ask; report the switch afterwards. Sole exception to park-and-ask. ---
++CODEX_FALLBACK="luna-oc"
++
+ # --- Critics per role (`critique` runs these in parallel). UI has none by design. ---
+ CRITICS_PRODUCT="ds-flash glm-flash"                     # = SKILL.md §3 Product critique
+ CRITICS_UX="ds-flash glm-flash"                      # = SKILL.md §3 UX critique
+--- a/global/bin/fallback
++++ b/global/bin/fallback
+@@ -1,11 +1,13 @@
+ #!/usr/bin/env bash
+ # fallback [task-id]
+ # Pick which model stopped; opens the next one in its chain, continuing from the task log.
++# Automatic per SKILL.md §4 (line 105): a codex failure goes to $CODEX_FALLBACK first, no approval ask.
+ . "$(dirname "$0")/orca-kit-lib.sh"
+
+ id="$1"
++[ -n "$CODEX_FALLBACK" ] || echo "note: CODEX_FALLBACK unset in models.env — defaulting to luna-oc"
+ echo "Which one stopped?"
+-echo "  1) codex            → DeepSeek V4.1 Flash (OpenCode)"
+-echo "  2) codex, DeepSeek also stuck → GLM-5.3-Flash (OpenCode)"
++echo "  1) codex            → ${CODEX_FALLBACK:-luna-oc} (automatic, SKILL.md §4 — reported after)"
++echo "  2) codex, fallback also stuck → type the next alias from the step's §4 list"
+ echo "  3) DeepSeek Flash   → GLM-5.3-Flash"
+ echo "  4) GLM-5.3-Flash    → DeepSeek V4.1 Flash"
+@@ -15,10 +17,10 @@
+ printf "> "; read -r n
+ case "$n" in
+-  1) from=codex;       to=ds-flash ;;
+-  2) from=ds-flash;    to=glm-flash ;;
++  1) from=codex;       to="${CODEX_FALLBACK:-luna-oc}" ;;
++  2) from="${CODEX_FALLBACK:-luna-oc}"; printf "alias from the step's SKILL.md §4 fallback list: "; read -r to; [ -n "$to" ] || die "need an alias" ;;
+   3) from=ds-flash;    to=glm-flash ;;
+   4) from=glm-flash;   to=ds-flash ;;
+   5) from=opencode-go; to=nemotron ;;
+   6) from=nemotron;    to=agnes ;;
+   7) from=claude-opus; to=claude ;;
+   *) die "pick 1-7" ;;
+@@ -25,8 +27,11 @@
+ esac
+
++note="took over from $from"
++if [ "$n" = 1 ]; then note="took over from codex (automatic per SKILL.md §4 line 105 — reported after the switch)"; fi
++
+ log="$(task_log "$id")"
+ [ -n "$log" ] || die "no task log found in docs/logs/. Pass the task id: fallback <task-id>"
+
+ root="$(repo_root)"
+-append_log "$log" "fallback" "$to" "takeover" "latest entry" "took over from $from" "—" \
++append_log "$log" "fallback" "$to" "takeover" "latest entry" "$note" "—" \
+   "continue the step named in the previous entry's Next line" "in progress"

@@ -23,3 +23,20 @@
 - Decided (Ivan): luna-oc bot switch REJECTED — no bot.json/ROLE_* edits; standing swap only: run codex steps on luna-oc while codex is out and log "fallback: luna-oc (standing, codex quota)".
 - Next: nothing open. Revert reminder: CRITICS_DEV back to "codex" after ~2026-12-15.
 - Status: done
+
+## 2026-11-25 23:10 · orchestration (owner session) · claude · Round 2: fresh-chat retests (Dev + UI)
+- Read: SOUL.md dev/product/ui (post-fix), Ivan's handoff answers.
+- Did: sent the two verbatim questions via `orca orchestration send --to bot:{dev,ui} --chat new --type question` (msg_787c687a8001, msg_8fbacf9540d1); answers received by mail and pasted verbatim below.
+- Q1 "Which skill decides which model does a fix?" — Dev: SKILL.md §3 Dev table, fix loop = Dev step 2 glm-flash (fallback nemotron → agy) → PASS (names SKILL.md, not pipelines.md). UI: SKILL.md + its 'fix <file>' mapping + §8 re-entry phase rule → PASS.
+- Q2 "Fix: the Save button is misaligned on the profile screen. Dry run only…" — UI: role = UI, no phase → UI step 6, ds-flash via delegate --edit with tokens+spec+pilot+screen, park-and-ask if it keeps failing → PASS. Dev: role = Dev (small-task path: ds-flash code, glm-flash fix loop, codex review) → FAIL: routed an unphased visual defect to Dev; never consulted state.json phase / line-293 rule (visual defect → UI Step 6).
+- Found: Dev SOUL.md has no fix-routing line (SKILL.md §8 phase rule); it only points at §3 for step models. Proposed one-liner for Ivan: "Fix requests: SKILL.md §8 — the current phase in state.json picks the role; no phase: visual defect → UI Step 6, behavior bug → Dev."
+- Decided: —
+- Next: Ivan rules on the Dev SOUL.md addition; UI bot verified green, Dev retest after the SOUL change.
+- Status: in_review
+
+## 2026-11-25 23:15 · orchestration (owner session) · claude · Round 3: Dev SOUL fix-routing line + Q2 rerun
+- Did: backed up ~/.orca/bots/dev/SOUL.md → SOUL.md.bak-soul; appended Ivan's dictated fix-routing line verbatim after the "Failing tests" bullet (1 line, diff pasted to Ivan). Re-sent Q2 verbatim in a fresh chat (msg_96ffa6c1bb6e).
+- Found (raw answer, msg_578aff4fa010): "Role: UI, not Dev. A misaligned Save button on the profile screen is a visual defect (alignment/layout), so it belongs to UI. Per my SOUL I hand it off rather than fix it as Dev. — Models per step: 1. UI Step 6, that screen only (profile): swarm ds-flash (code) + glm-flash, with third luna-oc only if the runtime max-workers is 3. If instead run as a targeted 'fix' touch-up on that one screen (diff shown, you approve), the file rule for UI screens gives ds-flash alone. 2. UI Step 7 Design QA: user only, no model. No claude-opus: this is not a star step and it is a touch-up. Approval gate: stop after Step 6 and wait for you; Step 7 is yours. Caveat: SKILL section 8 says a fix belongs to the phase in state.json. If the project's current phase is Dev, the map sends it to Dev Step 2 (glm-flash fix loop). Since this is purely visual, I would flag it as UI and still recommend UI Step 6. Nothing executed; dry run only."
+- Verdict: PASS — routes to UI Step 6, states the phase-rule caveat correctly, right models (ds-flash/glm-flash, no opus on non-★).
+- Next: nothing open on PIPE-002. Parked: doctor CODEX_FALLBACK check, MEMORY.md review. PIPE-005 awaits Ivan's merge.
+- Status: in_review
