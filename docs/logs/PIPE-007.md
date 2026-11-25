@@ -58,3 +58,12 @@
 - Found (reviewer items resolved): offset bug fixed; spec/impl record wording reconciled; suite cleanup added. Open governance item for Ivan: §4 heading "the user approves every one" + batch/swarm/critique park-and-ask rules read as conflicting with the new auto-fallback line — Ivan's call whether to annotate §4 further.
 - Next: Ivan's plain-language summary delivered; awaiting "approved" (merge) or change orders.
 - Status: in_review
+
+## 2026-11-26 00:05 · orchestration (owner session) · claude · Implementation merged; SKILL held; follow-ups opened
+- Decided (Ivan): implementation approved — merge and push implementation commits only; SKILL.md commit 96589ed HELD.
+- Did: held commit moved to branch skill-line105-general-rule; delegate-auto-fallback rebased to drop 96589ed (cherry-pick d472c26→6c8b229, a0a2eeb→5f87062 onto main); ff-merged 8eb1d62..5f87062 and pushed; suite re-run on main, 46/46. Held commit amended with Ivan's second requirement: §4 heading reword (now 598f660, 2 lines: line 105 + heading; 399 lines). Back to delegate-auto-fallback in the worktree.
+- Follow-up 1 (proposal only, not applied): all four bot SOULs' delegate instructions did NOT pass --fallback; drafted a one-line addition (dev, product) / one-line reword (ux, ui) telling bots to pass --fallback (§3 order), --star, --redacted; diffs shown to Ivan.
+- Follow-up 2 (held, 598f660): heading "## 4. Fallbacks: the user approves every one" → "## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below".
+- Hermes spec delivered as ready-to-paste prompt in chat.
+- Next: Ivan's "approved" on (a) the SOUL diffs, (b) held commit 598f660 merge.
+- Status: in_review
