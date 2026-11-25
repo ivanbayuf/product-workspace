@@ -85,3 +85,8 @@
 ## 2026-11-26 01:15 · orchestration (owner session) · claude · Held commit approved: merged as v1.2.0
 - Decided (Ivan): approved — merge 598f660 (reconciled as 72a3848) + bump SKILL.md to v1.2.0 in the same commit + this log entry.
 - Did: reconciled the held commit onto main (Hermes note kept above the reworded §4 heading); version 1.1.1 -> 1.2.0 (§4 rule changed). Merging and pushing; then closing backlog item 9 and verifying the VPS clone pick-up.
+
+## 2026-11-26 01:25 · orchestration (owner session) · claude · Merge of held commit as v1.2.0 + backlog 9 closed
+- Did: version bump 1.1.1 -> 1.2.0 + this log entry amended into the held commit (5339e24); ff-merged and pushed. Backlog item 9 CLOSED with Ivan's note (opus guard enforced in delegate, tested; --star stays as explicit marker) — 91b4035, pushed. PIPE-007 done.
+- Found (blocked): ~/pipeline-skill-master is not on this Mac and the VPS is unreachable from here — no ssh alias in ~/.ssh/config, no paired Orca server (knownEnvironments empty), no Hermes agent session. Confirmed instead: origin/main == local main (91b4035) with SKILL.md v1.2.0, general §4 rule + heading + Hermes note — exactly what the VPS auto-pull will fetch.
+- Next: Ivan confirms on the VPS (git -C ~/pipeline-skill-master log -1 after the next 10-min pull), or provides the ssh alias / Orca environment name for a direct check.
