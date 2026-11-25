@@ -38,3 +38,9 @@
 - Decided (owner session): reviewer's core objection contradicts the design Ivan approved 2026-11-25 ("menu asks what stopped; the switch itself gets no approval ask") — the script cannot detect failures, it is invoked by the operator. Verdict recorded faithfully; merge call is Ivan's.
 - Next: Ivan reads the review report and merges or orders the wording fix (§4→§3 label) + case-2 alias validation.
 - Status: in_review
+
+## 2026-11-25 23:25 · orchestration (owner session) · claude · Merge + close-out
+- Decided (Ivan): reviewer's "no" understood — failure detection stays manual; auto-detection + the two nits parked as backlog items 6-8.
+- Did: ff-merged codex-fallback-auto into main (1c5f973..74b356f), pushed to origin (main → main). Live config picks up CODEX_FALLBACK immediately via the ~/.config/orca-kit symlink. Backlog updated. Worktree ~/codex-fallback-wt + branch codex-fallback-auto left in place pending cleanup order.
+- Next: nothing open.
+- Status: done
