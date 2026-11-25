@@ -70,3 +70,9 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 
 - State-key ITEM component allows one dot: keys like `ui.4/tokens.json` are valid (`ITEM_COMPONENT_RE = ^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`); phase/step stay strict.
 - append-run OVERWRITES run_id and time on existing state entries, so a resumed entry always carries the completing run's ID.
+
+## Token-efficient exploration (RTK + Graphify)
+
+- Prefix shell commands with `rtk` (`rtk xcodebuild -scheme <app>`, `rtk git diff`, `rtk cargo test`) so the worker sees compressed stdout/stderr instead of raw build/test output — this is what keeps a build-loop pass inside a sane token budget.
+- For code exploration, point workers at the Graphify MCP tools instead of reading many source files: `mcp_graphify_query_graph "<question>"` for scoped subgraphs, `mcp_graphify_shortest_path "<A>" "<B>"` for relationships, `mcp_graphify_get_node "<Name>"` for one symbol.
+- Keep the graph current: `graphify update .` after code changes (AST-only, no API cost).
