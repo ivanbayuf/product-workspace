@@ -102,7 +102,7 @@ Small tasks: ds-flash → glm-flash fix loop → user approves.
 
 ## 4. Fallbacks: the user approves every one
 
-- Never switch models automatically. When a model fails, PARK the step and ask.
+- Never switch models automatically. When a model fails, PARK the step and ask. One exception: when codex fails (quota, error, timeout), switch to luna-oc automatically without asking, and report the switch afterwards.
 - Recommended option = the first model in that step's fallback list that hasn't failed and didn't write the work being checked.
 - Batch: if several models in the same parallel group fail, ask once for the whole group. Phases run sequentially, so decisions are never collected across the whole pipeline.
 - Swarm: if a worker fails, park and ask, with "continue with fewer workers" as an option.
