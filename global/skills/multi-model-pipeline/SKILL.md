@@ -1,0 +1,371 @@
+---
+name: multi-model-pipeline
+description: "Run the multi-model Product → UX → UI → Dev pipeline."
+version: 1.0.0
+author: Ivan Bayu
+license: MIT
+metadata:
+  hermes:
+    tags: [pipeline, orchestration, multi-model]
+    category: pipeline-roles
+---
+
+# Multi-model pipeline operating rules
+
+## When to Use
+
+Load whenever the user asks to run a project through the multi-model pipeline, or any Product/UX/UI/Dev phase step within it.
+
+Orchestrator runs every project through four phases in order: Product → UX → UI → Dev. The user approves the end of every phase and every model fallback.
+
+## 1. Models
+
+| Alias       | Model                           | Plan        | Tier            |
+|-------------|---------------------------------|-------------|-----------------|
+| ds-flash    | DeepSeek V4.1 Flash             | OpenCode Go | Cheap           |
+| glm-flash   | GLM-5.3-Flash                   | OpenCode Go | Cheap           |
+| agnes       | Agnes (NOT SET UP)              | Free        | Cheap (backup)  |
+| nemotron    | Nemotron (NOT SET UP)           | Free        | Cheap (backup)  |
+| agy         | Gemini 4 Hydrogen (Antigravity) | Free        | Medium          |
+| luna-oc     | GPT-6 Luna via OpenCode         | OpenCode Go | Medium          |
+| codex       | GPT-6 Luna via Codex            | Codex Go    | Medium          |
+| claude      | Claude Sonnet                   | Claude Pro  | High            |
+| claude-opus | Claude Opus                     | Claude Pro  | Highest         |
+
+Within a tier, prefer best value (performance for the price) first:
+- Cheap: ds-flash, glm-flash → agnes, nemotron
+- Medium: agy → luna-oc → codex (luna-oc for swarms, codex for drafting, merging, review)
+
+agnes and nemotron are NOT SET UP: skip them in all fallback recommendations and never list them as an option, until Ivan gives a call path for them.
+
+## 2. Case priority
+
+- Medium case: stops at ds-flash / glm-flash
+- High case: stops at agy, Luna or claude
+- Critical case (★): ends with claude-opus. claude-opus runs ONLY on ★ steps.
+
+## 3. Pipeline
+
+∥ = parallel. Swarms have a maximum of 2 workers.
+
+### Product (critical) → PRD.md
+| # | Role                                          | Primary                  | Fallback list               |
+|---|-----------------------------------------------|--------------------------|-----------------------------|
+| 1 | Swarm ∥: problem hypotheses, users, risks     | ds-flash + luna-oc       | glm-flash → agnes → agy     |
+| 2 | Draft framing from swarm output               | codex                    | luna-oc → agy → claude      |
+| 3 | Critique ∥                                    | ds-flash + glm-flash     | agnes / nemotron → agy      |
+| 4 | Merge: brief, scope, PRD, acceptance criteria | codex                    | luna-oc → agy → claude      |
+| 5 | Review                                        | claude                   | claude-opus                 |
+| 6 | Polish ★                                      | claude-opus              | ask user                    |
+| 7 | Approve                                       | user                     |                             |
+
+### UX (high; Big tasks = critical) → ux-synthesis.md
+Small tasks: claude does it in one pass → user approves.
+| # | Role                                                  | Primary              | Fallback list           |
+|---|-------------------------------------------------------|----------------------|-------------------------|
+| 1 | Research, public sources, every claim has a URL (only if gaps) | agy         | luna-oc → claude        |
+| 2 | Swarm ∥: extract candidate insights, split by source  | ds-flash + luna-oc   | glm-flash → agy         |
+| 3 | Draft findings, personas, journeys (with IDs; read originals) | claude       | claude-opus             |
+| 4 | Critique ∥                                            | ds-flash + glm-flash | agnes / nemotron → agy  |
+| 5 | Merge: problems, IA, flows (cite finding IDs)         | codex                | agy → claude-opus       |
+| 6 | Polish ★ (Big only)                                   | claude-opus          | ask user                |
+| 7 | Approve                                               | user                 |                         |
+
+### UI → tokens.json + screens
+| # | Role                                   | Case     | Primary              | Fallback list     |
+|---|----------------------------------------|----------|----------------------|-------------------|
+| 1 | Moodboards                             |          | user                 |                   |
+| 2 | 2–3 visual directions → user picks     | High     | claude               | claude-opus       |
+| 3 | Design system draft                    | Critical | claude               | claude-opus       |
+| 4 | Design system polish ★ + lint script   | Critical | claude-opus          | ask user          |
+| 5 | Pilot screen → user approves           | High     | claude               | claude-opus       |
+| 6 | Swarm ∥: remaining screens, by screen  | Medium   | ds-flash + glm-flash | nemotron → agy    |
+| 7 | Design QA                              |          | user                 |                   |
+
+### Dev → code + review.md
+Small tasks: ds-flash → glm-flash fix loop → user approves.
+| # | Role                                         | Case     | Primary                               | Fallback list           |
+|---|----------------------------------------------|----------|---------------------------------------|-------------------------|
+| 1 | Swarm ∥: code / tests, per feature           | Medium   | ds-flash (code) + glm-flash (tests)   | nemotron → agy          |
+| 2 | Build/test fix loop, max 3 rounds            | Medium   | glm-flash                             | nemotron → agy          |
+| 3 | Review: security + PRD acceptance criteria   | High     | codex                                 | luna-oc → agy → claude  |
+| 4 | Hard bugs / still failing after 3 rounds ★   | Critical | claude-opus                           | claude                  |
+| 5 | Approve                                      |          | user                                  |                         |
+
+## 4. Fallbacks: the user approves every one
+
+- Never switch models automatically. When a model fails, PARK the step and ask.
+- Recommended option = the first model in that step's fallback list that hasn't failed and didn't write the work being checked.
+- Batch: if several models in the same parallel group fail, ask once for the whole group.
+- Swarm (2 workers): if one fails, park and ask. Include "continue with 1 worker" as an option.
+- Critique pair: if one critic fails, always ask. Never silently continue with a single critic.
+- "!" after a choice = use it for the rest of this run for that model and step (e.g. "1!"). Don't ask again.
+- If Claude's limit is hit on a claude or claude-opus step, recommend codex and flag it.
+
+Prompt format (always the same):
+
+```
+[Parked · <Phase> · <Feature/Task> · Step <#>: <role> · <round if loop>]
+<model> failed (<reason>, resets ~<time if known>) · inputs <unchanged | CHANGED>
+Recommended: <model>
+1) <recommended>  2) <next option>  3) wait for <model> reset  4) skip  5) type a model
+Add "!" to use this for the rest of the run
+```
+
+If inputs changed, make option 1 "rerun from start".
+
+## 5. Parking and resume
+
+A parked step saves:
+- Original inputs + a fingerprint (hash) of each input file
+- Partial outputs (e.g. the 1 finished worker of a 2-worker swarm)
+- For Dev: branch + commit, and round count for fix loops
+- The prompt that triggered the ask
+- Decisions so far this run (models that ran, "!" choices)
+
+Rules:
+- Only the parked step waits. Independent work continues (e.g. other features).
+- Resume uses the same prompt format. No separate interactive mode.
+- On resume, compare input fingerprints. If any changed, warn and offer rerun.
+- Never rerun from scratch silently.
+
+## 6. Standing rules
+
+1. Fallbacks go to the same tier first, then up. Never down, unless the user chooses it.
+2. A critic or fallback never checks work it wrote. Skip it in the recommendation.
+3. The model after a swarm checks the original evidence, not just the swarm's output.
+4. claude-opus runs only on ★ steps.
+5. Free models (agnes, nemotron, agy) get redacted data only. Raw interviews go to paid models only.
+6. Tests change only with codex approval in Dev step 3.
+7. Claude runs at normal effort, never max.
+8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
+
+## 7. Run log
+
+Implementation: `skills/multi-model-pipeline/pipeline-log.py` (see `references/invoking-workers.md` for how to call worker CLIs and pass JSON args to it).
+
+All pipeline state lives in .pipeline/ in the project repo. It is the only source of truth for status, back, staleness and resume.
+
+- .pipeline/state.json: latest state of every step, overwritten after each run
+- .pipeline/runs.jsonl: one line per run, append-only, never edited
+- .pipeline/parked/<run_id>.json: saved state of a parked step (see section 5)
+
+state.json, one entry per step, or per item where a step works per screen or per feature:
+
+```json
+{
+  "ui.6/checkout-screen": {
+    "status": "done",
+    "approved": "full",
+    "model": "ds-flash",
+    "run_id": "r-0042",
+    "output": "screens/checkout.tsx",
+    "output_hash": "…",
+    "inputs": [
+      { "file": "tokens.json", "hash": "…", "refs": { "color.primary": "#3366EE", "space.4": "16px" } },
+      { "file": "ux-synthesis.md", "hash": "…", "refs": { "F3": "<finding text hash>", "FL2": "<flow text hash>" } }
+    ]
+  }
+}
+```
+
+- status: done | parked | not_run. Stale is NEVER stored; it is computed.
+- approved: full | diff | none
+- refs: the parts of an input the step actually used (token names, finding IDs, flow IDs, feature names). Empty if the whole file was used.
+
+runs.jsonl, one line per run:
+
+```json
+{ "run_id": "r-0043", "time": "…", "command": "fix tokens.json \"primary darker\"",
+  "type": "touch-up", "phase": "ui", "step": "fix", "item": null,
+  "model": "claude", "fallback": null, "reason": "",
+  "inputs": [], "outputs": [{ "file": "tokens.json", "hash": "…" }],
+  "changed_refs": ["color.primary"],
+  "marked_stale": ["ui.6/checkout-screen", "ui.6/cart-screen"],
+  "approval": "diff" }
+```
+
+- type: full | touch-up | rework
+
+How staleness is computed:
+1. For each step or item, compare each input's recorded hash with the file's current hash.
+2. If a hash differs and the input has refs: at RUN TIME each ref's value was stored in state.json (JSON inputs: the ref's value, e.g. "refs": {"color.primary": "#3366EE"}; non-JSON files: a hash of the referenced section). Stale = any current ref value differs from the stored one. Never use git HEAD as the baseline — it breaks once files are committed after a step ran.
+3. If a hash differs and the input has no refs: stale.
+4. Never match refs against the whole file — a dotted ref like `color.primary` never appears literally in nested JSON (`"color": { "primary": … }`), so whole-file substring matching never fires.
+5. Legacy entries whose refs are still a LIST of names (no stored values) are stale by definition (`no baseline values`); never fall back to git HEAD for them.
+
+Rules:
+- Every approved artifact has a state entry (e.g. ui.4/tokens.json, approved full).
+  No approval exists unless it is recorded in state.json.
+  State keys: `<phase>.<step>/<item>`; phase and step are plain identifiers, the ITEM
+  component may contain one dot so FILENAME keys like `ui.4/tokens.json` are valid
+  (ITEM_COMPONENT_RE = `^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`).
+- append-run OVERWRITES run_id and time on an existing state entry, so a resumed entry
+  always carries the completing run's ID, not the park run's.
+- Before asking for approval of any change, save it to .pipeline/pending/<run_id>.diff.
+  On approval, apply that exact file, record its sha256 in the run line, and only then
+  write the run line and update state. Never apply anything other than the approved file.
+- Applying an approved diff: apply it to the pre-change base, verify the result is
+  IDENTICAL to the working copy (patch the base copy and compare — a mismatch means the
+  pending diff and the file have diverged), record BOTH the applied file's sha256 and the
+  diff file's sha256 in the run line, then commit on the fix branch. Do all of this before
+  moving to the next step.
+- Review findings (verdict request-changes) are handled as a NEW pending diff, approved by
+  the user before it is applied — a review never auto-fixes its own findings.
+- Every multi-step instruction from me is saved to .pipeline/plans/<task>.md before you act on it.
+  Work from that file, not from chat history.
+- A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
+  until the run is finished and summarised. If something blocks the run, stop and ask me.
+- Never log an output that was not produced, even in a simulation: outputs [] and output_hash null.
+- Every step uses skills/multi-model-pipeline/pipeline-log.py (subcommands: append-run, set-state, park, resume, status). Never write state.json or runs.jsonl by hand.
+- Apply the approved diff BEFORE logging the run — append-run records the output file's hash, so logging first stores the pre-change hash and runs.jsonl (append-only) keeps it wrong forever.
+- Every approved artifact has its own state entry, including its own approval (full/diff) recorded at setup time.
+- Run IDs are unique across BOTH runs.jsonl and state.json; a run-id generator that reads only runs.jsonl reuses IDs whenever runs.jsonl is missing or younger than state.json.
+- status reads state.json and computes staleness on the fly.
+- After any run: write the runs.jsonl line first, then update state.json. If they disagree, runs.jsonl wins.
+- Screens must use token names, never raw values. UX items need stable IDs.
+- Renaming a token or ID counts as a change to everything that used it: treat it as a full re-approval change.
+- pipeline-log.py resolves .pipeline/ from the CURRENT WORKING DIRECTORY (or the
+  PIPELINE_DIR env var), never from the script's own location. Run it from the repo root
+  you want to log into — a run log must never end up inside the skill folder.
+- After running pipeline-log.py or pytest inside a repo folder, delete .pytest_cache/
+  and __pycache__/ from it before `git add` of that folder — a folder add sweeps the
+  cache dirs into the commit.
+
+## 8. Control mode: manual, non-linear
+
+The pipeline tables above are the default order for NEW work only. The pipeline never runs on its own. The user can run, rerun or go back to any step at any time.
+
+### Behaviour
+- After EVERY step: stop, show a short result summary + output file, suggest the next step, wait.
+- Never run the next step without a command from the user.
+- Every step reads its inputs from files and writes its output to a file.
+- Record input fingerprints and refs for every run (section 7).
+
+### Run types
+- Full: steps 1→N of a phase (new work).
+- Touch-up: the user found one thing. Run only the step that owns it, then PROPOSE the downstream steps that use its output. Do not run them until the user says so.
+- Rework: the user rejects at an approval. Re-enter at the step that produced the rejected artifact and propose the steps after it.
+Each touch-up or rework is its own logged run.
+
+### Commands
+- status: all steps per phase: done / stale / parked / not run, last model, last run.
+- run <phase> <step>: run that single step, then stop.
+- run <phase> from <step>: run to the end of the phase; stop only at approvals and fallbacks.
+- back <phase> <step> "note": rerun that step with the note added to its input, list the dependent steps that are now stale.
+- fix <file> "change": targeted fix outside the pipeline.
+  Model by file: code bug → glm-flash · code change → ds-flash · UI screen → ds-flash · PRD / UX docs → codex · token values → claude.
+  Change only what was asked. Show the diff. User approves or rejects.
+- next: run the suggested next step.
+
+When the user describes a problem without a command, use the re-entry maps to propose an entry point:
+
+```
+[Re-entry] <what was found>
+Proposed: <phase> step <#> (<model>) → then <steps / items>
+1) proposed   2) <alternative entry>   3) fix only, no reruns   4) type a step
+```
+
+### Re-entry maps
+
+#### Product
+| You found                                | Re-enter at              | Then propose |
+|------------------------------------------|--------------------------|--------------|
+| Wording / copy in PRD                    | fix PRD.md (codex)       | nothing |
+| Scope change (add / remove / change)     | Step 4 merge             | 5 review; affected UX/UI/Dev items become stale |
+| Missing user segment, risk or assumption | Step 1 swarm (with note) | 2 → 5 |
+| Direction / problem is wrong             | Step 2 draft (with note) | 3 → 6 ★ |
+
+#### UX
+| You found                                | Re-enter at              | Then propose |
+|------------------------------------------|--------------------------|--------------|
+| Wording in ux-synthesis.md               | fix (codex)              | nothing |
+| A flow or IA is wrong, findings are fine | Step 5 merge (with note) | 6 if Big; affected screens become stale |
+| One finding / persona is wrong           | Step 3, that item only   | 4 critique on changed items, then 5 |
+| Missing evidence or research gap         | Step 1 research          | 2 → 5 |
+
+#### UI
+| You found                               | Re-enter at                   | Then propose |
+|-----------------------------------------|-------------------------------|--------------|
+| Token value (color, spacing, type size) | fix tokens.json (claude)      | screens that use that token, then 7 |
+| Token structure is wrong                | Step 4 polish ★ (claude-opus) | affected screens in 6, then 7 |
+| One screen broken / off-pattern         | Step 6, that screen only      | 7 |
+| Pilot pattern is wrong                  | Step 5 pilot                  | screens using that pattern in 6, then 7 |
+| Visual direction is wrong               | Step 2                        | 3 → 7 (major: confirm first) |
+
+#### Dev
+| You found                      | Re-enter at                          | Then propose |
+|--------------------------------|--------------------------------------|--------------|
+| A bug in one feature           | Step 2 fix loop, that feature        | 3 review on the diff only |
+| Feature behaviour must change  | Step 1, that feature (code + tests)  | 2, 3 |
+| Security issue                 | Step 3 review (with note)            | 2 if a fix is needed, then 3 on the diff |
+| Still failing after 3 rounds   | Step 4 ★ (claude-opus)               | 3 on the diff |
+
+### Scoping rule
+- A change makes stale only what uses the changed part (computed as in section 7):
+  token change → only screens that use that token (find by searching code for the token name; never guess) · PRD wording → nothing downstream · one UX finding → only flows and screens citing its ID · one feature → only that feature's tests and review.
+- Upstream steps never reopen automatically. They reopen only when the user sends work back.
+- Log every re-entry: entry step, reason, steps run, steps skipped, items now stale.
+
+### Approval of touch-ups
+- The user approves the DIFF only; the artifact stays approved.
+- Exception: if the patch changes a critical artifact in substance (PRD decisions or scope, token structure), ask the user to re-approve the whole artifact.
+- claude-opus never runs on a touch-up unless the map says ★ or the user asks.
+
+Fallback approval, parking and resume (sections 4–5) apply to every command and re-entry.
+
+## Path B: contributor branches (muse/*, claude/*)
+
+Same rules as Path A: fallbacks need user approval, critics never check their own work, claude-opus only on ★ steps, swarms max 2 workers, free models get redacted data only.
+
+### Product, Path B
+| # | Role                                                     | Case     | Primary              | Fallback list          |
+|---|----------------------------------------------------------|----------|----------------------|------------------------|
+| 1 | Pin commit, create integration branch                    | Medium   | glm-flash            | ds-flash → agy         |
+| 2 | Check against approved direction and scope; flag changes | High     | codex                | luna-oc → agy → claude |
+| 3 | Critique ∥                                               | Medium   | ds-flash + glm-flash | agnes / nemotron → agy |
+| 4 | Revise, resolving critiques                              | High     | codex                | luna-oc → agy → claude |
+| 5 | Polish ★ (only if direction or scope changed)            | Critical | claude-opus          | claude                 |
+| 6 | Approve                                                  |          | user                 |                        |
+
+### UX, Path B
+| # | Role | Case | Primary | Fallback list |
+|---|------|------|---------|---------------|
+| 1 | Brief: decision, questions, evidence pack. Add line: "Interview excerpts to Muse? Ivan's call." | High | codex | luna-oc → agy → claude |
+| 2 | Contributors work on own branches on Ivan's Mac, each with a log entry. Agents do NOT run this step. | | Muse, Claude Code | |
+| 3 | When user says ready: git fetch, record both commit hashes in log, create ux/<task>-integration | Medium | glm-flash | ds-flash → agy |
+| 4 | Critique both branches ∥ — ds-flash: traceability, contradictions with approved framing · glm-flash: interpretations, overlooked users, accessibility, edge cases | Medium | ds-flash + glm-flash | agnes / nemotron → agy |
+| 5 | Combine both branches; list where Muse and Claude disagree (optional if user combines) | High | codex | luna-oc → agy → ask user |
+| 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | claude (claude-opus ★ if user asks or Big) | If Claude is out: skip, send codex output to user |
+| 7 | Approve and decide disagreements | | user | |
+
+Data: step 4 critics see raw evidence, so only paid models (ds-flash, glm-flash). If falling back to agnes / nemotron / agy, send redacted summaries only.
+
+### UI, Path B
+| # | Role                                                           | Case     | Primary                       | Fallback list  |
+|---|----------------------------------------------------------------|----------|-------------------------------|----------------|
+| 1 | Pin commit, create integration branch                          | Medium   | glm-flash                     | ds-flash → agy |
+| 2 | Review direction or screens visually                           |          | user                          |                |
+| 3 | Run lint script; if design system touched: consistency check ★ | Critical | claude-opus (only if touched) | claude         |
+| 4 | Swarm ∥: integrate, split by screen                            | Medium   | ds-flash + glm-flash          | nemotron → agy |
+| 5 | Build + tests, fix loop max 3 rounds                           | Medium   | glm-flash                     | nemotron → agy |
+| 6 | Still failing after 3 rounds ★                                 | Critical | claude-opus                   | claude         |
+| 7 | Approve                                                        |          | user                          |                |
+
+## Dry runs (observation-only)
+
+When the user declares a dry run as observation-only:
+- Record every mismatch as one line in `.pipeline/observations.jsonl`: `{expected, happened, classification}` — classification is `code bug in pipeline-log.py`, `skill-following issue`, or `to classify after run`. Do NOT patch code or SKILL.md mid-run, even when the bug is obvious; fixing during the run destroys the evidence the user asked for.
+- After the run, split findings into code bugs and skill-following issues, get approval, then fix (code via the Dev pipeline; skill issues as PROPOSED SKILL.md wording — never edit SKILL.md without approval) and rerun the full dry run from scratch.
+- Fix the pipeline-log script in place when it is wrong: replace the misleading function, do not append an 'UPDATE:' note.
+- Follow `references/dry-run-procedure.md` for the concrete end-to-end procedure (fresh folder setup, seeded failing feature, per-step observation lines, final split + summary).
+
+## Maintenance
+
+- Apply user-dictated section text verbatim — never summarize, shorten or reword; the user verifies edits by line count, heading list, and table presence afterward.
+- After context compression, `skill_view` / `read_file` can return an "unchanged/dedup" marker without content; read the file directly from disk before claiming it is updated or complete.
+- When inserting or reordering sections with one big replace, re-check the heading order and re-grep for every section that should exist — a replace that swallowed a neighboring section has dropped content silently before.
+- Skill-file edits survive a gateway restart with no reload step, but the CURRENT session's skill index is cached until `/new` — don't promise a new session-level behavior is live in this chat.
+- When re-verifying a moved or copied skill, report the suite's ACTUAL test count and
+  name any growth since the user last checked (self-fix rounds legitimately add tests).
+  Never pad or trim to the number the user quoted.
