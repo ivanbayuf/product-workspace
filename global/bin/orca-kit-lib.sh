@@ -37,8 +37,10 @@ now_epoch() {
 iso_utc() { date -u -r "$1" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null; }
 
 # parse_reset_epoch "<model error text>" -> epoch, or nothing when no reset time is readable.
-# Understands ISO dates/times (with or without Z), a date alone (midnight UTC) and a bare
-# "03:00 UTC" / "03:00 GMT" / "03:00Z" time (today UTC, or tomorrow if already past).
+# Understands ISO dates/times (with or without Z), a date alone (midnight UTC), a bare
+# "03:00 UTC" / "03:00 GMT" / "03:00Z" time (today UTC, or tomorrow if already past), and the
+# codex limit style "Dec 15th, 2026 3:24 PM" (abbreviated month + ordinal day + 12h time,
+# parsed in the machine's LOCAL time).
 parse_reset_epoch() {
   prt="$1"
   prd="$(printf '%s' "$prt" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:?[0-9]{2})?' | head -n1)"
@@ -68,6 +70,32 @@ parse_reset_epoch() {
     pre="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "$du $hh:$mm:00" "+%s" 2>/dev/null)" && [ -n "$pre" ] || return 1
     [ "$pre" -le "$(now_epoch)" ] && pre=$((pre + 86400))
     printf '%s\n' "$pre"; return 0
+  fi
+  # Codex style (no timezone -> local): abbreviated month, ordinal day, year, 12h AM/PM.
+  prm="$(printf '%s' "$prt" | grep -oiE '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[[:space:]]+[0-9]{1,2}(st|nd|rd|th)?,?[[:space:]]+[0-9]{4}[[:space:]]+[0-9]{1,2}:[0-9]{2}[[:space:]]*(AM|PM)' | head -n1 | tr 'a-z' 'A-Z')"
+  if [ -n "$prm" ]; then
+    pmon="$(printf '%s' "$prm" | sed -E 's/^([A-Za-z]{3}).*/\1/' | tr 'A-Z' 'a-z')"
+    pday="$(printf '%s' "$prm" | sed -E 's/^[A-Za-z]+[[:space:]]+([0-9]{1,2})(st|nd|rd|th)?.*/\1/')"
+    pyr="$(printf '%s' "$prm" | grep -oE '[0-9]{4}' | head -n1)"
+    ptm="$(printf '%s' "$prm" | grep -oE '[0-9]{1,2}:[0-9]{2}[[:space:]]*(AM|PM)' | head -n1)"
+    case "$pmon" in
+      jan) pmo=01 ;; feb) pmo=02 ;; mar) pmo=03 ;; apr) pmo=04 ;; may) pmo=05 ;; jun) pmo=06 ;;
+      jul) pmo=07 ;; aug) pmo=08 ;; sep) pmo=09 ;; oct) pmo=10 ;; nov) pmo=11 ;; dec) pmo=12 ;;
+      *)   pmo="" ;;
+    esac
+    if [ -n "$pmo" ]; then
+      phh="$(printf '%s' "$ptm" | sed -E 's/^([0-9]{1,2}):.*/\1/')"
+      pmi="$(printf '%s' "$ptm" | sed -E 's/^[0-9]{1,2}:([0-9]{2}).*/\1/')"
+      pap="$(printf '%s' "$ptm" | sed -E 's/.*[[:space:]]*(AM|PM)$/\1/' | tr 'a-z' 'A-Z')"
+      phh=$((10#$phh))
+      case "$pap" in
+        AM) [ "$phh" -eq 12 ] && phh=0 ;;
+        PM) [ "$phh" -ne 12 ] && phh=$((phh + 12)) ;;
+      esac
+      pday="$(printf '%02d' "$((10#$pday))")"
+      phh="$(printf '%02d' "$phh")"
+      pre="$(date -j -f "%Y-%m-%d %H:%M:%S" "$pyr-$pmo-$pday $phh:$pmi:00" "+%s" 2>/dev/null)" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
+    fi
   fi
   return 1
 }
