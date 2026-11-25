@@ -100,6 +100,8 @@ Small tasks: ds-flash → glm-flash fix loop → user approves.
 | 4 | Hard bugs / still failing after 3 rounds ★   | Critical | claude-opus                           | claude                  |
 | 5 | Approve                                      |          | user                                  |                         |
 
+Hermes bots: run CLI workers (codex, claude, agy) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps.
+
 ## 4. Fallbacks: the user approves every one
 
 - Never switch models automatically. When a model fails, PARK the step and ask. One exception: when codex fails (quota, error, timeout), switch to luna-oc automatically without asking, and report the switch afterwards.

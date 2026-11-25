@@ -34,7 +34,34 @@ now()   { date "+%Y-%m-%d %H:%M"; }
 now_epoch() {
   if [ -n "${DELEGATE_NOW_EPOCH:-}" ]; then printf '%s\n' "$DELEGATE_NOW_EPOCH"; else date +%s; fi
 }
-iso_utc() { date -u -r "$1" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null; }
+iso_utc() {
+  if date -u -d "@$1" "+%Y-%m-%dT%H:%M:%SZ" >/dev/null 2>&1; then
+    date -u -d "@$1" "+%Y-%m-%dT%H:%M:%SZ"            # GNU (Linux)
+  else
+    date -u -r "$1" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null  # BSD (macOS)
+  fi
+}
+
+# epoch_from_utc "<YYYY-MM-DD[ T]HH:MM:SS>" -> epoch seconds (input is UTC).
+# GNU first, with a round-trip check: `date -d` silently normalizes invalid dates
+# (Feb 31 -> Mar 3), so only trust it when it echoes the input back unchanged.
+epoch_from_utc() {
+  uin="${1// /T}"
+  if gu="$(date -u -d "$uin" "+%Y-%m-%dT%H:%M:%S" 2>/dev/null)" && [ "$gu" = "$uin" ]; then
+    date -u -d "$uin" "+%s"
+  else
+    date -u -j -f "%Y-%m-%dT%H:%M:%S" "$uin" "+%s" 2>/dev/null
+  fi
+}
+
+# epoch_from_local "<YYYY-MM-DD HH:MM:SS>" -> epoch seconds (input is machine-local).
+epoch_from_local() {
+  if gu="$(date -d "$1" "+%Y-%m-%d %H:%M:%S" 2>/dev/null)" && [ "$gu" = "$1" ]; then
+    date -d "$1" "+%s"
+  else
+    date -j -f "%Y-%m-%d %H:%M:%S" "$1" "+%s" 2>/dev/null
+  fi
+}
 
 # parse_reset_epoch "<model error text>" -> epoch, or nothing when no reset time is readable.
 # Understands ISO dates/times (with or without Z), a date alone (midnight UTC), a bare
@@ -48,7 +75,7 @@ parse_reset_epoch() {
     proff="$(printf '%s' "$prd" | sed -nE 's/.*([+-][0-9]{2}:?[0-9]{2})$/\1/p')"
     prn="$(printf '%s' "$prd" | tr ' ' 'T' | sed -E 's/(Z|[+-][0-9]{2}:?[0-9]{2})$//')"
     case "$prn" in *:*:* ) ;; *) prn="$prn:00" ;; esac
-    pre="$(date -u -j -f "%Y-%m-%dT%H:%M:%S" "$prn" "+%s" 2>/dev/null)" && [ -n "$pre" ] && {
+    pre="$(epoch_from_utc "$prn")" && [ -n "$pre" ] && {
       if [ -n "$proff" ]; then
         po="${proff#?}"; po="${po/:/}"
         ph=$((10#${po%??})); pm=$((10#${po#??}))
@@ -60,14 +87,14 @@ parse_reset_epoch() {
   fi
   prd="$(printf '%s' "$prt" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -n1)"
   if [ -n "$prd" ]; then
-    pre="$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "${prd}T00:00:00Z" "+%s" 2>/dev/null)" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
+    pre="$(epoch_from_utc "${prd}T00:00:00")" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
   fi
   prt2="$(printf '%s' "$prt" | grep -oiE '[0-9]{1,2}:[0-9]{2}[[:space:]]*(UTC|GMT|Z)' | head -n1 | grep -oE '[0-9]{1,2}:[0-9]{2}')"
   if [ -n "$prt2" ]; then
     hh="${prt2%%:*}"; mm="${prt2##*:}"; hh="${hh#0}"; [ -n "$hh" ] || hh=0
     hh="$(printf '%02d' "$hh")"
     du="$(date -u "+%Y-%m-%d")"
-    pre="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "$du $hh:$mm:00" "+%s" 2>/dev/null)" && [ -n "$pre" ] || return 1
+    pre="$(epoch_from_utc "$du $hh:$mm:00")" && [ -n "$pre" ] || return 1
     [ "$pre" -le "$(now_epoch)" ] && pre=$((pre + 86400))
     printf '%s\n' "$pre"; return 0
   fi
@@ -94,7 +121,7 @@ parse_reset_epoch() {
       esac
       pday="$(printf '%02d' "$((10#$pday))")"
       phh="$(printf '%02d' "$phh")"
-      pre="$(date -j -f "%Y-%m-%d %H:%M:%S" "$pyr-$pmo-$pday $phh:$pmi:00" "+%s" 2>/dev/null)" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
+      pre="$(epoch_from_local "$pyr-$pmo-$pday $phh:$pmi:00")" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
     fi
   fi
   return 1
@@ -187,10 +214,13 @@ headless_cmd() {
   # without opening any file). Start the child clean. Set DELEGATE_KEEP_CODEX_ENV=1 to keep them.
   sc='for v in $(env | cut -d= -f1 | grep "^CODEX_"); do unset "$v"; done; '
   [ "${DELEGATE_KEEP_CODEX_ENV:-0}" = 1 ] && sc=""
+  # DELEGATE_CODEX_EXEC overrides the `codex exec` prefix (Hermes VPS: pipeline-codex,
+  # which re-runs it as user codexrun inside its sandbox).
+  cxe="${DELEGATE_CODEX_EXEC:-codex exec}"
   case "$a" in
-    codex)       echo "${sc}codex exec $cx --output-last-message '$out' $p >'$rl' 2>&1" ;;
-    codex-ds)    echo "${sc}codex exec $cx --profile ds-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
-    codex-glm)   echo "${sc}codex exec $cx --profile glm-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
+    codex)       echo "${sc}$cxe $cx --output-last-message '$out' $p >'$rl' 2>&1" ;;
+    codex-ds)    echo "${sc}$cxe $cx --profile ds-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
+    codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
     claude)      echo "claude --model $CLAUDE_MODEL $cl -p $p > '$out'" ;;
     claude-opus) echo "claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$out'" ;;
     agy)         echo "agy --print $p > '$out'" ;;
