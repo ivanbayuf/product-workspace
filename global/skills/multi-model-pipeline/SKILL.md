@@ -290,7 +290,7 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 1) proposed   2) <alternative entry>   3) fix only, no reruns   4) type a step
 ```
 
-If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen -> UI Step 6; a behavior bug -> Dev.
+If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen (alignment, spacing, color, typography, layout) -> UI Step 6; a behavior bug -> Dev.
 ### Re-entry maps
 
 
