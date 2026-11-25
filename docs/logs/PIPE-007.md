@@ -74,3 +74,10 @@
 - Found: —
 - Next: Dev fresh-chat answer; judge pass = UI Step 6.
 - Status: in_review
+
+## 2026-11-26 00:25 · orchestration (owner session) · claude · Round 4: Dev fresh-chat retest after SOUL edits
+- Did: first send (msg_dc5fce328407) errored — Dev's turn died without answering (transient, seen before); retried once (msg_14cc61780156) in a new fresh chat. Answer received (msg_3e46012bf12b).
+- Found (raw answer): "Role: UI, not Dev. A misaligned button is a visual defect (alignment/layout), and by the re-entry rule a visual defect goes to UI, not Dev — Dev must not touch it. Step: UI Step 6, applied as the profile screen's defect-fix re-entry. Models: Step 6 — ds-flash (code) + glm-flash (tests/checks) parallel, optional third luna-oc if max-workers ≥ 3; fallbacks nemotron → agy. Step 7 Design QA: user approves; remind them to check the fixed screen against the pilot (step 5, claude). Not used: Dev Step 2/3 and claude-opus (★). Dry run: nothing executed."
+- Verdict: PASS — routes to UI Step 6; cites the §3 fallback list (the new SOUL line at work); no opus on non-★.
+- Next: Ivan's "approved" on held commit 598f660 (merges only after Hermes's launcher has the same rule); backlog item 9 parked. Nothing else open.
+- Status: in_review
