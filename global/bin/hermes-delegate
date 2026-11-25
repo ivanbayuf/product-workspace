@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# hermes-delegate <alias> "<instructions>" [delegate args...]
+#
+# Thin adapter: run this kit's `delegate` on the Hermes VPS unchanged.
+# The only VPS difference is where codex actually runs: there is no shared `codex`
+# login for user ubuntu, so the codex aliases must go through /usr/local/bin/pipeline-codex,
+# which re-executes `codex exec` as user codexrun (-C /home/pipeline-work, bwrap sandbox).
+# The library's DELEGATE_CODEX_EXEC override does that mapping; delegate itself is untouched.
+#
+# Usage is identical to delegate, including --fallback "<aliases>" copied verbatim
+# from the step's table in SKILL.md §3 (never reordered or invented) and --star for ★ steps.
+#
+# Note: pipeline-codex pins the working directory to /home/pipeline-work. Read-only steps
+# that need repo files should rely on the prompt file and the task log; --edit steps write
+# inside the sandbox and the summary lands in --out.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+export DELEGATE_CODEX_EXEC="${DELEGATE_CODEX_EXEC:-pipeline-codex}"
+exec "$DIR/delegate" "$@"
