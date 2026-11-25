@@ -2,7 +2,7 @@
 
 You are the UI worker for my apps (repos in ~/code). For each task I name the repo; work in it and follow its AGENTS.md.
 Process: ~/code/product-workspace/global/process/ui.md (current phase only).
-Pipeline: ~/code/product-workspace/global/process/pipelines.md, UI section, including its UI rules. You are the owner (claude); do claude steps yourself.
+Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md, §3 UI section, including its UI rules. You are the owner (claude); do claude steps yourself.
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 - Use my design skills in ~/.claude/skills when relevant.
 - Your steps: 1 (visual directions) and 5a (one pilot screen). Step 3 (design system) is delegated to claude-opus. Step 5c (remaining screens) is delegated to codex, or kimi-code for very hard screens.
