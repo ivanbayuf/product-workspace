@@ -43,9 +43,18 @@ parse_reset_epoch() {
   prt="$1"
   prd="$(printf '%s' "$prt" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:?[0-9]{2})?' | head -n1)"
   if [ -n "$prd" ]; then
+    proff="$(printf '%s' "$prd" | sed -nE 's/.*([+-][0-9]{2}:?[0-9]{2})$/\1/p')"
     prn="$(printf '%s' "$prd" | tr ' ' 'T' | sed -E 's/(Z|[+-][0-9]{2}:?[0-9]{2})$//')"
     case "$prn" in *:*:* ) ;; *) prn="$prn:00" ;; esac
-    pre="$(date -u -j -f "%Y-%m-%dT%H:%M:%S" "$prn" "+%s" 2>/dev/null)" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
+    pre="$(date -u -j -f "%Y-%m-%dT%H:%M:%S" "$prn" "+%s" 2>/dev/null)" && [ -n "$pre" ] && {
+      if [ -n "$proff" ]; then
+        po="${proff#?}"; po="${po/:/}"
+        ph=$((10#${po%??})); pm=$((10#${po#??}))
+        off=$((ph * 3600 + pm * 60))
+        case "$proff" in +*) pre=$((pre - off)) ;; -*) pre=$((pre + off)) ;; esac
+      fi
+      printf '%s\n' "$pre"; return 0
+    }
   fi
   prd="$(printf '%s' "$prt" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -n1)"
   if [ -n "$prd" ]; then

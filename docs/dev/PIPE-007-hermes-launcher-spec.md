@@ -42,7 +42,8 @@ Keep a runtime store outside the repository, one record per model alias:
 
 Mark a model blocked on a quota failure with the parsed or 6-hour deadline. A model is skipped
 whenever its deadline is still in the future. Records are runtime state only and are never committed.
-Malformed or expired records are ignored.
+A record counts when its leading epoch parses; a malformed tail does not invalidate it. Expired
+records are ignored and cleaned up on the model's next success.
 
 ## Switching
 

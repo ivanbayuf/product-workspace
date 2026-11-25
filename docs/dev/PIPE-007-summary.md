@@ -1,6 +1,7 @@
 # PIPE-007 summary: automatic fallback + automatic return in the delegate path
 
-Status: implementation complete; all 10 required cases pass (42 checks, 0 failures).
+Status: implementation complete; all 10 required cases plus the numeric-offset regression case pass
+(46 checks, 0 failures).
 No SKILL.md change, no commit, nothing written to `~/.config`.
 
 ## What changed
@@ -41,6 +42,7 @@ Run: `bash global/bin/tests/test-delegate-fallback.sh` — offline, no model cal
 | 8 | guard (c) | codex + luna-oc notes in the future | park, non-zero exit, nothing called | pass |
 | 9 | no `--fallback` | codex quota | fail as before; one attempt; no note | pass |
 | 10 | blocked at call start | codex note in the future; luna-oc ok | codex skipped with no failed attempt; luna-oc used | pass |
+| 11 | quota, numeric offset | `quota exceeded for codex; resets 2027-01-20T09:30:00+02:00` | note = 2027-01-20T07:30:00Z; luna-oc used | pass |
 
 Case 3's 6h deadline with the fixed fake clock `DELEGATE_NOW_EPOCH=1800000000` is `2027-01-15T14:00:00Z`.
 
@@ -49,7 +51,7 @@ Case 3's 6h deadline with the fixed fake clock `DELEGATE_NOW_EPOCH=1800000000` i
 - **Note file**: `$KIT_HOME/model-blocks.env`, runtime state only, never in the repo. One line per blocked model:
   `agent=<reset-epoch>|<alias-that-took-over-or-none>` e.g. `codex=1800466200|luna-oc`.
   `block_set` rewrites that model's line atomically (`*.tmp.$$` + `mv`); `block_clear` deletes it; expired lines are harmless (only epochs `> now` are skipped) and are cleared when the model next succeeds.
-- **Reset parsing** (`parse_reset_epoch`, macOS BSD date): an ISO date-time (`T` or space, with or without `Z`/offset), else a bare date (midnight UTC), else a bare `HH:MM UTC|GMT|Z` (today UTC, plus a day if already past). Uses `date -u -j -f ... "+%s"`. Anything else -> 6h.
+- **Reset parsing** (`parse_reset_epoch`, macOS BSD date): an ISO date-time (`T` or space, with or without `Z`/offset; a numeric offset is applied so the stored instant is UTC), else a bare date (midnight UTC), else a bare `HH:MM UTC|GMT|Z` (today UTC, plus a day if already past). Uses `date -u -j -f ... "+%s"`. Anything else -> 6h.
 - **KIT_HOME isolation**: the lib now prefers an existing `KIT_HOME`. The suite sets it to `./.scratch/pipe007-tests/cN/kit` and runs in a throwaway `git init` repo under `.scratch`, so task logs and outputs land there too — the real `~/.config/orca-kit` is never opened.
 - **Test hooks**: `DELEGATE_TEST_RUN=<stub>` replaces the model command (`bash <stub> <alias> <out>`); the stub exits 1 with the fake error on stderr, which `attempt_run` collects from the run/err log. `DELEGATE_NOW_EPOCH=<epoch>` freezes "now" for the notes.
 

@@ -12,6 +12,10 @@ WT="$(cd "$HERE/../../.." && pwd)"
 DELEGATE="$WT/global/bin/delegate"
 LIB="$WT/global/bin/orca-kit-lib.sh"
 SB="$WT/.scratch/pipe007-tests"
+cleanup() { rm -rf "$SB"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 PASS=0; FAIL=0
 ROWS="$SB/rows.md"
@@ -197,6 +201,18 @@ ck "exit 0" 0 "$st"
 ck "only luna ran (no failed codex attempt)" "luna-oc" "$(calls_of "$d")"
 ck_has "skip line" "skipping codex (blocked until" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c10.md" ] && echo ok || echo missing )"
+end_case
+
+# 11 reset time with a numeric offset -> stored as the correct UTC instant.
+d="$(new_case 11)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00+02:00" codex; plan "$d" ok luna-oc
+run_d "$d" "$NOW" codex "do the step" --out out/c11.md --task C11 --fallback "luna-oc"
+st=$?
+OFFSET_EPOCH="$(date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 07:30:00" "+%s")"
+begin_case 11 "quota, numeric offset -> UTC deadline shifted by the offset"
+ck "exit 0" 0 "$st"
+ck "note stored as 07:30Z epoch" "$OFFSET_EPOCH" "$(block_epoch "$d" codex)"
+ck_has "switch line shows 07:30Z" "blocked until 2027-01-20T07:30:00Z" "$(cat "$d/stdout")"
+ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
 end_case
 
 say ""
