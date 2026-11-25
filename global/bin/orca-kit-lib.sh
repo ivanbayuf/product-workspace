@@ -3,8 +3,15 @@
 
 # A caller-provided KIT_HOME wins (the tests point it inside the worktree).
 KIT_HOME="${KIT_HOME:-${ORCA_KIT_HOME:-$HOME/.config/orca-kit}}"
+# Model settings: the per-machine copy wins; without one, fall back to the repo
+# copy (../config/models.env) so a single checked-in file serves Mac + VPS.
+_kit_models="$KIT_HOME/models.env"
+if [ ! -f "$_kit_models" ]; then
+  _repo_models="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/models.env"
+  [ -f "$_repo_models" ] && _kit_models="$_repo_models"
+fi
 # shellcheck source=/dev/null
-[ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
+[ -f "$_kit_models" ] && . "$_kit_models"
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/keys.env" ] && { set -a; . "$KIT_HOME/keys.env"; set +a; }
 
