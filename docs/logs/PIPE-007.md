@@ -81,3 +81,7 @@
 - Verdict: PASS — routes to UI Step 6; cites the §3 fallback list (the new SOUL line at work); no opus on non-★.
 - Next: Ivan's "approved" on held commit 598f660 (merges only after Hermes's launcher has the same rule); backlog item 9 parked. Nothing else open.
 - Status: in_review
+
+## 2026-11-26 01:15 · orchestration (owner session) · claude · Held commit approved: merged as v1.2.0
+- Decided (Ivan): approved — merge 598f660 (reconciled as 72a3848) + bump SKILL.md to v1.2.0 in the same commit + this log entry.
+- Did: reconciled the held commit onto main (Hermes note kept above the reworded §4 heading); version 1.1.1 -> 1.2.0 (§4 rule changed). Merging and pushing; then closing backlog item 9 and verifying the VPS clone pick-up.
