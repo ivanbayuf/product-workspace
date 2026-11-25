@@ -7,3 +7,11 @@
 - Decided: UI step 6 fallback stays nemotron → agy (luna-oc-first would break Standing Rule 1 tier order); kimi-code stays out of SOUL fixes per Ivan.
 - Next: apply SOUL diff on yes; post-merge SOUL step then done.
 - Status: in_review
+
+## 2026-11-25 14:25 · orchestration (owner session) · opencode · dev/product SOULs + luna-oc proposal + CRITICS audit
+- Read: dev/product SOULs, models.env, SKILL.md 1.1.1 tables, orca agent launch help, opencode.json default model
+- Did: backed up + applied approved pointer/model-chain cleanup to ~/.orca/bots/{dev,product}/SOUL.md (diffs pasted verbatim). Launched fresh-chat re-tests for Dev + UI (--chat new). Drafted luna-oc proposal for Product/UX (not applied). Audited CRITICS_*/ROLE_* vs SKILL.md 1.1.1 (report only).
+- Found: 4 CRITICS/ROLE mismatches vs master (CRITICS_PRODUCT, CRITICS_UX, CRITICS_DEV, codex self-review as ROLE_PRODUCT + critic); ROLE_* owners all consistent. opencode default model = ds-flash, so a bot.json agent flip alone would mis-model the bots; orca agent launch supports --model per launch.
+- Decided: UI step 6 fallback stays nemotron → agy (tier rule). Nothing applied without yes.
+- Next: fresh-chat answers; Ivan's pick on luna-oc proposal + CRITICS realignment.
+- Status: in_review
