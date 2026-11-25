@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker]
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star]
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
 # The model's answer is saved to --out, and a task-log entry is added automatically.
@@ -23,15 +23,17 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker]
-aliases: $ALIASES"; }
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star]
+aliases: $ALIASES
+--fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
+Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped)."; }
 
 a="$1"; shift || usage
 is_alias "$a" || usage
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 
-out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1
+out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       out="$2"; shift 2 ;;
@@ -43,11 +45,14 @@ while [ $# -gt 0 ]; do
     --web)       web=1; shift ;;
     --timeout)   tmo="$2"; shift 2 ;;
     --no-marker) marker_check=0; shift ;;
+    --fallback)  fbl="$2"; shift 2 ;;
+    --star)      star=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
 [ -n "$out" ] || die "--out <file> is required (where the result is saved)"
 case "$tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
+for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 [ "$a" = agy ] && [ "$mode" = edit ] && die "agy can only run read-only steps here; use codex or glm-flash for --edit"
 if [ "$web" -eq 1 ]; then
   case "$a" in claude|claude-opus) ;; *) die "--web works with claude or claude-opus only. For desk research use: delegate claude-opus ... --web --redacted, or run it in the Antigravity app." ;; esac
@@ -100,7 +105,6 @@ for i in $ins; do inputs="$inputs
 mkdir -p "$KIT_HOME/prompts" "$KIT_HOME/runs"
 stamp="$(date +%Y%m%d-%H%M%S)"
 pf="$KIT_HOME/prompts/$stamp-delegate-$a.txt"
-runlog="$KIT_HOME/runs/$stamp-delegate-$a.log"
 if [ "$mode" = edit ]; then
   rules="You may edit code in this repo to do the step. Do not commit, push, or delete branches. Your final answer must be a short Markdown summary: files changed (one line each, with why), how you verified it, and anything left open."
 else
@@ -125,61 +129,208 @@ Otherwise finish with one last line containing exactly ===END=== (nothing after 
 EOP
 
 export DELEGATE_WEB="$web"
-cmd="$(headless_cmd "$a" "$pf" "$outabs" "$mode" "$runlog")" || die "no background mode for '$a'"
-echo "▶ $a ($(alias_model "$a"), $mode, limit ${tmo}s) → $rel"
-start=$(date +%s)
-( cd "$root" && run_limited "$tmo" "$cmd" )
-st=$?; secs=$(( $(date +%s) - start ))
 
 short="$(printf '%s' "$instr" | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-120)"; [ "${#instr}" -gt 120 ] && short="$short..."
 readlist="$(printf '%s' "${ins# }" | sed 's/ /, /g')"; [ -n "$readlist" ] || readlist="see task log"
 
-# Actual model: codex says so in its banner; opencode prints it before the answer; claude is pinned by --model.
-actual="$(alias_model "$a")"
-if [ "$a" = codex ] || [ "$a" = codex-ds ] || [ "$a" = codex-glm ]; then
-  m="$(grep -m1 -i -E '^model:' "$runlog" 2>/dev/null | sed 's/^[Mm]odel:[[:space:]]*//')"
-  [ -n "$m" ] && actual="$a ($m)"
-fi
+# quota / usage limit, else temporary (timeout, overload, 5xx, unknown).
+classify_err() {
+  lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  case "$lc" in
+    *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*) echo quota ;;
+    *) echo temporary ;;
+  esac
+}
 
-fail_reason=""
-if [ "$st" -eq 142 ]; then
-  fail_reason="timed out after ${tmo}s and was stopped"
-elif [ "$st" -ne 0 ]; then
-  fail_reason="exit $st (limit, login, or model ID)"
-elif [ ! -s "$outabs" ]; then
-  fail_reason="no output"
-else
-  info="$("$(dirname "$0")/orca-kit-clean" "$outabs")"
-  bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
-  mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"
-  heading="$(printf '%s\n' "$info" | sed -n 's/^heading=//p')"
-  sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
-  nbytes="$(printf '%s\n' "$info" | sed -n 's/^bytes=//p')"
-  [ -n "$bm" ] && actual="$a ($bm)"
-  if [ "$mk" = failed ]; then
-    mv "$outabs" "$outabs.partial"
-    fail_reason="the model said it could not do the step: ${heading:-no reason given}. Kept as ${rel}.partial"
-  elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
-    mv "$outabs" "$outabs.partial"
-    fail_reason="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
-  elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
-    mv "$outabs" "$outabs.partial"
-    fail_reason="the answer says the model could not read or access its inputs (not a real answer): ${heading:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
+# attempt_run <alias> <outfile>. Runs one model once and leaves the answer at <outfile>.
+# Sets A_ST A_SECS A_ACTUAL A_ERR A_FAIL A_CLASS A_PARTIAL A_HEADING A_BYTES (A_FAIL empty = success).
+attempt_run() {
+  ar_alias="$1"; ar_out="$2"
+  ar_stamp="$(date +%Y%m%d-%H%M%S)-$$-$ar_alias"
+  ar_runlog="$KIT_HOME/runs/$ar_stamp.log"; ar_errlog="$KIT_HOME/runs/$ar_stamp.err"
+  if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
+    ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
+  else
+    ar_cmd="$(headless_cmd "$ar_alias" "$pf" "$ar_out" "$mode" "$ar_runlog")" || {
+      A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
+      A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }
   fi
+  echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${tmo}s) → $rel"
+  ar_start=$(date +%s)
+  ( cd "$root" && run_limited "$tmo" "$ar_cmd" ) 2>"$ar_errlog"
+  A_ST=$?; A_SECS=$(( $(date +%s) - ar_start ))
+  A_ACTUAL="$(alias_model "$ar_alias")"
+  case "$ar_alias" in
+    codex|codex-ds|codex-glm)
+      am="$(grep -m1 -i -E '^model:' "$ar_runlog" 2>/dev/null | sed 's/^[Mm]odel:[[:space:]]*//')"
+      [ -n "$am" ] && A_ACTUAL="$ar_alias ($am)" ;;
+  esac
+  A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
+  A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
+  if [ "$A_ST" -eq 142 ]; then
+    A_FAIL="timed out after ${tmo}s and was stopped"; A_CLASS=temporary
+  elif [ "$A_ST" -ne 0 ]; then
+    A_FAIL="exit $A_ST (limit, login, or model ID)"; A_CLASS="$(classify_err "$A_ERR")"
+  elif [ ! -s "$ar_out" ]; then
+    A_FAIL="no output"; A_CLASS=temporary
+  else
+    info="$("$(dirname "$0")/orca-kit-clean" "$ar_out")"
+    bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
+    mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"
+    A_HEADING="$(printf '%s\n' "$info" | sed -n 's/^heading=//p')"
+    sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+    A_BYTES="$(printf '%s\n' "$info" | sed -n 's/^bytes=//p')"
+    [ -n "$bm" ] && A_ACTUAL="$ar_alias ($bm)"
+    if [ "$mk" = failed ]; then
+      A_PARTIAL=1; A_CLASS=temporary
+      A_FAIL="the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial"
+    elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
+      A_PARTIAL=1; A_CLASS=temporary
+      A_FAIL="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
+    elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
+      A_PARTIAL=1; A_CLASS=temporary
+      A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
+    fi
+  fi
+}
+
+# Keep a failed attempt: marker failures as <out>.partial, real text at <out>, empty dropped.
+dispose_failed() {
+  if [ "$A_PARTIAL" -eq 1 ]; then mv "$tmp" "$outabs.partial"
+  elif [ ! -s "$tmp" ]; then rm -f "$tmp"
+  else mv "$tmp" "$outabs"; fi
+}
+
+park_die() {
+  echo "✗ parked: $2"
+  echo "  primary: $a; fallback list: ${fbl:-(none)}"
+  echo "  Nothing was switched. Ask Ivan which model to run next."
+  export LOG_MODEL="${A_ACTUAL:-$(alias_model "$a")}"
+  append_log "$log" "$r (delegated)" "${1:-$a}" "$short" "$readlist" "parked → $rel" "${A_FAIL:-$2}" \
+    "ask Ivan which model to run next (no allowed model left)" "failed"
+  exit 1
+}
+
+# No --fallback: unchanged single-model behavior, no automatic switching.
+if [ -z "$fbl" ]; then
+  attempt_run "$a" "$outabs"
+  export LOG_MODEL="$A_ACTUAL"
+  if [ -z "$A_FAIL" ]; then
+    echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
+    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
+      "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
+      "${A_HEADING:-no heading}" \
+      "$r owner reviews $rel and continues the pipeline" "done"
+  else
+    if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
+    elif [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
+    echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
+    echo "  Try: fallback, or delegate with another alias."
+    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed → $rel" "$A_FAIL" \
+      "retry with another alias (see pipelines.md fallbacks)" "failed"
+    exit 1
+  fi
+  exit 0
 fi
 
-export LOG_MODEL="$actual"
-if [ -z "$fail_reason" ]; then
-  echo "✓ $a done in ${secs}s → $rel   [model: $actual]"
-  append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
-    "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${nbytes:-?} bytes, ${secs}s)" \
-    "${heading:-no heading}" \
-    "$r owner reviews $rel and continues the pipeline" "done"
-else
-  [ -s "$outabs" ] || rm -f "$outabs"
-  echo "✗ $a failed after ${secs}s: $fail_reason"
-  echo "  Try: fallback, or delegate with another alias."
-  append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed → $rel" "$fail_reason" \
-    "retry with another alias (see pipelines.md fallbacks)" "failed"
-  exit 1
+# --- automatic fallback + automatic return (only with a caller-supplied list) ---
+now="$(now_epoch)"
+origin_note="$(block_get "$a")"
+
+# Guard (b): on a ★ step claude-opus is never auto-dropped.
+if [ "$star" -eq 1 ] && [ "$a" = claude-opus ] && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
+  park_die "$a" "★ step: claude-opus is blocked until $(iso_utc "$origin_note"); guard (b) forbids any automatic switch"
 fi
+
+queue="$a"
+for x in $fbl; do queue="$queue $x"; done
+allowed=""
+for m in $queue; do
+  case " $allowed " in *" $m "*) continue ;; esac
+  if [ "$m" != "$a" ] && is_free_model "$m" && [ "$redacted" -ne 1 ]; then
+    echo "note: skipping free model $m (raw inputs; --redacted not set)"
+    continue
+  fi
+  bu="$(block_get "$m")"
+  if [ -n "$bu" ] && [ "$bu" -gt "$now" ]; then
+    echo "note: skipping $m (blocked until $(iso_utc "$bu"))"
+    continue
+  fi
+  allowed="$allowed $m"
+done
+[ -n "$allowed" ] || park_die "$a" "every model in the fallback list is blocked or excluded"
+
+models=($allowed)
+i=0
+while [ "$i" -lt "${#models[@]}" ]; do
+  m="${models[$i]}"
+  tmp="$KIT_HOME/runs/$(date +%Y%m%d-%H%M%S)-$$-$i.out"
+  tries=0
+  while :; do
+    tries=$((tries + 1))
+    attempt_run "$m" "$tmp"
+    if [ -z "$A_FAIL" ]; then
+      mv "$tmp" "$outabs"
+      export LOG_MODEL="$A_ACTUAL"
+      echo "✓ $m done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
+      append_log "$log" "$r (delegated)" "$m" "$short" "$readlist" \
+        "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
+        "${A_HEADING:-no heading}" \
+        "$r owner reviews $rel and continues the pipeline" "done"
+      note_m="$(block_get "$m")"
+      if [ -n "$note_m" ]; then
+        taken="$(block_taken_by "$m")"; block_clear "$m"
+        echo "return: ${taken:-fallback} -> $m (block expired, note cleared)"
+        append_log "$log" "$r (delegated)" "$m" "automatic return" "—" \
+          "return: ${taken:-fallback} -> $m (block expired, note cleared)" "—" \
+          "$r owner reviews $rel and continues the pipeline" "done"
+      fi
+      exit 0
+    fi
+
+    if [ "$star" -eq 1 ] && [ "$a" = claude-opus ]; then
+      if [ "$A_CLASS" = quota ]; then
+        reset="$(parse_reset_epoch "$A_ERR")"; [ -n "$reset" ] || reset=$(( $(now_epoch) + 21600 ))
+        block_set "$a" "$reset" none
+        dispose_failed
+        park_die "$a" "★ step: claude-opus hit a quota limit; guard (b) forbids any automatic switch (blocked until $(iso_utc "$reset"))"
+      fi
+      if [ "$tries" -lt 2 ]; then
+        echo "retry: $a (temporary: $A_FAIL)"
+        rm -f "$tmp"; continue
+      fi
+      dispose_failed
+      park_die "$a" "★ step: claude-opus failed twice; guard (b) forbids any automatic switch"
+    fi
+
+    if [ "$A_CLASS" = quota ]; then
+      reset="$(parse_reset_epoch "$A_ERR")"; [ -n "$reset" ] || reset=$(( $(now_epoch) + 21600 ))
+      iso="$(iso_utc "$reset")"
+      next="${models[$((i + 1))]:-}"
+      block_set "$m" "$reset" "${next:-none}"
+      if [ -z "$next" ]; then
+        dispose_failed
+        park_die "$m" "quota/limit failure and no allowed model remains (blocked until $iso)"
+      fi
+      echo "fallback: $m -> $next (quota, blocked until $iso)"
+      append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
+        "fallback: $m -> $next (quota, blocked until $iso)" "—" "continue the step" "in progress"
+      rm -f "$tmp"; break
+    fi
+
+    if [ "$tries" -lt 2 ]; then
+      echo "retry: $m (temporary: $A_FAIL)"
+      rm -f "$tmp"; continue
+    fi
+    next="${models[$((i + 1))]:-}"
+    if [ -z "$next" ]; then
+      dispose_failed
+      park_die "$m" "temporary failure after one retry and no allowed model remains"
+    fi
+    echo "fallback: $m -> $next (temporary, no note)"
+    append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
+      "fallback: $m -> $next (temporary, no note)" "—" "continue the step" "in progress"
+    rm -f "$tmp"; break
+  done
+  i=$((i + 1))
+done
