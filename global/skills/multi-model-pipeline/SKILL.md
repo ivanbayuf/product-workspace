@@ -1,7 +1,7 @@
 ---
 name: multi-model-pipeline
 description: "Run the multi-model Product → UX → UI → Dev pipeline."
-version: 1.0.0
+version: 1.1.0
 author: Ivan Bayu
 license: MIT
 metadata:
@@ -24,8 +24,8 @@ Orchestrator runs every project through four phases in order: Product → UX →
 |-------------|---------------------------------|-------------|-----------------|
 | ds-flash    | DeepSeek V4.1 Flash             | OpenCode Go | Cheap           |
 | glm-flash   | GLM-5.3-Flash                   | OpenCode Go | Cheap           |
-| agnes       | Agnes (NOT SET UP)              | Free        | Cheap (backup)  |
-| nemotron    | Nemotron (NOT SET UP)           | Free        | Cheap (backup)  |
+| agnes       | Agnes                           | Free        | Cheap (backup)  |
+| nemotron    | Nemotron                        | Free        | Cheap (backup)  |
 | agy         | Gemini 4 Hydrogen (Antigravity) | Free        | Medium          |
 | luna-oc     | GPT-6 Luna via OpenCode         | OpenCode Go | Medium          |
 | codex       | GPT-6 Luna via Codex            | Codex Go    | Medium          |
@@ -36,9 +36,11 @@ Within a tier, prefer best value (performance for the price) first:
 - Cheap: ds-flash, glm-flash → agnes, nemotron
 - Medium: agy → luna-oc → codex (luna-oc for swarms, codex for drafting, merging, review)
 
-agnes and nemotron are NOT SET UP: skip them in all fallback recommendations and never list them as an option, until Ivan gives a call path for them.
+agnes and nemotron count as UNAVAILABLE unless the runtime config says the runtime has a call path for them. They appear as fallback candidates only on such runtimes. Availability is runtime config (e.g. models.env for Orca), never this spec: on a runtime without a call path, skip them in all fallback recommendations and never list them as an option.
 
 ## 2. Case priority
+
+★ = highest-quality bar in the pipeline; do not skimp here.
 
 - Medium case: stops at ds-flash / glm-flash
 - High case: stops at agy, Luna or claude
@@ -46,12 +48,14 @@ agnes and nemotron are NOT SET UP: skip them in all fallback recommendations and
 
 ## 3. Pipeline
 
-∥ = parallel. Swarms have a maximum of 2 workers.
+∥ = parallel. Every swarm is a base pair plus an optional third worker. The runtime's max-workers setting (runtime config, e.g. models.env for Orca) decides how many workers run; default is 2 when unset. Dev step 1 is a pair with fixed roles (code vs tests), not a base-plus-third swarm.
+
+Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + screens · Dev → code + review.md.
 
 ### Product (critical) → PRD.md
-| # | Role                                          | Primary                  | Fallback list               |
-|---|-----------------------------------------------|--------------------------|-----------------------------|
-| 1 | Swarm ∥: problem hypotheses, users, risks     | ds-flash + luna-oc       | glm-flash → agnes → agy     |
+| # | Role                                          | Primary                                    | Fallback list               |
+|---|-----------------------------------------------|--------------------------------------------|-----------------------------|
+| 1 | Swarm ∥: problem hypotheses, users, risks     | ds-flash + luna-oc, third glm-flash        | glm-flash (if not running) → agnes / nemotron → agy |
 | 2 | Draft framing from swarm output               | codex                    | luna-oc → agy → claude      |
 | 3 | Critique ∥                                    | ds-flash + glm-flash     | agnes / nemotron → agy      |
 | 4 | Merge: brief, scope, PRD, acceptance criteria | codex                    | luna-oc → agy → claude      |
@@ -61,10 +65,10 @@ agnes and nemotron are NOT SET UP: skip them in all fallback recommendations and
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
 Small tasks: claude does it in one pass → user approves.
-| # | Role                                                  | Primary              | Fallback list           |
-|---|-------------------------------------------------------|----------------------|-------------------------|
-| 1 | Research, public sources, every claim has a URL (only if gaps) | agy         | luna-oc → claude        |
-| 2 | Swarm ∥: extract candidate insights, split by source  | ds-flash + luna-oc   | glm-flash → agy         |
+| # | Role                                                  | Primary                             | Fallback list           |
+|---|-------------------------------------------------------|-------------------------------------|-------------------------|
+| 1 | Research, public sources, every claim has a URL (only if gaps) | agy                         | luna-oc → claude        |
+| 2 | Swarm ∥: extract candidate insights, split by source  | ds-flash + luna-oc, third glm-flash | glm-flash (if not running) → agnes / nemotron → agy |
 | 3 | Draft findings, personas, journeys (with IDs; read originals) | claude       | claude-opus             |
 | 4 | Critique ∥                                            | ds-flash + glm-flash | agnes / nemotron → agy  |
 | 5 | Merge: problems, IA, flows (cite finding IDs)         | codex                | agy → claude-opus       |
@@ -79,8 +83,12 @@ Small tasks: claude does it in one pass → user approves.
 | 3 | Design system draft                    | Critical | claude               | claude-opus       |
 | 4 | Design system polish ★ + lint script   | Critical | claude-opus          | ask user          |
 | 5 | Pilot screen → user approves           | High     | claude               | claude-opus       |
-| 6 | Swarm ∥: remaining screens, by screen  | Medium   | ds-flash + glm-flash | nemotron → agy    |
+| 6 | Swarm ∥: remaining screens, by screen  | Medium   | ds-flash + glm-flash, third luna-oc | nemotron → agy    |
 | 7 | Design QA                              |          | user                 |                   |
+
+#### UI rules
+- The tokens must include the font source (provider and link), so every screen loads the same fonts.
+- Never state a contrast ratio without computing it. Estimates are not allowed; run a script and record the number.
 
 ### Dev → code + review.md
 Small tasks: ds-flash → glm-flash fix loop → user approves.
@@ -96,11 +104,12 @@ Small tasks: ds-flash → glm-flash fix loop → user approves.
 
 - Never switch models automatically. When a model fails, PARK the step and ask.
 - Recommended option = the first model in that step's fallback list that hasn't failed and didn't write the work being checked.
-- Batch: if several models in the same parallel group fail, ask once for the whole group.
-- Swarm (2 workers): if one fails, park and ask. Include "continue with 1 worker" as an option.
+- Batch: if several models in the same parallel group fail, ask once for the whole group. Phases run sequentially, so decisions are never collected across the whole pipeline.
+- Swarm: if a worker fails, park and ask, with "continue with fewer workers" as an option.
 - Critique pair: if one critic fails, always ask. Never silently continue with a single critic.
 - "!" after a choice = use it for the rest of this run for that model and step (e.g. "1!"). Don't ask again.
-- If Claude's limit is hit on a claude or claude-opus step, recommend codex and flag it.
+- The user can also type any model (option 5). No model is "down" by rule: the user decides.
+- If Claude's limit is hit on a claude or claude-opus step, recommend Luna (luna-oc when codex is out), flag it in the log, and the user decides.
 
 Prompt format (always the same):
 
@@ -114,11 +123,15 @@ Add "!" to use this for the rest of the run
 
 If inputs changed, make option 1 "rerun from start".
 
+Option 3 shows the reset time when known; if it is more than 30 minutes away, the recommendation flips to the next fallback candidate and "wait" stays as option 3. If unknown: `wait for reset (time unknown)`.
+
+"Skip" on a worker means the swarm continues with fewer workers; on a solo step it means the step waits.
+
 ## 5. Parking and resume
 
 A parked step saves:
 - Original inputs + a fingerprint (hash) of each input file
-- Partial outputs (e.g. the 1 finished worker of a 2-worker swarm)
+- Partial outputs (the workers that finished before the park, e.g. the 1 finished worker of a swarm parked at 1-of-2)
 - For Dev: branch + commit, and round count for fix loops
 - The prompt that triggered the ask
 - Decisions so far this run (models that ran, "!" choices)
@@ -137,8 +150,17 @@ Rules:
 4. claude-opus runs only on ★ steps.
 5. Free models (agnes, nemotron, agy) get redacted data only. Raw interviews go to paid models only.
 6. Tests change only with codex approval in Dev step 3.
-7. Claude runs at normal effort, never max.
+7. Claude runs at normal effort, never max. The log records the model that actually ran.
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
+
+## Data rule
+
+Raw research (interviews, participant details) goes only to paid models: claude, claude-opus, codex, luna-oc, ds-flash, glm-flash. Free models (agy, nemotron, agnes) get redacted summaries only. Interview material never goes to free models; only public desk research goes to agy.
+
+## Across roles
+
+- Same feature: Product → UX → UI → Dev, in order (each needs the previous approval).
+- Parallel: independent work (Dev setup during Product, design system during UX research, different features, different projects).
 
 ## 7. Run log
 
@@ -223,6 +245,7 @@ Rules:
 - Run IDs are unique across BOTH runs.jsonl and state.json; a run-id generator that reads only runs.jsonl reuses IDs whenever runs.jsonl is missing or younger than state.json.
 - status reads state.json and computes staleness on the fly.
 - After any run: write the runs.jsonl line first, then update state.json. If they disagree, runs.jsonl wins.
+- state.json is a cache: everything in it is derivable from runs.jsonl plus the artifacts.
 - Screens must use token names, never raw values. UX items need stable IDs.
 - Renaming a token or ID counts as a change to everything that used it: treat it as a full re-approval change.
 - pipeline-log.py resolves .pipeline/ from the CURRENT WORKING DIRECTORY (or the
@@ -316,7 +339,7 @@ Fallback approval, parking and resume (sections 4–5) apply to every command an
 
 ## Path B: contributor branches (muse/*, claude/*)
 
-Same rules as Path A: fallbacks need user approval, critics never check their own work, claude-opus only on ★ steps, swarms max 2 workers, free models get redacted data only.
+Same rules as Path A: fallbacks need user approval, critics never check their own work, claude-opus only on ★ steps, swarms are a base pair plus an optional third worker capped by the runtime setting, free models get redacted data only.
 
 ### Product, Path B
 | # | Role                                                     | Case     | Primary              | Fallback list          |

@@ -44,6 +44,15 @@ echo "Process docs"
 for f in prd ux ui dev pipelines task-logs; do
   [ -f "$PROCESS_DIR/$f.md" ] && ok "$f.md" || bad "$PROCESS_DIR/$f.md missing"
 done
+skill="$PROCESS_DIR/../skills/multi-model-pipeline/SKILL.md"
+[ -f "$skill" ] && ok "SKILL.md (canonical pipeline spec)" || bad "$skill missing"
+if [ -f "$skill" ] && [ -f "$PROCESS_DIR/pipelines.md" ]; then
+  grep -q "multi-model-pipeline/SKILL.md" "$PROCESS_DIR/pipelines.md" \
+    && ok "pipelines.md points at SKILL.md" \
+    || bad "pipelines.md does not point at SKILL.md (it must stay a pointer)"
+fi
+grep -q "SWARM_MAX_WORKERS" "$HOME/.config/orca-kit/models.env" 2>/dev/null \
+  && ok "SWARM_MAX_WORKERS set" || warn "SWARM_MAX_WORKERS unset in models.env (swarm cap defaults to 2)"
 
 echo "This repo"
 root="$(repo_root)"

@@ -10,7 +10,8 @@ global/            # shared process docs, standards, templates, bots, scripts
   standards/       # approvals, documentation, coding, portfolio rules
   templates/       # manifest, brief, PRD, research, case study
   scripts/         # tasklock.py — task registry + file locks
-  process/         # role docs: prd.md, ux.md, ui.md, dev.md, pipelines.md, task-logs.md
+  skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
+  process/         # role docs: prd.md, ux.md, ui.md, dev.md; pipelines.md is a pointer to SKILL.md
 projects/
   <project-slug>/
     manifest.yaml
