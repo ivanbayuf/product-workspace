@@ -67,3 +67,10 @@
 - Hermes spec delivered as ready-to-paste prompt in chat.
 - Next: Ivan's "approved" on (a) the SOUL diffs, (b) held commit 598f660 merge.
 - Status: in_review
+
+## 2026-11-26 00:15 · orchestration (owner session) · claude · SOUL edits applied; backlog item 9; Dev retest round 4
+- Decided (Ivan): apply the 4 SOUL.md edits as proposed (dev/ux/ui/product, .bak-soul backups taken first); HOLD on 598f660 stays — it merges only after Hermes's launcher has the same rule; park "claude-opus never auto-switches (drop the --star dependency)" as backlog item 9.
+- Did: applied the four proposed one-liners verbatim (diffs shown earlier, applied byte-identical — verified against the proposal copies). Re-test: Q2 verbatim in a fresh Dev chat (below).
+- Found: —
+- Next: Dev fresh-chat answer; judge pass = UI Step 6.
+- Status: in_review
