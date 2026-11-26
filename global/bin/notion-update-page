@@ -1,0 +1,837 @@
+#!/usr/bin/env python3
+"""notion-update-page v2 — apply an approved draft-branch diff to a Notion page + git markdown.
+
+Usage:
+  notion-update-page --project <repo> --from-draft <branch> --page 2.3 "publish <what>" [--dry-run] [--yes]
+  notion-update-page --project <repo> revert [--dry-run] [--yes]
+
+v2 rules (Ivan, 2026-11-26):
+- INPUT IS THE APPROVED DRAFT DIFF: docs/define/<page>.md on the draft branch vs the
+  current branch. Updates refuse to run unless the request starts with "publish".
+- THE MODEL NEVER AUTHORS BLOCK TEXT. Writer (glm-5.3-flash, fallback deepseek-v4.1-flash,
+  no free models) only (a) picks which blocks are touched and (b) drafts the change-log
+  entry. Replacement text is read verbatim from the approved draft file by line range and
+  converted deterministically (markdown -> Notion rich text: bold/italic/code/links).
+- A replaced block keeps its original type, icon and colour (callouts stay callouts).
+- Tables: edit an existing row's cells or append a row (cells from the draft's md table
+  rows). Images: refuse, ask Ivan.
+- Staleness gate: refuse unless BOTH Notion last_edited_time and sha256 of rendered
+  blocks match the recorded baseline; dirty git or local != origin tip also refuses.
+- Apply: backup blocks -> write Notion -> read-back verify (auto-rollback) -> commit md +
+  history -> push fast-forward-only; push failure = Notion + git rollback.
+- Revert: last change only; refuses if Notion or git changed since; after a push it
+  reverts via a NEW git revert commit (never reset / force-push).
+- --dry-run / review view prints a plain-language, Telegram-sized (<=3500 char) summary.
+- Key/token lives outside git (token file path from project config).
+"""
+import argparse, difflib, hashlib, json, os, re, subprocess, sys, urllib.request
+
+NV = "2022-06-28"
+UA = "curl/8.5.0"
+OPENCODE_BASE = "https://opencode.ai/zen/go/v1"
+WRITER_PRIMARY = "glm-5.3-flash"
+WRITER_FALLBACK = "deepseek-v4.1-flash"
+ASK_EXIT = 3
+TG_CHUNK = 3500
+
+
+def die(msg, code=1):
+    print("BLOCKED: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def http(method, url, token=None, payload=None, headers=None):
+    h = {"User-Agent": UA, "Content-Type": "application/json"}
+    if token:
+        h["Authorization"] = "Bearer " + token
+        h["Notion-Version"] = NV
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, method=method,
+        data=json.dumps(payload).encode() if payload is not None else None, headers=h)
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)
+
+
+def notion(token, method, path, payload=None):
+    return http(method, "https://api.notion.com/v1/" + path, token, payload)
+
+
+# ---------------------------------------------------------------- rendering
+def get_children(token, block_id):
+    out, cursor = [], None
+    while True:
+        url = "blocks/%s/children?page_size=100" % block_id
+        if cursor:
+            url += "&start_cursor=" + cursor
+        r = notion(token, "GET", url)
+        out.extend(r["results"])
+        if not r.get("has_more"):
+            return out
+        cursor = r["next_cursor"]
+
+
+def rt_md(rich):
+    parts = []
+    for rt in rich:
+        if rt.get("type") == "mention":
+            m = rt.get("mention", {})
+            if m.get("type") == "page":
+                title = "".join(x.get("plain_text", "") for x in
+                                m.get("page", {}).get("title", []) or [])
+                parts.append(title or rt.get("plain_text", ""))
+                continue
+            parts.append(rt.get("plain_text", ""))
+            continue
+        t = rt.get("plain_text", "")
+        href = rt.get("href")
+        anno = rt.get("annotations", {})
+        if href:
+            t = "[%s](%s)" % (t, href)
+        if anno.get("code"):
+            t = "`%s`" % t
+        if anno.get("bold") and not anno.get("code"):
+            t = "**%s**" % t
+        if anno.get("italic"):
+            t = "*%s*" % t
+        if anno.get("strikethrough"):
+            t = "~~%s~~" % t
+        parts.append(t)
+    return "".join(parts)
+
+
+def table_md(token, b):
+    rows = get_children(token, b["id"])
+    out = []
+    for r in rows:
+        cells = [rt_md(c) for c in r["table_row"]["cells"]]
+        out.append("| " + " | ".join(cells) + " |")
+    return "\n".join(out)
+
+
+def block_md(token, b):
+    """Markdown for ONE top-level block (children included where cheap)."""
+    t = b["type"]
+    if t == "paragraph":
+        return rt_md(b["paragraph"]["rich_text"])
+    if t.startswith("heading_"):
+        return "#" * int(t[-1]) + " " + rt_md(b[t]["rich_text"])
+    if t == "bulleted_list_item":
+        return "- " + rt_md(b[t]["rich_text"])
+    if t == "numbered_list_item":
+        return "1. " + rt_md(b[t]["rich_text"])
+    if t == "to_do":
+        return "- [%s] %s" % ("x" if b["to_do"]["checked"] else " ",
+                              rt_md(b["to_do"]["rich_text"]))
+    if t == "quote":
+        return "> " + rt_md(b["quote"]["rich_text"])
+    if t == "callout":
+        icon = b["callout"].get("icon", {}).get("emoji", "")
+        return "> " + (icon + " " if icon else "") + rt_md(b["callout"]["rich_text"])
+    if t == "divider":
+        return "---"
+    if t == "toggle":
+        summary = rt_md(b["toggle"]["rich_text"])
+        inner = "\n".join(block_md(token, c) for c in get_children(token, b["id"]))
+        return "<details>\n<summary>%s</summary>\n\n%s\n</details>" % (summary, inner)
+    if t == "table":
+        return table_md(token, b)
+    if t == "image":
+        return "[image block %s]" % b["id"]
+    return "[%s block %s]" % (t, b["id"])
+
+
+def fetch_page(token, page_id):
+    """Return (page_meta, [{id, type, md, block}, ...]) for top-level blocks."""
+    page = notion(token, "GET", "pages/" + page_id)
+    blocks = get_children(token, page_id)
+    rendered = [{"id": b["id"], "type": b["type"], "md": block_md(token, b), "block": b}
+                for b in blocks]
+    return page, rendered
+
+
+def page_hash(rendered):
+    return hashlib.sha256(
+        json.dumps([r["md"] for r in rendered], ensure_ascii=False).encode()).hexdigest()
+
+
+# ------------------------------------------------- deterministic md -> notion
+def md_inline(text):
+    """Parse simple inline markdown into rich_text runs (bold/italic/code/strike/link)."""
+    runs = []
+    pattern = re.compile(r"(\*\*.+?\*\*|`[^`]+`|\*[^*]+\*|~~.+?~~|\[[^\]]+\]\([^)]+\))")
+    for piece in pattern.split(text):
+        if not piece:
+            continue
+        anno = {"bold": False, "italic": False, "strikethrough": False, "code": False,
+                "underline": False, "color": "default"}
+        if piece.startswith("**") and piece.endswith("**"):
+            piece, anno["bold"] = piece[2:-2], True
+        elif piece.startswith("~~") and piece.endswith("~~"):
+            piece, anno["strikethrough"] = piece[2:-2], True
+        elif piece.startswith("`") and piece.endswith("`"):
+            piece, anno["code"] = piece[1:-1], True
+        elif piece.startswith("*") and piece.endswith("*"):
+            piece, anno["italic"] = piece[1:-1], True
+        elif piece.startswith("[") and "](" in piece:
+            m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", piece)
+            runs.append({"type": "text",
+                         "text": {"content": m.group(1), "link": {"url": m.group(2)}}})
+            continue
+        runs.append({"type": "text", "text": {"content": piece}, "annotations": anno})
+    return runs or [{"type": "text", "text": {"content": ""}}]
+
+
+def md_to_block(md):
+    """Markdown line -> Notion block payload. Returns {"__table_row__": [...]} for md
+    table rows, or None if unsupported (images etc.)."""
+    md = md.strip("\n")
+    if md == "---":
+        return {"object": "block", "type": "divider", "divider": {}}
+    if md.startswith("|") and md.endswith("|"):
+        cells = [c.strip() for c in md.strip("|").split("|")]
+        if cells and re.fullmatch(r":?-{3,}:?", cells[0].split()[0] if cells[0] else ""):
+            return None  # markdown separator row
+        return {"__table_row__": cells}
+    m = re.match(r"^(#{1,3}) (.*)$", md, re.S)
+    if m:
+        return {"object": "block", "type": "heading_%d" % len(m.group(1)),
+                "heading_%d" % len(m.group(1)): {"rich_text": md_inline(m.group(2)),
+                                                 "color": "default"}}
+    m = re.match(r"^- \[( |x)\] (.*)$", md, re.S)
+    if m:
+        return {"object": "block", "type": "to_do",
+                "to_do": {"rich_text": md_inline(m.group(2)), "checked": m.group(1) == "x"}}
+    if md.startswith("- "):
+        return {"object": "block", "type": "bulleted_list_item",
+                "bulleted_list_item": {"rich_text": md_inline(md[2:]), "color": "default"}}
+    m = re.match(r"^\d+\. (.*)$", md, re.S)
+    if m:
+        return {"object": "block", "type": "numbered_list_item",
+                "numbered_list_item": {"rich_text": md_inline(m.group(1)), "color": "default"}}
+    if md.startswith("> "):
+        return {"object": "block", "type": "quote",
+                "quote": {"rich_text": md_inline(md[2:]), "color": "default"}}
+    if re.match(r"^\[\w+ block ", md):
+        return None  # image / unknown block placeholder: refuse
+    return {"object": "block", "type": "paragraph",
+            "paragraph": {"rich_text": md_inline(md), "color": "default"}}
+
+
+def keep_old_style(old_block, new):
+    """A replaced block keeps its original type, icon and colour (callouts stay callouts)."""
+    t = old_block["type"]
+    if t == "callout" and new.get("type") == "quote":
+        old = old_block["callout"]
+        return {"object": "block", "type": "callout",
+                "callout": {"rich_text": new["quote"]["rich_text"],
+                            "color": old.get("color", "default"),
+                            "icon": old.get("icon", {"type": "emoji", "emoji": "💡"})}}
+    if t in ("quote",) and new.get("type") == "quote":
+        return {"object": "block", "type": "quote",
+                "quote": {"rich_text": new["quote"]["rich_text"],
+                          "color": old_block["quote"].get("color", "default")}}
+    if t.startswith("heading_") and new.get("type", "").startswith("heading_"):
+        new[t] = {"rich_text": new[new["type"]]["rich_text"], "color": old_block[t].get("color", "default")}
+        if new["type"] != t:
+            del new[new["type"]]
+        new["type"] = t
+        return new
+    if t in ("paragraph", "bulleted_list_item", "numbered_list_item") and new.get("type") == t:
+        new[t]["color"] = old_block[t].get("color", "default")
+    return new
+
+
+# ---------------------------------------------------------------- draft diff
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo] + list(args), text=True,
+                          capture_output=True).stdout.strip()
+
+
+def git_check(repo, *args):
+    r = subprocess.run(["git", "-C", repo] + list(args), text=True, capture_output=True)
+    if r.returncode != 0:
+        die("git %s failed: %s" % (" ".join(args), r.stderr.strip()))
+    return r.stdout.strip()
+
+
+def load_draft(cfg, p, draft_branch):
+    """Return (current_md_lines, draft_md_lines, unified_diff) for the page's md file."""
+    path = p["md_path"]
+    cur = subprocess.run(["git", "-C", cfg["_project"], "show", "HEAD:" + path],
+                         text=True, capture_output=True)
+    if cur.returncode != 0:
+        die("cannot read %s from HEAD: %s" % (path, cur.stderr.strip()))
+    dr = subprocess.run(["git", "-C", cfg["_project"], "show",
+                         "%s:%s" % (draft_branch, path)], text=True, capture_output=True)
+    if dr.returncode != 0:
+        die("draft branch %s has no %s (%s); create the approved draft branch first"
+            % (draft_branch, path, dr.stderr.strip()))
+    cur_lines, dr_lines = cur.stdout.splitlines(), dr.stdout.splitlines()
+    diff = "\n".join(difflib.unified_diff(cur_lines, dr_lines,
+                                          "HEAD/" + path, draft_branch + "/" + path, lineterm=""))
+    if not diff:
+        die("draft %s is identical to HEAD for %s — nothing to publish" % (draft_branch, path))
+    return cur_lines, dr_lines, diff
+
+
+def draft_text(dr_lines, rng):
+    """Extract 1-indexed inclusive line range from the NEW draft file. Returns None if bad."""
+    try:
+        s, e = int(rng[0]), int(rng[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if s < 1 or e < s or e > len(dr_lines):
+        return None
+    return dr_lines[s - 1:e]
+
+
+# ---------------------------------------------------------------- writer LLM
+WRITER_PROMPT = """You map an APPROVED markdown draft diff onto Notion block ids. Output ONLY valid JSON.
+
+You NEVER write page text. For each change you say which blocks are touched and which
+LINE RANGE of the NEW draft file replaces them; the tool reads those exact lines itself.
+
+Current page blocks (block_id, type, md). Tables render as real markdown rows "| a | b |";
+images render as "[image block <id>]".
+
+Schema:
+{
+  "page": "<page key>",
+  "ops": [
+    {"action": "replace", "old_block_ids": ["<id>", ...], "draft_lines": [<start>, <end>]},
+    {"action": "insert_after", "after_block_id": "<id>", "draft_lines": [<start>, <end>]},
+    {"action": "delete", "old_block_ids": ["<id>", ...]},
+    {"action": "table_row", "table_block_id": "<id>", "mode": "edit" | "append",
+     "row_index": <0-based index into the table's rows, header included>, "draft_lines": [<start>, <end>]}
+  ],
+  "changelog_entry": "<one change-log bullet in the style of the examples, starting with today's date>",
+  "confidence": "clear" | "unclear",
+  "notes": "<one line, why unclear or what you assumed>"
+}
+
+Rules:
+- draft_lines are 1-indexed, INCLUSIVE, into the NEW draft file (printed below with line
+  numbers). They must cover exactly the replacement/inserted content.
+- replace: old_block_ids must be consecutive blocks copied from the current page list.
+- For a multi-paragraph replacement give one draft_lines range spanning the paragraphs.
+- table_row edit: one draft_lines range covering exactly ONE markdown table row
+  "| cell | cell |" whose column count matches the table. append: the new row(s).
+- Never touch image blocks. If the edit needs an image, say "unclear".
+- Keep it minimal: only blocks the diff actually changes. Max 6 ops.
+- changelog_entry: one bullet in the style of the examples. Use the date the human
+  request gives, or today's date if none.
+- If anything is ambiguous, set confidence to "unclear" and explain in notes.
+
+Unified diff of the page's markdown (HEAD -> draft):
+@DIFF@
+
+NEW draft file with line numbers:
+@DRAFT@
+
+Current page blocks:
+@BLOCKS@
+
+Style examples for the change-log entry (latest first):
+@EXAMPLES@
+
+Human publish request:
+@REQUEST@"""
+
+
+def opencode_key():
+    for line in open("/etc/hermes/.env"):
+        if line.startswith("OPENCODE_API_KEY="):
+            return line.strip().split("=", 1)[1]
+    die("OPENCODE_API_KEY not found in /etc/hermes/.env")
+
+
+def call_writer(model, prompt):
+    body = {"model": model, "reasoning_effort": "low",
+            "messages": [{"role": "user", "content": prompt}]}
+    r = http("POST", OPENCODE_BASE + "/chat/completions", payload=body,
+             headers={"Authorization": "Bearer " + opencode_key(),
+                      "x-opencode-session": "hermes-pipeline"})
+    txt = r["choices"][0]["message"]["content"].strip()
+    if txt.startswith("```"):
+        txt = txt.split("\n", 1)[1].rsplit("```", 1)[0]
+    return json.loads(txt)
+
+
+# ---------------------------------------------------------------- main flow
+def load_project(project):
+    cfg_path = os.path.join(project, ".notion-update.json")
+    if not os.path.exists(cfg_path):
+        die("no project config at " + cfg_path)
+    cfg = json.load(open(cfg_path))
+    cfg["_project"] = project
+    cfg["_token"] = open(os.path.expanduser(cfg["token_file"])).read().strip()
+    return cfg
+
+
+def pick_page(cfg, args):
+    pages = {p["key"]: p for p in cfg["pages"]}
+    if args.page:
+        if args.page not in pages:
+            die("page %s not in allow-list (%s)" % (args.page, ", ".join(pages)))
+        return pages[args.page]
+    hits = [k for k, p in pages.items()
+            if re.search(r"\b" + re.escape(k), args.request, re.I) or
+               (p.get("alias") and re.search(p["alias"], args.request, re.I))]
+    if len(hits) == 1:
+        return pages[hits[0]]
+    if not hits:
+        die("no page matched the request; pass --page (allowed: %s)" % ", ".join(pages))
+    die("ambiguous page match (%s); pass --page" % ", ".join(hits))
+
+
+def staleness_gate(cfg, p):
+    page, rendered = fetch_page(cfg["_token"], p["page_id"])
+    live_hash = page_hash(rendered)
+    if page["last_edited_time"] != p["baseline_last_edited"]:
+        die("page %s changed in Notion since baseline (last_edited %s != recorded %s)"
+            % (p["key"], page["last_edited_time"], p["baseline_last_edited"]))
+    if live_hash != p["baseline_hash"]:
+        die("page %s content hash changed since baseline (last_edited time unchanged but blocks differ)"
+            % p["key"])
+    if git(cfg["_project"], "status", "--porcelain"):
+        die("git working tree is dirty")
+    branch = cfg.get("branch", "heartbreak-recovery")
+    if git(cfg["_project"], "rev-parse", "HEAD") != git(cfg["_project"], "rev-parse", "origin/" + branch):
+        die("local git is not at origin/%s tip" % branch)
+    return page, rendered
+
+
+def changelog_examples(cfg, p):
+    tid = p.get("changelog_toggle_id")
+    if not tid:
+        return ["(no change-log toggle recorded for this page; write a sensible one-line entry)"]
+    kids = get_children(cfg["_token"], tid)
+    return [" ".join(rt.get("plain_text", "") for rt in
+                     b.get("bulleted_list_item", {}).get("rich_text", [])) for b in kids[:3]]
+
+
+def build_plan(cfg, p, request, cur_lines, dr_lines, diff):
+    _, rendered = fetch_page(cfg["_token"], p["page_id"])
+    blocks_txt = "\n".join(json.dumps({"block_id": r["id"], "type": r["type"], "md": r["md"]},
+                                      ensure_ascii=False) for r in rendered)
+    numbered = "\n".join("%4d | %s" % (i + 1, l) for i, l in enumerate(dr_lines))
+    prompt = (WRITER_PROMPT
+              .replace("@DIFF@", diff)
+              .replace("@DRAFT@", numbered)
+              .replace("@BLOCKS@", blocks_txt)
+              .replace("@EXAMPLES@", "\n".join("- " + e for e in changelog_examples(cfg, p)))
+              .replace("@REQUEST@", request))
+    try:
+        return call_writer(WRITER_PRIMARY, prompt)
+    except Exception as e:
+        print("writer %s failed (%s); trying %s" % (WRITER_PRIMARY, e, WRITER_FALLBACK), file=sys.stderr)
+        return call_writer(WRITER_FALLBACK, prompt)
+
+
+def resolve_op(op, rendered, dr_lines, by_id, seq):
+    """One writer op -> concrete action dict. All text comes from the draft file."""
+    action = op.get("action")
+    rng = op.get("draft_lines")
+    if action == "replace":
+        old_ids = op["old_block_ids"]
+        for bid in old_ids:
+            if bid not in by_id:
+                die("op references unknown block %s" % bid)
+        idx = [seq.index(b) for b in old_ids]
+        if idx != list(range(idx[0], idx[0] + len(idx))):
+            die("replace op blocks are not consecutive")
+        txt = draft_text(dr_lines, rng)
+        if txt is None:
+            die("replace op has a bad draft_lines range: %r" % (rng,))
+        new_blocks = []
+        for line in txt:
+            blk = md_to_block(line)
+            if blk is None:
+                die("draft line is an unsupported block (image/placeholder): %r" % line[:80])
+            if "__table_row__" in blk:
+                die("table row in a replace op — use a table_row op instead")
+            if not new_blocks:
+                blk = keep_old_style(by_id[old_ids[0]]["block"], blk)
+            new_blocks.append(blk)
+        return {"kind": "replace", "old_ids": old_ids, "new_blocks": new_blocks,
+                "draft_txt": txt}
+    if action == "insert_after":
+        after = op.get("after_block_id")
+        if after not in by_id:
+            die("insert_after references unknown block %s" % after)
+        txt = draft_text(dr_lines, rng)
+        if txt is None:
+            die("insert_after op has a bad draft_lines range: %r" % (rng,))
+        new_blocks = []
+        for line in txt:
+            blk = md_to_block(line)
+            if blk is None or "__table_row__" in blk:
+                die("insert_after draft line unsupported: %r" % line[:80])
+            new_blocks.append(blk)
+        return {"kind": "insert_after", "after_id": after, "new_blocks": new_blocks,
+                "draft_txt": txt}
+    if action == "delete":
+        old_ids = op["old_block_ids"]
+        for bid in old_ids:
+            if bid not in by_id:
+                die("delete references unknown block %s" % bid)
+        return {"kind": "delete", "old_ids": old_ids,
+                "draft_txt": [by_id[b]["md"] for b in old_ids]}
+    if action == "table_row":
+        tbid = op.get("table_block_id")
+        if tbid not in by_id or by_id[tbid]["type"] != "table":
+            die("table_row op: %s is not a table block" % tbid)
+        txt = draft_text(dr_lines, rng)
+        if not txt or any(not l.strip().startswith("|") for l in txt):
+            die("table_row op draft_lines must be markdown table rows: %r" % (txt,))
+        rows = []
+        for l in txt:
+            blk = md_to_block(l)
+            if "__table_row__" not in blk:
+                die("bad table row line: %r" % l[:80])
+            rows.append(blk["__table_row__"])
+        return {"kind": "table_row", "table_id": tbid, "mode": op.get("mode", "edit"),
+                "row_index": int(op.get("row_index", 0)), "rows": rows, "draft_txt": txt}
+    die("unknown op action %r" % action)
+
+
+def validate_and_resolve(plan, rendered, dr_lines):
+    by_id = {r["id"]: r for r in rendered}
+    seq = [r["id"] for r in rendered]
+    resolved = [resolve_op(op, rendered, dr_lines, by_id, seq) for op in plan.get("ops", [])]
+    if not resolved:
+        die("plan has no ops")
+    return resolved
+
+
+def size_check(plan, resolved):
+    chars = sum(len(json.dumps(op.get("new_blocks", op.get("rows", [])))) for op in resolved)
+    large = plan.get("confidence") == "unclear" or len(resolved) > 6 or chars > 3000
+    return large, chars
+
+
+# ---------------------------------------------------------------- preview / review
+def op_human(op, by_id):
+    """Plain-language description of one op."""
+    if op["kind"] == "replace":
+        name = by_id[op["old_ids"][0]]["type"] if op["old_ids"] else "block"
+        return "Update the %s block: its text becomes what the approved draft says (formatting preserved)." % name
+    if op["kind"] == "insert_after":
+        return "Insert %d new block(s) after block %s, text taken from the approved draft." % (
+            len(op["new_blocks"]), op["after_id"])
+    if op["kind"] == "delete":
+        return "Remove %d block(s)." % len(op["old_ids"])
+    if op["kind"] == "table_row":
+        where = "row %d" % op["row_index"] if op["mode"] == "edit" else "a new row at the END"
+        return "Table %s: %s gets the draft's cell values (%d row(s))." % (
+            op["table_id"], where, len(op["rows"]))
+    return str(op)
+
+
+def tg_split(text):
+    chunks, cur = [], ""
+    for para in text.split("\n\n"):
+        if len(cur) + len(para) + 2 > TG_CHUNK and cur:
+            chunks.append(cur.rstrip())
+            cur = ""
+        cur += para + "\n\n"
+    if cur.strip():
+        chunks.append(cur.rstrip())
+    return chunks
+
+
+def render_preview(plan, resolved, rendered):
+    """Technical before/after + plain-language review view (Telegram-split)."""
+    by_id = {r["id"]: r for r in rendered}
+    print("PREVIEW — nothing written\n")
+    for i, op in enumerate(resolved, 1):
+        print("Edit %d (%s)" % (i, op["kind"]))
+        if op["kind"] in ("replace", "delete"):
+            for bid in op["old_ids"]:
+                print("  BEFORE [%s] %s: %s" % (bid, by_id[bid]["type"], by_id[bid]["md"].strip()))
+        if op["kind"] == "insert_after":
+            print("  AFTER block %s:" % op["after_id"])
+        if op["kind"] == "table_row":
+            print("  table %s, %s row %s" % (op["table_id"], op["mode"], op["row_index"]))
+        for t in op.get("draft_txt", []):
+            print("  DRAFT : %s" % t.strip())
+        for nb in op.get("new_blocks", []):
+            t = nb["type"]
+            body = nb.get(t, {}).get("rich_text", [])
+            txt = "".join(r.get("text", {}).get("content", "") for r in body)
+            print("  AFTER  [%s]: %s" % (t, txt))
+        if op["kind"] == "table_row":
+            for cells in op["rows"]:
+                print("  AFTER  [table_row]: | %s |" % " | ".join(cells))
+    print("\nChange log entry (inserted at TOP of the Change log toggle):")
+    print("  + " + plan.get("changelog_entry", "(none)"))
+    if plan.get("notes"):
+        print("Writer notes: " + plan["notes"])
+    print("\n(dry-run: nothing written)")
+
+    # ---- plain-language review view, Telegram-sized
+    lines = ["*Review — what would change on this page* (nothing written yet)", ""]
+    for i, op in enumerate(resolved, 1):
+        lines.append("%d. %s" % (i, op_human(op, by_id)))
+        if op["kind"] == "replace":
+            for bid in op["old_ids"]:
+                lines.append("   • now: %s" % by_id[bid]["md"].strip()[:300])
+            for t in op["draft_txt"]:
+                lines.append("   • becomes: %s" % t.strip()[:300])
+        elif op["kind"] == "table_row":
+            for cells in op["rows"]:
+                lines.append("   • cells: %s" % " | ".join(cells))
+    lines += ["", "Change-log entry to add: %s" % plan.get("changelog_entry", "(none)")]
+    chunks = tg_split("\n".join(lines))
+    total = len(chunks)
+    print("\n----- REVIEW VIEW (Telegram) -----")
+    for n, c in enumerate(chunks, 1):
+        print("[part %d/%d]\n%s\n" % (n, total, c))
+
+
+# ---------------------------------------------------------------- apply / rollback
+def backup_blocks(cfg, p, rendered):
+    os.makedirs(os.path.expanduser(cfg.get("backup_dir", "~/ops/notion-backups")), exist_ok=True)
+    path = os.path.expanduser(os.path.join(
+        cfg.get("backup_dir", "~/ops/notion-backups"),
+        "%s-%s.json" % (p["key"], __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S"))))
+    json.dump([r["block"] for r in rendered], open(path, "w"), ensure_ascii=False, indent=1)
+    return path
+
+
+def apply_notion(cfg, p, resolved, plan):
+    for op in resolved:
+        if op["kind"] == "table_row":
+            tbl_rows = get_children(cfg["_token"], op["table_id"])
+            for cells in op["rows"]:
+                rt_cells = [md_inline(c) for c in cells]
+                if op["mode"] == "edit":
+                    if op["row_index"] >= len(tbl_rows):
+                        die("table row_index %d out of range (%d rows)"
+                            % (op["row_index"], len(tbl_rows)))
+                    rid = tbl_rows[op["row_index"]]["id"]
+                    notion(cfg["_token"], "PATCH", "blocks/" + rid,
+                           {"table_row": {"cells": rt_cells}})
+                else:
+                    notion(cfg["_token"], "PATCH", "blocks/%s/children" % op["table_id"],
+                           {"children": [{"object": "block", "type": "table_row",
+                                          "table_row": {"cells": rt_cells}}]})
+            continue
+        for bid in op["old_ids"]:
+            notion(cfg["_token"], "DELETE", "blocks/" + bid)
+        if op.get("new_blocks"):
+            notion(cfg["_token"], "PATCH", "blocks/%s/children" % op["after_id"],
+                   {"children": op["new_blocks"]})
+    tid = p.get("changelog_toggle_id")
+    if tid and plan.get("changelog_entry"):
+        notion(cfg["_token"], "PATCH", "blocks/%s/children" % tid,
+               {"position": {"type": "start"},
+                "children": [{"object": "block", "type": "bulleted_list_item",
+                              "bulleted_list_item": {"rich_text": md_inline(plan["changelog_entry"])}}]})
+
+
+def rollback_notion(cfg, p, backup_path):
+    """Restore the page from a backup of its top-level blocks."""
+    backup = json.load(open(backup_path))
+    current = get_children(cfg["_token"], p["page_id"])
+    for b in current:
+        notion(cfg["_token"], "DELETE", "blocks/" + b["id"])
+    notion(cfg["_token"], "PATCH", "blocks/%s/children" % p["page_id"], {"children": backup})
+    print("Notion rolled back from backup %s (block ids changed)" % backup_path)
+
+
+def verify_readback(cfg, p, resolved, plan):
+    page, rendered = fetch_page(cfg["_token"], p["page_id"])
+    by_id = {r["id"]: r for r in rendered}
+    seq_mds = [r["md"] for r in rendered]
+    for op in resolved:
+        for txt in op.get("draft_txt", []):
+            t = txt.strip()
+            if op["kind"] == "table_row" and t.startswith("|"):
+                for cell in [c.strip() for c in t.strip("|").split("|")]:
+                    if not any(cell in m for m in seq_mds):
+                        die("read-back mismatch: table cell %r not on page" % cell[:60])
+                continue
+            plain = "".join(x.get("text", {}).get("content", "") for x in md_inline(t))
+            if not any(plain.strip() in m for m in seq_mds):
+                die("read-back mismatch: new text not found on page: %r" % plain[:80])
+        for bid in op.get("old_ids", []):
+            if bid in by_id:
+                die("read-back mismatch: old block %s still present" % bid)
+    tid = p.get("changelog_toggle_id")
+    if tid and plan.get("changelog_entry"):
+        kids = get_children(cfg["_token"], tid)
+        top = " ".join(rt.get("plain_text", "") for rt in
+                       kids[0].get("bulleted_list_item", {}).get("rich_text", [])) if kids else ""
+        if plan["changelog_entry"].strip()[:40] not in top:
+            die("read-back mismatch: change-log entry not at top")
+    return page, rendered
+
+
+def history_path(cfg):
+    return os.path.join(cfg["_project"], cfg.get("history_file", "docs/define/update-history.json"))
+
+
+def load_history(cfg):
+    hp = history_path(cfg)
+    if os.path.exists(hp):
+        return json.load(open(hp))
+    return []
+
+
+def commit_and_push(cfg, p, entry):
+    branch = cfg.get("branch", "heartbreak-recovery")
+    git_check(cfg["_project"], "add", "-A")
+    msg = "notion-update: %s — %s" % (p["key"], entry[:100])
+    git_check(cfg["_project"], "commit", "-m", msg)
+    r = subprocess.run(["git", "-C", cfg["_project"], "push", "origin", branch],
+                       text=True, capture_output=True)
+    if r.returncode != 0:
+        die("push failed (fast-forward only): %s" % (r.stderr.strip() or r.stdout.strip()))
+
+
+def cmd_update(cfg, args):
+    if not re.match(r"^publish\b", args.request.strip(), re.I):
+        die("updates run only on Ivan's explicit \"publish\" request (request must start "
+            "with the word 'publish'). Draft: %s" % args.from_draft)
+    p = pick_page(cfg, args)
+    page, rendered = staleness_gate(cfg, p)
+    cur_lines, dr_lines, diff = load_draft(cfg, p, args.from_draft)
+    plan = build_plan(cfg, p, args.request, cur_lines, dr_lines, diff)
+    if plan.get("page") and not re.search(r"\b" + re.escape(p["key"]) + r"(\D|$)",
+                                          plan["page"].strip().lower().replace("-", " ")) \
+            and p["key"].replace(".", "-") not in plan["page"].replace("-", "."):
+        die("writer picked page %s but %s was selected" % (plan["page"], p["key"]))
+    resolved = validate_and_resolve(plan, rendered, dr_lines)
+    large, chars = size_check(plan, resolved)
+    if args.dry_run or (large and not args.yes):
+        render_preview(plan, resolved, rendered)
+        if large and not args.dry_run:
+            print("\nLARGE OR UNCLEAR — nothing written. Review, then rerun with --yes.")
+            sys.exit(ASK_EXIT)
+        return
+    if large and args.yes:
+        print("note: applying despite large/unclear flag (--yes):", plan.get("notes", ""))
+    backup_path = backup_blocks(cfg, p, rendered)
+    print("backup saved:", backup_path)
+    apply_notion(cfg, p, resolved, plan)
+    try:
+        verify_readback(cfg, p, resolved, plan)
+    except SystemExit:
+        rollback_notion(cfg, p, backup_path)
+        raise
+    print("Notion write verified.")
+    md_path = os.path.join(cfg["_project"], p["md_path"])
+    body = "\n".join(r["md"] for r in rendered)
+    open(md_path, "w").write(
+        "# %s\n\n<!-- NOTION_BASELINE page_id=%s last_edited=%s -->\n\n%s\n"
+        % (p.get("title", page.get("properties", {}).get("title", {}).get("title", [{}])[0]
+                 .get("plain_text", p["key"])), p["page_id"],
+           page["last_edited_time"], body))
+    hist = load_history(cfg)
+    commit_sha_before = git(cfg["_project"], "rev-parse", "HEAD")
+    hist.append({"ts": __import__("datetime").datetime.now().isoformat(),
+                 "page": p["key"], "page_id": p["page_id"],
+                 "draft_branch": args.from_draft,
+                 "notion_last_edited_before": p["baseline_last_edited"],
+                 "content_hash_before": p["baseline_hash"],
+                 "backup": backup_path,
+                 "changelog_entry": plan.get("changelog_entry", ""),
+                 "request": args.request,
+                 "git_base": commit_sha_before})
+    json.dump(hist, open(history_path(cfg), "w"), ensure_ascii=False, indent=2)
+    try:
+        commit_and_push(cfg, p, plan.get("changelog_entry", ""))
+    except SystemExit:
+        rollback_notion(cfg, p, backup_path)
+        subprocess.run(["git", "-C", cfg["_project"], "reset", "--hard", commit_sha_before])
+        print("push failed: Notion and git rolled back")
+        raise
+    page2, rendered2 = fetch_page(cfg["_token"], p["page_id"])
+    p["baseline_last_edited"] = page2["last_edited_time"]
+    p["baseline_hash"] = page_hash(rendered2)
+    json.dump(cfg_pages(cfg), open(os.path.join(cfg["_project"], ".notion-update.json"), "w"),
+              ensure_ascii=False, indent=2)
+    git_check(cfg["_project"], "add", ".notion-update.json")
+    subprocess.run(["git", "-C", cfg["_project"], "commit", "--amend", "--no-edit"],
+                   text=True, capture_output=True)
+    r = subprocess.run(["git", "-C", cfg["_project"], "push", "origin", cfg.get("branch", "heartbreak-recovery")],
+                       text=True, capture_output=True)
+    if r.returncode != 0:
+        print("WARNING: baseline refresh commit amend/push failed — record it manually")
+    print("DONE: Notion updated, git committed and pushed to origin/%s" % cfg.get("branch", "heartbreak-recovery"))
+
+
+def cfg_pages(cfg):
+    return {k: v for k, v in cfg.items() if not k.startswith("_")}
+
+
+# ---------------------------------------------------------------- revert
+def cmd_revert(cfg, args):
+    hist = load_history(cfg)
+    if not hist:
+        die("no recorded changes to revert")
+    last = hist[-1]
+    p = next((x for x in cfg["pages"] if x["key"] == last["page"]), None)
+    if not p:
+        die("last change's page no longer in allow-list")
+    page, rendered = fetch_page(cfg["_token"], p["page_id"])
+    live_hash = page_hash(rendered)
+    if page["last_edited_time"] != p["baseline_last_edited"] or live_hash != p["baseline_hash"]:
+        die("Notion changed since the last recorded change — refusing to revert")
+    branch = cfg.get("branch", "heartbreak-recovery")
+    head = git(cfg["_project"], "rev-parse", "HEAD")
+    pushed = subprocess.run(["git", "-C", cfg["_project"], "merge-base", "--is-ancestor",
+                             head, "origin/" + branch]).returncode == 0
+    if args.dry_run:
+        print("PREVIEW revert — would restore Notion page %s from backup %s" % (p["key"], last["backup"]))
+        print("git: %s" % ("new git revert commit + push" if pushed else "reset --hard to %s" % last["git_base"]))
+        print("(dry-run: nothing written)")
+        return
+    if not args.yes:
+        print("Revert = undo the LAST change only (page %s, backup %s)." % (p["key"], last["backup"]))
+        print("Re-run with --yes to confirm.")
+        sys.exit(ASK_EXIT)
+    rollback_notion(cfg, p, last["backup"])
+    if pushed:
+        git_check(cfg["_project"], "revert", "--no-edit", head)
+        r = subprocess.run(["git", "-C", cfg["_project"], "push", "origin", branch],
+                           text=True, capture_output=True)
+        if r.returncode != 0:
+            print("WARNING: revert commit push failed; Notion already restored. Fix git manually.")
+            sys.exit(1)
+    else:
+        subprocess.run(["git", "-C", cfg["_project"], "reset", "--hard", last["git_base"]], check=True)
+    hist.pop()
+    json.dump(hist, open(history_path(cfg), "w"), ensure_ascii=False, indent=2)
+    subprocess.run(["git", "-C", cfg["_project"], "add", "-A"], capture_output=True)
+    subprocess.run(["git", "-C", cfg["_project"], "commit", "-m", "notion-update: history entry removed on revert"],
+                   capture_output=True)
+    subprocess.run(["git", "-C", cfg["_project"], "push", "origin", branch], capture_output=True)
+    print("REVERT DONE (Notion restored; git %s)" % ("revert commit pushed" if pushed else "reset"))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--page")
+    ap.add_argument("--from-draft", dest="from_draft")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--yes", action="store_true")
+    ap.add_argument("request", nargs="+")
+    args = ap.parse_args()
+    cfg = load_project(args.project)
+    req = " ".join(args.request)
+    if req.strip() == "revert":
+        args.request = "revert"
+        cmd_revert(cfg, args)
+    else:
+        args.request = req
+        if not args.from_draft:
+            die("updates need --from-draft <approved draft branch> (input is the draft diff)")
+        cmd_update(cfg, args)
+
+
+if __name__ == "__main__":
+    main()
