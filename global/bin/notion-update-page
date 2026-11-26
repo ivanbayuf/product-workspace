@@ -419,8 +419,11 @@ def changelog_examples(cfg, p):
 
 def build_plan(cfg, p, request, cur_lines, dr_lines, diff):
     _, rendered = fetch_page(cfg["_token"], p["page_id"])
-    blocks_txt = "\n".join(json.dumps({"block_id": r["id"], "type": r["type"], "md": r["md"]},
-                                      ensure_ascii=False) for r in rendered)
+    ext = fetch_page_ext(cfg["_token"], rendered)
+    blocks_txt = "\n".join(json.dumps({"block_id": r["id"],
+                                       "parent": r.get("parent"),
+                                       "type": r["type"], "md": r["md"]},
+                                      ensure_ascii=False) for r in ext)
     numbered = "\n".join("%4d | %s" % (i + 1, l) for i, l in enumerate(dr_lines))
     prompt = (WRITER_PROMPT
               .replace("@DIFF@", diff)
@@ -435,7 +438,28 @@ def build_plan(cfg, p, request, cur_lines, dr_lines, diff):
         return call_writer(WRITER_FALLBACK, prompt)
 
 
-def resolve_op(op, rendered, dr_lines, by_id, seq):
+def child_entries(token, r):
+    """Child block entries for one top-level block (one level down)."""
+    b = r["block"]
+    if not b.get("has_children") or b["type"] in ("table", "toggle"):
+        return []
+    out = []
+    for k in get_children(token, b["id"]):
+        out.append({"id": k["id"], "type": k["type"], "md": block_md(token, k),
+                    "block": k, "parent": r["id"]})
+    return out
+
+
+def fetch_page_ext(token, rendered):
+    """Rendered top-level entries plus their child entries, in order."""
+    ext = []
+    for r in rendered:
+        ext.append(r)
+        ext.extend(child_entries(token, r))
+    return ext
+
+
+def resolve_op(op, rendered, dr_lines, by_id, seq, token=None):
     """One writer op -> concrete action dict. All text comes from the draft file."""
     action = op.get("action")
     rng = op.get("draft_lines")
@@ -460,8 +484,12 @@ def resolve_op(op, rendered, dr_lines, by_id, seq):
             if not new_blocks:
                 blk = keep_old_style(by_id[old_ids[0]]["block"], blk)
             new_blocks.append(blk)
+        in_place = False
+        if (token and len(old_ids) == 1 and by_id[old_ids[0]].get("parent") is None):
+            kids = get_children(token, old_ids[0])
+            in_place = bool(kids) and len(new_blocks) == 1 + len(kids)
         return {"kind": "replace", "old_ids": old_ids, "new_blocks": new_blocks,
-                "draft_txt": txt}
+                "draft_txt": txt, "in_place": in_place}
     if action == "insert_after":
         after = op.get("after_block_id")
         if after not in by_id:
@@ -502,10 +530,11 @@ def resolve_op(op, rendered, dr_lines, by_id, seq):
     die("unknown op action %r" % action)
 
 
-def validate_and_resolve(plan, rendered, dr_lines):
-    by_id = {r["id"]: r for r in rendered}
-    seq = [r["id"] for r in rendered]
-    resolved = [resolve_op(op, rendered, dr_lines, by_id, seq) for op in plan.get("ops", [])]
+def validate_and_resolve(plan, rendered, dr_lines, token=None):
+    ext = fetch_page_ext(token, rendered) if token else rendered
+    by_id = {r["id"]: r for r in ext}
+    seq = [r["id"] for r in ext]
+    resolved = [resolve_op(op, ext, dr_lines, by_id, seq, token) for op in plan.get("ops", [])]
     if not resolved:
         die("plan has no ops")
     return resolved
@@ -662,8 +691,9 @@ def rollback_notion(cfg, p, backup_path):
 
 def verify_readback(cfg, p, resolved, plan):
     page, rendered = fetch_page(cfg["_token"], p["page_id"])
+    ext = fetch_page_ext(cfg["_token"], rendered)
     by_id = {r["id"]: r for r in rendered}
-    seq_mds = [r["md"] for r in rendered]
+    seq_mds = [r["md"] for r in ext]
     for op in resolved:
         for txt in op.get("draft_txt", []):
             t = txt.strip()
@@ -675,6 +705,8 @@ def verify_readback(cfg, p, resolved, plan):
             plain = "".join(x.get("text", {}).get("content", "") for x in md_inline(t))
             if not any(plain.strip() in m for m in seq_mds):
                 die("read-back mismatch: new text not found on page: %r" % plain[:80])
+        if op.get("in_place"):
+            continue  # children patched in place; old parent id legitimately remains
         for bid in op.get("old_ids", []):
             if bid in by_id:
                 die("read-back mismatch: old block %s still present" % bid)
@@ -732,7 +764,7 @@ def cmd_update(cfg, args):
                                           plan["page"].strip().lower().replace("-", " ")) \
             and p["key"].replace(".", "-") not in plan["page"].replace("-", "."):
         die("writer picked page %s but %s was selected" % (plan["page"], p["key"]))
-    resolved = validate_and_resolve(plan, rendered, dr_lines)
+    resolved = validate_and_resolve(plan, rendered, dr_lines, cfg["_token"])
     large, chars = size_check(plan, resolved)
     if args.dry_run or (large and not args.yes):
         render_preview(plan, resolved, rendered)
