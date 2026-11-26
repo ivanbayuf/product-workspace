@@ -425,8 +425,10 @@ Notion; edits in Notion get overwritten. Every page starts with
   parent before any write; anything else is discarded, never written.
 - Approval gate: `publish` writes only when `<repo>/.pipeline/state.json`
   has an entry of the matching kind with `approved:"full"` (or
-  `approval:"full"`) whose recorded `commit` equals the `--commit` given,
-  and the file exists in that commit. Anything else is refused (exit 1).
+  `approval:"full"`) whose recorded `commit` equals the `--commit` given.
+  The published content is read from git at that commit (`git show`), NEVER
+  from the working tree; replay re-verifies the gate. Anything else is
+  refused (exit 1).
 - Triggers (batch per step, not per tick):
   - after a pipeline-log state change: `notion-mirror-run.sh sync-run --repo <project>`
   - after an approval commit of a deliverable:
