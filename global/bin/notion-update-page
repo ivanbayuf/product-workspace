@@ -258,7 +258,10 @@ def git_check(repo, *args):
 def load_draft(cfg, p, draft_branch):
     """Return (current_md_lines, draft_md_lines, unified_diff) for the page's md file."""
     path = p["md_path"]
-    cur = subprocess.run(["git", "-C", cfg["_project"], "show", "HEAD:" + path],
+    base_branch = cfg.get("branch", "heartbreak-recovery")
+    base_ref = ("HEAD" if git(cfg["_project"], "rev-parse", "--abbrev-ref", "HEAD").strip() == base_branch
+                else base_branch)
+    cur = subprocess.run(["git", "-C", cfg["_project"], "show", base_ref + ":" + path],
                          text=True, capture_output=True)
     if cur.returncode != 0:
         die("cannot read %s from HEAD: %s" % (path, cur.stderr.strip()))
