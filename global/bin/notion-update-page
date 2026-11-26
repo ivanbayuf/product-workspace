@@ -576,9 +576,9 @@ def tg_split(text):
     return chunks
 
 
-def render_preview(plan, resolved, rendered):
+def render_preview(plan, resolved, rendered, token=None):
     """Technical before/after + plain-language review view (Telegram-split)."""
-    by_id = {r["id"]: r for r in rendered}
+    by_id = {r["id"]: r for r in (fetch_page_ext(token, rendered) if token else rendered)}
     print("PREVIEW — nothing written\n")
     for i, op in enumerate(resolved, 1):
         print("Edit %d (%s)" % (i, op["kind"]))
@@ -767,7 +767,7 @@ def cmd_update(cfg, args):
     resolved = validate_and_resolve(plan, rendered, dr_lines, cfg["_token"])
     large, chars = size_check(plan, resolved)
     if args.dry_run or (large and not args.yes):
-        render_preview(plan, resolved, rendered)
+        render_preview(plan, resolved, rendered, cfg["_token"])
         if large and not args.dry_run:
             print("\nLARGE OR UNCLEAR — nothing written. Review, then rerun with --yes.")
             sys.exit(ASK_EXIT)
