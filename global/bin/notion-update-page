@@ -692,9 +692,24 @@ def commit_and_push(cfg, p, entry):
 
 
 def cmd_update(cfg, args):
-    if not re.match(r"^publish\b", args.request.strip(), re.I):
-        die("updates run only on Ivan's explicit \"publish\" request (request must start "
-            "with the word 'publish'). Draft: %s" % args.from_draft)
+    m = re.match(r"^publish\s+([0-9a-f]{7,40})\b\s*(.*)$", args.request.strip(), re.I | re.S)
+    if not m:
+        die('updates run only on Ivan\'s explicit "publish <hash>" request '
+            '(command must be: publish <draft-commit-hash> <what>). Draft: %s' % args.from_draft)
+    req_hash, what = m.group(1).lower(), m.group(2).strip()
+    args.request = ("publish " + what) if what else "publish"
+    tip = git(cfg["_project"], "rev-parse", "origin/%s" % args.from_draft).strip().lower() \
+        if git(cfg["_project"], "rev-parse", "--verify", "--quiet",
+               "origin/%s" % args.from_draft).strip() else None
+    if not tip:
+        tip = git(cfg["_project"], "rev-parse", "--verify", "--quiet",
+                  args.from_draft + "^{commit}").strip().lower()
+    if not tip:
+        die("draft branch %s not found" % args.from_draft)
+    if not (tip == req_hash or tip.startswith(req_hash)):
+        die("draft branch %s tip is %s but you approved %s — refusing (branch moved after review?)"
+            % (args.from_draft, tip[:12], req_hash[:12]))
+    print("hash gate: approved %s matches draft tip %s" % (req_hash[:12], tip[:12]))
     p = pick_page(cfg, args)
     page, rendered = staleness_gate(cfg, p)
     cur_lines, dr_lines, diff = load_draft(cfg, p, args.from_draft)
