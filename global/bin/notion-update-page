@@ -608,6 +608,19 @@ def backup_blocks(cfg, p, rendered):
 
 def apply_notion(cfg, p, resolved, plan):
     for op in resolved:
+        if op["kind"] == "replace" and len(op["old_ids"]) == 1:
+            # In-place replace: if the single old block has children and the draft
+            # supplies exactly 1 parent line + one line per child, patch rich_text
+            # in place so child block ids, types, icons and colours survive.
+            live_kids = get_children(cfg["_token"], op["old_ids"][0])
+            nbs = op["new_blocks"]
+            if live_kids and len(nbs) == 1 + len(live_kids):
+                pid = op["old_ids"][0]
+                notion(cfg["_token"], "PATCH", "blocks/" + pid, nbs[0])
+                for kid, nb in zip(live_kids, nbs[1:]):
+                    notion(cfg["_token"], "PATCH", "blocks/" + kid["id"], nb)
+                print("in-place replace (children kept): %s" % pid[:8])
+                continue
         if op["kind"] == "table_row":
             tbl_rows = get_children(cfg["_token"], op["table_id"])
             for cells in op["rows"]:
