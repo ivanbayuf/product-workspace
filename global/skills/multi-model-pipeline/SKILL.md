@@ -416,14 +416,22 @@ Notion; edits in Notion get overwritten. Every page starts with
   `/home/ubuntu/ops/notion-ledger.json` — never in any git repo; no bot
   commits for mirroring.
 - Script: `/home/ubuntu/ops/notion-mirror.py` (no model call, no tokens).
-  Invoke via the wrapper `/home/ubuntu/ops/notion-mirror-run.sh` which loads
-  the env file.
+  Invoke via the wrapper `/home/ubuntu/ops/notion-mirror-run.sh` (plain exec;
+  the script reads the env file itself — the token is never exported).
+  The script REFUSES to run (except `status`) until the env file contains
+  `NOTION_MIRROR_ENABLED=1`, and refuses if the env file is not chmod 600.
+- Scope enforcement: pages are looked up ONLY among the Pipeline Mirror
+  parent's children and every stored page id is validated against that
+  parent before any write; anything else is discarded, never written.
+- Approval gate: `publish` writes only when `<repo>/.pipeline/state.json`
+  has an entry of the matching kind with `approved:"full"` (or
+  `approval:"full"`) whose recorded `commit` equals the `--commit` given,
+  and the file exists in that commit. Anything else is refused (exit 1).
 - Triggers (batch per step, not per tick):
   - after a pipeline-log state change: `notion-mirror-run.sh sync-run --repo <project>`
   - after an approval commit of a deliverable:
     `notion-mirror-run.sh publish --file PRD.md --kind product --commit <sha>`
-    (kinds: product→PRD, ux→UX synthesis, review→Review notes). Publishing
-    refuses work that is not in the named commit.
+    (kinds: product→PRD, ux→UX synthesis, review→Review notes).
   - `notion-mirror-run.sh retry` drains the queue after a Notion outage.
 - A run must never fail or stop because Notion is down: the script exits 0
   and queues; run `retry` on the next trigger/turn.
