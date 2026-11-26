@@ -485,9 +485,12 @@ def resolve_op(op, rendered, dr_lines, by_id, seq, token=None):
                 blk = keep_old_style(by_id[old_ids[0]]["block"], blk)
             new_blocks.append(blk)
         in_place = False
-        if (token and len(old_ids) == 1 and by_id[old_ids[0]].get("parent") is None):
+        if token and len(old_ids) == 1:
             kids = get_children(token, old_ids[0])
-            in_place = bool(kids) and len(new_blocks) == 1 + len(kids)
+            if len(new_blocks) == 1 and not kids:
+                in_place = True  # leaf block: patch its rich_text, keep id/type/style
+            elif kids and len(new_blocks) == 1 + len(kids):
+                in_place = True  # parent + one line per child: patch all in place
         return {"kind": "replace", "old_ids": old_ids, "new_blocks": new_blocks,
                 "draft_txt": txt, "in_place": in_place}
     if action == "insert_after":
@@ -638,17 +641,16 @@ def backup_blocks(cfg, p, rendered):
 def apply_notion(cfg, p, resolved, plan):
     for op in resolved:
         if op["kind"] == "replace" and len(op["old_ids"]) == 1:
-            # In-place replace: if the single old block has children and the draft
-            # supplies exactly 1 parent line + one line per child, patch rich_text
-            # in place so child block ids, types, icons and colours survive.
+            # In-place replace: patch the block's text directly so its id, type,
+            # icon and colour survive. Parent-with-children case patches each child.
             live_kids = get_children(cfg["_token"], op["old_ids"][0])
             nbs = op["new_blocks"]
-            if live_kids and len(nbs) == 1 + len(live_kids):
+            if (len(nbs) == 1 and not live_kids) or (live_kids and len(nbs) == 1 + len(live_kids)):
                 pid = op["old_ids"][0]
                 notion(cfg["_token"], "PATCH", "blocks/" + pid, nbs[0])
                 for kid, nb in zip(live_kids, nbs[1:]):
                     notion(cfg["_token"], "PATCH", "blocks/" + kid["id"], nb)
-                print("in-place replace (children kept): %s" % pid[:8])
+                print("in-place replace: %s" % pid[:8])
                 continue
         if op["kind"] == "table_row":
             tbl_rows = get_children(cfg["_token"], op["table_id"])
