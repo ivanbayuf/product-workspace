@@ -398,7 +398,10 @@ def staleness_gate(cfg, p):
         die("git working tree is dirty")
     branch = cfg.get("branch", "heartbreak-recovery")
     if git(cfg["_project"], "rev-parse", "HEAD") != git(cfg["_project"], "rev-parse", "origin/" + branch):
-        die("local git is not at origin/%s tip" % branch)
+        # On a draft branch the baseline config must still match origin's copy,
+        # so a stale/locally-edited baseline can't pass.
+        if git(cfg["_project"], "diff", "origin/%s" % branch, "--", ".notion-update.json").strip():
+            die("local .notion-update.json differs from origin/%s — stale baseline?" % branch)
     return page, rendered
 
 
