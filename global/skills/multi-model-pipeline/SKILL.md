@@ -399,3 +399,36 @@ When the user declares a dry run as observation-only:
 - When re-verifying a moved or copied skill, report the suite's ACTUAL test count and
   name any growth since the user last checked (self-fix rounds legitimately add tests).
   Never pad or trim to the number the user quoted.
+
+## Notion mirror (one-way git → Notion) — DISABLED until Ivan approves
+
+STATUS: NOT ACTIVE. Do not call the mirror until Ivan says approved.
+
+One-way mirror: git is the single source of truth; nothing is read back from
+Notion; edits in Notion get overwritten. Every page starts with
+"Mirror, edit in git — overwritten by the next run."
+
+- Integration: a dedicated INTERNAL Notion integration (`pipeline-mirror`),
+  shared with ONLY the "Pipeline Mirror" parent page. Never use the hosted
+  OAuth Notion connector (it sees the whole workspace).
+- Credentials on VPS: `/home/ubuntu/ops/.notion-mirror.env` (chmod 600) holds
+  NOTION_MIRROR_TOKEN + NOTION_MIRROR_PARENT. Ledger:
+  `/home/ubuntu/ops/notion-ledger.json` — never in any git repo; no bot
+  commits for mirroring.
+- Script: `/home/ubuntu/ops/notion-mirror.py` (no model call, no tokens).
+  Invoke via the wrapper `/home/ubuntu/ops/notion-mirror-run.sh` which loads
+  the env file.
+- Triggers (batch per step, not per tick):
+  - after a pipeline-log state change: `notion-mirror-run.sh sync-run --repo <project>`
+  - after an approval commit of a deliverable:
+    `notion-mirror-run.sh publish --file PRD.md --kind product --commit <sha>`
+    (kinds: product→PRD, ux→UX synthesis, review→Review notes). Publishing
+    refuses work that is not in the named commit.
+  - `notion-mirror-run.sh retry` drains the queue after a Notion outage.
+- A run must never fail or stop because Notion is down: the script exits 0
+  and queues; run `retry` on the next trigger/turn.
+- Orca note: runs executed on Orca (Mac) update the mirror ONLY when their
+  files are pushed to the repo and a sync-run happens on the VPS; Orca has
+  no Notion connection of its own.
+- No secrets (redacted automatically) and no raw research data go into
+  payloads; raw logs stay in git, pages link the commit.
