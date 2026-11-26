@@ -498,7 +498,7 @@ def resolve_op(op, rendered, dr_lines, by_id, seq):
                 die("bad table row line: %r" % l[:80])
             rows.append(blk["__table_row__"])
         return {"kind": "table_row", "table_id": tbid, "mode": op.get("mode", "edit"),
-                "row_index": int(op.get("row_index", 0)), "rows": rows, "draft_txt": txt}
+                "row_index": int(op.get("row_index") or 0), "rows": rows, "draft_txt": txt}
     die("unknown op action %r" % action)
 
 
