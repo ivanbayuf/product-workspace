@@ -25,6 +25,8 @@ from pathlib import Path
 
 ITEM_RE = re.compile(r"^- \[( |x)\] #(\d+)\s+(.+)$")
 BACKLOG_ITEM_RE = re.compile(r"^(\d+)\.\s+\*\*(.+?)\*\*")
+TASK_ID_RE = re.compile(r"\b([A-Z]+-\d+)\b")
+BACKLOG_REF_RE = re.compile(r"\bBacklog\s+#(\d+)\b", re.IGNORECASE)
 
 
 def repo_root(override=None):
@@ -168,15 +170,83 @@ def cmd_list(root):
         print(f"#{it['id']} {it['text']}{due}")
 
 
-def latest_log_next(log_path):
-    """Return the Next: line from the most recent entry in a task log."""
+def latest_log_info(log_path):
+    """Return (next_line, status_line) from the most recent entry in a task log."""
     if not log_path.exists():
-        return None
-    next_line = None
+        return None, None
+    next_line, status_line = None, None
     for line in log_path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("- Next:"):
+        if line.startswith("## "):
+            next_line, status_line = None, None
+        elif line.startswith("- Next:"):
             next_line = line[len("- Next:"):].strip()
-    return next_line
+        elif line.startswith("- Status:"):
+            status_line = line[len("- Status:"):].strip().lower()
+    return next_line, status_line
+
+
+def done_task_ids(root):
+    """Return set of task IDs marked done in tasks.json or their latest log."""
+    done = set()
+    tasks_path = root / "indexes" / "tasks.json"
+    if tasks_path.exists():
+        data = json.loads(tasks_path.read_text(encoding="utf-8"))
+        for t in data.get("tasks", []):
+            if t.get("status") == "done":
+                done.add(t["id"])
+    logs_dir = root / "docs" / "logs"
+    if logs_dir.is_dir():
+        for lp in logs_dir.glob("*.md"):
+            _, log_status = latest_log_info(lp)
+            if log_status == "done":
+                done.add(lp.stem)
+    return done
+
+
+def closed_backlog_ids(root):
+    """Return set of backlog item numbers marked CLOSED in backlog.md."""
+    backlog_path = root / ".pipeline" / "plans" / "backlog.md"
+    if not backlog_path.exists():
+        return set()
+    closed_ids = set()
+    lines = backlog_path.read_text(encoding="utf-8").splitlines()
+    for idx, line in enumerate(lines):
+        m = BACKLOG_ITEM_RE.match(line.strip())
+        if not m:
+            continue
+        for look in lines[idx + 1:]:
+            if BACKLOG_ITEM_RE.match(look.strip()):
+                break
+            if "CLOSED" in look:
+                closed_ids.add(m.group(1))
+                break
+    return closed_ids
+
+
+def reconcile_completed(root, today=None):
+    """Auto-mark open personal to-dos done when their linked task or backlog item is finished."""
+    todos_path = root / "indexes" / "todos.md"
+    open_items, done_items = parse_todos(todos_path)
+    if not open_items:
+        return []
+    done_tasks = done_task_ids(root)
+    closed_backlog = closed_backlog_ids(root)
+    kept, auto_done = [], []
+    for it in open_items:
+        t_match = TASK_ID_RE.search(it["text"])
+        b_match = BACKLOG_REF_RE.search(it["text"])
+        is_done = (t_match and t_match.group(1) in done_tasks) or (
+            b_match and b_match.group(1) in closed_backlog
+        )
+        if is_done:
+            new_raw = it["raw"].replace("- [ ] ", "- [x] ", 1) + f" · done:{today_str(today)} · auto"
+            done_items.insert(0, {**it, "done": True, "raw": new_raw})
+            auto_done.append(it)
+        else:
+            kept.append(it)
+    if auto_done:
+        write_todos(todos_path, kept, done_items)
+    return auto_done
 
 
 def load_active_tasks(root):
@@ -187,9 +257,9 @@ def load_active_tasks(root):
     in_review, active = [], []
     for t in data.get("tasks", []):
         status = t.get("status", "open")
-        if status == "done":
+        nxt, log_status = latest_log_info(root / "docs" / "logs" / f"{t['id']}.md")
+        if status == "done" or log_status == "done":
             continue
-        nxt = latest_log_next(root / "docs" / "logs" / f"{t['id']}.md")
         entry = {"id": t["id"], "status": status, "owner": t.get("owner", "?"), "next": nxt}
         if status == "in_review":
             in_review.append(entry)
@@ -229,12 +299,20 @@ def unpushed_notice(root):
 
 def cmd_digest(root, mode="morning", today=None):
     today_iso = today_str(today)
+    auto_done = reconcile_completed(root, today=today)
     open_todos, _ = parse_todos(root / "indexes" / "todos.md")
     in_review, active_tasks = load_active_tasks(root)
     backlog = load_open_backlog(root)
 
     header = "Morning To-Do Digest" if mode == "morning" else "Evening To-Do Wrap-Up"
     out = [f"*{header} ({today_iso})*", ""]
+    if auto_done:
+        ids = ", ".join(f"#{i['id']}" for i in auto_done)
+        out.extend([f"_Auto-completed: {ids}_", ""])
+    return _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root), bool(auto_done)
+
+
+def _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root):
 
     due_today = [i for i in open_todos if i["due"] and i["due"] <= today_iso]
     later = [i for i in open_todos if not i["due"] or i["due"] > today_iso]
@@ -286,7 +364,7 @@ def cmd_digest(root, mode="morning", today=None):
         out.extend(["", f"_Note: {notice}_"])
 
     out.extend(["", "Reply with: `add: <text>`, `done <id>`, `rm <id>`, or `todos`."])
-    print("\n".join(out))
+    return "\n".join(out)
 
 
 def pull_if_clean(root):
@@ -336,6 +414,7 @@ def main(argv=None):
     p_dig = sp.add_parser("digest", help="Print daily digest")
     p_dig.add_argument("--mode", default="morning", choices=["morning", "evening"])
     p_dig.add_argument("--pull", action="store_true")
+    p_dig.add_argument("--sync", action="store_true")
 
     sp.add_parser("sync", help="Commit and push indexes/todos.md to origin/main")
 
@@ -363,9 +442,12 @@ def main(argv=None):
     elif args.cmd == "list":
         cmd_list(root)
     elif args.cmd == "digest":
-        if args.pull:
+        if args.pull or args.sync:
             pull_if_clean(root)
-        cmd_digest(root, mode=args.mode)
+        text, changed = cmd_digest(root, mode=args.mode)
+        print(text)
+        if args.sync and changed:
+            sync_todos(root)
     elif args.cmd == "sync":
         sync_todos(root)
 

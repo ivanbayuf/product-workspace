@@ -72,8 +72,8 @@ def test_digest_combines_todos_tasks_logs_and_backlog(tmp_path, capsys):
     todo.cmd_add(tmp_path, "Later item", due="2026-12-05", source="hermes", today=today)
     capsys.readouterr()
 
-    todo.cmd_digest(tmp_path, mode="morning", today=today)
-    out = capsys.readouterr().out
+    out, changed = todo.cmd_digest(tmp_path, mode="morning", today=today)
+    assert not changed
     assert "*Morning To-Do Digest (2026-11-29)*" in out
     assert "#1 Overdue item (OVERDUE: 2026-11-28)" in out
     assert "#2 Later item (due 2026-12-05)" in out
@@ -124,3 +124,28 @@ def test_repo_root_resolves_from_script_location_when_cwd_outside_repo(tmp_path,
     resolved = todo.repo_root()
     assert (resolved / "indexes").is_dir()
     assert resolved == Path(todo.__file__).resolve().parents[2]
+
+
+def test_auto_done_reconciles_done_tasks_logs_and_closed_backlog(tmp_path):
+    _seed_workspace(tmp_path)
+    today = dt.date(2026, 11, 29)
+    # Mark PIPE-002 done only in its log (simulating stale tasks.json).
+    (tmp_path / "docs" / "logs" / "PIPE-002.md").write_text(
+        "## 2026-11-29 11:00 · dev · ds-flash · close\n- Next: —\n- Status: done\n",
+        encoding="utf-8",
+    )
+    todo.cmd_add(tmp_path, "Finish PIPE-001", source="orca", today=today)
+    todo.cmd_add(tmp_path, "Verify PIPE-002", source="orca", today=today)
+    todo.cmd_add(tmp_path, "Check Backlog #2", source="hermes", today=today)
+    todo.cmd_add(tmp_path, "Still open manual todo", source="orca", today=today)
+
+    out, changed = todo.cmd_digest(tmp_path, mode="evening", today=today)
+    assert changed is True
+    assert "_Auto-completed: #1, #2, #3_" in out
+    assert "PIPE-002" not in out  # log Status: done suppresses stale tasks.json entry
+    assert "#4 Still open manual todo" in out
+
+    open_items, done_items = todo.parse_todos(tmp_path / "indexes" / "todos.md")
+    assert [i["id"] for i in open_items] == [4]
+    assert {i["id"] for i in done_items} == {1, 2, 3}
+    assert all("· auto" in i["raw"] for i in done_items)
