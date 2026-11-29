@@ -147,11 +147,11 @@ block_clear() {
   bft="$bf.tmp.$$"; sed "/^$1=/d" "$bf" > "$bft" && mv "$bft" "$bf"
 }
 
-# Free models may only see redacted material (AGENTS.md rule 7).
-is_free_model() { case "$1" in agy|nemotron|agnes) return 0 ;; esac; return 1; }
+# Free / redacted-only models (AGENTS.md rule 7).
+is_free_model() { case "$1" in agy|agy-med|agy-neon|agy-carbon|nemotron|agnes) return 0 ;; esac; return 1; }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm kimi-code nemotron agnes agy"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm nemotron agnes agy agy-med agy-neon agy-carbon"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 
@@ -163,14 +163,16 @@ alias_model() {
     codex)       echo "codex (ChatGPT Go default)" ;;
     codex-ds)    echo "codex + $CODEX_DS_MODEL (OpenCode Go)" ;;
     codex-glm)   echo "codex + $CODEX_GLM_MODEL (OpenCode Go)" ;;
-    luna-oc)   echo "$M_LUNA" ;;
+    luna-oc)     echo "$M_LUNA" ;;
     ds-flash)    echo "$M_DS_FLASH" ;;
     glm-flash)   echo "$M_GLM_FLASH" ;;
     glm)         echo "$M_GLM" ;;
-    kimi-code)   echo "$M_KIMI_CODE" ;;
     nemotron)    echo "$M_NEMOTRON" ;;
     agnes)       echo "$M_AGNES" ;;
-    agy)         echo "antigravity (agy)" ;;
+    agy-med)     echo "antigravity (${M_AGY_MED:-gemini-4-hydrogen-medium})" ;;
+    agy)         echo "antigravity (${M_AGY:-gemini-4-hydrogen-high})" ;;
+    agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
+    agy-carbon)  echo "antigravity (${M_AGY_CARBON:-gemini-4-carbon-high})" ;;
     *)           echo "$1" ;;
   esac
 }
@@ -185,14 +187,16 @@ interactive_cmd() {
     codex)       echo "codex $p" ;;
     codex-ds)    echo "codex --profile ds-flash $p" ;;
     codex-glm)   echo "codex --profile glm-flash $p" ;;
-    luna-oc)   echo "opencode --model $M_LUNA --prompt $p" ;;
+    luna-oc)     echo "opencode --model $M_LUNA --prompt $p" ;;
     ds-flash)    echo "opencode --model $M_DS_FLASH --prompt $p" ;;
     glm-flash)   echo "opencode --model $M_GLM_FLASH --prompt $p" ;;
     glm)         echo "opencode --model $M_GLM --prompt $p" ;;
-    kimi-code)   echo "opencode --model $M_KIMI_CODE --prompt $p" ;;
     nemotron)    echo "opencode --model $M_NEMOTRON --prompt $p" ;;
     agnes)       echo "opencode --model $M_AGNES --prompt $p" ;;
-    agy)         echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy" ;;
+    agy-med)     echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium}" ;;
+    agy)         echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY:-gemini-4-hydrogen-high}" ;;
+    agy-neon)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_NEON:-gemini-4-neon-high}" ;;
+    agy-carbon)  echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_CARBON:-gemini-4-carbon-high}" ;;
     *)           return 1 ;;
   esac
 }
@@ -205,8 +209,10 @@ headless_cmd() {
   a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; p="\"\$(cat '$pf')\""
   if [ "$mode" = edit ]; then
     cx="--sandbox workspace-write"; cl="--permission-mode acceptEdits"
+    ag="--mode accept-edits --dangerously-skip-permissions"
   else
     cx="--sandbox read-only"; cl=""   # claude -p already refuses edits without permission
+    ag=""
   fi
   [ "${DELEGATE_WEB:-0}" = 1 ] && cl="$cl --allowedTools WebSearch,WebFetch"
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables
@@ -223,12 +229,14 @@ headless_cmd() {
     codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
     claude)      echo "claude --model $CLAUDE_MODEL $cl -p $p > '$out'" ;;
     claude-opus) echo "claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$out'" ;;
-    agy)         echo "agy --print $p > '$out'" ;;
-    luna-oc)   echo "opencode run --model $M_LUNA $p > '$out'" ;;
+    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} --print $p > '$out'" ;;
+    agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$out'" ;;
+    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} --print $p > '$out'" ;;
+    agy-carbon)  echo "agy --model ${M_AGY_CARBON:-gemini-4-carbon-high} --print $p > '$out'" ;;
+    luna-oc)     echo "opencode run --model $M_LUNA $p > '$out'" ;;
     ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$out'" ;;
     glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$out'" ;;
     glm)         echo "opencode run --model $M_GLM $p > '$out'" ;;
-    kimi-code)   echo "opencode run --model $M_KIMI_CODE $p > '$out'" ;;
     nemotron)    echo "opencode run --model $M_NEMOTRON $p > '$out'" ;;
     agnes)       echo "opencode run --model $M_AGNES $p > '$out'" ;;
     *)           return 1 ;;

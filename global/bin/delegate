@@ -5,8 +5,8 @@
 # The model's answer is saved to --out, and a task-log entry is added automatically.
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
-#   Free models (agy, nemotron, agnes) are refused on Product/UX steps unless you pass
-#   --redacted, confirming the inputs hold no raw research or participant details.
+#   Redacted-only models on Product/UX (agy, agy-med, agy-neon, agy-carbon, nemotron, agnes) are refused unless you pass
+#   --redacted, confirming the inputs hold no raw research or participant details. agy is allowed on UI/Dev (--edit or read); agy-med/agy-neon/agy-carbon stay read-only.
 #   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
 #   because search queries leave your machine.
 #   Safety: a step is stopped after 300s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
@@ -53,7 +53,14 @@ done
 [ -n "$out" ] || die "--out <file> is required (where the result is saved)"
 case "$tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
-[ "$a" = agy ] && [ "$mode" = edit ] && die "agy can only run read-only steps here; use codex or glm-flash for --edit"
+if [ "$mode" = edit ]; then
+  for mchk in $a $fbl; do
+    case "$mchk" in
+      agy-med|agy-neon|agy-carbon|nemotron|agnes)
+        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy, or claude for --edit" ;;
+    esac
+  done
+fi
 if [ "$web" -eq 1 ]; then
   case "$a" in claude|claude-opus) ;; *) die "--web works with claude or claude-opus only. For desk research use: delegate claude-opus ... --web --redacted, or run it in the Antigravity app." ;; esac
 fi
@@ -75,11 +82,9 @@ if [ -z "$r" ]; then
 fi
 
 # Data rule, non-interactive so it never hangs inside a bot.
-case "$a" in agy|nemotron|agnes)
-  if { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
-    die "$a is a free model. For $r steps it may only see redacted material. Re-run with --redacted if the inputs contain no raw research or participant details, or use claude/codex."
-  fi ;;
-esac
+if is_free_model "$a" && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
+  die "$a is a redacted-only model. For $r steps it may only see redacted material. Re-run with --redacted if the inputs contain no raw research or participant details, or use claude/codex/luna-oc."
+fi
 if [ "$web" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
   die "--web sends search queries off your machine. For $r steps add --redacted to confirm the inputs hold no raw research or participant details."
 fi
@@ -248,8 +253,10 @@ allowed=""
 for m in $queue; do
   case " $allowed " in *" $m "*) continue ;; esac
   if [ "$m" != "$a" ] && is_free_model "$m" && [ "$redacted" -ne 1 ]; then
-    echo "note: skipping free model $m (raw inputs; --redacted not set)"
-    continue
+    case "$m:$r" in
+      agy*:ui|agy*:dev) ;;
+      *) echo "note: skipping free model $m (raw inputs; --redacted not set)"; continue ;;
+    esac
   fi
   bu="$(block_get "$m")"
   if [ -n "$bu" ] && [ "$bu" -gt "$now" ]; then

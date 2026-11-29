@@ -262,6 +262,47 @@ ck "note saved with local 15:24 epoch" "$LOWER_EPOCH" "$(block_epoch "$d" codex)
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
 end_case
 
+# 16 agy* headless_cmd generation (model flags + edit permissions for agy only).
+d="$(new_case 16)"
+cmd_read="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-neon /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_edit="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy /tmp/pf.txt /tmp/out.md edit /dev/null')"
+begin_case 16 "agy* headless_cmd passes exact model ID and edit flags for agy only"
+ck_has "agy-neon passes neon model" "agy --model gemini-4-neon-high --print" "$cmd_read"
+ck_no "read mode has no accept-edits" "--mode accept-edits" "$cmd_read"
+ck_has "agy edit passes hydrogen model" "agy --model gemini-4-hydrogen-high" "$cmd_edit"
+ck_has "agy edit passes accept-edits + skip-perms" "--mode accept-edits --dangerously-skip-permissions --print" "$cmd_edit"
+end_case
+
+# 17 agy-neon rejected on --edit (primary and fallback), agy allowed on --edit.
+d="$(new_case 17)"; plan "$d" ok ds-flash; plan "$d" ok agy
+run_d "$d" "$NOW" agy-neon "edit code" --out out/c17a.md --task C17 --edit
+st_pri=$?
+run_d "$d" "$NOW" ds-flash "edit code" --out out/c17b.md --task C17 --edit --fallback "agy-neon"
+st_fb=$?
+run_d "$d" "$NOW" agy "edit code" --out out/c17c.md --task C17 --edit --fallback "claude"
+st_ok=$?
+begin_case 17 "--edit rejects agy-neon (primary and fallback) and allows agy"
+ck "agy-neon primary --edit rejected" "nonzero" "$( [ "$st_pri" -ne 0 ] && echo nonzero || echo zero )"
+ck "agy-neon fallback --edit rejected" "nonzero" "$( [ "$st_fb" -ne 0 ] && echo nonzero || echo zero )"
+ck "agy --edit succeeds" 0 "$st_ok"
+end_case
+
+# 18 agy fallback runs on dev without --redacted, skipped on product without --redacted.
+d="$(new_case 18)"; plan "$d" "temp:503 down" ds-flash; plan "$d" ok agy; plan "$d" ok claude
+run_d "$d" "$NOW" ds-flash "fix bug" --out out/c18-dev.md --task C18 --role dev --fallback "agy claude"
+st_dev=$?
+calls_dev="$(calls_of "$d")"
+: > "$d/calls"
+run_d "$d" "$NOW" ds-flash "frame prd" --out docs/product/c18-prd.md --task C18 --role product --fallback "agy claude"
+st_prd=$?
+calls_prd="$(calls_of "$d")"
+begin_case 18 "agy fallback allowed on dev without --redacted, skipped on product without --redacted"
+ck "dev exit 0" 0 "$st_dev"
+ck "dev used agy fallback" "ds-flash ds-flash agy" "$calls_dev"
+ck "product exit 0" 0 "$st_prd"
+ck "product skipped agy and used claude" "ds-flash ds-flash claude" "$calls_prd"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

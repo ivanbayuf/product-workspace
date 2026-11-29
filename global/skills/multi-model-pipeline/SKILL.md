@@ -1,7 +1,7 @@
 ---
 name: multi-model-pipeline
 description: "Run the multi-model Product → UX → UI → Dev pipeline."
-version: 1.2.0
+version: 1.3.0
 author: Ivan Bayu
 license: MIT
 metadata:
@@ -20,23 +20,27 @@ Orchestrator runs every project through four phases in order: Product → UX →
 
 ## 1. Models
 
-| Alias       | Model                           | Plan        | Tier            |
-|-------------|---------------------------------|-------------|-----------------|
-| ds-flash    | DeepSeek V4.1 Flash             | OpenCode Go | Cheap           |
-| glm-flash   | GLM-5.3-Flash                   | OpenCode Go | Cheap           |
-| agnes       | Agnes                           | Free        | Cheap (backup)  |
-| nemotron    | Nemotron                        | Free        | Cheap (backup)  |
-| agy         | Gemini 4 Hydrogen (Antigravity) | Free        | Medium          |
-| luna-oc     | GPT-6 Luna via OpenCode         | OpenCode Go | Medium          |
-| codex       | GPT-6 Luna via Codex            | Codex Go    | Medium          |
-| claude      | Claude Sonnet                   | Claude Pro  | High            |
-| claude-opus | Claude Opus                     | Claude Pro  | Highest         |
+| Alias       | Model                                       | Plan          | Effort  | Tier            |
+|-------------|---------------------------------------------|---------------|---------|-----------------|
+| ds-flash    | DeepSeek V4.1 Flash (`deepseek-v4.1-flash`) | OpenCode Go   | Default | Cheap           |
+| glm-flash   | GLM-5.3-Flash (`glm-5.3-flash`)             | OpenCode Go   | Default | Cheap           |
+| luna-oc     | GPT-6 Luna via OpenCode (`gpt-6-luna`)      | OpenCode Go   | Default | Cheap / Raw     |
+| agnes       | Agnes (`agnes-3.0-flash`)                   | Free          | Default | Cheap (backup)  |
+| nemotron    | Nemotron (`nemotron-3-ultra-550b-a55b`)     | Free          | Default | Cheap (backup)  |
+| agy-med     | Gemini 4 Hydrogen (`gemini-4-hydrogen-medium`) | Google AI Pro | Medium  | Light research  |
+| agy         | Gemini 4 Hydrogen (`gemini-4-hydrogen-high`) | Google AI Pro | High    | Medium          |
+| agy-neon    | Gemini 4 Neon (`gemini-4-neon-high`)        | Google AI Pro | High    | Medium+         |
+| agy-carbon  | Gemini 4 Carbon (`gemini-4-carbon-high`)    | Google AI Pro | High    | High (escalation) |
+| codex       | GPT-6 Luna via Codex                        | ChatGPT Go    | Default | Medium          |
+| claude      | Claude Sonnet (`sonnet`)                    | Claude Pro    | Normal  | High            |
+| claude-opus | Claude Opus (`opus`)                        | Claude Pro    | Normal  | Highest         |
 
-Within a tier, prefer best value (performance for the price) first:
-- Cheap: ds-flash, glm-flash → agnes, nemotron
-- Medium: agy → luna-oc → codex (luna-oc for swarms, codex for drafting, merging, review)
+Within a tier, prefer best Value Score (`Task Performance / Total Cost`) first:
+- Cheap: `ds-flash`, `glm-flash` (coding/tests/critiques); `luna-oc` (fast extraction & raw-data swarms/merges); `agnes`, `nemotron` (manual last-resort backup only)
+- Medium: `agy` (`gemini-4-hydrogen-high`, non-PII execution/UX #5) → `agy-neon` (`gemini-4-neon-high`, PRD merge & Dev review) → `codex` (when in quota)
+- High: `claude`, `agy-carbon` (`gemini-4-carbon-high`, escalation only)
 
-agnes and nemotron count as UNAVAILABLE unless the runtime config says the runtime has a call path for them. They appear as fallback candidates only on such runtimes. Availability is runtime config (e.g. models.env for Orca), never this spec: on a runtime without a call path, skip them in all fallback recommendations and never list them as an option.
+`agnes` and `nemotron` count as UNAVAILABLE unless the runtime config says the runtime has a call path for them. They appear as fallback candidates only on such runtimes. Availability is runtime config (e.g. `models.env` for Orca), never this spec: on a runtime without a call path, skip them in all fallback recommendations and never list them as an option.
 
 ## 2. Case priority
 
@@ -53,38 +57,38 @@ agnes and nemotron count as UNAVAILABLE unless the runtime config says the runti
 Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + screens · Dev → code + review.md.
 
 ### Product (critical) → PRD.md
-| # | Role                                          | Primary                                    | Fallback list               |
-|---|-----------------------------------------------|--------------------------------------------|-----------------------------|
-| 1 | Swarm ∥: problem hypotheses, users, risks     | ds-flash + luna-oc, third glm-flash        | glm-flash (if not running) → agnes / nemotron → agy |
-| 2 | Draft framing from swarm output               | codex                    | luna-oc → agy → claude      |
-| 3 | Critique ∥                                    | ds-flash + glm-flash     | agnes / nemotron → agy      |
-| 4 | Merge: brief, scope, PRD, acceptance criteria | codex                    | luna-oc → agy → claude      |
-| 5 | Review                                        | claude                   | claude-opus                 |
-| 6 | Polish ★                                      | claude-opus              | ask user                    |
-| 7 | Approve                                       | user                     |                             |
+| # | Role                                           | Primary                                    | Fallback list               |
+|---|------------------------------------------------|--------------------------------------------|-----------------------------|
+| 1 | Swarm ∥: problem hypotheses, users, risks      | ds-flash + luna-oc, third glm-flash        | agy (--redacted) → agy-neon |
+| 2 | Draft framing from swarm output                | ds-flash (or codex when reset)             | agy (--redacted) → agy-neon → claude |
+| 3 | Critique ∥                                     | ds-flash + glm-flash                       | agy (--redacted) → agy-neon |
+| 4 | Merge: brief, scope, PRD, acceptance criteria  | agy-neon (--redacted; or codex when reset) | agy-carbon → claude         |
+| 5 | Review                                         | claude                                     | claude-opus                 |
+| 6 | Polish ★                                       | claude-opus                                | ask user                    |
+| 7 | Approve                                        | user                                       |                             |
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
 Small tasks: claude does it in one pass → user approves.
-| # | Role                                                  | Primary                             | Fallback list           |
-|---|-------------------------------------------------------|-------------------------------------|-------------------------|
-| 1 | Research, public sources, every claim has a URL (only if gaps) | agy                         | luna-oc → claude        |
-| 2 | Swarm ∥: extract candidate insights, split by source  | ds-flash + luna-oc, third glm-flash | glm-flash (if not running) → agnes / nemotron → agy |
-| 3 | Draft findings, personas, journeys (with IDs; read originals) | claude       | claude-opus             |
-| 4 | Critique ∥                                            | ds-flash + glm-flash | agnes / nemotron → agy  |
-| 5 | Merge: problems, IA, flows (cite finding IDs)         | codex                | luna-oc → agy → claude      |
-| 6 | Polish ★ (Big only)                                   | claude-opus          | ask user                |
-| 7 | Approve                                               | user                 |                         |
+| # | Role                                                            | Primary                                                                 | Fallback list                                              |
+|---|-----------------------------------------------------------------|-------------------------------------------------------------------------|------------------------------------------------------------|
+| 1 | Research, public sources, every claim has a URL (only if gaps)  | Small: agy-med / agy (App/Orca) · Big: agy-neon (App/Orca) + claude --web --redacted ∥ | agy-neon → claude --web --redacted                         |
+| 2 | Swarm ∥: extract candidate insights, split by source            | ds-flash + luna-oc, third glm-flash                                     | claude (if --redacted: agy → agy-neon)                     |
+| 3 | Draft findings, personas, journeys (with IDs; read originals)   | claude                                                                  | claude-opus                                                |
+| 4 | Critique ∥                                                      | ds-flash + glm-flash                                                    | luna-oc (if --redacted: agy → agy-neon)                    |
+| 5 | Merge: problems, IA, flows (cite finding IDs)                   | codex (while out: luna-oc if raw; agy std --redacted; agy-neon Big --redacted) | Raw: claude · Std --redacted: agy-neon → claude · Big --redacted: agy-carbon → claude |
+| 6 | Polish ★ (Big only)                                             | claude-opus                                                             | ask user                                                   |
+| 7 | Approve                                                         | user                                                                    |                                                            |
 
 ### UI → tokens.json + screens
-| # | Role                                   | Case     | Primary              | Fallback list     |
-|---|----------------------------------------|----------|----------------------|-------------------|
-| 1 | Moodboards                             |          | user                 |                   |
-| 2 | 2–3 visual directions → user picks     | High     | claude               | claude-opus       |
-| 3 | Design system draft                    | Critical | claude               | claude-opus       |
-| 4 | Design system polish ★ + lint script   | Critical | claude-opus          | ask user          |
-| 5 | Pilot screen → user approves           | High     | claude               | claude-opus       |
-| 6 | Swarm ∥: remaining screens, by screen  | Medium   | ds-flash + glm-flash, third luna-oc | nemotron → agy    |
-| 7 | Design QA                              |          | user                 |                   |
+| # | Role                                                           | Case     | Primary                                         | Fallback list |
+|---|----------------------------------------------------------------|----------|-------------------------------------------------|---------------|
+| 1 | Moodboards (optional Antigravity/Orca helper: agy / agy-neon + image-generator) |          | user                                            |               |
+| 2 | 2–3 visual directions → user picks                             | High     | claude                                          | claude-opus   |
+| 3 | Design system draft                                            | Critical | claude                                          | claude-opus   |
+| 4 | Design system polish ★ + lint script                           | Critical | claude-opus                                     | ask user      |
+| 5 | Pilot screen → user approves                                   | High     | claude                                          | claude-opus   |
+| 6 | Swarm ∥: remaining screens, by screen                          | Medium   | ds-flash + glm-flash, third luna-oc (or agy on complex screens) | agy → claude |
+| 7 | Design QA                                                      |          | user                                            |               |
 
 #### UI rules
 - The tokens must include the font source (provider and link), so every screen loads the same fonts.
@@ -92,15 +96,15 @@ Small tasks: claude does it in one pass → user approves.
 
 ### Dev → code + review.md
 Small tasks: ds-flash → glm-flash fix loop → user approves.
-| # | Role                                         | Case     | Primary                               | Fallback list           |
-|---|----------------------------------------------|----------|---------------------------------------|-------------------------|
-| 1 | Swarm ∥: code / tests, per feature           | Medium   | ds-flash (code) + glm-flash (tests)   | nemotron → agy          |
-| 2 | Build/test fix loop, max 3 rounds            | Medium   | glm-flash                             | nemotron → agy          |
-| 3 | Review: security + PRD acceptance criteria   | High     | codex                                 | luna-oc → agy → claude  |
-| 4 | Hard bugs / still failing after 3 rounds ★   | Critical | claude-opus                           | claude                  |
-| 5 | Approve                                      |          | user                                  |                         |
+| # | Role                                         | Case     | Primary                                    | Fallback list                 |
+|---|----------------------------------------------|----------|--------------------------------------------|-------------------------------|
+| 1 | Swarm ∥: code / tests, per feature           | Medium   | ds-flash (code) + glm-flash (tests)        | agy → claude                  |
+| 2 | Build/test fix loop, max 3 rounds            | Medium   | glm-flash                                  | ds-flash → agy → claude       |
+| 3 | Review: security + PRD acceptance criteria   | High     | agy-neon (split with codex when reset)     | agy-carbon → claude           |
+| 4 | Hard bugs / still failing after 3 rounds ★   | Critical | claude-opus                                | ask user                      |
+| 5 | Approve                                      |          | user                                       |                               |
 
-Hermes bots: run CLI workers (codex, claude, agy) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps.
+Hermes bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-carbon`) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only, so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
 
 ## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below
 
@@ -150,15 +154,15 @@ Rules:
 2. A critic or fallback never checks work it wrote. Skip it in the recommendation.
 3. The model after a swarm checks the original evidence, not just the swarm's output.
 4. claude-opus runs only on ★ steps.
-5. Free models (agnes, nemotron, agy) get redacted data only. Raw interviews go to paid models only.
-6. Tests change only with codex approval in Dev step 3.
+5. Redacted-only / free models (agnes, nemotron, agy, agy-med, agy-neon, agy-carbon) get redacted data only on Product/UX. Raw interviews go to paid models only.
+6. Tests change only with reviewer approval (`codex` or `agy-neon`) in Dev step 3.
 7. Claude runs at normal effort, never max. The log records the model that actually ran.
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
 9. Code changes are made only by the model assigned to the step. A bot that is not the assigned model never edits source files itself.
 
 ## Data rule
 
-Raw research (interviews, participant details) goes only to paid models: claude, claude-opus, codex, luna-oc, ds-flash, glm-flash. Free models (agy, nemotron, agnes) get redacted summaries only. Interview material never goes to free models; only public desk research goes to agy.
+Raw research (interviews, participant details) goes only to paid models: claude, claude-opus, codex, luna-oc, ds-flash, glm-flash. Redacted-only / free models (`agy*`, `nemotron`, `agnes`) get redacted summaries only on Product/UX. Interview material never goes to `agy*`, `nemotron`, or `agnes`; only public desk research goes to `agy` / `agy-med` / `agy-neon`.
 
 ## Across roles
 

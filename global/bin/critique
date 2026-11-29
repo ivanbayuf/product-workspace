@@ -38,20 +38,20 @@ set -- $critics; [ $# -le 2 ] || die "max 2 critics (got: $critics)"
 
 focus() {
   case "$r:$1" in
-    product:agy)   echo "other perspectives, overlooked users, feasibility and implementation constraints" ;;
+    product:agy*)  echo "other perspectives, overlooked users, feasibility and implementation constraints" ;;
     product:codex) echo "evidence gaps, scope clarity, requirements structure" ;;
-    ux:agy)        echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
+    ux:agy*)       echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:ds-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
-    dev:codex)     echo "security, code quality, patterns, defects" ;;
-    dev:agy)       echo "architecture and testability" ;;
+    dev:codex|dev:agy-neon|dev:agy-carbon) echo "security, code quality, patterns, defects" ;;
+    dev:agy*)      echo "architecture and testability" ;;
     *)             echo "the weakest assumptions, reasoning gaps, and the strongest counterargument" ;;
   esac
 }
 
-# Data rule: free critics on UX/Product docs need a redacted file.
+# Data rule: free/redacted-only critics on UX/Product docs need a redacted file.
 free=""
-for c in $critics; do case "$c" in agy|nemotron|agnes) free="$free $c";; esac; done
+for c in $critics; do is_free_model "$c" && free="$free $c"; done
 if [ -n "$free" ] && { [ "$r" = "ux" ] || [ "$r" = "product" ]; }; then
   printf "Free models (%s ) will read %s.\nIt must not contain raw interview data or participant details. Continue? [y/N] " "$free" "$rel"
   read -r ok; case "$ok" in y|Y) ;; *) die "stopped. Make a redacted summary and critique that instead.";; esac

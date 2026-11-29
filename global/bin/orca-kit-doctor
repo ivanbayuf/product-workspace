@@ -25,7 +25,7 @@ echo "OpenCode Go model IDs"
 if [ -n "$OPENCODE_API_KEY" ] && command -v curl >/dev/null; then
   list="$(curl -fsS https://opencode.ai/zen/go/v1/models -H "Authorization: Bearer $OPENCODE_API_KEY" 2>/dev/null)"
   if [ -n "$list" ]; then
-    for m in "$M_DS_FLASH" "$M_GLM_FLASH" "$M_GLM" "$M_KIMI_CODE" "$M_LUNA" "opencode-go/$CODEX_DS_MODEL" "opencode-go/$CODEX_GLM_MODEL"; do
+    for m in "$M_DS_FLASH" "$M_GLM_FLASH" "$M_GLM" "$M_LUNA" "opencode-go/$CODEX_DS_MODEL" "opencode-go/$CODEX_GLM_MODEL"; do
       id="${m#opencode-go/}"
       echo "$list" | grep -q "\"$id\"" && ok "$id" || bad "$id not offered: run 'opencode models' and fix models.env"
     done
