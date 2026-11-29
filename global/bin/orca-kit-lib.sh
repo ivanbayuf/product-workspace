@@ -212,7 +212,7 @@ headless_cmd() {
     ag="--mode accept-edits --dangerously-skip-permissions"
   else
     cx="--sandbox read-only"; cl=""   # claude -p already refuses edits without permission
-    ag=""
+    ag="--mode plan --dangerously-skip-permissions"
   fi
   [ "${DELEGATE_WEB:-0}" = 1 ] && cl="$cl --allowedTools WebSearch,WebFetch"
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables
@@ -229,10 +229,10 @@ headless_cmd() {
     codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
     claude)      echo "claude --model $CLAUDE_MODEL $cl -p $p > '$out'" ;;
     claude-opus) echo "claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$out'" ;;
-    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} --print $p > '$out'" ;;
+    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag --print $p > '$out'" ;;
     agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$out'" ;;
-    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} --print $p > '$out'" ;;
-    agy-carbon)  echo "agy --model ${M_AGY_CARBON:-gemini-4-carbon-high} --print $p > '$out'" ;;
+    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$out'" ;;
+    agy-carbon)  echo "agy --model ${M_AGY_CARBON:-gemini-4-carbon-high} $ag --print $p > '$out'" ;;
     luna-oc)     echo "opencode run --model $M_LUNA $p > '$out'" ;;
     ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$out'" ;;
     glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$out'" ;;

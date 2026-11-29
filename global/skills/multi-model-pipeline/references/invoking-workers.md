@@ -25,7 +25,7 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 ## agy headless invocation
 
 - `agy --model gemini-4-hydrogen-high -p "<task>" --mode accept-edits --dangerously-skip-permissions --output-format text` for any step where `agy` must EDIT files (UI #6 fallback / complex screens, Dev #1/#2 fallback). Without `--dangerously-skip-permissions`, headless mode auto-denies the command/tool permission and agy silently produces no output — the run looks like an empty result, not an error.
-- Read-only `agy` steps (`agy-med` = `gemini-4-hydrogen-medium`, `agy` = `gemini-4-hydrogen-high`, `agy-neon` = `gemini-4-neon-high`, `agy-carbon` = `gemini-4-carbon-high`) run with `agy --model <id> --print "<prompt>"`.
+- Read-only `agy` steps (`agy-med` = `gemini-4-hydrogen-medium`, `agy` = `gemini-4-hydrogen-high`, `agy-neon` = `gemini-4-neon-high`, `agy-carbon` = `gemini-4-carbon-high`) run with `agy --model <id> --mode plan --dangerously-skip-permissions --print "<prompt>"` so `read_file` succeeds headlessly while keeping files read-only.
 - Call HTTP workers through `curl` from a subprocess, not python `urllib` — urllib to the same endpoint has been rejected with HTTP 403 while curl with identical headers succeeded.
 
 ## Fix loop protocol (test failures)
