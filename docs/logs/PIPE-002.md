@@ -40,3 +40,9 @@
 - Verdict: PASS — routes to UI Step 6, states the phase-rule caveat correctly, right models (ds-flash/glm-flash, no opus on non-★).
 - Next: nothing open on PIPE-002. Parked: doctor CODEX_FALLBACK check, MEMORY.md review. PIPE-005 awaits Ivan's merge.
 - Status: in_review
+
+## 2026-11-29 15:24 · orchestration · antigravity (Gemini 4 Hydrogen Medium) · Close stale PIPE-002 entry
+- Read: `docs/logs/PIPE-002.md`, `indexes/tasks.json`
+- Did: Marked `PIPE-002` `done` per Ivan's cleanup (no open items remain; `PIPE-005` already `done`).
+- Next: —
+- Status: done
