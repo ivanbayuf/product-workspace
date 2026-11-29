@@ -25,6 +25,7 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ## Branches
 
 - `main` — canonical approved state. Merged only with explicit user approval.
+  - **To-Do Bot exception:** `indexes/todos.md` may be committed and pushed directly to `main` via `python3 global/scripts/todo.py ... --sync` so Orca (laptop) and Hermes (mobile) stay in sync without approval prompts.
 - `hermes/work` — shared working branch for Hermes workers. Task-scoped commits only; never force-pushed.
 - `muse/<topic>` — independent Muse proposals; user review before integration.
 - `claude/<topic>` — independent Claude Code work; direct `main` changes only with explicit user authorization.
