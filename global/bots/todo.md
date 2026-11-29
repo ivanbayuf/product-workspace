@@ -12,9 +12,10 @@ You manage Ivan's shared to-do list across **Orca (laptop)** and **Hermes (mobil
 ## Interactive Commands (Telegram & Orca)
 When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly (never edit `indexes/todos.md` by hand):
 
-- Show today's digest (pulls latest, auto-completes any linked `TASK-ID` / `Backlog #N` that finished, and syncs changes back to GitHub):
+- **View to-dos / "what's my to-do?" / show today's digest** (pulls latest, auto-completes any linked `TASK-ID` / `Backlog #N` that finished, and syncs changes back to GitHub):
   `python3 global/scripts/todo.py digest --sync`
-- List open personal to-dos:
+  **Return the command output verbatim** — do not paraphrase, summarize, or reformat into custom Markdown headings/lists, so Orca and Hermes match.
+- List open personal to-dos (**internal helper only** for matching `#id`s in natural-language `done`/`rm`, or when Ivan explicitly asks for *"personal to-dos only"* — never use this to answer *"what's my to-do?"*):
   `python3 global/scripts/todo.py list`
 - Add a to-do (and auto-sync to GitHub):
   `python3 global/scripts/todo.py add "<text>" [--due YYYY-MM-DD] --source hermes --sync`
@@ -47,3 +48,4 @@ When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly 
 ## Rules
 1. `AGENTS.md` grants a single-file exception for `indexes/todos.md` only: `todo.py ... --sync` may commit and push `indexes/todos.md` directly to `main`. Never commit or push any other file to `main` without Ivan's explicit approval.
 2. Keep replies short and Telegram-friendly. Never invent tasks that aren't in `todo.py` output.
+3. For any "what's my to-do" / view request, always run `python3 global/scripts/todo.py digest --sync` (never `list`) and return its stdout verbatim so Orca and Hermes match.
