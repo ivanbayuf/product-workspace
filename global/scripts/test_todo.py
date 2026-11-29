@@ -117,3 +117,10 @@ def test_sync_pushes_and_rebases_on_concurrent_update(tmp_path):
 
     open_items, _ = todo.parse_todos(c2 / "indexes" / "todos.md")
     assert [i["text"] for i in open_items] == ["From Orca", "From Hermes"]
+
+
+def test_repo_root_resolves_from_script_location_when_cwd_outside_repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    resolved = todo.repo_root()
+    assert (resolved / "indexes").is_dir()
+    assert resolved == Path(todo.__file__).resolve().parents[2]

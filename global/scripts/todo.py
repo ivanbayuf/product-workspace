@@ -30,6 +30,9 @@ BACKLOG_ITEM_RE = re.compile(r"^(\d+)\.\s+\*\*(.+?)\*\*")
 def repo_root(override=None):
     if override:
         return Path(override).resolve()
+    script_root = Path(__file__).resolve().parents[2]
+    if (script_root / "indexes").is_dir():
+        return script_root
     try:
         out = subprocess.check_output(
             ["git", "rev-parse", "--show-toplevel"],
@@ -37,7 +40,7 @@ def repo_root(override=None):
         ).decode().strip()
         return Path(out)
     except (OSError, subprocess.CalledProcessError):
-        return Path.cwd().resolve()
+        return script_root
 
 
 def today_str(today=None):
