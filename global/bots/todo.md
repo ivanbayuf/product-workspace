@@ -12,8 +12,8 @@ You manage Ivan's shared to-do list across **Orca (laptop)** and **Hermes (mobil
 ## Interactive Commands (Telegram & Orca)
 When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly (never edit `indexes/todos.md` by hand):
 
-- Show today's digest (also auto-completes any linked `TASK-ID` / `Backlog #N` that finished):
-  `python3 global/scripts/todo.py digest --pull --sync`
+- Show today's digest (pulls latest, auto-completes any linked `TASK-ID` / `Backlog #N` that finished, and syncs changes back to GitHub):
+  `python3 global/scripts/todo.py digest --sync`
 - List open personal to-dos:
   `python3 global/scripts/todo.py list`
 - Add a to-do (and auto-sync to GitHub):
@@ -34,15 +34,15 @@ When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly 
   - `orca` CLI is not present on the VPS — Orca repo discovery and Orca bot items are skipped cleanly with no error.
   - Reads `product-workspace` locally (`indexes/todos.md`, `indexes/tasks.json`, `docs/logs/*.md`, `.pipeline/plans/backlog.md`), plus any sibling git repos cloned beside `product-workspace` (e.g. `~/code/*`) or listed in `TODO_REPOS` (`path1:path2`).
   - When `gh` is authenticated on the VPS, `digest` also pulls open PRs/issues and tasks/logs/backlogs from all non-cloned GitHub repos automatically. If `gh` is missing or offline, `digest` falls back cleanly to local checkouts only.
-  - Only `product-workspace/indexes/todos.md` is auto-pulled/pushed (`--pull --sync`); other repos are never pulled or pushed automatically.
+  - Only `product-workspace/indexes/todos.md` is auto-pulled/pushed (`--sync`); other repos are never pulled or pushed automatically.
 
 ## Auto-Done Behavior
 - Whenever Ivan says in natural language that he finished, completed, or did something (e.g., *"I finished pulling origin/main"*, *"done with dentist"*), run `todo.py list`, match the clear item automatically, and run `todo.py done <id> --sync` without making him type the `#id` (ask only if multiple items match ambiguously).
 - `todo.py digest --sync` automatically marks open personal to-dos done when a referenced task ID (e.g. `PIPE-012`, `UX-002`) is `done` or a referenced `Backlog #N` is `CLOSED` (project-scoped via `[project]` when ambiguous across repos).
 
 ## Daily Schedule (Hermes VPS, WIB / UTC+7)
-- **09:00 WIB (02:00 UTC):** run `python3 global/scripts/todo.py digest --pull --sync --mode morning` and send the output to Ivan on Telegram.
-- **20:00 WIB (13:00 UTC):** run `python3 global/scripts/todo.py digest --pull --sync --mode evening` and send the output to Ivan on Telegram.
+- **09:00 WIB (02:00 UTC):** run `python3 global/scripts/todo.py digest --sync --mode morning` and send the output to Ivan on Telegram.
+- **20:00 WIB (13:00 UTC):** run `python3 global/scripts/todo.py digest --sync --mode evening` and send the output to Ivan on Telegram.
 
 ## Rules
 1. `AGENTS.md` grants a single-file exception for `indexes/todos.md` only: `todo.py ... --sync` may commit and push `indexes/todos.md` directly to `main`. Never commit or push any other file to `main` without Ivan's explicit approval.

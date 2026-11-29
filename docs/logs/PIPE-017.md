@@ -7,3 +7,11 @@
 - Decided: Matched local repos to GitHub repos via `origin` slug so locally checked-out repos (e.g. `opencode-memory` → `ivanbayuf/markdown-memory-orca`) are not double-scanned, and gated sibling directory scanning on `orca` unavailability so unregistered scratch repos (e.g. `~/code/smoke-test`) do not add noise on Orca laptop while still helping on Hermes VPS.
 - Next: Ivan reviews and merges PR on `ivanbayuf/todo-all-projects`; after merge, Hermes VPS pulls `origin/main` (and runs `gh auth login` or sets `TODO_REPOS` if remote/sibling coverage is wanted without `gh`).
 - Status: in_review
+
+## 2026-11-29 13:18 · dev · antigravity (Gemini 4 Hydrogen High) · Switch digest commands in global/bots/todo.md to --sync
+- Read: `global/bots/todo.md`, `global/scripts/todo.py`, `docs/logs/PIPE-017.md` (`e4d15b1`)
+- Did: Updated interactive digest and daily schedule commands in `global/bots/todo.md` from `digest --pull --sync` to `digest --sync` (which already pulls when clean and pushes auto-completed `indexes/todos.md` changes to `origin/main`).
+- Found: `python3 -m pytest global/scripts/ -v` passed 32/32 tests.
+- Decided: Use `digest --sync` consistently across interactive and scheduled runs per Ivan's request.
+- Next: Ivan reviews and merges PR #8 (`ivanbayuf/todo-all-projects`); Hermes VPS pulls `origin/main` after merge.
+- Status: in_review
