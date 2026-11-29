@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Shared To-Do ledger and daily digest across Orca (laptop) and Hermes (mobile).
+"""Shared To-Do ledger and daily digest across Orca (laptop), Hermes (mobile), and GitHub.
 
 Reads:
-  - indexes/todos.md           (personal / ad-hoc to-dos)
-  - indexes/tasks.json         (active / in_review / blocked tasks)
-  - docs/logs/<TASK-ID>.md     (latest Next: line per active task)
-  - .pipeline/plans/backlog.md (open parked backlog items)
+  - indexes/todos.md           (personal / ad-hoc to-dos in product-workspace)
+  - indexes/tasks.json         (active / in_review / blocked tasks per project)
+  - docs/logs/<TASK-ID>.md     (latest Next: & Status: lines per project)
+  - .pipeline/plans/backlog.md (open parked backlog items per project)
+  - Orca CLI (`orca repo list`, `orca bot list`, `orca bot item list`) when present
+  - GitHub CLI (`gh api graphql`) for non-local GitHub repos & open PRs/issues when present
 
 Usage:
   todo.py add "<text>" [--due YYYY-MM-DD] [--source orca|hermes|cli] [--sync]
   todo.py done <id> [--sync]
   todo.py rm <id> [--sync]
   todo.py list
-  todo.py digest [--mode morning|evening] [--pull]
+  todo.py digest [--mode morning|evening] [--pull] [--sync]
   todo.py sync
 """
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -27,6 +30,57 @@ ITEM_RE = re.compile(r"^- \[( |x)\] #(\d+)\s+(.+)$")
 BACKLOG_ITEM_RE = re.compile(r"^(\d+)\.\s+\*\*(.+?)\*\*")
 TASK_ID_RE = re.compile(r"\b([A-Z]+-\d+)\b")
 BACKLOG_REF_RE = re.compile(r"\bBacklog\s+#(\d+)\b", re.IGNORECASE)
+GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", re.IGNORECASE)
+
+DONE_STATUSES = {"done", "closed", "canceled", "cancelled"}
+IN_REVIEW_STATUSES = {"in_review"}
+ACTIVE_STATUS_TAGS = {
+    "blocked": "blocked",
+    "paused": "paused",
+    "returned_for_revision": "needs revision",
+    "failed": "failed",
+}
+BOT_STATUS_ORDER = {"needs_you": 0, "waiting": 1, "in_progress": 2, "planned": 3}
+BOT_STATUS_LABELS = {
+    "needs_you": "NEEDS YOU",
+    "waiting": "waiting",
+    "in_progress": "in progress",
+    "planned": "planned",
+}
+
+GITHUB_GRAPHQL_QUERY = """
+query {
+  viewer {
+    repositories(
+      first: 100
+      isArchived: false
+      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      orderBy: {field: PUSHED_AT, direction: DESC}
+    ) {
+      nodes {
+        name
+        nameWithOwner
+        pullRequests(states: OPEN, first: 20) {
+          nodes { number title isDraft }
+        }
+        issues(states: OPEN, first: 20) {
+          nodes { number title }
+        }
+        tasks: object(expression: "HEAD:indexes/tasks.json") { ... on Blob { text } }
+        backlog: object(expression: "HEAD:.pipeline/plans/backlog.md") { ... on Blob { text } }
+        logs: object(expression: "HEAD:docs/logs") {
+          ... on Tree {
+            entries {
+              name
+              object { ... on Blob { text } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+""".strip()
 
 
 def repo_root(override=None):
@@ -58,13 +112,73 @@ def _run_git(root, args, check=True):
     )
 
 
+def _run_json_cmd(cmd, timeout=5):
+    """Run an external CLI command and parse JSON output, returning None on failure."""
+    try:
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    try:
+        return json.loads(res.stdout)
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+def _normalize_status(raw):
+    if not raw:
+        return None
+    return raw.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _parse_github_slug(url):
+    if not url:
+        return None
+    m = GITHUB_REMOTE_RE.search(url.strip())
+    return m.group(1).lower() if m else None
+
+
+def _git_common_dir(path):
+    try:
+        res = _run_git(path, ["rev-parse", "--git-common-dir"], check=False)
+    except OSError:
+        return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    raw = Path(res.stdout.strip())
+    return (raw if raw.is_absolute() else (path / raw)).resolve()
+
+
+def _git_github_slug(path):
+    try:
+        res = _run_git(path, ["remote", "get-url", "origin"], check=False)
+    except OSError:
+        return None
+    if res.returncode != 0:
+        return None
+    return _parse_github_slug(res.stdout)
+
+
+def _local_display_name(path, common_dir):
+    if common_dir is not None and common_dir.name == ".git":
+        return common_dir.parent.name
+    return path.name
+
+
 def parse_todos(path):
     """Parse indexes/todos.md into open and done item dicts."""
     if not path.exists():
         return [], []
     open_items, done_items = [], []
     section = None
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw.strip()
         if line == "## Open":
             section = "open"
@@ -170,110 +284,32 @@ def cmd_list(root):
         print(f"#{it['id']} {it['text']}{due}")
 
 
-def latest_log_info(log_path):
-    """Return (next_line, status_line) from the most recent entry in a task log."""
-    if not log_path.exists():
-        return None, None
+def parse_latest_log_info(text):
+    """Return (next_line, normalized_status) from the most recent entry in log text."""
     next_line, status_line = None, None
-    for line in log_path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if line.startswith("## "):
             next_line, status_line = None, None
         elif line.startswith("- Next:"):
             next_line = line[len("- Next:"):].strip()
         elif line.startswith("- Status:"):
-            status_line = line[len("- Status:"):].strip().lower()
+            status_line = _normalize_status(line[len("- Status:"):])
     return next_line, status_line
 
 
-def done_task_ids(root):
-    """Return set of task IDs marked done in tasks.json or their latest log."""
-    done = set()
-    tasks_path = root / "indexes" / "tasks.json"
-    if tasks_path.exists():
-        data = json.loads(tasks_path.read_text(encoding="utf-8"))
-        for t in data.get("tasks", []):
-            if t.get("status") == "done":
-                done.add(t["id"])
-    logs_dir = root / "docs" / "logs"
-    if logs_dir.is_dir():
-        for lp in logs_dir.glob("*.md"):
-            _, log_status = latest_log_info(lp)
-            if log_status == "done":
-                done.add(lp.stem)
-    return done
+def latest_log_info(log_path):
+    """Return (next_line, status_line) from the most recent entry in a task log."""
+    if not log_path.exists():
+        return None, None
+    return parse_latest_log_info(log_path.read_text(encoding="utf-8", errors="replace"))
 
 
-def closed_backlog_ids(root):
-    """Return set of backlog item numbers marked CLOSED in backlog.md."""
-    backlog_path = root / ".pipeline" / "plans" / "backlog.md"
-    if not backlog_path.exists():
-        return set()
-    closed_ids = set()
-    lines = backlog_path.read_text(encoding="utf-8").splitlines()
-    for idx, line in enumerate(lines):
-        m = BACKLOG_ITEM_RE.match(line.strip())
-        if not m:
-            continue
-        for look in lines[idx + 1:]:
-            if BACKLOG_ITEM_RE.match(look.strip()):
-                break
-            if "CLOSED" in look:
-                closed_ids.add(m.group(1))
-                break
-    return closed_ids
-
-
-def reconcile_completed(root, today=None):
-    """Auto-mark open personal to-dos done when their linked task or backlog item is finished."""
-    todos_path = root / "indexes" / "todos.md"
-    open_items, done_items = parse_todos(todos_path)
-    if not open_items:
-        return []
-    done_tasks = done_task_ids(root)
-    closed_backlog = closed_backlog_ids(root)
-    kept, auto_done = [], []
-    for it in open_items:
-        t_match = TASK_ID_RE.search(it["text"])
-        b_match = BACKLOG_REF_RE.search(it["text"])
-        is_done = (t_match and t_match.group(1) in done_tasks) or (
-            b_match and b_match.group(1) in closed_backlog
-        )
-        if is_done:
-            new_raw = it["raw"].replace("- [ ] ", "- [x] ", 1) + f" · done:{today_str(today)} · auto"
-            done_items.insert(0, {**it, "done": True, "raw": new_raw})
-            auto_done.append(it)
-        else:
-            kept.append(it)
-    if auto_done:
-        write_todos(todos_path, kept, done_items)
-    return auto_done
-
-
-def load_active_tasks(root):
-    tasks_path = root / "indexes" / "tasks.json"
-    if not tasks_path.exists():
-        return [], []
-    data = json.loads(tasks_path.read_text(encoding="utf-8"))
-    in_review, active = [], []
-    for t in data.get("tasks", []):
-        status = t.get("status", "open")
-        nxt, log_status = latest_log_info(root / "docs" / "logs" / f"{t['id']}.md")
-        if status == "done" or log_status == "done":
-            continue
-        entry = {"id": t["id"], "status": status, "owner": t.get("owner", "?"), "next": nxt}
-        if status == "in_review":
-            in_review.append(entry)
-        else:
-            active.append(entry)
-    return in_review, active
-
-
-def load_open_backlog(root):
-    backlog_path = root / ".pipeline" / "plans" / "backlog.md"
-    if not backlog_path.exists():
-        return []
-    items = []
-    lines = backlog_path.read_text(encoding="utf-8").splitlines()
+def _parse_backlog_text(text):
+    """Return (open_items, closed_ids) parsed from backlog markdown text."""
+    if not text:
+        return [], set()
+    open_items, closed_ids = [], set()
+    lines = text.splitlines()
     for idx, line in enumerate(lines):
         m = BACKLOG_ITEM_RE.match(line.strip())
         if not m:
@@ -285,31 +321,468 @@ def load_open_backlog(root):
             if "CLOSED" in look:
                 closed = True
                 break
-        if not closed:
-            items.append((m.group(1), m.group(2)))
+        if closed:
+            closed_ids.add(m.group(1))
+        else:
+            open_items.append((m.group(1), m.group(2)))
+    return open_items, closed_ids
+
+
+def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, path=None):
+    """Parse tasks.json, docs/logs/*.md, and backlog.md for a single project."""
+    logs_map = logs_map or {}
+    log_info = {tid: parse_latest_log_info(txt) for tid, txt in logs_map.items()}
+
+    in_review, active = [], []
+    done_ids, open_ids = set(), set()
+    seen_task_ids = set()
+
+    if tasks_text:
+        try:
+            data = json.loads(tasks_text)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            data = {}
+        tasks = data.get("tasks", []) if isinstance(data, dict) else []
+        for t in tasks:
+            if not isinstance(t, dict) or not t.get("id"):
+                continue
+            tid = t["id"]
+            seen_task_ids.add(tid)
+            proj = t.get("project") or name
+            status = _normalize_status(t.get("status")) or "open"
+            nxt, log_status = log_info.get(tid, (None, None))
+            if status in DONE_STATUSES or log_status in DONE_STATUSES:
+                done_ids.add(tid)
+                continue
+            effective = "in_review" if (status in IN_REVIEW_STATUSES or log_status in IN_REVIEW_STATUSES) else status
+            open_ids.add(tid)
+            entry = {
+                "id": tid,
+                "project": proj,
+                "status": effective,
+                "owner": t.get("owner", "?"),
+                "next": nxt,
+            }
+            if effective in IN_REVIEW_STATUSES:
+                in_review.append(entry)
+            else:
+                active.append(entry)
+
+    # Also include task logs that do not appear in indexes/tasks.json (e.g. heartbreak-recovery).
+    for tid in sorted(log_info):
+        if tid in seen_task_ids:
+            continue
+        nxt, log_status = log_info[tid]
+        if log_status in DONE_STATUSES:
+            done_ids.add(tid)
+            continue
+        if log_status is None and (not nxt or nxt == "—"):
+            continue
+        effective = log_status or "in_progress"
+        open_ids.add(tid)
+        entry = {
+            "id": tid,
+            "project": name,
+            "status": effective,
+            "owner": "?",
+            "next": nxt,
+        }
+        if effective in IN_REVIEW_STATUSES:
+            in_review.append(entry)
+        else:
+            active.append(entry)
+
+    open_backlog, closed_backlog = _parse_backlog_text(backlog_text)
+    return {
+        "name": name,
+        "path": path,
+        "in_review": in_review,
+        "active": active,
+        "done_ids": done_ids,
+        "open_ids": open_ids,
+        "open_backlog": open_backlog,
+        "open_backlog_ids": {num for num, _ in open_backlog},
+        "closed_backlog": closed_backlog,
+    }
+
+
+def _read_local_repo_inputs(path):
+    tasks_path = path / "indexes" / "tasks.json"
+    tasks_text = tasks_path.read_text(encoding="utf-8", errors="replace") if tasks_path.is_file() else None
+    backlog_path = path / ".pipeline" / "plans" / "backlog.md"
+    backlog_text = backlog_path.read_text(encoding="utf-8", errors="replace") if backlog_path.is_file() else None
+    logs_map = {}
+    logs_dir = path / "docs" / "logs"
+    if logs_dir.is_dir():
+        for lp in sorted(logs_dir.glob("*.md")):
+            if lp.is_file():
+                logs_map[lp.stem] = lp.read_text(encoding="utf-8", errors="replace")
+    return tasks_text, logs_map, backlog_text
+
+
+def discover_local_repos(root, include_orca=True, include_siblings=True):
+    """Discover local project repos (primary root, Orca repos, TODO_REPOS, and siblings)."""
+    repos = []
+    by_key = {}
+
+    def _add(path, display_name=None, github_slug=None):
+        resolved = Path(path).resolve()
+        if not resolved.is_dir():
+            return
+        common = _git_common_dir(resolved)
+        key = str(common) if common is not None else str(resolved)
+        slug = github_slug or _git_github_slug(resolved)
+        if key in by_key:
+            existing = by_key[key]
+            if display_name and existing["custom_name"] is None:
+                existing["name"] = display_name
+                existing["custom_name"] = display_name
+            if slug and not existing["github_slug"]:
+                existing["github_slug"] = slug
+            return
+        name = display_name or _local_display_name(resolved, common)
+        entry = {
+            "name": name,
+            "custom_name": display_name,
+            "path": resolved,
+            "github_slug": slug,
+        }
+        by_key[key] = entry
+        repos.append(entry)
+
+    _add(root)
+
+    orca_found = False
+    if include_orca:
+        orca_data = _run_json_cmd(["orca", "repo", "list", "--json"], timeout=5)
+        if isinstance(orca_data, dict) and orca_data.get("ok"):
+            orca_found = True
+            for r in (orca_data.get("result") or {}).get("repos", []):
+                r_path = r.get("path")
+                if not r_path:
+                    continue
+                remote_url = (r.get("gitRemoteIdentity") or {}).get("remoteUrl")
+                _add(
+                    r_path,
+                    display_name=r.get("displayName") or None,
+                    github_slug=_parse_github_slug(remote_url),
+                )
+
+    env_repos = os.environ.get("TODO_REPOS", "")
+    for raw in env_repos.split(os.pathsep):
+        cleaned = raw.strip()
+        if cleaned:
+            _add(cleaned)
+
+    if include_siblings and not orca_found and (root / ".git").exists():
+        try:
+            siblings = sorted(root.parent.iterdir())
+        except OSError:
+            siblings = []
+        for sib in siblings:
+            if sib.is_dir() and (sib / ".git").exists():
+                _add(sib)
+
+    return repos
+
+
+def fetch_github_state(local_repos):
+    """Fetch remote-only GitHub repo states and open PRs/issues across all GitHub repos."""
+    data = _run_json_cmd(["gh", "api", "graphql", "-f", f"query={GITHUB_GRAPHQL_QUERY}"], timeout=8)
+    if not isinstance(data, dict):
+        return [], []
+    nodes = (((data.get("data") or {}).get("viewer") or {}).get("repositories") or {}).get("nodes") or []
+    local_by_slug = {r["github_slug"]: r for r in local_repos if r.get("github_slug")}
+
+    remote_states = []
+    github_items = []
+
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        slug = (node.get("nameWithOwner") or "").lower()
+        local_match = local_by_slug.get(slug)
+        proj_name = local_match["name"] if local_match else (node.get("name") or slug)
+
+        for pr in (node.get("pullRequests") or {}).get("nodes") or []:
+            if isinstance(pr, dict) and pr.get("number") is not None:
+                github_items.append({
+                    "kind": "pr",
+                    "project": proj_name,
+                    "number": pr["number"],
+                    "title": pr.get("title") or "",
+                    "draft": bool(pr.get("isDraft")),
+                })
+
+        for issue in (node.get("issues") or {}).get("nodes") or []:
+            if isinstance(issue, dict) and issue.get("number") is not None:
+                github_items.append({
+                    "kind": "issue",
+                    "project": proj_name,
+                    "number": issue["number"],
+                    "title": issue.get("title") or "",
+                    "draft": False,
+                })
+
+        if local_match:
+            continue
+
+        tasks_text = (node.get("tasks") or {}).get("text")
+        backlog_text = (node.get("backlog") or {}).get("text")
+        logs_map = {}
+        for entry in (node.get("logs") or {}).get("entries") or []:
+            ename = entry.get("name") or ""
+            if ename.endswith(".md"):
+                text = (entry.get("object") or {}).get("text")
+                if text is not None:
+                    logs_map[ename[:-3]] = text
+
+        if tasks_text or backlog_text or logs_map:
+            remote_states.append(
+                _parse_repo_state(
+                    proj_name,
+                    tasks_text=tasks_text,
+                    logs_map=logs_map,
+                    backlog_text=backlog_text,
+                    path=None,
+                )
+            )
+
+    return remote_states, github_items
+
+
+def _extract_bot_detail(item, status):
+    if status == "needs_you":
+        q = item.get("question")
+        if isinstance(q, str):
+            return q
+        if isinstance(q, dict):
+            return q.get("text") or q.get("question") or ""
+        if isinstance(q, list) and q:
+            first = q[0]
+            if isinstance(first, str):
+                return first
+            if isinstance(first, dict):
+                return first.get("text") or first.get("question") or ""
+    if status == "waiting":
+        w = item.get("wait")
+        if isinstance(w, str):
+            return w
+        if isinstance(w, dict):
+            return w.get("note") or w.get("reason") or w.get("text") or ""
+    return ""
+
+
+def load_orca_bot_items():
+    """Fetch open/needs-you/waiting items across all Orca bots, or [] if Orca is unavailable."""
+    bots_data = _run_json_cmd(["orca", "bot", "list", "--json"], timeout=5)
+    if not isinstance(bots_data, dict) or not bots_data.get("ok"):
+        return []
+    bots = (bots_data.get("result") or {}).get("bots") or []
+    items = []
+    for bot in bots:
+        bot_id = bot.get("id") or bot.get("name")
+        bot_name = bot.get("name") or str(bot_id)
+        if not bot_id:
+            continue
+        item_data = _run_json_cmd(
+            ["orca", "bot", "item", "list", "--bot", str(bot_id), "--limit", "100", "--json"],
+            timeout=5,
+        )
+        if not isinstance(item_data, dict) or not item_data.get("ok"):
+            continue
+        res = item_data.get("result") or {}
+        resolved_name = res.get("botName") or bot_name
+        for it in res.get("items") or []:
+            status = _normalize_status(it.get("status")) or "in_progress"
+            if status in DONE_STATUSES:
+                continue
+            items.append({
+                "bot": (it.get("owner") or {}).get("name") or resolved_name,
+                "number": it.get("number"),
+                "title": it.get("title") or "",
+                "status": status,
+                "detail": _extract_bot_detail(it, status),
+            })
+
+    items.sort(key=lambda x: (BOT_STATUS_ORDER.get(x["status"], 99), x["bot"].lower(), x["number"] or 0))
     return items
 
 
-def unpushed_notice(root):
-    res = _run_git(root, ["status", "--short", "indexes/tasks.json", "docs/logs"], check=False)
-    if res.returncode == 0 and res.stdout.strip():
-        return "Local unpushed task/log changes exist on this machine."
-    return None
+def done_task_ids(root):
+    """Return set of task IDs marked done in tasks.json or their latest log."""
+    tasks_text, logs_map, backlog_text = _read_local_repo_inputs(root)
+    return _parse_repo_state(root.name, tasks_text, logs_map, backlog_text, path=root)["done_ids"]
 
 
-def cmd_digest(root, mode="morning", today=None):
+def closed_backlog_ids(root):
+    """Return set of backlog item numbers marked CLOSED in backlog.md."""
+    backlog_path = root / ".pipeline" / "plans" / "backlog.md"
+    if not backlog_path.exists():
+        return set()
+    _, closed_ids = _parse_backlog_text(backlog_path.read_text(encoding="utf-8", errors="replace"))
+    return closed_ids
+
+
+def _mentioned_projects(text, project_names):
+    lower = text.lower()
+    return {
+        name for name in project_names
+        if re.search(rf"(?<![a-z0-9_-]){re.escape(name.lower())}(?![a-z0-9_-])", lower)
+    }
+
+
+def reconcile_completed(root, today=None, repo_states=None):
+    """Auto-mark open personal to-dos done when their linked task or backlog item is finished."""
+    todos_path = root / "indexes" / "todos.md"
+    open_items, done_items = parse_todos(todos_path)
+    if not open_items:
+        return []
+
+    if repo_states is None:
+        tasks_text, logs_map, backlog_text = _read_local_repo_inputs(root)
+        repo_states = [_parse_repo_state(root.name, tasks_text, logs_map, backlog_text, path=root)]
+
+    project_names = {s["name"] for s in repo_states}
+    all_done_tasks = set().union(*(s["done_ids"] for s in repo_states)) if repo_states else set()
+    all_open_tasks = set().union(*(s["open_ids"] for s in repo_states)) if repo_states else set()
+    all_closed_backlog = set().union(*(s["closed_backlog"] for s in repo_states)) if repo_states else set()
+    all_open_backlog = set().union(*(s["open_backlog_ids"] for s in repo_states)) if repo_states else set()
+
+    kept, auto_done = [], []
+    for it in open_items:
+        mentioned = _mentioned_projects(it["text"], project_names)
+        t_match = TASK_ID_RE.search(it["text"])
+        b_match = BACKLOG_REF_RE.search(it["text"])
+
+        if mentioned:
+            scoped = [s for s in repo_states if s["name"] in mentioned]
+            done_tasks = set().union(*(s["done_ids"] for s in scoped))
+            open_tasks = set().union(*(s["open_ids"] for s in scoped))
+            closed_bl = set().union(*(s["closed_backlog"] for s in scoped))
+            open_bl = set().union(*(s["open_backlog_ids"] for s in scoped))
+        else:
+            done_tasks = all_done_tasks
+            open_tasks = all_open_tasks
+            closed_bl = all_closed_backlog
+            open_bl = all_open_backlog
+
+        task_done = bool(t_match and t_match.group(1) in done_tasks and t_match.group(1) not in open_tasks)
+        backlog_done = bool(b_match and b_match.group(1) in closed_bl and b_match.group(1) not in open_bl)
+
+        if task_done or backlog_done:
+            new_raw = it["raw"].replace("- [ ] ", "- [x] ", 1) + f" · done:{today_str(today)} · auto"
+            done_items.insert(0, {**it, "done": True, "raw": new_raw})
+            auto_done.append(it)
+        else:
+            kept.append(it)
+
+    if auto_done:
+        write_todos(todos_path, kept, done_items)
+    return auto_done
+
+
+def load_active_tasks(root):
+    tasks_text, logs_map, backlog_text = _read_local_repo_inputs(root)
+    state = _parse_repo_state(root.name, tasks_text, logs_map, backlog_text, path=root)
+    return state["in_review"], state["active"]
+
+
+def load_open_backlog(root):
+    backlog_path = root / ".pipeline" / "plans" / "backlog.md"
+    if not backlog_path.exists():
+        return []
+    open_items, _ = _parse_backlog_text(backlog_path.read_text(encoding="utf-8", errors="replace"))
+    return open_items
+
+
+def _repo_has_unpushed_task_changes(path):
+    try:
+        dirty = _run_git(
+            path,
+            ["status", "--short", "indexes/tasks.json", "docs/logs", ".pipeline/plans/backlog.md"],
+            check=False,
+        )
+    except OSError:
+        return False
+    if dirty.returncode == 0 and dirty.stdout.strip():
+        return True
+    try:
+        unpushed = _run_git(
+            path,
+            ["log", "--oneline", "@{u}..HEAD", "--", "indexes/tasks.json", "docs/logs", ".pipeline/plans/backlog.md"],
+            check=False,
+        )
+    except OSError:
+        return False
+    return unpushed.returncode == 0 and bool(unpushed.stdout.strip())
+
+
+def unpushed_notice(root, repos=None):
+    targets = repos if repos is not None else [{"name": root.name, "path": root}]
+    dirty_names = [
+        r["name"] for r in targets
+        if r.get("path") is not None and _repo_has_unpushed_task_changes(r["path"])
+    ]
+    if not dirty_names:
+        return None
+    return f"Unpushed task/log changes in: {', '.join(dirty_names)}."
+
+
+def cmd_digest(root, mode="morning", today=None, include_external=True):
     today_iso = today_str(today)
-    auto_done = reconcile_completed(root, today=today)
+    local_repos = discover_local_repos(
+        root,
+        include_orca=include_external,
+        include_siblings=True,
+    )
+
+    repo_states = []
+    for r in local_repos:
+        tasks_text, logs_map, backlog_text = _read_local_repo_inputs(r["path"])
+        repo_states.append(
+            _parse_repo_state(
+                r["name"],
+                tasks_text=tasks_text,
+                logs_map=logs_map,
+                backlog_text=backlog_text,
+                path=r["path"],
+            )
+        )
+
+    github_items = []
+    bot_items = []
+    if include_external:
+        remote_states, github_items = fetch_github_state(local_repos)
+        repo_states.extend(remote_states)
+        bot_items = load_orca_bot_items()
+
+    auto_done = reconcile_completed(root, today=today, repo_states=repo_states)
     open_todos, _ = parse_todos(root / "indexes" / "todos.md")
-    in_review, active_tasks = load_active_tasks(root)
-    backlog = load_open_backlog(root)
+
+    in_review = [t for s in repo_states for t in s["in_review"]]
+    active_tasks = [t for s in repo_states for t in s["active"]]
+    backlog_counts = [(s["name"], len(s["open_backlog"])) for s in repo_states if s["open_backlog"]]
+    notice = unpushed_notice(root, repos=local_repos)
 
     header = "Morning To-Do Digest" if mode == "morning" else "Evening To-Do Wrap-Up"
     out = [f"*{header} ({today_iso})*", ""]
     if auto_done:
         ids = ", ".join(f"#{i['id']}" for i in auto_done)
         out.extend([f"_Auto-completed: {ids}_", ""])
-    return _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root), bool(auto_done)
+
+    text = _format_digest(
+        out,
+        today_iso,
+        open_todos,
+        in_review,
+        active_tasks,
+        backlog_counts,
+        bot_items=bot_items,
+        github_items=github_items,
+        notice=notice,
+    )
+    return text, bool(auto_done)
 
 
 def _short_next(text, limit=90):
@@ -319,9 +792,21 @@ def _short_next(text, limit=90):
     return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
 
-def _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root):
+def _format_digest(
+    out,
+    today_iso,
+    open_todos,
+    in_review,
+    active_tasks,
+    backlog_counts,
+    bot_items=None,
+    github_items=None,
+    notice=None,
+):
     due_today = [i for i in open_todos if i["due"] and i["due"] <= today_iso]
     later = [i for i in open_todos if not i["due"] or i["due"] > today_iso]
+    bot_items = bot_items or []
+    github_items = github_items or []
     has_items = False
 
     if due_today:
@@ -346,7 +831,19 @@ def _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog,
         for t in in_review:
             nxt = _short_next(t["next"])
             tail = f" — {nxt}" if nxt else ""
-            out.append(f"• {t['id']}{tail}")
+            out.append(f"• [{t['project']}] {t['id']}{tail}")
+        out.append("")
+
+    if bot_items:
+        has_items = True
+        out.append("🤖 *Orca Bots*")
+        for b in bot_items:
+            num = f" #{b['number']}" if b.get("number") is not None else ""
+            st = BOT_STATUS_LABELS.get(b["status"], b["status"].replace("_", " "))
+            title = _short_next(b["title"], limit=75)
+            detail = _short_next(b.get("detail"), limit=65)
+            tail = f" — {detail}" if detail else ""
+            out.append(f"• [{b['bot']}{num} · {st}] {title}{tail}")
         out.append("")
 
     if active_tasks:
@@ -354,19 +851,32 @@ def _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog,
         out.append("🚧 *In Progress*")
         for t in active_tasks:
             nxt = _short_next(t["next"])
+            st_tag = ACTIVE_STATUS_TAGS.get(t["status"])
+            st_str = f" ({st_tag})" if st_tag else ""
             tail = f" — {nxt}" if nxt else ""
-            out.append(f"• {t['id']}{tail}")
+            out.append(f"• [{t['project']}] {t['id']}{st_str}{tail}")
+        out.append("")
+
+    if github_items:
+        has_items = True
+        out.append("🐙 *GitHub PRs & Issues*")
+        for g in github_items:
+            kind_label = "PR" if g["kind"] == "pr" else "Issue"
+            draft = " (draft)" if g.get("draft") else ""
+            title = _short_next(g["title"], limit=75)
+            out.append(f"• [{g['project']}] {kind_label} #{g['number']}{draft}: {title}")
         out.append("")
 
     if not has_items:
         out.extend(["✨ All clear for today — nothing open!", ""])
 
-    if backlog:
-        out.append(f"📦 *Backlog:* {len(backlog)} parked item(s)")
+    if backlog_counts:
+        total = sum(cnt for _, cnt in backlog_counts)
+        breakdown = ", ".join(f"{proj}: {cnt}" for proj, cnt in backlog_counts)
+        out.append(f"📦 *Backlog:* {total} parked item(s) ({breakdown})")
 
-    notice = unpushed_notice(root)
     if notice:
-        out.append("⚠️ *Heads-up:* Some local task changes aren't pushed to GitHub yet.")
+        out.append(f"⚠️ *Heads-up:* {notice}")
 
     out.extend(["", "Reply naturally: \"add ...\", \"finished ...\", \"done #1\", or \"remove #1\"."])
     return "\n".join(out)
@@ -397,7 +907,6 @@ def sync_todos(root):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Shared Orca + Hermes To-Do CLI")
     parser.add_argument("--root", help="Override repo root (for tests)")
-    sub = parser.add_argument_group("commands")
     sp = parser.add_subparsers(dest="cmd", required=True)
 
     p_add = sp.add_parser("add", help="Add a personal to-do")
