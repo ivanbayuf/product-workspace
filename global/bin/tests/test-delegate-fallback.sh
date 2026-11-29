@@ -304,6 +304,18 @@ ck "product exit 0" 0 "$st_prd"
 ck "product skipped agy and used claude" "ds-flash ds-flash claude" "$calls_prd"
 end_case
 
+# 19 fallback option 2 validates alias, rejects repeating failed alias, and labels §3.
+d="$(new_case 19)"
+fb_bad="$(printf '2\nnot-a-model\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_bad=$?
+fb_loop="$(printf '2\nagy-neon\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_loop=$?
+begin_case 19 "fallback option 2 validates alias, rejects failed-alias loop, and references §3"
+ck "unknown alias rejected" "nonzero" "$( [ "$st_bad" -ne 0 ] && echo nonzero || echo zero )"
+ck_has "unknown alias message" "unknown alias 'not-a-model'" "$fb_bad"
+ck "repeat failed alias rejected" "nonzero" "$( [ "$st_loop" -ne 0 ] && echo nonzero || echo zero )"
+ck_has "repeat failed alias message" "cannot pick 'agy-neon' again" "$fb_loop"
+ck_has "prompt cites SKILL.md §3" "SKILL.md §3 fallback list" "$fb_bad"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

@@ -1,33 +1,37 @@
 #!/usr/bin/env bash
 # fallback [task-id]
-# Pick which model stopped; opens the next one in its chain, continuing from the task log.
-# Automatic per SKILL.md §4 (line 105): a codex failure goes to $CODEX_FALLBACK first, no approval ask.
+# Manual takeover helper: pick which model stopped; opens the next one in its chain, continuing from the task log.
+# Automatic per SKILL.md §4: a codex failure goes to $CODEX_FALLBACK first when --fallback is passed.
 . "$(dirname "$0")/orca-kit-lib.sh"
 
 id="$1"
-[ -n "$CODEX_FALLBACK" ] || echo "note: CODEX_FALLBACK unset in models.env — defaulting to luna-oc"
+[ -n "$CODEX_FALLBACK" ] || echo "note: CODEX_FALLBACK unset in models.env — defaulting to agy-neon"
 echo "Which one stopped?"
-echo "  1) codex            → ${CODEX_FALLBACK:-luna-oc} (automatic, SKILL.md §4 — reported after)"
-echo "  2) codex, fallback also stuck → type the next alias from the step's §4 list"
-echo "  3) DeepSeek Flash   → GLM-5.3-Flash"
-echo "  4) GLM-5.3-Flash    → DeepSeek V4.1 Flash"
-echo "  5) OpenCode allowance out → Nemotron (free)"
-echo "  6) Nemotron down    → Agnes (free)"
-echo "  7) Claude Opus      → Claude Sonnet (don't drop quality gates lower)"
+echo "  1) codex             → ${CODEX_FALLBACK:-agy-neon} (automatic, SKILL.md §4 — reported after)"
+echo "  2) ${CODEX_FALLBACK:-agy-neon} stuck → type the next alias from the step's SKILL.md §3 fallback list"
+echo "  3) DeepSeek Flash    → GLM-5.3-Flash"
+echo "  4) GLM-5.3-Flash     → DeepSeek V4.1 Flash"
+echo "  5) agy (Hydrogen)    → agy-neon (Neon High)"
+echo "  6) agy-neon (Neon)   → agy-carbon (Carbon High)"
+echo "  7) Claude Sonnet     → Claude Opus (★ steps only) or park & ask"
+echo "  (Note: claude-opus on ★ steps never auto-downgrades — park and ask Ivan.)"
 printf "> "; read -r n
 case "$n" in
-  1) from=codex;       to="${CODEX_FALLBACK:-luna-oc}" ;;
-  2) from="${CODEX_FALLBACK:-luna-oc}"; printf "alias from the step's SKILL.md §4 fallback list: "; read -r to; [ -n "$to" ] || die "need an alias" ;;
+  1) from=codex;       to="${CODEX_FALLBACK:-agy-neon}" ;;
+  2) from="${CODEX_FALLBACK:-agy-neon}"
+     printf "alias from the step's SKILL.md §3 fallback list: "; read -r to
+     is_alias "$to" || die "unknown alias '$to' (valid: $ALIASES)"
+     [ "$to" != "$from" ] || die "cannot pick '$to' again (it just failed)" ;;
   3) from=ds-flash;    to=glm-flash ;;
   4) from=glm-flash;   to=ds-flash ;;
-  5) from=opencode-go; to=nemotron ;;
-  6) from=nemotron;    to=agnes ;;
-  7) from=claude-opus; to=claude ;;
+  5) from=agy;         to=agy-neon ;;
+  6) from=agy-neon;    to=agy-carbon ;;
+  7) from=claude;      to=claude-opus ;;
   *) die "pick 1-7" ;;
 esac
 
 note="took over from $from"
-if [ "$n" = 1 ]; then note="took over from codex (automatic per SKILL.md §4 line 105 — reported after the switch)"; fi
+if [ "$n" = 1 ]; then note="took over from codex (automatic per SKILL.md §4 — reported after the switch)"; fi
 
 log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found in docs/logs/. Pass the task id: fallback <task-id>"

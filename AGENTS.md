@@ -1,6 +1,6 @@
 # product-workspace — agent rules
 
-Shared, Git-centered documentation workspace for multi-product development through Hermes-managed specialist workers (Product → UX → UI → Dev), with independent contributions from Muse and Claude Code. Full context: `README.md`.
+Shared, Git-centered documentation workspace for multi-product development through Orca bots (`~/.orca/bots`) and Hermes workers (Product → UX → UI → Dev), with independent contributions from Muse and Claude Code. Full context: `README.md`.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 # product-workspace
 
-Shared, Git-centered documentation workspace for multi-product development through Hermes-managed specialist workers (Product → UX → UI → Developer), with independent contributions from Muse and Claude Code.
+Shared, Git-centered documentation workspace for multi-product development through Orca bots (`~/.orca/bots`) and Hermes workers (Product → UX → UI → Developer), with independent contributions from Muse and Claude Code.
 
 ## Layout
 
@@ -28,7 +28,7 @@ indexes/
 ## Rules (summary)
 
 1. Git is the canonical source for documentation, decisions, and change history.
-2. Workers own execution and quality; MiMo/Hermes coordinates; the user alone approves stages, merges, Notion publication, and public releases.
+2. Workers own execution and quality; Orca / Hermes coordinates; the user alone approves stages, merges, Notion publication, and public releases.
 3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
 4. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
 
