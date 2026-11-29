@@ -15,3 +15,11 @@
 - Decided: Use `digest --sync` consistently across interactive and scheduled runs per Ivan's request.
 - Next: Ivan reviews and merges PR #8 (`ivanbayuf/todo-all-projects`); Hermes VPS pulls `origin/main` after merge.
 - Status: in_review
+
+## 2026-11-29 15:08 · dev · antigravity (Gemini 4 Hydrogen High) · Deduplicate sibling clones sharing a GitHub slug and close PIPE-017
+- Read: `global/scripts/todo.py`, `global/scripts/test_todo.py`, `docs/logs/PIPE-017.md` (`64354d7`)
+- Did: Added `by_slug` deduplication in `discover_local_repos` in `global/scripts/todo.py` so separate clones of the same GitHub repo (e.g. `product-workspace` and `pipeline-skill-master` on VPS) are not scanned twice or mislabeled in GitHub PR output; added regression test in `global/scripts/test_todo.py`.
+- Found: `python3 -m pytest global/scripts/ -v` passed 33/33 tests (12/12 in `test_todo.py`).
+- Decided: Deduplicate in `discover_local_repos` (keeping `root` / first match) rather than patching labels only in `fetch_github_state`, fixing duplicate tasks, doubled backlog counts, and PR labels together.
+- Next: Ivan merges PR and runs `git pull` on Hermes VPS.
+- Status: done

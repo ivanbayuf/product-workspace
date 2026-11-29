@@ -481,3 +481,47 @@ def test_unpushed_notice_across_repos_and_non_utf8_logs(tmp_path):
     out, _ = todo.cmd_digest(pw, mode="morning", today=dt.date(2026, 11, 29))
     assert "[heartbreak-recovery] UX-005 — Handle bad bytes" in out
     assert "⚠️ *Heads-up:* Unpushed task/log changes in: heartbreak-recovery." in out
+
+
+def test_duplicate_local_clones_of_same_github_repo_are_deduplicated(tmp_path, monkeypatch):
+    pw = tmp_path / "code" / "product-workspace"
+    _init_git_repo(pw, "https://github.com/ivanbayuf/product-workspace.git")
+    _seed_workspace(pw)
+
+    # Separate clone of the same GitHub repo (e.g. ~/pipeline-skill-master on VPS).
+    mirror = tmp_path / "code" / "pipeline-skill-master"
+    _init_git_repo(mirror, "https://github.com/ivanbayuf/product-workspace.git")
+    _seed_workspace(mirror)
+
+    def fake_json_cmd(cmd, timeout=5):
+        if cmd[:3] == ["gh", "api", "graphql"]:
+            return {
+                "data": {
+                    "viewer": {
+                        "repositories": {
+                            "nodes": [
+                                {
+                                    "name": "product-workspace",
+                                    "nameWithOwner": "ivanbayuf/product-workspace",
+                                    "pullRequests": {
+                                        "nodes": [{"number": 4, "title": "Fix webhook", "isDraft": False}]
+                                    },
+                                    "issues": {"nodes": []},
+                                    "tasks": None,
+                                    "backlog": None,
+                                    "logs": None,
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        return None
+
+    monkeypatch.setattr(todo, "_run_json_cmd", fake_json_cmd)
+
+    out, _ = todo.cmd_digest(pw, mode="morning", today=dt.date(2026, 11, 29))
+    assert "pipeline-skill-master" not in out
+    assert out.count("[product-workspace] PIPE-002") == 1
+    assert "• [product-workspace] PR #4: Fix webhook" in out
+    assert "📦 *Backlog:* 2 parked item(s) (product-workspace: 2)" in out

@@ -424,6 +424,7 @@ def discover_local_repos(root, include_orca=True, include_siblings=True):
     """Discover local project repos (primary root, Orca repos, TODO_REPOS, and siblings)."""
     repos = []
     by_key = {}
+    by_slug = {}
 
     def _add(path, display_name=None, github_slug=None):
         resolved = Path(path).resolve()
@@ -432,13 +433,14 @@ def discover_local_repos(root, include_orca=True, include_siblings=True):
         common = _git_common_dir(resolved)
         key = str(common) if common is not None else str(resolved)
         slug = github_slug or _git_github_slug(resolved)
-        if key in by_key:
-            existing = by_key[key]
+        existing = by_key.get(key) or (by_slug.get(slug) if slug else None)
+        if existing is not None:
             if display_name and existing["custom_name"] is None:
                 existing["name"] = display_name
                 existing["custom_name"] = display_name
             if slug and not existing["github_slug"]:
                 existing["github_slug"] = slug
+                by_slug[slug] = existing
             return
         name = display_name or _local_display_name(resolved, common)
         entry = {
@@ -448,6 +450,8 @@ def discover_local_repos(root, include_orca=True, include_siblings=True):
             "github_slug": slug,
         }
         by_key[key] = entry
+        if slug:
+            by_slug[slug] = entry
         repos.append(entry)
 
     _add(root)
