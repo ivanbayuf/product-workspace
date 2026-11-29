@@ -312,58 +312,63 @@ def cmd_digest(root, mode="morning", today=None):
     return _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root), bool(auto_done)
 
 
-def _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root):
+def _short_next(text, limit=90):
+    if not text or text == "—":
+        return ""
+    clean = " ".join(text.split())
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
+
+def _format_digest(out, today_iso, open_todos, in_review, active_tasks, backlog, root):
     due_today = [i for i in open_todos if i["due"] and i["due"] <= today_iso]
     later = [i for i in open_todos if not i["due"] or i["due"] > today_iso]
+    has_items = False
 
-    out.append("*Due Today / Overdue*")
     if due_today:
+        has_items = True
+        out.append("🔥 *Due Today / Overdue*")
         for i in due_today:
             tag = "OVERDUE" if i["due"] < today_iso else "today"
-            out.append(f"- #{i['id']} {i['text']} ({tag}: {i['due']})")
-    else:
-        out.append("- None")
+            out.append(f"• #{i['id']} {i['text']} ({tag}: {i['due']})")
+        out.append("")
 
-    out.append("")
-    out.append("*Personal To-Dos*")
     if later:
+        has_items = True
+        out.append("✅ *Your To-Dos*")
         for i in later:
             due = f" (due {i['due']})" if i["due"] else ""
-            out.append(f"- #{i['id']} {i['text']}{due}")
-    else:
-        out.append("- None")
+            out.append(f"• #{i['id']} {i['text']}{due}")
+        out.append("")
 
-    out.append("")
-    out.append("*Needs Your Approval (in_review)*")
     if in_review:
+        has_items = True
+        out.append("👀 *Waiting for Your Approval*")
         for t in in_review:
-            nxt = f" — {t['next']}" if t["next"] else ""
-            out.append(f"- {t['id']} ({t['owner']}){nxt}")
-    else:
-        out.append("- None")
+            nxt = _short_next(t["next"])
+            tail = f" — {nxt}" if nxt else ""
+            out.append(f"• {t['id']}{tail}")
+        out.append("")
 
-    out.append("")
-    out.append("*Active / Blocked Tasks*")
     if active_tasks:
+        has_items = True
+        out.append("🚧 *In Progress*")
         for t in active_tasks:
-            nxt = f" — {t['next']}" if t["next"] else ""
-            out.append(f"- {t['id']} [{t['status']}, {t['owner']}]{nxt}")
-    else:
-        out.append("- None")
+            nxt = _short_next(t["next"])
+            tail = f" — {nxt}" if nxt else ""
+            out.append(f"• {t['id']}{tail}")
+        out.append("")
 
-    out.append("")
-    out.append(f"*Open Backlog ({len(backlog)})*")
-    for num, title in backlog[:5]:
-        out.append(f"- #{num} {title}")
-    if len(backlog) > 5:
-        out.append(f"- ...and {len(backlog) - 5} more in .pipeline/plans/backlog.md")
+    if not has_items:
+        out.extend(["✨ All clear for today — nothing open!", ""])
+
+    if backlog:
+        out.append(f"📦 *Backlog:* {len(backlog)} parked item(s)")
 
     notice = unpushed_notice(root)
     if notice:
-        out.extend(["", f"_Note: {notice}_"])
+        out.append("⚠️ *Heads-up:* Some local task changes aren't pushed to GitHub yet.")
 
-    out.extend(["", "Reply with: `add: <text>`, `done <id>`, `rm <id>`, or `todos`."])
+    out.extend(["", "Reply naturally: \"add ...\", \"finished ...\", \"done #1\", or \"remove #1\"."])
     return "\n".join(out)
 
 

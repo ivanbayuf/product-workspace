@@ -77,12 +77,10 @@ def test_digest_combines_todos_tasks_logs_and_backlog(tmp_path, capsys):
     assert "*Morning To-Do Digest (2026-11-29)*" in out
     assert "#1 Overdue item (OVERDUE: 2026-11-28)" in out
     assert "#2 Later item (due 2026-12-05)" in out
-    assert "DEV-003 (ds-flash) — Ivan approves PR" in out
-    assert "PIPE-002 [in_progress, claude] — Run final smoke test" in out
+    assert "DEV-003 — Ivan approves PR" in out
+    assert "PIPE-002 — Run final smoke test" in out
     assert "PIPE-001" not in out
-    assert "*Open Backlog (2)*" in out
-    assert "#1 Open item A" in out
-    assert "#3 Open item C" in out
+    assert "📦 *Backlog:* 2 parked item(s)" in out
     assert "Closed item B" not in out
 
 
