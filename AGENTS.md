@@ -46,3 +46,4 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
 7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM). Free models (agy, Nemotron, Agnes) get redacted summaries only.
 8. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
+9. **To-Do requests:** When the user asks to view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return the `todo.py digest` output verbatim (do not reformat into custom Markdown headings/lists) so Orca and Hermes match.
