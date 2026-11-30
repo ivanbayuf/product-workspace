@@ -69,7 +69,7 @@ calls_of()    { tr '\n' ' ' < "$1/calls" | sed 's/ *$//'; }
 run_d() { # <dir> <fake-now> <delegate args...>
   d="$1"; n="$2"; shift 2
   ( cd "$SB/repo" &&
-    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
         KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
         DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
         STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
@@ -383,7 +383,7 @@ EOF
 run_g() { # <dir> <fake-now> <delegate args...>; isolated HERMES_HOME/HOME
   d="$1"; n="$2"; shift 2
   ( cd "$SB/repo" &&
-    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
         KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
         DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
         STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
@@ -394,7 +394,7 @@ run_g() { # <dir> <fake-now> <delegate args...>; isolated HERMES_HOME/HOME
 run_gd() { # <delegate-path> <dir> <fake-now> <delegate args...>; run_g with a given delegate path
   dl="$1"; d="$2"; n="$3"; shift 3
   ( cd "$SB/repo" &&
-    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
         KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
         DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
         STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
@@ -405,7 +405,7 @@ run_gd() { # <delegate-path> <dir> <fake-now> <delegate args...>; run_g with a g
 run_gs() { # <dir> <fake-now> <session-profile> <delegate args...>; HERMES_SESSION_PROFILE set
   d="$1"; n="$2"; sp="$3"; shift 3
   ( cd "$SB/repo" &&
-    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u REPO_GUARD_PROJECT \
+    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
         KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
         DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
         STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
@@ -417,7 +417,19 @@ run_gs() { # <dir> <fake-now> <session-profile> <delegate args...>; HERMES_SESSI
 run_gin() { # <cwd> <dir> <fake-now> <delegate args...>; like run_g, run from <cwd>
   gw="$1"; d="$2"; n="$3"; shift 3
   ( cd "$gw" &&
+    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+        KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
+        DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
+        STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
+        HERMES_HOME="$GUARD/hermes" HOME="$GUARD/home" \
+        "$DELEGATE" "$@" ) > "$d/stdout" 2> "$d/stderr"
+}
+
+run_go() { # <dir> <fake-now> <delegate args...>; like run_g but ORCA_AGENT_SESSION_ID is set
+  d="$1"; n="$2"; shift 2
+  ( cd "$SB/repo" &&
     env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+        ORCA_AGENT_SESSION_ID="test-orca-session" \
         KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
         DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
         STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
@@ -648,6 +660,19 @@ ck "exit 9" 9 "$st"
 ck "stub never called" "" "$(calls_of "$d14")"
 ck_has "workdir is single-quoted" "--workdir '$WD_SPACE_REAL'" "$(cat "$d14/stdout")"
 ck "workdir round-trips from the quoted value" "$WD_SPACE_REAL" "$(sed -n "s/.*--workdir '\\([^']*\\)'.*/\\1/p" "$d14/stdout" | head -n 1)"
+end_case
+
+# G15 an Orca session (ORCA_AGENT_SESSION_ID set) skips the guard note and runs
+# the edit step even when the profile binding would fail.
+d="$(new_case 35)"
+run_go "$d" "$NOW" codex "edit code" --out out/g35.md --task C35 --edit --profile guardhere --project demo
+st=$?
+begin_case 35 "G15: ORCA_AGENT_SESSION_ID set skips the repo guard with one note line"
+ck "exit 0 despite a failing binding" 0 "$st"
+ck "stub ran" "codex" "$(calls_of "$d")"
+ck_has "one-line skip note" "note: repo guard skipped (ORCA_AGENT_SESSION_ID set" "$(cat "$d/stdout")"
+ck_no "no guard mismatch output" "does not match bound repo" "$(cat "$d/stdout" "$d/stderr")"
+ck "answer kept" "ok" "$( [ -s "$SB/repo/out/g35.md" ] && echo ok || echo missing )"
 end_case
 
 say ""
