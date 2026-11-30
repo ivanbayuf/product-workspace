@@ -5,8 +5,9 @@
 # The model's answer is saved to --out, and a task-log entry is added automatically.
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
-#   Redacted-only models on Product/UX (agy, agy-med, agy-neon, agy-carbon, nemotron, agnes) are refused unless you pass
-#   --redacted, confirming the inputs hold no raw research or participant details. agy and agy-med are allowed on UI/Dev (--edit or read); agy-neon/agy-carbon stay read-only.
+#   Redacted-only models on Product/UX (nemotron, agnes) are refused unless you pass
+#   --redacted, confirming the inputs hold no raw research or participant details. agy, agy-med, and agy-sonnet
+#   are allowed on UI/Dev (--edit or read); agy-opus may --edit only on ★ steps (--star); agy-neon/agy-carbon stay read-only.
 #   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
 #   because search queries leave your machine.
 #   Safety: a step is stopped after 300s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
@@ -71,7 +72,9 @@ if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     case "$mchk" in
       agy-neon|agy-carbon|nemotron|agnes)
-        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, or claude for --edit" ;;
+        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-sonnet, or claude for --edit" ;;
+      agy-opus)
+        [ "$star" -eq 1 ] || die "agy-opus may --edit only on ★ steps (pass --star)" ;;
     esac
   done
 fi
@@ -411,9 +414,20 @@ fi
 now="$(now_epoch)"
 origin_note="$(block_get "$a")"
 
-# Guard (b): on a ★ step claude-opus is never auto-dropped.
-if [ "$star" -eq 1 ] && [ "$a" = claude-opus ] && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
-  park_die "$a" "★ step: claude-opus is blocked until $(iso_utc "$origin_note"); guard (b) forbids any automatic switch"
+# Guard (b): on a ★ step, never drop below Opus (only agy-opus / claude-opus are allowed).
+is_opus_model() { case "$1" in agy-opus|claude-opus) return 0 ;; esac; return 1; }
+if [ "$star" -eq 1 ] && is_opus_model "$a" && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
+  # Only allow switching if another Opus model is in the fallback list and unblocked.
+  opus_alt=0
+  for x in $fbl; do
+    if is_opus_model "$x" && [ "$x" != "$a" ]; then
+      bu_x="$(block_get "$x")"
+      if [ -z "$bu_x" ] || [ "$bu_x" -le "$now" ]; then opus_alt=1; break; fi
+    fi
+  done
+  if [ "$opus_alt" -eq 0 ]; then
+    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) forbids dropping below Opus"
+  fi
 fi
 
 queue="$a"
@@ -421,6 +435,10 @@ for x in $fbl; do queue="$queue $x"; done
 allowed=""
 for m in $queue; do
   case " $allowed " in *" $m "*) continue ;; esac
+  if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_opus_model "$m"; then
+    echo "note: skipping non-Opus model $m (★ step never drops below Opus)"
+    continue
+  fi
   if [ "$m" != "$a" ] && is_free_model "$m" && [ "$redacted" -ne 1 ]; then
     case "$m:$r" in
       agy*:ui|agy*:dev) ;;
@@ -440,6 +458,13 @@ models=($allowed)
 i=0
 while [ "$i" -lt "${#models[@]}" ]; do
   m="${models[$i]}"
+  bu_loop="$(block_get "$m")"
+  if [ -n "$bu_loop" ] && [ "$bu_loop" -gt "$now" ]; then
+    echo "note: skipping $m (pool blocked until $(iso_utc "$bu_loop"))"
+    i=$((i + 1))
+    [ "$i" -lt "${#models[@]}" ] || park_die "$m" "every remaining model in the fallback list is pool-blocked (until $(iso_utc "$bu_loop"))"
+    continue
+  fi
   tmp="$KIT_HOME/runs/$(date +%Y%m%d-%H%M%S)-$$-$i.out"
   tries=0
   while :; do
@@ -464,19 +489,33 @@ while [ "$i" -lt "${#models[@]}" ]; do
       exit 0
     fi
 
-    if [ "$star" -eq 1 ] && [ "$a" = claude-opus ]; then
+    if [ "$star" -eq 1 ] && is_opus_model "$m"; then
+      next="${models[$((i + 1))]:-}"
       if [ "$A_CLASS" = quota ]; then
         reset="$(parse_reset_epoch "$A_ERR")"; [ -n "$reset" ] || reset=$(( $(now_epoch) + 21600 ))
-        block_set "$a" "$reset" none
-        dispose_failed
-        park_die "$a" "★ step: claude-opus hit a quota limit; guard (b) forbids any automatic switch (blocked until $(iso_utc "$reset"))"
+        iso="$(iso_utc "$reset")"
+        block_set "$m" "$reset" "${next:-none}"
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "★ step: $m hit a quota limit; guard (b) forbids dropping below Opus (blocked until $iso)"
+        fi
+        echo "fallback: $m -> $next (quota, blocked until $iso)"
+        append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
+          "fallback: $m -> $next (quota, blocked until $iso)" "—" "continue the step" "in progress"
+        rm -f "$tmp"; break
       fi
       if [ "$tries" -lt 2 ]; then
-        echo "retry: $a (temporary: $A_FAIL)"
+        echo "retry: $m (temporary: $A_FAIL)"
         rm -f "$tmp"; continue
       fi
-      dispose_failed
-      park_die "$a" "★ step: claude-opus failed twice; guard (b) forbids any automatic switch"
+      if [ -z "$next" ]; then
+        dispose_failed
+        park_die "$m" "★ step: $m failed twice; guard (b) forbids dropping below Opus"
+      fi
+      echo "fallback: $m -> $next (temporary, no note)"
+      append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
+        "fallback: $m -> $next (temporary, no note)" "—" "continue the step" "in progress"
+      rm -f "$tmp"; break
     fi
 
     if [ "$A_CLASS" = quota ]; then

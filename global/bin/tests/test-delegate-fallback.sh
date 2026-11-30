@@ -290,20 +290,21 @@ ck "agy-neon fallback --edit rejected" "nonzero" "$( [ "$st_fb" -ne 0 ] && echo 
 ck "agy --edit succeeds" 0 "$st_ok"
 end_case
 
-# 18 agy fallback runs on dev without --redacted, skipped on product without --redacted.
+# 18 agy fallback runs on product without --redacted; nemotron is still skipped on product without --redacted.
 d="$(new_case 18)"; plan "$d" "temp:503 down" ds-flash; plan "$d" ok agy; plan "$d" ok claude
-run_d "$d" "$NOW" ds-flash "fix bug" --out out/c18-dev.md --task C18 --role dev --fallback "agy claude"
-st_dev=$?
-calls_dev="$(calls_of "$d")"
-: > "$d/calls"
 run_d "$d" "$NOW" ds-flash "frame prd" --out docs/product/c18-prd.md --task C18 --role product --fallback "agy claude"
 st_prd=$?
 calls_prd="$(calls_of "$d")"
-begin_case 18 "agy fallback allowed on dev without --redacted, skipped on product without --redacted"
-ck "dev exit 0" 0 "$st_dev"
-ck "dev used agy fallback" "ds-flash ds-flash agy" "$calls_dev"
-ck "product exit 0" 0 "$st_prd"
-ck "product skipped agy and used claude" "ds-flash ds-flash claude" "$calls_prd"
+: > "$d/calls"
+plan "$d" "temp:503 down" ds-flash; plan "$d" ok nemotron; plan "$d" ok claude
+run_d "$d" "$NOW" ds-flash "frame prd 2" --out docs/product/c18-prd2.md --task C18 --role product --fallback "nemotron claude"
+st_nem=$?
+calls_nem="$(calls_of "$d")"
+begin_case 18 "agy allowed on product without --redacted; free model nemotron skipped without --redacted"
+ck "product agy exit 0" 0 "$st_prd"
+ck "product used agy fallback" "ds-flash ds-flash agy" "$calls_prd"
+ck "product nemotron exit 0" 0 "$st_nem"
+ck "product skipped nemotron and used claude" "ds-flash ds-flash claude" "$calls_nem"
 end_case
 
 # 19 fallback option 2 validates alias, rejects repeating failed alias, and labels §3.
@@ -673,6 +674,67 @@ ck "stub ran" "codex" "$(calls_of "$d")"
 ck_has "one-line skip note" "note: repo guard skipped (ORCA_AGENT_SESSION_ID set" "$(cat "$d/stdout")"
 ck_no "no guard mismatch output" "does not match bound repo" "$(cat "$d/stdout" "$d/stderr")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/g35.md" ] && echo ok || echo missing )"
+end_case
+
+# 36 agy-sonnet and agy-opus: headless_cmd + --edit gate (agy-opus requires --star).
+d="$(new_case 36)"; plan "$d" ok agy-sonnet; plan "$d" ok agy-opus
+cmd_ason="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-sonnet /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_aop="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-opus /tmp/pf.txt /tmp/out.md edit /dev/null')"
+run_d "$d" "$NOW" agy-sonnet "edit ui" --out out/c36-son.md --task C36 --role ui --edit --no-guard
+st_son=$?
+run_d "$d" "$NOW" agy-opus "edit non-star" --out out/c36-op1.md --task C36 --role ui --edit --no-guard
+st_op_nostar=$?
+run_d "$d" "$NOW" agy-opus "edit star" --out out/c36-op2.md --task C36 --role ui --edit --star --no-guard
+st_op_star=$?
+begin_case 36 "agy-sonnet and agy-opus headless_cmd and --edit gate"
+ck_has "agy-sonnet model id" "agy --model claude-sonnet-5-5-medium" "$cmd_ason"
+ck_has "agy-opus model id" "agy --model claude-opus-5-5-medium" "$cmd_aop"
+ck "agy-sonnet --edit succeeds" 0 "$st_son"
+ck "agy-opus --edit without --star rejected" "nonzero" "$( [ "$st_op_nostar" -ne 0 ] && echo nonzero || echo zero )"
+ck "agy-opus --edit with --star succeeds" 0 "$st_op_star"
+end_case
+
+# 37 two-pool quota tracking: agy-gemini (agy-neon/agy) vs agy-claude (agy-sonnet/agy-opus).
+d="$(new_case 37)"
+plan "$d" "quota:usage limit resets 2099-01-01T00:00:00Z" agy-neon
+plan "$d" ok agy
+plan "$d" ok agy-sonnet
+run_d "$d" "$NOW" agy-neon "review code" --out out/c37a.md --task C37 --role dev --fallback "agy agy-sonnet"
+st_37a=$?
+calls_37a="$(calls_of "$d")"
+: > "$d/calls"
+plan "$d" "quota:usage limit resets 2099-01-01T00:00:00Z" agy-sonnet
+plan "$d" ok agy-opus
+plan "$d" ok claude
+run_d "$d" "$NOW" agy-sonnet "review prd" --out out/c37b.md --task C37 --role product --fallback "agy-opus claude"
+st_37b=$?
+calls_37b="$(calls_of "$d")"
+begin_case 37 "2-pool quota: agy-neon blocks agy but not agy-sonnet; agy-sonnet blocks agy-opus"
+ck "first run exit 0" 0 "$st_37a"
+ck "agy-neon skipped blocked agy pool and used agy-sonnet" "agy-neon agy-sonnet" "$calls_37a"
+ck "second run exit 0" 0 "$st_37b"
+ck "agy-sonnet skipped blocked agy-opus pool and used claude" "agy-sonnet claude" "$calls_37b"
+end_case
+
+# 38 ★ step: agy-opus falls back to claude-opus, never drops below Opus.
+d="$(new_case 38)"
+plan "$d" "quota:usage limit resets 2099-01-01T00:00:00Z" agy-opus
+plan "$d" ok claude-opus
+run_d "$d" "$NOW" agy-opus "polish prd" --out out/c38a.md --task C38 --role product --star --fallback "claude-opus"
+st_38a=$?
+calls_38a="$(calls_of "$d")"
+: > "$d/calls"
+d2="$(new_case 3802)"
+plan "$d2" "quota:usage limit resets 2099-01-01T00:00:00Z" agy-opus
+plan "$d2" ok claude
+run_d "$d2" "$NOW" agy-opus "polish prd" --out out/c38b.md --task C38 --role product --star --fallback "claude"
+st_38b=$?
+calls_38b="$(calls_of "$d2")"
+begin_case 38 "★ step: agy-opus falls back to claude-opus, never drops to non-Opus"
+ck "agy-opus -> claude-opus exit 0" 0 "$st_38a"
+ck "agy-opus fell back to claude-opus" "agy-opus claude-opus" "$calls_38a"
+ck "agy-opus -> non-Opus parks (non-zero)" "nonzero" "$( [ "$st_38b" -ne 0 ] && echo nonzero || echo zero )"
+ck "non-Opus claude never ran" "agy-opus" "$calls_38b"
 end_case
 
 say ""

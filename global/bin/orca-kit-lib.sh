@@ -127,31 +127,44 @@ parse_reset_epoch() {
   return 1
 }
 
+# Quota pool key: Antigravity Gemini and Antigravity Claude are tracked as two separate pools.
+pool_key() {
+  case "$1" in
+    agy|agy-med|agy-neon|agy-carbon) echo "agy-gemini" ;;
+    agy-sonnet|agy-opus)             echo "agy-claude" ;;
+    *)                               echo "$1" ;;
+  esac
+}
+
 # Blocked-until notes live in $KIT_HOME (runtime state, never in the repo):
-#   <alias>=<epoch>|<alias that took over, or none>
+#   <pool>=<epoch>|<alias that took over, or none>
 block_file() { printf '%s\n' "$KIT_HOME/model-blocks.env"; }
 block_get() {
   bf="$(block_file)"; [ -f "$bf" ] || return 0
-  sed -n "s/^$1=\([0-9][0-9]*\).*$/\1/p" "$bf" | tail -n1
+  k="$(pool_key "$1")"
+  sed -n "s/^$k=\([0-9][0-9]*\).*$/\1/p" "$bf" | tail -n1
 }
 block_taken_by() {
   bf="$(block_file)"; [ -f "$bf" ] || return 0
-  sed -n "s/^$1=[0-9][0-9]*|\(.*\)$/\1/p" "$bf" | tail -n1
+  k="$(pool_key "$1")"
+  sed -n "s/^$k=[0-9][0-9]*|\(.*\)$/\1/p" "$bf" | tail -n1
 }
 block_set() {
   bf="$(block_file)"; mkdir -p "$KIT_HOME"; bft="$bf.tmp.$$"
-  { [ -f "$bf" ] && sed "/^$1=/d" "$bf"; printf '%s=%s|%s\n' "$1" "$2" "${3:-none}"; } > "$bft" && mv "$bft" "$bf"
+  k="$(pool_key "$1")"
+  { [ -f "$bf" ] && sed "/^$k=/d" "$bf"; printf '%s=%s|%s\n' "$k" "$2" "${3:-none}"; } > "$bft" && mv "$bft" "$bf"
 }
 block_clear() {
   bf="$(block_file)"; [ -f "$bf" ] || return 0
-  bft="$bf.tmp.$$"; sed "/^$1=/d" "$bf" > "$bft" && mv "$bft" "$bf"
+  k="$(pool_key "$1")"
+  bft="$bf.tmp.$$"; sed "/^$k=/d" "$bf" > "$bft" && mv "$bft" "$bf"
 }
 
 # Free / redacted-only models (AGENTS.md rule 7).
-is_free_model() { case "$1" in agy|agy-med|agy-neon|agy-carbon|nemotron|agnes) return 0 ;; esac; return 1; }
+is_free_model() { case "$1" in nemotron|agnes) return 0 ;; esac; return 1; }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm nemotron agnes agy agy-med agy-neon agy-carbon"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm nemotron agnes agy agy-med agy-neon agy-carbon agy-sonnet agy-opus"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 
@@ -173,6 +186,8 @@ alias_model() {
     agy)         echo "antigravity (${M_AGY:-gemini-4-hydrogen-high})" ;;
     agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
     agy-carbon)  echo "antigravity (${M_AGY_CARBON:-gemini-4-carbon-high})" ;;
+    agy-sonnet)  echo "antigravity (${M_AGY_SONNET:-claude-sonnet-5-5-medium})" ;;
+    agy-opus)    echo "antigravity (${M_AGY_OPUS:-claude-opus-5-5-medium})" ;;
     *)           echo "$1" ;;
   esac
 }
@@ -197,6 +212,8 @@ interactive_cmd() {
     agy)         echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY:-gemini-4-hydrogen-high}" ;;
     agy-neon)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_NEON:-gemini-4-neon-high}" ;;
     agy-carbon)  echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_CARBON:-gemini-4-carbon-high}" ;;
+    agy-sonnet)  echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium}" ;;
+    agy-opus)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium}" ;;
     *)           return 1 ;;
   esac
 }
@@ -233,6 +250,8 @@ headless_cmd() {
     agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$out'" ;;
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$out'" ;;
     agy-carbon)  echo "agy --model ${M_AGY_CARBON:-gemini-4-carbon-high} $ag --print $p > '$out'" ;;
+    agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag --print $p > '$out'" ;;
+    agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag --print $p > '$out'" ;;
     luna-oc)     echo "opencode run --model $M_LUNA $p > '$out'" ;;
     ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$out'" ;;
     glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$out'" ;;
