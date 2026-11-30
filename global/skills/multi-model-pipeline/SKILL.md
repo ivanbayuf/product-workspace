@@ -284,7 +284,7 @@ Each touch-up or rework is its own logged run.
 - run <phase> from <step>: run to the end of the phase; stop only at approvals and fallbacks.
 - back <phase> <step> "note": rerun that step with the note added to its input, list the dependent steps that are now stale.
 - fix <file> "change": targeted fix outside the pipeline.
-  Model by file: code bug / UI bug → glm-flash · code change / new UI screen → ds-flash · PRD / UX docs → codex · token values → claude.
+  Model by file: any fix/bug on existing code or UI → glm-flash (Small) / agy-med (Medium UI) · brand-new feature or new UI screen only → ds-flash · PRD / UX docs → codex · token values → claude. Never use ds-flash for fixes on existing files.
   Change only what was asked. Show the diff. User approves or rejects.
 - next: run the suggested next step.
 
@@ -299,7 +299,7 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen (alignment, spacing, color, typography, layout) -> UI bug triage (below); a behavior bug -> Dev (`glm-flash`).
 
 ### Bug triage: small vs. medium vs. big
-Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`.
+Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`.**
 
 #### UI bug sizes (focus on objective scope, never guess "complex")
 | Size | Exact UI criteria | Who fixes & escalation |
