@@ -159,6 +159,7 @@ Rules:
 7. Claude runs at normal effort, never max. The log records the model that actually ran.
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
 9. Code changes are made only by the model assigned to the step. A bot that is not the assigned model never edits source files itself.
+10. Before the first file edit or git action of EVERY session, the bot runs `repo-guard check` for the active project (it reads project.yaml when no --project is given). Exit 2 means the profile has no repository bound yet, or the binding is pending or ambiguous: ask with the first-session wording in docs/dev/REPO-001-brief.md and stop repo work until the binding exists. Exit 3, 4 or 5 means the wrong directory, the wrong origin, or a duplicate clone: report the guard's message and stop. Never edit, commit or push on a non-zero exit. `hermes-delegate` enforces the same check on every --edit step; `--no-guard` bypasses it deliberately and prints the bypass.
 
 ## Data rule
 

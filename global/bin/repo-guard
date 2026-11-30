@@ -1,0 +1,1571 @@
+#!/usr/bin/env python3
+"""repo-guard: per-profile repo binding and pre-work guard (REPO-001 Phase 1).
+
+Binding storage is <profile-root>/project.yaml, schema version 2: a projects
+map keyed by slug plus an optional active slug. Legacy schema version 1 files
+are read as a one-entry map and never rewritten on read.
+
+Read-only commands never write files and never touch git config. bind and
+unbind write the binding atomically with a temp file and os.replace.
+"""
+
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+EXIT_OK = 0
+EXIT_NO_BINDING = 2
+EXIT_ORIGIN = 3
+EXIT_DUPLICATE = 4
+EXIT_TOPLEVEL = 5
+EXIT_ENV = 6
+EXIT_GH_REPO = 7
+EXIT_CONFLICT = 8
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+ENTRY_FIELDS = (
+    "github_repo",
+    "default_branch",
+    "workdir",
+    "status",
+    "verified_at",
+    "verified_by",
+)
+
+USAGE = """usage: repo-guard check [--project SLUG] [--profile NAME] [--workdir PATH] [--json] [--quiet] [--scan-root PATH ...]
+       repo-guard bind --profile NAME --project SLUG --repo URL --workdir PATH [--default-branch B] [--force] [--set-active]
+       repo-guard bind --profile NAME --project SLUG --pending [--set-active]
+       repo-guard unbind --profile NAME --project SLUG [--force]
+       repo-guard show [--profile NAME] [--project SLUG] [--json]
+       repo-guard status --all
+"""
+
+
+class GuardError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class ResolveError(GuardError):
+    def __init__(self, message, available):
+        super().__init__(EXIT_NO_BINDING, message)
+        self.available = available
+
+
+def _profile_tail(path):
+    """Return the trailing profile name when path ends in /profiles/<name>.
+
+    A named Hermes profile sets HERMES_HOME to <root>/profiles/<name>, one
+    trailing segment; anything else returns None.
+    """
+    match = re.search(r"/profiles/([^/\\]+)\Z", path)
+    if match and match.group(1) not in (".", ".."):
+        return match.group(1)
+    return None
+
+
+def hermes_home():
+    """Return the hermes ROOT, stripping a trailing /profiles/<name>."""
+    home = os.path.abspath(os.path.expanduser(os.environ.get("HERMES_HOME") or "~/.hermes"))
+    name = _profile_tail(home)
+    if name:
+        return home[: len(home) - len("/profiles/" + name)]
+    return home
+
+
+def resolve_profile(arg):
+    if arg:
+        return arg
+    for key in ("HERMES_PROFILE", "HERMES_PROFILE_NAME", "HERMES_SESSION_PROFILE"):
+        value = os.environ.get(key)
+        if value:
+            return value
+    home = os.path.abspath(os.path.expanduser(os.environ.get("HERMES_HOME") or "~/.hermes"))
+    name = _profile_tail(home)
+    if name:
+        return name
+    return "default"
+
+
+def binding_path(profile):
+    root = hermes_home()
+    if profile in ("", "default"):
+        return os.path.join(root, "project.yaml")
+    if profile in (".", "..") or "/" in profile or "\\" in profile:
+        raise GuardError(EXIT_ENV, "invalid profile name: %s" % profile)
+    return os.path.join(root, "profiles", profile, "project.yaml")
+
+
+def split_yaml_comment(text):
+    """Split a scalar from its inline YAML comment.
+
+    A comment starts at a # preceded by whitespace and outside quotes.
+    Returns (value, comment) where comment may be None.
+    """
+    in_quote = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if in_quote:
+            if char == "\\" and in_quote == '"':
+                index += 2
+                continue
+            if char == in_quote:
+                in_quote = None
+        elif index == 0 and char in ('"', "'"):
+            in_quote = char
+        elif char == "#" and (index == 0 or text[index - 1] in " \t"):
+            return text[:index].rstrip(), text[index:]
+        index += 1
+    return text, None
+
+
+def parse_scalar(raw):
+    text, _comment = split_yaml_comment(raw.strip())
+    text = text.strip()
+    if text == "" or text in ("null", "Null", "NULL", "~"):
+        return None
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text[1:-1]
+    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    low = text.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if re.fullmatch(r"-?0[0-9]+", text):
+        return text
+    try:
+        return int(text)
+    except ValueError:
+        return text
+
+
+def _slug_text(value):
+    """Coerce a parsed scalar to slug text; all-numeric slugs parse as int."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return None
+    return str(value)
+
+
+def parse_binding(text, path):
+    top = {}
+    projects = {}
+    blocks = {}
+    saw_projects = False
+    in_projects = False
+    slug_indent = None
+    current = None
+    start = 0
+    lines = text.splitlines(keepends=True)
+
+    for index, raw in enumerate(lines):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if ":" not in stripped:
+            raise GuardError(EXIT_ENV, "unreadable binding %s at line %d" % (path, index + 1))
+        indent = len(raw) - len(raw.lstrip(" "))
+        content = stripped
+        if indent == 0:
+            if current is not None:
+                blocks[current] = "".join(lines[start:index])
+                current = None
+            key, _, value = content.partition(":")
+            key = key.strip()
+            value = value.strip()
+            if not key:
+                raise GuardError(EXIT_ENV, "unreadable binding %s at line %d" % (path, index + 1))
+            if key == "projects" and value == "":
+                saw_projects = True
+                in_projects = True
+                slug_indent = None
+            elif key == "projects" and value == "{}":
+                saw_projects = True
+                in_projects = False
+            else:
+                in_projects = False
+                top[key] = parse_scalar(value)
+        else:
+            if not in_projects:
+                raise GuardError(EXIT_ENV, "unreadable binding %s at line %d" % (path, index + 1))
+            key, _, value = content.partition(":")
+            key = key.strip()
+            value = value.strip()
+            if not key:
+                raise GuardError(EXIT_ENV, "unreadable binding %s at line %d" % (path, index + 1))
+            if slug_indent is None:
+                slug_indent = indent
+            if indent == slug_indent:
+                if value != "":
+                    raise GuardError(
+                        EXIT_ENV, "unreadable binding %s at line %d" % (path, index + 1)
+                    )
+                if not SLUG_RE.match(key):
+                    raise GuardError(
+                        EXIT_ENV, "invalid project slug '%s' in %s" % (key, path)
+                    )
+                if key in projects:
+                    raise GuardError(
+                        EXIT_ENV, "duplicate project slug '%s' in %s" % (key, path)
+                    )
+                if current is not None:
+                    blocks[current] = "".join(lines[start:index])
+                current = key
+                start = index
+                projects[key] = {}
+            elif current is not None and indent > slug_indent:
+                projects[current][key] = parse_scalar(value)
+            else:
+                raise GuardError(
+                    EXIT_ENV, "unreadable binding %s at line %d" % (path, index + 1)
+                )
+
+    if current is not None:
+        blocks[current] = "".join(lines[start:len(lines)])
+
+    legacy = not saw_projects and (
+        top.get("schema_version") in (1, "1")
+        or any(key in top for key in ("project", "github_repo", "workdir"))
+    )
+    if legacy:
+        slug = top.get("project")
+        projects = {}
+        if slug:
+            if not SLUG_RE.match(str(slug)):
+                raise GuardError(EXIT_ENV, "invalid project slug '%s' in %s" % (slug, path))
+            status = top.get("status")
+            repo = top.get("github_repo")
+            workdir = top.get("workdir")
+            if status is None:
+                status = "verified" if (repo and workdir) else "pending"
+            projects[str(slug)] = {
+                "github_repo": repo,
+                "default_branch": top.get("default_branch"),
+                "workdir": workdir,
+                "status": status,
+                "verified_at": top.get("verified_at"),
+                "verified_by": top.get("verified_by"),
+            }
+        active = top.get("active")
+        return {
+            "schema_version": top.get("schema_version", 1),
+            "active": _slug_text(active) or (str(slug) if slug else None),
+            "projects": projects,
+            "legacy": True,
+            "blocks": {},
+        }
+
+    # Entries written at an indentation other than 2 spaces cannot be
+    # preserved verbatim by render_entry_block, so drop the raw blocks and
+    # re-render every entry on the next write while keeping all values.
+    if slug_indent is not None and slug_indent != 2:
+        blocks = {}
+    return {
+        "schema_version": top.get("schema_version", 2),
+        "active": _slug_text(top.get("active")),
+        "projects": projects,
+        "legacy": False,
+        "blocks": blocks,
+    }
+
+
+def load_binding(path):
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        raise GuardError(EXIT_ENV, "cannot read binding %s: %s" % (path, exc))
+    return parse_binding(text, path)
+
+
+def normalize_remote(url):
+    if not url:
+        return None
+    text = str(url).strip()
+    if not text:
+        return None
+    host = ""
+    path = ""
+    if "://" in text:
+        scheme, rest = text.split("://", 1)
+        if scheme.lower() not in ("https", "http", "ssh", "git"):
+            return None
+        rest = rest.split("#", 1)[0].split("?", 1)[0]
+        if "/" in rest:
+            authority, path = rest.split("/", 1)
+        else:
+            authority, path = rest, ""
+        if "@" in authority:
+            authority = authority.rsplit("@", 1)[1]
+        host = authority
+        if ":" in host:
+            name, port = host.rsplit(":", 1)
+            if port.isdigit():
+                host = name
+    else:
+        match = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", text)
+        if not match:
+            return None
+        host, path = match.group(1), match.group(2)
+    host = host.strip().lower()
+    path = path.strip().strip("/")
+    if path.lower().endswith(".git"):
+        path = path[:-4]
+    parts = [part for part in path.split("/") if part]
+    if not host or len(parts) < 2:
+        return None
+    canon_path = "/".join(parts)
+    return {
+        "host": host,
+        "path": canon_path,
+        "canon": (host + "/" + canon_path).lower(),
+    }
+
+
+def redact_url(url):
+    """Strip userinfo entirely from a URL before it reaches output."""
+    text = str(url or "").strip()
+    if not text:
+        return url
+    if "://" in text:
+        scheme, rest = text.split("://", 1)
+        head, _, tail = rest.partition("/")
+        if "@" in head:
+            head = head.rsplit("@", 1)[1]
+        return scheme + "://" + head + ("/" + tail if tail else "")
+    match = re.match(r"^(?:.+@)([^@:/]+):(.+)$", text)
+    if match:
+        return "%s:%s" % (match.group(1), match.group(2))
+    return text
+
+
+def strip_userinfo(url):
+    """Remove credential userinfo from a URL so no token is ever stored.
+
+    Userinfo is only stripped when it can carry a secret: when the part
+    before the final @ contains a colon, or when the URL scheme is http
+    or https. A plain git@ SCP URL is kept because GitHub SSH needs the
+    git@ prefix.
+    """
+    text = str(url or "").strip()
+    if not text:
+        return url
+    if "://" in text:
+        scheme, rest = text.split("://", 1)
+        head, _, tail = rest.partition("/")
+        if "@" in head:
+            userinfo = head.rsplit("@", 1)[0]
+            if ":" in userinfo or scheme.lower() in ("https", "http"):
+                head = head.rsplit("@", 1)[1]
+                return scheme + "://" + head + ("/" + tail if tail else "")
+        return text
+    match = re.match(r"^(?:.+@)([^@:/]+):(.+)$", text)
+    if match:
+        userinfo = text[: text.rfind("@")]
+        if ":" in userinfo:
+            return "%s:%s" % (match.group(1), match.group(2))
+    return text
+
+def git_env():
+    env = os.environ.copy()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
+def run_git(args, cwd=None):
+    try:
+        return subprocess.run(
+            ["git"] + args,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            env=git_env(),
+        )
+    except FileNotFoundError:
+        raise GuardError(EXIT_ENV, "git is not installed")
+
+
+def git_branch(cwd):
+    proc = run_git(["symbolic-ref", "--short", "-q", "HEAD"], cwd=cwd)
+    if proc.returncode == 0:
+        branch = proc.stdout.strip()
+        if branch:
+            return branch
+    proc = run_git(["rev-parse", "--verify", "-q", "HEAD"], cwd=cwd)
+    if proc.returncode == 0:
+        return "detached"
+    return None
+
+
+def find_child_repo(directory, max_depth=6):
+    """Return the first git checkout found under directory, nearest first."""
+    base = os.path.abspath(directory)
+    base_depth = base.rstrip(os.sep).count(os.sep)
+    try:
+        walker = os.walk(base)
+        for current, dirs, files in walker:
+            depth = current.rstrip(os.sep).count(os.sep) - base_depth
+            if depth >= max_depth:
+                dirs[:] = []
+                continue
+            has_git = ".git" in dirs or ".git" in files
+            if ".git" in dirs:
+                dirs.remove(".git")
+            if has_git and current != base:
+                return current
+    except OSError:
+        return None
+    return None
+
+
+def default_scan_roots():
+    home = os.path.expanduser("~")
+    return [os.path.join(home, "apps"), os.path.join(home, "code")]
+
+
+def origin_urls(workdir):
+    """Collect every fetch URL and every push URL configured for origin."""
+    fetch, push = [], []
+    proc = run_git(["remote", "get-url", "--all", "origin"], cwd=workdir)
+    if proc.returncode == 0:
+        fetch = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    proc = run_git(["remote", "get-url", "--push", "--all", "origin"], cwd=workdir)
+    if proc.returncode == 0:
+        push = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return fetch, push
+
+
+def origin_mismatch(fetch, push, expected_canon):
+    """Find the first origin URL that does not normalize to expected_canon.
+
+    Checks every fetch URL and every push URL so a mismatched
+    remote.origin.pushurl or url.<base>.pushInsteadOf cannot pass.
+    Returns (kind, url) with kind "fetch URL" or "push URL", or
+    ("origin", "(no origin remote)") when origin has no URLs at all.
+    """
+    if not fetch and not push:
+        return "origin", "(no origin remote)"
+    for kind, urls in (("fetch URL", fetch), ("push URL", push)):
+        for url in urls:
+            normalized = normalize_remote(url)
+            if normalized is None or normalized["canon"] != expected_canon:
+                return kind, url
+    return None
+
+
+def origin_has_canon(workdir, expected_canon):
+    """True when any origin fetch or push URL normalizes to expected_canon."""
+    fetch, push = origin_urls(workdir)
+    for url in fetch + push:
+        normalized = normalize_remote(url)
+        if normalized is not None and normalized["canon"] == expected_canon:
+            return True
+    return False
+
+
+def scan_duplicates(roots, bound_canon, bound_workdir):
+    duplicates = []
+    seen = set()
+    bound_real = os.path.realpath(bound_workdir) if bound_workdir else None
+    for root in roots:
+        root = os.path.abspath(os.path.expanduser(root))
+        if not os.path.isdir(root):
+            continue
+        try:
+            entries = sorted(os.scandir(root), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                continue
+            if not is_dir:
+                continue
+            candidate = entry.path
+            if not os.path.exists(os.path.join(candidate, ".git")):
+                continue
+            real = os.path.realpath(candidate)
+            if bound_real and real == bound_real:
+                continue
+            if real in seen:
+                continue
+            if not origin_has_canon(candidate, bound_canon):
+                continue
+            duplicates.append(
+                {"path": candidate, "branch": git_branch(candidate) or "unknown"}
+            )
+            seen.add(real)
+    return duplicates
+
+
+def available_entries(binding):
+    items = []
+    for slug, entry in binding["projects"].items():
+        repo = entry.get("github_repo")
+        if repo:
+            label = redact_url(repo)
+        else:
+            label = "pending"
+        items.append(
+            {
+                "slug": slug,
+                "repo": label,
+                "workdir": entry.get("workdir"),
+            }
+        )
+    return items
+
+
+def resolve_project(binding, requested=None):
+    projects = binding["projects"]
+    if not projects:
+        raise ResolveError("no binding for this profile", [])
+    explicit = requested or os.environ.get("REPO_GUARD_PROJECT")
+    entries = available_entries(binding)
+    if explicit:
+        if explicit not in projects:
+            raise ResolveError("unknown project '%s'" % explicit, entries)
+        return explicit
+    active = binding.get("active")
+    if active and active in projects:
+        return active
+    cwd_real = os.path.realpath(os.getcwd())
+    matches = []
+    for slug, entry in projects.items():
+        workdir = entry.get("workdir")
+        if not workdir:
+            continue
+        workdir_real = os.path.realpath(os.path.expanduser(str(workdir)))
+        try:
+            common = os.path.commonpath([cwd_real, workdir_real])
+        except ValueError:
+            continue
+        if common == workdir_real:
+            matches.append((len(workdir_real), slug))
+    if matches:
+        longest = max(length for length, _slug in matches)
+        winners = [slug for length, slug in matches if length == longest]
+        if len(winners) == 1:
+            return winners[0]
+        raise ResolveError("ambiguous project, pass --project <slug>", entries)
+    if len(projects) == 1:
+        return next(iter(projects))
+    raise ResolveError("ambiguous project, pass --project <slug>", entries)
+
+
+def iter_bindings():
+    root = hermes_home()
+    found = []
+    default_path = os.path.join(root, "project.yaml")
+    if os.path.isfile(default_path):
+        try:
+            data = load_binding(default_path)
+        except GuardError:
+            data = None
+        found.append(("default", default_path, data))
+    profiles_dir = os.path.join(root, "profiles")
+    if os.path.isdir(profiles_dir):
+        try:
+            names = sorted(os.listdir(profiles_dir))
+        except OSError:
+            names = []
+        for name in names:
+            if name.startswith("."):
+                continue
+            path = os.path.join(profiles_dir, name, "project.yaml")
+            if not os.path.isfile(path):
+                continue
+            try:
+                data = load_binding(path)
+            except GuardError:
+                data = None
+            found.append((name, path, data))
+    return found
+
+
+def all_bound_projects():
+    items = []
+    for profile, _path, data in iter_bindings():
+        if not data:
+            continue
+        for slug, entry in data["projects"].items():
+            items.append((profile, slug, entry))
+    return items
+
+
+def gather_warnings(profile, binding, slug, workdir):
+    warnings = []
+    branch = git_branch(workdir)
+    bound = all_bound_projects()
+    if branch == "detached":
+        warnings.append("workdir is on a detached HEAD")
+    elif branch:
+        for other_profile, other_slug, _entry in bound:
+            if other_profile == profile and other_slug == slug:
+                continue
+            if other_slug == branch:
+                warnings.append(
+                    "current branch '%s' matches bound project '%s' on profile '%s'"
+                    % (branch, other_slug, other_profile)
+                )
+                break
+    entry = binding["projects"].get(slug, {})
+    verified_at = entry.get("verified_at")
+    if verified_at:
+        try:
+            stamp = datetime.datetime.fromisoformat(str(verified_at).replace("Z", "+00:00"))
+        except ValueError:
+            stamp = None
+        if stamp is not None:
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+            age = datetime.datetime.now(datetime.timezone.utc) - stamp.astimezone(
+                datetime.timezone.utc
+            )
+            if age > datetime.timedelta(days=30):
+                warnings.append("binding verified_at %s is older than 30 days" % verified_at)
+    workdir_real = os.path.realpath(workdir)
+    for other_profile, other_slug, other_entry in bound:
+        if other_slug == slug:
+            continue
+        other_workdir = other_entry.get("workdir")
+        if not other_workdir:
+            continue
+        if os.path.realpath(os.path.expanduser(str(other_workdir))) == workdir_real:
+            warnings.append(
+                "workdir %s is also bound to project '%s' on profile '%s'"
+                % (workdir, other_slug, other_profile)
+            )
+    return warnings
+
+
+def make_result(
+    profile,
+    project,
+    repo,
+    workdir,
+    code,
+    message,
+    lines=None,
+    available=None,
+    **extra
+):
+    return {
+        "ok": code == EXIT_OK,
+        "code": code,
+        "profile": profile,
+        "project": project,
+        "repo": repo,
+        "workdir": workdir,
+        "toplevel": extra.get("toplevel"),
+        "origin": extra.get("origin"),
+        "duplicates": extra.get("duplicates", []),
+        "warnings": extra.get("warnings", []),
+        "available": available or [],
+        "message": message,
+        "_available_entries": extra.get("_available_entries"),
+        "_lines": lines if lines is not None else ([message] if message else []),
+    }
+
+
+def empty_binding_message(profile):
+    return (
+        "no binding for profile '%s'; run: repo-guard bind --profile %s "
+        "--project <slug> --repo <url> --workdir <path>" % (profile, profile)
+    )
+
+def do_check(profile, project_arg=None, workdir_override=None, scan_roots=None):
+    if scan_roots is None:
+        scan_roots = default_scan_roots()
+    path = binding_path(profile)
+    try:
+        binding = load_binding(path)
+    except GuardError as exc:
+        return make_result(profile, None, None, None, exc.code, exc.message)
+
+    if binding is None or not binding["projects"]:
+        return make_result(
+            profile, None, None, None, EXIT_NO_BINDING, empty_binding_message(profile)
+        )
+
+    try:
+        slug = resolve_project(binding, project_arg)
+    except ResolveError as exc:
+        return make_result(
+            profile,
+            None,
+            None,
+            None,
+            exc.code,
+            exc.message,
+            available=[item["slug"] for item in exc.available],
+            _available_entries=exc.available,
+        )
+
+    entry = binding["projects"][slug]
+    repo = redact_url(entry.get("github_repo"))
+    status = entry.get("status")
+    if status == "pending":
+        message = "project '%s' is pending: Product framing only, no code work" % slug
+        return make_result(
+            profile, slug, repo, entry.get("workdir"), EXIT_NO_BINDING, message
+        )
+    if status != "verified":
+        message = (
+            "project '%s' is not verified (status %s); run: repo-guard bind "
+            "--profile %s --project %s --repo <url> --workdir <path>"
+            % (slug, status or "unset", profile, slug)
+        )
+        return make_result(
+            profile, slug, repo, entry.get("workdir"), EXIT_NO_BINDING, message
+        )
+
+    workdir = workdir_override or entry.get("workdir")
+    if not workdir:
+        message = (
+            "project '%s' has no workdir; run: repo-guard bind --profile %s "
+            "--project %s" % (slug, profile, slug)
+        )
+        return make_result(profile, slug, repo, None, EXIT_ORIGIN, message)
+
+    workdir = os.path.abspath(os.path.expanduser(str(workdir)))
+    if not os.path.isdir(workdir):
+        message = "workdir %s is not a git checkout" % workdir
+        return make_result(profile, slug, repo, workdir, EXIT_ORIGIN, message)
+
+    try:
+        proc = run_git(["rev-parse", "--show-toplevel"], cwd=workdir)
+    except GuardError as exc:
+        return make_result(profile, slug, repo, workdir, exc.code, exc.message)
+    if proc.returncode != 0:
+        child = find_child_repo(workdir)
+        if child:
+            message = "workdir %s encloses git checkout %s; bind the checkout root" % (
+                workdir,
+                child,
+            )
+            return make_result(profile, slug, repo, workdir, EXIT_TOPLEVEL, message)
+        message = "workdir %s is not a git checkout" % workdir
+        return make_result(profile, slug, repo, workdir, EXIT_ORIGIN, message)
+
+    toplevel = proc.stdout.strip()
+    if not toplevel or os.path.realpath(toplevel) != os.path.realpath(workdir):
+        message = "toplevel %s is not the bound workdir %s" % (
+            toplevel or "(none)",
+            workdir,
+        )
+        return make_result(
+            profile, slug, repo, workdir, EXIT_TOPLEVEL, message, toplevel=toplevel or None
+        )
+
+    # A --workdir override must be the checkout actually bound to this entry,
+    # so an edit run from a different clean checkout cannot pass the guard.
+    entry_workdir = entry.get("workdir")
+    if workdir_override and entry_workdir:
+        bound_real = os.path.realpath(os.path.expanduser(str(entry_workdir)))
+        if os.path.realpath(toplevel) != bound_real:
+            message = "workdir %s is not the bound workdir %s; bind the checkout you are editing" % (
+                workdir,
+                bound_real,
+            )
+            return make_result(
+                profile, slug, repo, workdir, EXIT_TOPLEVEL, message, toplevel=toplevel
+            )
+
+    expected = normalize_remote(repo)
+    if expected is None:
+        message = "binding github_repo is missing or not a recognized URL"
+        return make_result(
+            profile, slug, repo, workdir, EXIT_ENV, message, toplevel=toplevel
+        )
+
+    fetch_urls, push_urls = origin_urls(workdir)
+    origin = redact_url(fetch_urls[0]) if fetch_urls else ""
+    mismatch = origin_mismatch(fetch_urls, push_urls, expected["canon"])
+    if mismatch:
+        kind, url = mismatch
+        message = "origin %s does not match bound repo: expected %s, actual %s" % (
+            kind,
+            repo,
+            redact_url(url) if kind != "origin" else url,
+        )
+        return make_result(
+            profile,
+            slug,
+            repo,
+            workdir,
+            EXIT_ORIGIN,
+            message,
+            toplevel=toplevel,
+            origin=origin or None,
+        )
+
+    duplicates = scan_duplicates(scan_roots, expected["canon"], workdir)
+    if duplicates:
+        lines = [
+            "duplicate clone of %s at %s (branch %s)"
+            % (repo, item["path"], item["branch"])
+            for item in duplicates
+        ]
+        if len(lines) == 1:
+            message = lines[0]
+        else:
+            message = "%d duplicate clones of %s found" % (len(lines), repo)
+        return make_result(
+            profile,
+            slug,
+            repo,
+            workdir,
+            EXIT_DUPLICATE,
+            message,
+            lines=lines,
+            toplevel=toplevel,
+            origin=origin,
+            duplicates=duplicates,
+        )
+
+    warnings = gather_warnings(profile, binding, slug, workdir)
+    return make_result(
+        profile,
+        slug,
+        repo,
+        workdir,
+        EXIT_OK,
+        "all checks passed",
+        lines=[],
+        toplevel=toplevel,
+        origin=origin,
+        warnings=warnings,
+    )
+
+
+def json_result(result):
+    keys = (
+        "ok",
+        "code",
+        "profile",
+        "project",
+        "repo",
+        "workdir",
+        "toplevel",
+        "origin",
+        "duplicates",
+        "warnings",
+        "available",
+        "message",
+    )
+    return {key: result.get(key) for key in keys}
+
+
+def emit_check(result, as_json=False, quiet=False):
+    if as_json:
+        print(json.dumps(json_result(result), ensure_ascii=False))
+        return
+    if result["code"] == EXIT_OK:
+        if not quiet:
+            for warning in result.get("warnings", []):
+                print("repo-guard: warning: %s" % warning)
+            repo = result.get("repo") or "-"
+            print(
+                "bound: %s %s -> %s"
+                % (result.get("project"), repo, result.get("workdir"))
+            )
+        return
+    for line in result.get("_lines") or [result.get("message")]:
+        if line:
+            print("repo-guard: %s" % line)
+    if result.get("available"):
+        entries = result.get("_available_entries") or []
+        for item in entries:
+            print("available: %s -> %s" % (item["slug"], item["repo"]))
+            if item.get("workdir"):
+                print("  workdir: %s" % item["workdir"])
+
+def _looks_numeric(text):
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def yaml_format(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    text = str(value)
+    if (
+        text == ""
+        or text.strip() != text
+        or any(char in text for char in "\n\r\t#")
+        or ": " in text
+        or text.lower() in ("null", "true", "false", "yes", "no", "~")
+        or _looks_numeric(text)
+        or text[0] in "[]{}&*!|>'\"%@`,"
+        or text in ("-", "?", ":")
+        or text.startswith(("- ", "? ", ": "))
+    ):
+        return json.dumps(text, ensure_ascii=False)
+    return text
+
+
+def render_entry_block(slug, entry):
+    lines = ["  %s:\n" % slug]
+    for field in ENTRY_FIELDS:
+        lines.append("    %s: %s\n" % (field, yaml_format(entry.get(field))))
+    for key in entry:
+        if key not in ENTRY_FIELDS:
+            lines.append("    %s: %s\n" % (key, yaml_format(entry[key])))
+    return "".join(lines)
+
+
+def render_binding(binding, modified=None):
+    modified = modified or set()
+    lines = ["schema_version: 2\n"]
+    active = binding.get("active")
+    if active:
+        lines.append("active: %s\n" % yaml_format(active))
+    projects = binding["projects"]
+    if not projects:
+        lines.append("projects: {}\n")
+        return "".join(lines)
+    lines.append("projects:\n")
+    blocks = {} if binding.get("legacy") else binding.get("blocks", {})
+    for slug, entry in projects.items():
+        block = blocks.get(slug)
+        if block and slug not in modified:
+            if not block.endswith("\n"):
+                block += "\n"
+            lines.append(block)
+        else:
+            lines.append(render_entry_block(slug, entry))
+    return "".join(lines)
+
+
+def write_binding_atomic(path, binding, modified=None):
+    directory = os.path.dirname(path) or "."
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError as exc:
+        raise GuardError(
+            EXIT_ENV, "cannot create binding directory %s: %s" % (directory, exc)
+        )
+    try:
+        descriptor, temp_path = tempfile.mkstemp(
+            prefix=".project.yaml.", suffix=".tmp", dir=directory
+        )
+    except OSError as exc:
+        raise GuardError(EXIT_ENV, "cannot create temporary binding: %s" % exc)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(render_binding(binding, modified))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+    except OSError as exc:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise GuardError(EXIT_ENV, "cannot write binding %s: %s" % (path, exc))
+
+
+def iso_now_local():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+GH_AUTH_WORDS = (
+    "authentication",
+    "not logged in",
+    "gh auth login",
+    "no oauth token",
+    "http 401",
+)
+GH_NOT_FOUND_WORDS = (
+    "could not resolve to a repository",
+    "http 404",
+    "repository not found",
+    "not found: repository",
+)
+GH_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$")
+
+
+def gh_repo_view(expected):
+    """Validate a GitHub repository with gh repo view before binding.
+
+    expected is a normalized remote dict. Returns the default branch name
+    or None. GuardError codes: 6 for environment problems (gh missing or
+    unauthenticated, network or server failures, invalid JSON) and 7 only
+    for a clear repository-not-found or identity mismatch signature.
+    """
+    if expected["host"] != "github.com":
+        raise GuardError(
+            EXIT_ENV,
+            "bind validates github.com repositories only; host is %s" % expected["host"],
+        )
+    slug = expected["path"]
+    if not GH_SLUG_RE.match(slug):
+        raise GuardError(EXIT_ENV, "invalid GitHub repository slug: %s" % slug)
+    gh = shutil.which("gh")
+    if not gh:
+        raise GuardError(EXIT_ENV, "gh is not installed")
+    try:
+        proc = subprocess.run(
+            [gh, "repo", "view", slug, "--json", "nameWithOwner,defaultBranchRef"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except FileNotFoundError:
+        raise GuardError(EXIT_ENV, "gh is not installed")
+    except subprocess.TimeoutExpired:
+        raise GuardError(EXIT_ENV, "gh repo view timed out")
+    if proc.returncode != 0:
+        error = ((proc.stderr or "") + " " + (proc.stdout or "")).lower()
+        if any(word in error for word in GH_AUTH_WORDS):
+            raise GuardError(EXIT_ENV, "gh is not authenticated; run gh auth login")
+        if any(word in error for word in GH_NOT_FOUND_WORDS):
+            raise GuardError(EXIT_GH_REPO, "gh cannot see repository %s" % slug)
+        raise GuardError(
+            EXIT_ENV,
+            "gh repo view failed for %s: %s"
+            % (
+                slug,
+                ((proc.stderr or "").strip() or (proc.stdout or "").strip() or "unknown error"),
+            ),
+        )
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        raise GuardError(EXIT_ENV, "gh returned invalid JSON for %s" % slug)
+    if not isinstance(payload, dict):
+        raise GuardError(EXIT_ENV, "gh returned invalid JSON for %s" % slug)
+    reported = payload.get("nameWithOwner")
+    if not isinstance(reported, str) or reported.lower() != slug.lower():
+        raise GuardError(
+            EXIT_GH_REPO,
+            "gh repo view returned '%s' for %s, expected the bound repository"
+            % (reported or "(none)", slug),
+        )
+    branch_ref = payload.get("defaultBranchRef")
+    if isinstance(branch_ref, dict):
+        name = branch_ref.get("name")
+        if name:
+            return str(name)
+    return None
+
+
+def validate_bind_workdir(workdir, expected):
+    if not os.path.isdir(workdir):
+        raise GuardError(EXIT_ORIGIN, "workdir %s is not a directory" % workdir)
+    proc = run_git(["rev-parse", "--show-toplevel"], cwd=workdir)
+    if proc.returncode != 0:
+        raise GuardError(EXIT_ORIGIN, "workdir %s is not a git checkout" % workdir)
+    toplevel = proc.stdout.strip()
+    if os.path.realpath(toplevel) != os.path.realpath(workdir):
+        raise GuardError(
+            EXIT_ORIGIN,
+            "workdir %s is not the root of its git checkout (toplevel %s)"
+            % (workdir, toplevel),
+        )
+    fetch_urls, push_urls = origin_urls(workdir)
+    mismatch = origin_mismatch(fetch_urls, push_urls, expected["canon"])
+    if mismatch:
+        kind, url = mismatch
+        raise GuardError(
+            EXIT_ORIGIN,
+            "workdir origin %s is %s, expected %s"
+            % (
+                kind,
+                redact_url(url) if kind != "origin" else url,
+                expected["canon"],
+            ),
+        )
+
+
+def find_workdir_conflict(workdir, profile, project):
+    bound_real = os.path.realpath(workdir)
+    for other_profile, other_project, entry in all_bound_projects():
+        other_workdir = entry.get("workdir")
+        if not other_workdir:
+            continue
+        if os.path.realpath(os.path.expanduser(str(other_workdir))) != bound_real:
+            continue
+        if other_profile != profile or other_project != project:
+            return other_profile, other_project
+    return None
+
+
+def parse_scan_roots(argv, index, roots):
+    index += 1
+    if index >= len(argv) or argv[index].startswith("--"):
+        raise GuardError(EXIT_ENV, "--scan-root requires a path")
+    while index < len(argv) and not argv[index].startswith("--"):
+        roots.append(argv[index])
+        index += 1
+    return index
+
+
+def option_value(argv, index, name):
+    if index + 1 >= len(argv) or argv[index + 1].startswith("--"):
+        raise GuardError(EXIT_ENV, "%s requires a value" % name)
+    return argv[index + 1], index + 2
+
+def cmd_check(argv):
+    profile_arg = None
+    project_arg = None
+    workdir = None
+    as_json = False
+    quiet = False
+    scan_roots = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return EXIT_OK
+        if arg == "--profile":
+            profile_arg, index = option_value(argv, index, "--profile")
+        elif arg.startswith("--profile="):
+            profile_arg = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--project":
+            project_arg, index = option_value(argv, index, "--project")
+        elif arg.startswith("--project="):
+            project_arg = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--workdir":
+            workdir, index = option_value(argv, index, "--workdir")
+        elif arg.startswith("--workdir="):
+            workdir = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--json":
+            as_json = True
+            index += 1
+        elif arg == "--quiet":
+            quiet = True
+            index += 1
+        elif arg == "--scan-root":
+            index = parse_scan_roots(argv, index, scan_roots)
+        elif arg.startswith("--scan-root="):
+            scan_roots.append(arg.split("=", 1)[1])
+            index += 1
+        else:
+            raise GuardError(EXIT_ENV, "unknown option for check: %s" % arg)
+    profile = resolve_profile(profile_arg)
+    result = do_check(profile, project_arg, workdir, scan_roots or None)
+    emit_check(result, as_json, quiet)
+    return result["code"]
+
+
+def new_binding():
+    return {
+        "schema_version": 2,
+        "active": None,
+        "projects": {},
+        "legacy": False,
+        "blocks": {},
+    }
+
+
+def cmd_bind(argv):
+    profile_arg = None
+    project = None
+    repo = None
+    workdir = None
+    default_branch = None
+    force = False
+    pending = False
+    set_active = False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return EXIT_OK
+        if arg == "--profile":
+            profile_arg, index = option_value(argv, index, "--profile")
+        elif arg.startswith("--profile="):
+            profile_arg = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--project":
+            project, index = option_value(argv, index, "--project")
+        elif arg.startswith("--project="):
+            project = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--repo":
+            repo, index = option_value(argv, index, "--repo")
+        elif arg.startswith("--repo="):
+            repo = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--workdir":
+            workdir, index = option_value(argv, index, "--workdir")
+        elif arg.startswith("--workdir="):
+            workdir = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--default-branch":
+            default_branch, index = option_value(argv, index, "--default-branch")
+        elif arg.startswith("--default-branch="):
+            default_branch = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--force":
+            force = True
+            index += 1
+        elif arg == "--pending":
+            pending = True
+            index += 1
+        elif arg == "--set-active":
+            set_active = True
+            index += 1
+        else:
+            raise GuardError(EXIT_ENV, "unknown option for bind: %s" % arg)
+
+    profile = resolve_profile(profile_arg)
+    path = binding_path(profile)
+    existing = load_binding(path)
+    if existing is None:
+        binding = new_binding()
+    else:
+        binding = {
+            "schema_version": existing.get("schema_version"),
+            "active": existing.get("active"),
+            "projects": dict(existing["projects"]),
+            "legacy": existing.get("legacy", False),
+            "blocks": dict(existing.get("blocks", {})),
+        }
+
+    if not project:
+        raise GuardError(EXIT_ENV, "bind requires --project")
+    if not SLUG_RE.match(project):
+        raise GuardError(EXIT_ENV, "invalid project slug: %s" % project)
+
+    if pending:
+        if project in binding["projects"] and not force:
+            raise GuardError(
+                EXIT_CONFLICT,
+                "project '%s' is already bound on profile '%s' at %s; use --force"
+                % (project, profile, path),
+            )
+        entry = dict(binding["projects"].get(project) or {})
+        entry.update(
+            {
+                "github_repo": None,
+                "default_branch": None,
+                "workdir": None,
+                "status": "pending",
+                "verified_at": None,
+                "verified_by": None,
+            }
+        )
+        binding["projects"][project] = entry
+        if not binding.get("active") or set_active:
+            binding["active"] = project
+        write_binding_atomic(path, binding, {project})
+        print("repo-guard: wrote %s" % path)
+        print("repo-guard: project '%s' is pending; Product framing only" % project)
+        return EXIT_OK
+
+    if not repo or not workdir:
+        raise GuardError(EXIT_ENV, "bind requires --repo and --workdir (or --pending)")
+    repo = strip_userinfo(repo)
+    expected = normalize_remote(repo)
+    if expected is None:
+        raise GuardError(EXIT_ENV, "cannot parse repo URL: %s" % redact_url(repo))
+
+    remote_default_branch = gh_repo_view(expected)
+
+    workdir = os.path.abspath(os.path.expanduser(workdir))
+    validate_bind_workdir(workdir, expected)
+
+    conflict = find_workdir_conflict(workdir, profile, project)
+    if conflict is not None and not force:
+        other_profile, other_project = conflict
+        raise GuardError(
+            EXIT_CONFLICT,
+            "workdir %s is already bound to project '%s' on profile '%s'; use --force"
+            % (workdir, other_project, other_profile),
+        )
+    if project in binding["projects"] and not force:
+        raise GuardError(
+            EXIT_CONFLICT,
+            "project '%s' is already bound on profile '%s' at %s; use --force"
+            % (project, profile, path),
+        )
+
+    entry = dict(binding["projects"].get(project) or {})
+    entry.update(
+        {
+            "github_repo": repo,
+            "default_branch": default_branch or remote_default_branch,
+            "workdir": workdir,
+            "status": "verified",
+            "verified_at": iso_now_local(),
+            "verified_by": "gh repo view",
+        }
+    )
+    binding["projects"][project] = entry
+    if not binding.get("active") or set_active:
+        binding["active"] = project
+    write_binding_atomic(path, binding, {project})
+    print("repo-guard: wrote %s" % path)
+    result = do_check(profile, project)
+    emit_check(result, False, False)
+    return result["code"]
+
+
+def cmd_unbind(argv):
+    profile_arg = None
+    project = None
+    force = False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return EXIT_OK
+        if arg == "--profile":
+            profile_arg, index = option_value(argv, index, "--profile")
+        elif arg.startswith("--profile="):
+            profile_arg = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--project":
+            project, index = option_value(argv, index, "--project")
+        elif arg.startswith("--project="):
+            project = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--force":
+            force = True
+            index += 1
+        else:
+            raise GuardError(EXIT_ENV, "unknown option for unbind: %s" % arg)
+
+    profile = resolve_profile(profile_arg)
+    path = binding_path(profile)
+    if not project:
+        raise GuardError(EXIT_ENV, "unbind requires --project")
+    binding = load_binding(path)
+    if binding is None or not binding["projects"]:
+        raise GuardError(EXIT_ENV, "no binding for profile '%s'" % profile)
+    if project not in binding["projects"]:
+        raise GuardError(
+            EXIT_ENV, "project '%s' is not bound on profile '%s'" % (project, profile)
+        )
+    if len(binding["projects"]) == 1 and not force:
+        raise GuardError(
+            EXIT_ENV,
+            "project '%s' is the only bound project; use --force to clear the binding"
+            % project,
+        )
+
+    data = {
+        "schema_version": 2,
+        "active": binding.get("active"),
+        "projects": dict(binding["projects"]),
+        "legacy": binding.get("legacy", False),
+        "blocks": dict(binding.get("blocks", {})),
+    }
+    del data["projects"][project]
+    data["blocks"].pop(project, None)
+    if data.get("active") == project:
+        data["active"] = None
+    write_binding_atomic(path, data)
+    print("repo-guard: removed project '%s' from %s" % (project, path))
+    return EXIT_OK
+
+def cmd_show(argv):
+    profile_arg = None
+    project_arg = None
+    as_json = False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return EXIT_OK
+        if arg == "--profile":
+            profile_arg, index = option_value(argv, index, "--profile")
+        elif arg.startswith("--profile="):
+            profile_arg = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--project":
+            project_arg, index = option_value(argv, index, "--project")
+        elif arg.startswith("--project="):
+            project_arg = arg.split("=", 1)[1]
+            index += 1
+        elif arg == "--json":
+            as_json = True
+            index += 1
+        else:
+            raise GuardError(EXIT_ENV, "unknown option for show: %s" % arg)
+
+    profile = resolve_profile(profile_arg)
+    path = binding_path(profile)
+    binding = load_binding(path)
+    if binding is None or not binding["projects"]:
+        message = empty_binding_message(profile)
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "code": EXIT_NO_BINDING,
+                        "profile": profile,
+                        "binding": path,
+                        "message": message,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print("repo-guard: %s" % message)
+        return EXIT_NO_BINDING
+
+    entries = available_entries(binding)
+    if project_arg:
+        if project_arg not in binding["projects"]:
+            message = "unknown project '%s'" % project_arg
+            if as_json:
+                print(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "code": EXIT_NO_BINDING,
+                            "profile": profile,
+                            "binding": path,
+                            "message": message,
+                            "available": [item["slug"] for item in entries],
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                print("repo-guard: %s" % message)
+                for item in entries:
+                    print("available: %s -> %s" % (item["slug"], item["repo"]))
+            return EXIT_NO_BINDING
+        slugs = [project_arg]
+    else:
+        slugs = list(binding["projects"].keys())
+
+    if as_json:
+        payload = {
+            "profile": profile,
+            "binding": path,
+            "schema_version": binding.get("schema_version"),
+            "active": binding.get("active"),
+            "projects": {},
+        }
+        for slug in slugs:
+            entry = binding["projects"][slug]
+            result = do_check(profile, slug)
+            payload["projects"][slug] = {
+                "github_repo": redact_url(entry.get("github_repo")),
+                "default_branch": entry.get("default_branch"),
+                "workdir": entry.get("workdir"),
+                "status": entry.get("status"),
+                "verified_at": entry.get("verified_at"),
+                "verified_by": entry.get("verified_by"),
+                "check": {
+                    "ok": result["ok"],
+                    "code": result["code"],
+                    "message": result["message"],
+                },
+                "warnings": result.get("warnings", []),
+                "duplicates": result.get("duplicates", []),
+            }
+        print(json.dumps(payload, ensure_ascii=False))
+        return EXIT_OK
+
+    for position, slug in enumerate(slugs):
+        entry = binding["projects"][slug]
+        result = do_check(profile, slug)
+        if position:
+            print("")
+        print("project: %s" % slug)
+        print("repo: %s" % (redact_url(entry.get("github_repo")) or "-"))
+        print("workdir: %s" % (entry.get("workdir") or "-"))
+        print("status: %s" % (entry.get("status") or "-"))
+        print("verified_at: %s" % (entry.get("verified_at") or "-"))
+        print("verified_by: %s" % (entry.get("verified_by") or "-"))
+        print("check: %s %s" % (result["code"], result["message"]))
+        for warning in result.get("warnings", []):
+            print("warning: %s" % warning)
+        for duplicate in result.get("duplicates", []):
+            print("duplicate: %s (branch %s)" % (duplicate["path"], duplicate["branch"]))
+    return EXIT_OK
+
+
+def cmd_status(argv):
+    if argv in (["-h"], ["--help"]):
+        sys.stdout.write(USAGE)
+        return EXIT_OK
+    if argv != ["--all"]:
+        raise GuardError(EXIT_ENV, "usage: repo-guard status --all")
+    for profile, _path, data in iter_bindings():
+        if not data:
+            continue
+        for slug, entry in data["projects"].items():
+            result = do_check(profile, slug)
+            repo = redact_url(entry.get("github_repo")) or "-"
+            workdir = entry.get("workdir") or "-"
+            print("%s\t%s\t%s\t%s\t%s" % (profile, slug, repo, workdir, result["code"]))
+    return EXIT_OK
+
+
+def dispatch(argv):
+    if not argv:
+        raise GuardError(EXIT_ENV, "missing subcommand")
+    command = argv[0]
+    rest = argv[1:]
+    if command in ("-h", "--help", "help"):
+        sys.stdout.write(USAGE)
+        return EXIT_OK
+    if command == "check":
+        return cmd_check(rest)
+    if command == "bind":
+        return cmd_bind(rest)
+    if command == "unbind":
+        return cmd_unbind(rest)
+    if command == "show":
+        return cmd_show(rest)
+    if command == "status":
+        return cmd_status(rest)
+    raise GuardError(EXIT_ENV, "unknown subcommand: %s" % command)
+
+
+def main(argv):
+    try:
+        return dispatch(argv)
+    except GuardError as exc:
+        print("repo-guard: %s" % exc.message, file=sys.stderr)
+        return exc.code
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        print("repo-guard: unexpected error: %s" % exc, file=sys.stderr)
+        return EXIT_ENV
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
