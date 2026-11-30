@@ -14,7 +14,7 @@ Applies to every bug, from a 1-line CSS typo to a cross-layer auth failure. Neve
 
 Split a multi-item report per item first. Never count a list as one big ticket, and never blanket-promote a Minor list.
 
-Post one line per tier, in this exact shape, plus a one-line restatement of the task, then delegate in the same turn. `cause:` only when the report states it, otherwise `worker finds`. Unsure between Minor and Medium: pick Medium.
+Post one line per tier, in this exact shape, plus a one-line restatement and the draft worker note, then wait for "go" (SKILL.md Standing Rule #11). `cause:` only when the report states it, otherwise `worker finds`. Unsure between Minor and Medium: pick Medium.
 
 ```
 [<Role> / minor (glm-flash)] — <1-2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line
