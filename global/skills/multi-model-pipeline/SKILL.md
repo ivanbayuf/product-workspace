@@ -66,7 +66,7 @@ Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + 
 | 2 | Draft framing from swarm output                | ds-flash (or codex when reset)             | agy-sonnet → agy → claude   |
 | 3 | Critique ∥                                     | ds-flash + glm-flash                       | agy-sonnet → agy            |
 | 4 | Merge: brief, scope, PRD, acceptance criteria  | agy-neon (or codex when reset)             | agy-sonnet → agy-carbon → claude |
-| 5 | Review                                         | agy-sonnet                                 | claude → claude-opus (ask user if #4 used agy-sonnet/claude) |
+| 5 | Review                                         | agy-sonnet                                 | claude (ask user if #4 used agy-sonnet/claude) |
 | 6 | Polish ★                                       | agy-opus                                   | claude-opus → ask user      |
 | 7 | Approve                                        | user                                       |                             |
 
@@ -76,7 +76,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 |---|-----------------------------------------------------------------|-------------------------------------------------------------------------|------------------------------------------------------------|
 | 1 | Research, public sources, every claim has a URL (only if gaps)  | Small: agy-med / agy (App/Orca) · Big: agy-neon (App/Orca) + claude --web ∥ | agy-sonnet → claude --web                                  |
 | 2 | Swarm ∥: extract candidate insights, split by source            | ds-flash + luna-oc, third glm-flash                                     | agy-sonnet → claude                                        |
-| 3 | Draft findings, personas, journeys (with IDs; read originals)   | agy-sonnet                                                              | claude → claude-opus                                       |
+| 3 | Draft findings, personas, journeys (with IDs; read originals)   | agy-sonnet                                                              | claude                                                      |
 | 4 | Critique ∥                                                      | ds-flash + glm-flash                                                    | luna-oc                                                    |
 | 5 | Merge: problems, IA, flows (cite finding IDs)                   | codex (while out: agy std; agy-neon Big)                                | Std: agy-sonnet → claude · Big: agy-sonnet → agy-carbon → claude |
 | 6 | Polish ★ (Big only)                                             | agy-opus                                                                | claude-opus → ask user                                     |
@@ -86,10 +86,10 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | # | Role                                                           | Case     | Primary                                         | Fallback list |
 |---|----------------------------------------------------------------|----------|-------------------------------------------------|---------------|
 | 1 | Moodboards (optional Antigravity/Orca helper: agy / agy-neon + image-generator) |          | user                                            |               |
-| 2 | 2–3 visual directions → user picks                             | High     | agy-sonnet                                      | claude → claude-opus |
-| 3 | Design system draft                                            | Critical | agy-sonnet                                      | claude → claude-opus |
+| 2 | 2–3 visual directions → user picks                             | High     | agy-sonnet                                      | claude                |
+| 3 | Design system draft                                            | Critical | agy-sonnet                                      | claude                |
 | 4 | Design system polish ★ + lint script                           | Critical | agy-opus                                        | claude-opus → ask user |
-| 5 | Pilot screen → user approves                                   | High     | agy-sonnet                                      | claude → claude-opus |
+| 5 | Pilot screen → user approves                                   | High     | agy-sonnet                                      | claude                |
 | 6 | Swarm ∥: remaining screens, by screen                          | Medium   | ds-flash + glm-flash, third luna-oc (or agy on complex screens) | agy-sonnet → claude |
 | 7 | Design QA                                                      |          | user                                            |               |
 
@@ -389,7 +389,7 @@ Same rules as Path A: fallbacks need user approval, critics never check their ow
 | 2 | Check against approved direction and scope; flag changes | High     | codex                | luna-oc → agy → claude |
 | 3 | Critique ∥                                               | Medium   | ds-flash + glm-flash | agnes / nemotron → agy |
 | 4 | Revise, resolving critiques                              | High     | codex                | luna-oc → agy → claude |
-| 5 | Polish ★ (only if direction or scope changed)            | Critical | claude-opus          | claude                 |
+| 5 | Polish ★ (only if direction or scope changed)            | Critical | agy-opus             | claude-opus → ask user |
 | 6 | Approve                                                  |          | user                 |                        |
 
 ### UX, Path B
@@ -400,7 +400,7 @@ Same rules as Path A: fallbacks need user approval, critics never check their ow
 | 3 | When user says ready: git fetch, record both commit hashes in log, create ux/<task>-integration | Medium | glm-flash | ds-flash → agy |
 | 4 | Critique both branches ∥ — ds-flash: traceability, contradictions with approved framing · glm-flash: interpretations, overlooked users, accessibility, edge cases | Medium | ds-flash + glm-flash | agnes / nemotron → agy |
 | 5 | Combine both branches; list where Muse and Claude disagree (optional if user combines) | High | codex | luna-oc → agy → ask user |
-| 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | claude (claude-opus ★ if user asks or Big) | If Claude is out: skip, send codex output to user |
+| 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | agy-sonnet (agy-opus ★ if user asks or Big) | claude (claude-opus on ★); if Claude is out: skip, send codex output to user |
 | 7 | Approve and decide disagreements | | user | |
 
 Data: step 4 critics see raw evidence, so only paid models (ds-flash, glm-flash). If falling back to agnes / nemotron / agy, send redacted summaries only.
@@ -410,10 +410,10 @@ Data: step 4 critics see raw evidence, so only paid models (ds-flash, glm-flash)
 |---|----------------------------------------------------------------|----------|-------------------------------|----------------|
 | 1 | Pin commit, create integration branch                          | Medium   | glm-flash                     | ds-flash → agy |
 | 2 | Review direction or screens visually                           |          | user                          |                |
-| 3 | Run lint script; if design system touched: consistency check ★ | Critical | claude-opus (only if touched) | claude         |
+| 3 | Run lint script; if design system touched: consistency check ★ | Critical | agy-opus (only if touched) | claude-opus → ask user |
 | 4 | Swarm ∥: integrate, split by screen                            | Medium   | ds-flash + glm-flash          | nemotron → agy |
 | 5 | Build + tests, fix loop max 3 rounds                           | Medium   | glm-flash                     | nemotron → agy |
-| 6 | Still failing after 3 rounds ★                                 | Critical | claude-opus                   | claude         |
+| 6 | Still failing after 3 rounds ★                                 | Critical | agy-opus                      | claude-opus → ask user |
 | 7 | Approve                                                        |          | user                          |                |
 
 ## Dry runs (observation-only)
