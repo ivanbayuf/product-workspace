@@ -78,8 +78,8 @@ The reviewer fails any pass without pasted repro output. Review findings are nev
 
 ## Stage 6: Log, then stop
 
-1. Save the change as `.pipeline/pending/<run_id>.diff` before asking for approval.
-2. On approval, apply that exact file, verify the result matches the working copy, then `pipeline-log.py append-run` with the output hash.
+1. The fix is already in the working tree (worker `--edit`). `.pipeline/pending/<run_id>.diff` is the review record, never applied.
+2. On the user's "ship": `pipeline-log.py append-run` with the diff's sha256, deploy if the project deploys. No `git apply`, no re-verify (SKILL.md §7).
 3. Record inputs and refs so the scoping rule can mark downstream items stale: a token change marks only screens using that token, one feature fixes mark only that feature's tests and review.
 4. Commit on the fix branch. Push and open the PR through the normal path; direct pushes to `main` stay blocked.
 5. Run `graphify update .` after code changes.

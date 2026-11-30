@@ -242,16 +242,13 @@ Rules:
   (ITEM_COMPONENT_RE = `^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`).
 - append-run OVERWRITES run_id and time on an existing state entry, so a resumed entry
   always carries the completing run's ID, not the park run's.
-- Before asking for approval of any change, save it to .pipeline/pending/<run_id>.diff.
-  On approval, apply that exact file, record its sha256 in the run line, and only then
-  write the run line and update state. Never apply anything other than the approved file.
-- Applying an approved diff: apply it to the pre-change base, verify the result is
-  IDENTICAL to the working copy (patch the base copy and compare — a mismatch means the
-  pending diff and the file have diverged), record BOTH the applied file's sha256 and the
-  diff file's sha256 in the run line, then commit on the fix branch. Do all of this before
-  moving to the next step.
-- Review findings (verdict request-changes) are handled as a NEW pending diff, approved by
-  the user before it is applied — a review never auto-fixes its own findings.
+- Workers edit the working tree directly (`--edit`). Before asking for approval, save the
+  change as .pipeline/pending/<run_id>.diff: a RECORD for review, never applied.
+- On the user's "ship": record the diff file's sha256 in the run line, deploy if the project
+  deploys, commit on the fix branch, update state. No `git apply`, no re-verify, no re-reading:
+  these are plain commands, not checks (Standing Rule #11).
+- Review findings (verdict request-changes) never auto-fix: they go to the user, and a fix
+  for them is a NEW worker run after the user's "go".
 - Every multi-step instruction from me is saved to .pipeline/plans/<task>.md before you act on it.
   Work from that file, not from chat history.
 - A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
