@@ -297,6 +297,21 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 ```
 
 If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen (alignment, spacing, color, typography, layout) -> UI Step 6; a behavior bug -> Dev.
+
+### Bug triage: small fix vs. full pipeline
+Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. `[small]` only routes the task to `fix <file>` (`ds-flash` for UI screen / code change, `glm-flash` for code bug, `claude` for tokens via `delegate` / `hermes-delegate`); anything unsafe routes to the full pipeline.
+
+Before delegating, check all 4 tests (if any answer is unsafe → `pipeline`):
+1. **Blast radius:** 1 file / 1 screen (`small`) vs. >1 file, shared bundle, or backend (`pipeline`).
+2. **Root cause:** pinpointed to the line (`small`) vs. guess or intermittent (`pipeline`).
+3. **Repro <1 min:** deterministic with clear visual/console result (`small`) vs. non-reproducible or server-log only (`pipeline`).
+4. **Failure impact:** harmless visual defect, 1-line revert (`small`) vs. user data, auth, audio, quotas, or safety (`pipeline`).
+- **UX choice:** if a fix chooses between two valid behaviors, escalate to UX instead of guessing in code.
+
+Post one line before delegating (so the user can override before any worker runs), and escalate to `pipeline` immediately if a `small` fix expands to a second file or fails on the first pass:
+- `[<Role> / small (<model>)] — <1 file>, cause: <line/value>, revert: 1 line`
+- `[<Role> / pipeline] — <reason>, re-enter at <step>`
+
 ### Re-entry maps
 
 
