@@ -272,7 +272,7 @@ Rules:
 The pipeline tables above are the default order for NEW work only. The pipeline never runs on its own. The user can run, rerun or go back to any step at any time.
 
 ### Behaviour
-- After EVERY step: stop, show a short result summary + output file, suggest the next step, wait.
+- After EVERY step: stop, show a short result summary + output file, suggest the next step, wait. A bug-fix batch under `Bug triage` counts as one step: its tiers run back to back and it stops once, after the batch is verified (★ and Full Dev pipeline items still stop at their own gates).
 - Never run the next step without a command from the user.
 - Every step reads its inputs from files and writes its output to a file.
 - Record input fingerprints and refs for every run (section 7).
@@ -306,7 +306,7 @@ If the project has a current phase in state.json, a fix belongs to that phase's 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
 Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
 
-Always triage **per item** (never count a multi-item list as one `>3`-component High ticket or blanket-promote Minor items). When a message mixes tiers, **automatically** split by item and run **Minor** first (`glm-flash`), then **Medium** (`agy-med --fallback "agy-sonnet"`) sequentially on the same file — never ask "want that split?", and never run two writers on the same file in parallel. Anytime fixing an item chooses between two valid behaviors, escalate to UX/user first instead of guessing.
+Always triage **per item** (never count a multi-item list as one `>3`-component High ticket or blanket-promote Minor items). When a message mixes tiers, **automatically** split by item and run **Minor** first (`glm-flash`), then **Medium** (`agy-med --fallback "agy-sonnet"`) sequentially on the same file — never ask "want that split?", and never run two writers on the same file in parallel. Items of the **same tier** on the same file go in **one** `delegate` call (one cold start); different tiers stay separate calls. Anytime fixing an item chooses between two valid behaviors, escalate to UX/user first instead of guessing.
 
 | Tier | Objective Scope & Examples | Model & Escalation |
 |---|---|---|
@@ -317,10 +317,15 @@ Always triage **per item** (never count a multi-item list as one `>3`-component 
 
 UI bug fixes use the fallback rules in this table—**never** UI Step 6's `agy → claude` auto-fallback.
 
+**Verification budget — once per batch, not per item.** The orchestrator verifies after the whole batch (all tiers) has run, never between items:
+- Minor only: read the `git diff` / worker summary. No browser, no screenshots.
+- Any Medium or High: one scripted headless check (the project's E2E/probe command, text pass/fail) after the batch. High/3D adds the one build it needs, also once.
+- Interactive browser sessions or screenshots only when the user asks for visual QA, or the scripted check fails and its output does not show why.
+
 Post one triage line per tier **before** delegating (so the user can override before any worker runs). If the user asks to confirm or review something first, stop after confirming and posting the triage lines — never call `delegate` in that turn. Escalate only when a single item expands past its tier criteria:
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value>, revert: 1 line`
 - `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state>`
-- `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | claude-opus ★>`
+- `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`
 
 ### Re-entry maps
 
