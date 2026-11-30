@@ -58,9 +58,16 @@ Run/stage/attempt provenance for these handoffs is in `references/pipeline-execu
 
 **Every worker pass should use both RTK (command output compression) and Graphify MCP (code exploration) for ~90% token reduction.**
 
-### RTK Wrapper for CLI Workers
+### RTK wiring per worker (verified 2026-11-30 on this server)
 
-Hook mode or command prefixing per worker; the exact wiring per CLI is in each worker's own invocation notes (flagged lines stay with the routing audit until Ivan reconciles them).
+rtk 1.2.1 is installed for all four workers via `rtk init`. The binary lives at `/home/ubuntu/.local/bin/rtk` and is also copied to `/usr/local/bin/rtk` (root, 755) so a bare `rtk` resolves even under a minimal PATH like `/usr/bin:/bin`.
+
+- **Claude Code** (`ubuntu`): `rtk init -g --opencode --auto-patch` registered the PreToolUse hook in `~/.claude/settings.json` (`rtk hook claude`), wrote `~/.claude/RTK.md`, and added the `@RTK.md` import to `~/.claude/CLAUDE.md`.
+- **OpenCode** (`ubuntu`): the same run installed `~/.config/opencode/plugins/rtk.ts`. Confirm the load with `opencode debug config` (the plugin must appear under `plugin`); the rewrite path is argv, not JSON: `rtk hook opencode "git status"` → `{"command":"rtk git status"}`.
+- **Antigravity / `agy`** (`ubuntu`): `rtk init -g --agent antigravity --auto-patch` → `~/.gemini/config/plugins/rtk/{hooks.json,plugin.json,rules/AGENTS.md}`. The real payload is `{"toolCall":{"name":"run_command","args":{"CommandLine":"..."}}}` and the answer is `{"decision":"allow","overwrite":{"CommandLine":"rtk ..."}}`; a `tool_input`-shaped payload returns a bare allow, so test with the toolCall shape.
+- **Codex** (`codexrun`): `sudo -u codexrun env HOME=/home/codexrun rtk init -g --codex` writes `/home/codexrun/.codex/{hooks.json,RTK.md,AGENTS.md}`; `/usr/local/bin` was added to `pipeline-codex`'s PATH for this. The hook fires only when the payload carries `permission_mode`, otherwise the audit log records `skip:unsupported_permission_mode`. Codex does not resolve the `@RTK.md` include, so the RTK.md body is also appended to AGENTS.md inline.
+- Skill awareness is separate from hooks: worker skill dirs get real copies, because `codexrun` cannot traverse `~/.hermes` (0700). Symlinks are fine for `~/.claude/skills/`; use `cp -r` plus `chown -R codexrun:codexrun` into `/home/codexrun/.codex/skills/`.
+- Verify installs non-destructively with `rtk init --show` and `rtk init ... --dry-run`; `rtk hook check <cmd>` shows the intended rewrite. `RTK_HOOK_AUDIT=1` writes `~/.local/share/rtk/hook-audit.log` and is the fastest way to see why a hook skipped.
 
 ### Graphify MCP for Code Exploration
 
