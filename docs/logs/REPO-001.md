@@ -139,3 +139,11 @@
 - Decided: —
 - Next: developer owner reviews docs/dev/REPO-001-fix4-summary.md and continues the pipeline
 - Status: done
+
+## 2026-11-30 12:05 · dev (Ivan's agent) · repo-001-repo-guard · policy change: no binding never blocks; missing git stops
+- Read: global/bin/delegate, global/bin/repo-guard, global/bots/{dev,ui,product,ux}.md, global/skills/multi-model-pipeline/SKILL.md, docs/dev/REPO-001-brief.md
+- Did: delegate exit 2 (nothing bound / pending / ambiguous) now stops with one sentence + exact bind command and exit 9 (no model, no file touched); read-only steps still bypass the guard; exit 3/4/5 stay hard fails. Docs updated in the four bots, SKILL rule 10 and the brief. Tests: G3 rewritten (exit 9), G9 (no binding + no repo continues), G10 (copy-paste bind command), G11 (ambiguous → --project hint).
+- Found: 140 checks, 0 failed on test-delegate-fallback.sh; 48 cases, 0 failed on test-repo-guard.sh
+- Decided: exit 9 is a new delegate-only code; repo-guard's contract is unchanged
+- Next: Ivan reviews PR #17 and merges
+- Status: done

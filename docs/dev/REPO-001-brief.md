@@ -97,6 +97,8 @@ Default invocation used by bots and wrappers. Read-only: never writes a file, ne
 | 7 | `bind` only: repo does not exist for `gh` |
 | 8 | `bind` only: workdir already bound to a different project or profile |
 
+`delegate --edit` maps these: 2 → **9** (needs binding: stop, one sentence + bind command, no model ran), 3/4/5 pass through unchanged, 6/7/8 pass through as environment errors.
+
 Checks in order, stop at the first failure:
 
 1. Load binding, resolve slug (see Project resolution). Missing file or empty `projects` → 2 with the exact command to run (see First session). Slug unknown → 2 listing available slugs. Ambiguous → 2 listing available slugs. `status: pending` → 2 with "Product framing only".
@@ -126,38 +128,39 @@ Removes one slug. Refuses (exit 6) if it is the only entry, unless `--force` cle
 
 Prints one binding entry, or every entry when `--project` is omitted, plus live status per entry. Also `repo-guard status --all` printing one line per bound slug across all profiles: profile, project, repo, workdir, check code.
 
+## Policy: no binding never blocks; missing git stops
+
+Two different failures, handled differently:
+
+- **Nothing bound (exit 2).** Not an error. Reading, research, planning, Product framing and conversation continue normally. Only when the work needs the repo — code or file edits, commits, branches, pushes, PRs — does the bot stop: one plain sentence saying what is missing, then the exact bind command, then it waits. It never asks a questionnaire, never guesses a slug, and never touches the repo.
+- **Real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel).** Always a hard stop on repo work: report the guard's own message and wait.
+
 ## First-session flow (exact wording for the bot)
 
-When `check` exits 2 (no binding, or pending, or ambiguous) the bot stops repo work and handles the case:
-
-**No binding at all** (empty or missing `projects`), one message then stop:
+When `check` exits 2 **and the step needs the repo**, one message then wait:
 
 ```
-This bot has no repository bound yet, so I cannot edit files, clone, commit or push.
-
-Send me one of:
-1.  the GitHub URL of this project's repo (for example https://github.com/ivanbayuf/<repo>)
-2.  "new repo" if none exists yet (Product work can continue, code work stays blocked)
-3.  "not now"
+needs binding: profile 'dev' has no verified repo bound for this checkout, so I cannot edit files, commit or push.
+Run: repo-guard bind --profile dev --project product-workspace --repo https://github.com/ivanbayuf/product-workspace.git --workdir /home/ubuntu/code/product-workspace
 ```
 
-**Several slugs bound, none selected** (ambiguous), one message then stop:
+The command is copy-paste ready: the profile is the one in use, the slug comes from the guard (pending case) or the checkout's origin, `--repo` is the checkout's `origin` URL, `--workdir` is the edited checkout. When there is no origin, `<url>` and `<slug>` stay as placeholders and the bot says so in the same sentence.
+
+When the step needs no repo (a question, a plan, a Product framing note), the bot says nothing about the guard and carries on.
+
+If several projects are bound and none was named, the second line is instead:
 
 ```
-Which project is this about? Bound in this bot:
-1.  heartbreak-recovery  ->  /home/ubuntu/apps/heartbreak-recovery
-2.  voice-transcriber   ->  /home/ubuntu/apps/voice-transcriber
-
-Reply with the name, or send "add" to bind another repo.
+Run: repo-guard check --profile dev --project <slug>  (or give the step --project <slug>), then re-run it.
 ```
 
-On a URL the bot runs `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` (asking only for the local checkout path if it cannot be inferred from `~/apps/<slug>` or `~/code/<slug>`), reports the guard result, and continues. On "new repo" it runs `--pending`. On a slug reply it uses that slug for the rest of the session and passes `--project <slug>` to every later command. Never guess a repo, never reuse another profile's binding.
+On Ivan's reply the bot runs the bind (or adds `--project <slug>`) and continues. On "new repo" it runs `--pending`. Never guess a repo, never reuse another profile's binding.
 
 ## Enforcement points
 
-1. `global/bin/hermes-delegate` runs `repo-guard check --project <slug if given>` before delegating any `--edit` step when the resolved profile has a binding. Failure stops the step with the guard's message and touches no worker. `--no-guard` bypasses deliberately; the bypass is printed.
-2. `global/skills/multi-model-pipeline/SKILL.md` §6 gets one new standing rule (number 10), stated in full: before the first file edit or git action of EVERY session, the bot runs `repo-guard check` for the active project (reading `project.yaml` when there is no `--project`), and on exit 2 it asks, then stops repo work until the binding exists. One rule, no re-derivation.
-3. `global/bots/{dev,ui,product,ux}.md` each get one line: read `project.yaml` at the start of the session, resolve the project slug, run `repo-guard check` before any edit or git action, and never edit or push when it exits non-zero.
+1. `global/bin/delegate` runs `repo-guard check --project <slug if given>` before delegating any `--edit` step. Exit 2 (nothing bound, pending, ambiguous) is not a mismatch and not a "blocked by guard" error: the step stops before any model runs, prints the one-sentence reason plus the exact bind command, and exits **9**. Exit 3/4/5 hard-fails with the guard's message and that exit code. Read-only steps never invoke the guard, so a profile with no binding keeps working normally. `--no-guard` bypasses deliberately; the bypass is printed.
+2. `global/skills/multi-model-pipeline/SKILL.md` §6 rule (number 10) states both halves in full: no binding (exit 2) never blocks non-repo work, but repo work (edits, commits, branches, pushes, PRs) stops with one sentence and the exact bind command; exit 3/4/5 always stops repo work. One rule, no re-derivation.
+3. `global/bots/{dev,ui,product,ux}.md` each get one line with the same split: check once per session before the first edit or git action, continue normally with no binding for non-repo work, stop and give the bind command when the work needs the repo, always stop on 3/4/5.
 4. The guard protects the delegate path. The orchestrator (this bot) also runs `check` itself before it starts any Dev/UI phase, and passes `--project` whenever the conversation names a project.
 
 ## Acceptance tests: `global/bin/tests/test-repo-guard.sh`
