@@ -284,7 +284,7 @@ Each touch-up or rework is its own logged run.
 - run <phase> from <step>: run to the end of the phase; stop only at approvals and fallbacks.
 - back <phase> <step> "note": rerun that step with the note added to its input, list the dependent steps that are now stale.
 - fix <file> "change": targeted fix outside the pipeline.
-  Model by file: code bug → glm-flash · code change → ds-flash · UI screen → ds-flash · PRD / UX docs → codex · token values → claude.
+  Model by file: code bug / UI bug → glm-flash · code change / new UI screen → ds-flash · PRD / UX docs → codex · token values → claude.
   Change only what was asked. Show the diff. User approves or rejects.
 - next: run the suggested next step.
 
@@ -296,21 +296,32 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 1) proposed   2) <alternative entry>   3) fix only, no reruns   4) type a step
 ```
 
-If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen (alignment, spacing, color, typography, layout) -> UI Step 6; a behavior bug -> Dev.
+If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen (alignment, spacing, color, typography, layout) -> UI bug triage (below); a behavior bug -> Dev (`glm-flash`).
 
-### Bug triage: small fix vs. full pipeline
-Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. `[small]` only routes the task to `fix <file>` (`ds-flash` for UI screen / code change, `glm-flash` for code bug, `claude` for tokens via `delegate` / `hermes-delegate`); anything unsafe routes to the full pipeline.
+### Bug triage: small vs. medium vs. big
+Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`.
 
-Before delegating, check all 4 tests (if any answer is unsafe → `pipeline`):
-1. **Blast radius:** 1 file / 1 screen (`small`) vs. >1 file, shared bundle, or backend (`pipeline`).
+#### UI bug sizes (focus on objective scope, never guess "complex")
+| Size | Exact UI criteria | Who fixes & escalation |
+|---|---|---|
+| **Small** | **All 5 true:** 1 screen/file only (no shared component, global layout, or `tokens.json`) · exact line/cause known · repro `<1 min` · uses existing tokens/pattern · no UX choice & safe 1-line revert | **`glm-flash` only** (`fix <screen>`, max 2 passes; no `ds-flash`, no auto-fallback). If it fails 2 passes or hits quota → **park & ask** before touching `agy-med`/`agy`/`claude`. |
+| **Medium** | **Any of (and nothing from Big):** 2–3 screens/files, or 1 shared UI component · broken handoff state / responsive / dark mode · `tokens.json` value edit (not structure) · deterministic repro matching the pilot | **`agy-med` (`gemini-4-hydrogen-medium`)** with `--fallback "agy"` (`claude` directly only for `tokens.json` values). If `agy-med` + `agy` fail or hit quota → **park & ask** before `claude`. |
+| **Big** | **Any 1:** `>3` screens/files or token structure · pilot/visual direction flaw · non-reproducible/device-only UI bug · UX/design choice between 2 valid behaviors · still broken after Medium (`agy-med` + `agy`) | **UX Step 5** (UX choice), **UI Step 2/5 (`claude`)**, **UI Step 4 ★ (`claude-opus`)**, or **Full Dev pipeline** (`claude-opus` ★ only at Step 4 ★ after asking). |
+
+UI bug fixes use the fallback rules in this table (Small: no auto-fallback; Medium: `--fallback "agy"` only)—**never** UI Step 6's `agy → claude` auto-fallback.
+
+#### Dev bug triage (4 tests before calling a non-UI bug `small`)
+If any answer is unsafe → `pipeline` (full Dev Steps 1–3; `glm-flash` for code bugs, `ds-flash` for non-bug code changes):
+1. **Blast radius:** 1 file / 1 screen (`small`) vs. `>1` file, shared bundle, or backend (`pipeline`).
 2. **Root cause:** pinpointed to the line (`small`) vs. guess or intermittent (`pipeline`).
 3. **Repro <1 min:** deterministic with clear visual/console result (`small`) vs. non-reproducible or server-log only (`pipeline`).
-4. **Failure impact:** harmless visual defect, 1-line revert (`small`) vs. user data, auth, audio, quotas, or safety (`pipeline`).
+4. **Failure impact:** harmless local defect, 1-line revert (`small`) vs. user data, auth, audio, quotas, or safety (`pipeline`).
 - **UX choice:** if a fix chooses between two valid behaviors, escalate to UX instead of guessing in code.
 
-Post one line before delegating (so the user can override before any worker runs), and escalate to `pipeline` immediately if a `small` fix expands to a second file or fails on the first pass:
+Post one line before delegating (so the user can override before any worker runs), and escalate to the next tier only when scope expands past the criteria (never silently burn `agy` or `claude`):
 - `[<Role> / small (<model>)] — <1 file>, cause: <line/value>, revert: 1 line`
-- `[<Role> / pipeline] — <reason>, re-enter at <step>`
+- `[<Role> / medium (agy-med)] — <2–3 files or shared component>, cause: <module/state>`
+- `[<Role> / big | pipeline] — <reason>, re-enter at <step>`
 
 ### Re-entry maps
 
@@ -338,7 +349,7 @@ Post one line before delegating (so the user can override before any worker runs
 |-----------------------------------------|-------------------------------|--------------|
 | Token value (color, spacing, type size) | fix tokens.json (claude)      | screens that use that token, then 7 |
 | Token structure is wrong                | Step 4 polish ★ (claude-opus) | affected screens in 6, then 7 |
-| One screen broken / off-pattern         | Step 6, that screen only      | 7 |
+| One screen broken / off-pattern         | UI bug triage (Small → `glm-flash`; Medium → `agy-med --fallback "agy"`; Big → UX/Step 2/4★/5/Dev) | 7 |
 | Pilot pattern is wrong                  | Step 5 pilot                  | screens using that pattern in 6, then 7 |
 | Visual direction is wrong               | Step 2                        | 3 → 7 (major: confirm first) |
 

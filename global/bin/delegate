@@ -6,7 +6,7 @@
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
 #   Redacted-only models on Product/UX (agy, agy-med, agy-neon, agy-carbon, nemotron, agnes) are refused unless you pass
-#   --redacted, confirming the inputs hold no raw research or participant details. agy is allowed on UI/Dev (--edit or read); agy-med/agy-neon/agy-carbon stay read-only.
+#   --redacted, confirming the inputs hold no raw research or participant details. agy and agy-med are allowed on UI/Dev (--edit or read); agy-neon/agy-carbon stay read-only.
 #   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
 #   because search queries leave your machine.
 #   Safety: a step is stopped after 300s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
@@ -56,8 +56,8 @@ for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'";
 if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     case "$mchk" in
-      agy-med|agy-neon|agy-carbon|nemotron|agnes)
-        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy, or claude for --edit" ;;
+      agy-neon|agy-carbon|nemotron|agnes)
+        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, or claude for --edit" ;;
     esac
   done
 fi

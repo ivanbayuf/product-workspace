@@ -316,6 +316,17 @@ ck_has "repeat failed alias message" "cannot pick 'agy-neon' again" "$fb_loop"
 ck_has "prompt cites SKILL.md §3" "SKILL.md §3 fallback list" "$fb_bad"
 end_case
 
+# 20 agy-med allowed on --edit and emits gemini-4-hydrogen-medium with accept-edits.
+d="$(new_case 20)"; plan "$d" ok agy-med
+run_d "$d" "$NOW" agy-med "fix medium ui bug" --out out/c20.md --task C20 --role ui --edit --fallback "agy"
+st_med=$?
+cmd_med="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-med /tmp/pf.txt /tmp/out.md edit /dev/null')"
+begin_case 20 "agy-med --edit succeeds and passes gemini-4-hydrogen-medium"
+ck "agy-med --edit exits 0" 0 "$st_med"
+ck_has "agy-med passes hydrogen medium" "agy --model gemini-4-hydrogen-medium" "$cmd_med"
+ck_has "agy-med uses accept-edits" "--mode accept-edits --dangerously-skip-permissions --print" "$cmd_med"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
