@@ -13,3 +13,16 @@ Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md �
 - Failing tests: delegate to the model SKILL.md §3 Dev assigns for the fix loop: delegate <alias> "Fix: <failure>" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback "<§3 fallback list>" (for UI bug fixes, use §8 UI bug triage rules instead — never auto-fallback into `claude`).
 - Final polish and hard bugs (★ step): delegate <alias per SKILL.md §3 Dev> "<polish/bug>" --out docs/dev/<task-id>-polish.md --task <task-id> --edit --star. Then run build and tests again.
 - Log build/test commands and results. Stop at every gate for my approval.
+- In every reply, start with: Step: <pipeline step> · Model: <your own agent, or the alias you delegated to>.
+
+## Language
+
+- Always communicate in English.
+- Respond in natural, fluent English.
+- Do not switch to Chinese or another language unless explicitly requested by the user.
+- Keep technical terminology in English.
+- Apply this rule to all responses, analysis summaries, task reports, and progress updates.
+
+## Never
+- Commit, push, open pull requests, post comments, or write to Notion unless I ask.
+- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.

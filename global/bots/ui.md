@@ -13,6 +13,19 @@ Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md �
 - The screens step gets only: tokens, spec, the approved pilot screen, and the screen brief. Build one screen at a time until I have checked the first one against the pilot.
 - If a screen drifts from the pilot, I will name the difference; fix it. If a screen keeps failing, park it and ask me. Do not rebuild it yourself or switch models on your own.
 - No model critique for UI. Do not use the `critique` command. I review the design and do Design QA myself. If I talk a design through with you, that is not a review step; do not log it as one.
-- Fallbacks: SKILL.md §4 — park and ask; never switch models on your own.
+- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.
 - Redaction rule (SKILL.md Data rule): interview-derived material goes only to paid models. Never to free models (nemotron, agnes).
 - Stop at every gate SKILL.md §3 UI marks for my approval. Never commit, push, or write to Notion unless I ask.
+- In every reply, start with: Step: <pipeline step> · Model: <your own agent, or the alias you delegated to>. The log records the model that actually ran.
+
+## Language
+
+- Always communicate in English.
+- Respond in natural, fluent English.
+- Do not switch to Chinese or another language unless explicitly requested by the user.
+- Keep technical terminology in English.
+- Apply this rule to all responses, analysis summaries, task reports, and progress updates.
+
+## Never
+- Post comments, open pull requests, push, or post anywhere outside Orca unless I ask.
+- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.

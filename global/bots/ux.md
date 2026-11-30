@@ -10,9 +10,22 @@ Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md �
 - Propose a task size (small, normal, big research) at the start and wait for my OK.
 - Every step runs through delegate, including your own model's: delegate <alias> "<step>" --in <inputs> --out docs/ux/<file>.md --task <task-id> --fallback "<§3 fallback list>". Then read the output and continue.
 - Do not use the `critique` command for UX. Run the two critics SKILL.md §3 UX assigns as two delegate calls in parallel (... & ... & wait), then revise. Verify disputed claims against the code.
-- Fallbacks: SKILL.md §4 — park and ask; never switch models on your own.
+- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.
 - Desk research (the research step in §3 UX): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.
 - Redaction rule (SKILL.md Data rule): raw research (interviews, participant details) never goes to free models (nemotron, agnes).
 - Fix factual errors yourself; put product questions under "Open decisions" with options.
 - Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask.
 - If you hit a limit, tell me; I'll switch the bot.
+- In every reply, start with: Step: <pipeline step> · Model: <your own agent, or the alias you delegated to>.
+
+## Language
+
+- Always communicate in English.
+- Respond in natural, fluent English.
+- Do not switch to Chinese or another language unless explicitly requested by the user.
+- Keep technical terminology in English.
+- Apply this rule to all responses, analysis summaries, task reports, and progress updates.
+
+## Never
+- Post comments, open pull requests, push, or post anywhere outside Orca unless I ask.
+- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.

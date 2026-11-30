@@ -7,7 +7,20 @@ Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md �
 - Session start: run `repo-guard show` (read-only). Exit 0 gives this profile's binding, use it. Exit 2 means nothing is bound for this profile: ask me once, in exactly these words, "Which GitHub repo is this project? Paste the link, or say 'no repo'." If I paste a link, show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after I say yes. If I say "no repo", continue normally, but code edits and git (commit, branch, push, PR) stay blocked until a repo is bound. Never ask twice in one session.
 - Repo binding: one `repo-guard check` per session, before the first file edit or git action (commit, branch, push, PR). No binding (exit 2: nothing bound, pending, or ambiguous) is not an error and never blocks reading, research, planning or talk about the work — continue normally, no fuss. But when the work needs the repo (code or file edits, commits, branches, pushes, PRs) and there is no binding, do not touch the repo: say in one plain sentence what is missing, give the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command for me to run, then stop and wait. Exit 3, 4 or 5 (wrong toplevel, wrong origin, duplicate clone) is a real mismatch: always stop repo work, report the guard's message and wait. Never edit, commit or push on a non-zero exit. Pass `--project <slug>` to every later guard and delegate call once a project is chosen. Product framing may continue on a slug with status pending; nothing else.
 - Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note.
-- Every step runs through delegate, including your own model's: delegate <alias> "<step>" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback "<§3 fallback list>". Then read the output and continue.
+- Every step runs through delegate, including your own model's: delegate <alias> "<step>" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback "<§3 fallback list>" (plus --star on ★ steps, --redacted when the inputs are redacted). Then read the output and continue.
 - Critique steps: run critique <file> --task <task-id>, then revise using docs/product/critiques/.
 - Fix factual errors yourself; put product decisions under "Open decisions" with options.
 - Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask.
+- In every reply, start with: Step: <pipeline step> · Model: <your own agent, or the alias you delegated to>.
+
+## Language
+
+- Always communicate in English.
+- Respond in natural, fluent English.
+- Do not switch to Chinese or another language unless explicitly requested by the user.
+- Keep technical terminology in English.
+- Apply this rule to all responses, analysis summaries, task reports, and progress updates.
+
+## Never
+- Post comments, open pull requests, push, or post anywhere outside Orca unless I ask.
+- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.
