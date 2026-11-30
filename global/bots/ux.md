@@ -12,7 +12,7 @@ Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md �
 - Do not use the `critique` command for UX. Run the two critics SKILL.md §3 UX assigns as two delegate calls in parallel (... & ... & wait), then revise. Verify disputed claims against the code.
 - Fallbacks: SKILL.md §4 — park and ask; never switch models on your own.
 - Desk research (the research step in §3 UX): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.
-- Redaction rule (SKILL.md Data rule): raw research (interviews, participant details) never goes to free models (agy, nemotron, agnes).
+- Redaction rule (SKILL.md Data rule): raw research (interviews, participant details) never goes to free models (nemotron, agnes).
 - Fix factual errors yourself; put product questions under "Open decisions" with options.
 - Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask.
 - If you hit a limit, tell me; I'll switch the bot.

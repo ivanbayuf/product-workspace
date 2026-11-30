@@ -406,6 +406,25 @@
       "status": "done",
       "created": "2026-11-30T07:13:05+00:00",
       "updated": "2026-11-30T07:22:09+00:00"
+    },
+    {
+      "id": "PIPE-026",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "AGENTS.md",
+        "global/standards/app-AGENTS.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md",
+        "global/bots/ux.md",
+        "global/skills/multi-model-pipeline/SKILL.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T07:24:47+00:00",
+      "updated": "2026-11-30T07:26:14+00:00"
     }
   ],
   "locks": []
