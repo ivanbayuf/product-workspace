@@ -61,7 +61,7 @@ log="$(task_log "$id")"
 [ -n "$log" ] || { printf "Task id for the log (e.g. UX-014): "; read -r id; log="$(task_log "$id")"; }
 
 outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts"
-pids=""; outs=""
+pids=""; outs=""; t0=$(date +%s)
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
   out="$outdir/$(today)-$c.md"; n=2
@@ -109,13 +109,13 @@ for p in $pids; do
   fi
   if [ "$ok" -eq 1 ]; then
     echo "✓ $c"
-    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/}" "see file" \
+    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "see file" \
       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
   else
     [ -s "$out" ] || rm -f "$out"
     echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
     if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
-    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed" "$why" \
+    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed after $(( $(date +%s) - t0 ))s" "$why" \
       "rerun with another critic" "failed"
     fail=$((fail+1))
   fi

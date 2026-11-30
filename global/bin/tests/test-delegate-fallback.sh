@@ -52,6 +52,8 @@ case "$mode" in
   ok)      printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
   quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+  needlog:*) [ -f "${mode#needlog:}" ] || { echo "stub: task log missing at run time" >&2; exit 2; }
+           printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
   *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
 esac
 EOS
@@ -735,6 +737,16 @@ ck "agy-opus -> claude-opus exit 0" 0 "$st_38a"
 ck "agy-opus fell back to claude-opus" "agy-opus claude-opus" "$calls_38a"
 ck "agy-opus -> non-Opus parks (non-zero)" "nonzero" "$( [ "$st_38b" -ne 0 ] && echo nonzero || echo zero )"
 ck "non-Opus claude never ran" "agy-opus" "$calls_38b"
+end_case
+
+# 39 PIPE-025: a new --task id gets its log created before the model runs (the prompt tells the worker to read it).
+d="$(new_case 39)"
+plan "$d" "needlog:$SB/repo/docs/logs/C39.md" glm-flash
+run_d "$d" "$NOW" glm-flash "fix css" --out out/c39.md --task C39 --role ui
+st_39=$?
+begin_case 39 "new task id: log exists before the model runs, one header"
+ck "step succeeds" 0 "$st_39"
+ck "one header line" 1 "$(grep -c "^# Task log: C39$" "$SB/repo/docs/logs/C39.md")"
 end_case
 
 say ""
