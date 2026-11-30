@@ -12,7 +12,7 @@ WT="$(cd "$HERE/../../.." && pwd)"
 DELEGATE="$WT/global/bin/delegate"
 LIB="$WT/global/bin/orca-kit-lib.sh"
 SB="$WT/.scratch/pipe007-tests"
-cleanup() { rm -rf "$SB"; }
+cleanup() { rm -rf "$SB" "${PLAIN_DIR:-}"; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -278,11 +278,11 @@ end_case
 
 # 17 agy-neon rejected on --edit (primary and fallback), agy allowed on --edit.
 d="$(new_case 17)"; plan "$d" ok ds-flash; plan "$d" ok agy
-run_d "$d" "$NOW" agy-neon "edit code" --out out/c17a.md --task C17 --edit
+run_d "$d" "$NOW" agy-neon "edit code" --out out/c17a.md --task C17 --edit --no-guard
 st_pri=$?
-run_d "$d" "$NOW" ds-flash "edit code" --out out/c17b.md --task C17 --edit --fallback "agy-neon"
+run_d "$d" "$NOW" ds-flash "edit code" --out out/c17b.md --task C17 --edit --no-guard --fallback "agy-neon"
 st_fb=$?
-run_d "$d" "$NOW" agy "edit code" --out out/c17c.md --task C17 --edit --fallback "claude"
+run_d "$d" "$NOW" agy "edit code" --out out/c17c.md --task C17 --edit --no-guard --fallback "claude"
 st_ok=$?
 begin_case 17 "--edit rejects agy-neon (primary and fallback) and allows agy"
 ck "agy-neon primary --edit rejected" "nonzero" "$( [ "$st_pri" -ne 0 ] && echo nonzero || echo zero )"
@@ -320,7 +320,7 @@ end_case
 
 # 20 agy-med allowed on --edit and emits gemini-4-hydrogen-medium with accept-edits.
 d="$(new_case 20)"; plan "$d" ok agy-med
-run_d "$d" "$NOW" agy-med "fix medium ui bug" --out out/c20.md --task C20 --role ui --edit --fallback "agy"
+run_d "$d" "$NOW" agy-med "fix medium ui bug" --out out/c20.md --task C20 --role ui --edit --no-guard --fallback "agy"
 st_med=$?
 cmd_med="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-med /tmp/pf.txt /tmp/out.md edit /dev/null')"
 begin_case 20 "agy-med --edit succeeds and passes gemini-4-hydrogen-medium"
@@ -414,6 +414,17 @@ run_gs() { # <dir> <fake-now> <session-profile> <delegate args...>; HERMES_SESSI
         "$DELEGATE" "$@" ) > "$d/stdout" 2> "$d/stderr"
 }
 
+run_gin() { # <cwd> <dir> <fake-now> <delegate args...>; like run_g, run from <cwd>
+  gw="$1"; d="$2"; n="$3"; shift 3
+  ( cd "$gw" &&
+    env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+        KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
+        DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
+        STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
+        HERMES_HOME="$GUARD/hermes" HOME="$GUARD/home" \
+        "$DELEGATE" "$@" ) > "$d/stdout" 2> "$d/stderr"
+}
+
 # G1 wrong-origin binding stops --edit before any model call.
 d="$(new_case 21)"
 run_g "$d" "$NOW" codex "edit code" --out out/g1.md --task C21 --edit --profile guardhere --project demo
@@ -437,15 +448,21 @@ ck_has "bypass note" "note: repo guard bypassed (--no-guard)" "$(cat "$d/stdout"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/g2.md" ] && echo ok || echo missing )"
 end_case
 
-# G3 profile with no binding file runs the step with a skip note.
+# G3 policy: no binding + the step needs the repo (--edit) -> stop, one sentence,
+# exact bind command, exit 9, no model, no file written.
 d="$(new_case 23)"
+rm -f "$SB/repo/docs/logs/C23.md"
 run_g "$d" "$NOW" codex "edit code" --out out/g3.md --task C23 --edit --profile nobind
 st=$?
-begin_case 23 "G3: no binding file runs the step with a skip note"
-ck "exit 0" 0 "$st"
-ck "stub ran" "codex" "$(calls_of "$d")"
-ck_has "skip note" "note: repo guard skipped (no binding for profile nobind)" "$(cat "$d/stdout")"
-ck "answer kept" "ok" "$( [ -s "$SB/repo/out/g3.md" ] && echo ok || echo missing )"
+begin_case 23 "G3: no binding + --edit stops with exit 9, one sentence and the exact bind command"
+ck "exit 9 (needs binding, not a guard mismatch)" 9 "$st"
+ck "stub never called" "" "$(calls_of "$d")"
+ck "no answer written" "missing" "$( [ -e "$SB/repo/out/g3.md" ] && echo present || echo missing )"
+ck_has "one-sentence reason" "needs binding: profile 'nobind' has no verified repo bound" "$(cat "$d/stdout")"
+ck_has "exact bind command names the profile" "repo-guard bind --profile nobind" "$(cat "$d/stdout")"
+ck_has "bind command names the edited checkout" "--workdir $SB_REAL" "$(cat "$d/stdout")"
+ck_has "says nothing was edited" "nothing was edited; waiting for the binding" "$(cat "$d/stdout")"
+ck_has "task-log entry says needs binding" "needs binding" "$(cat "$SB/repo/docs/logs/C23.md" 2>/dev/null)"
 end_case
 
 # G4 read-only step never invokes the guard, even when the bound check would fail.
@@ -520,6 +537,68 @@ ck_has "names the edited checkout" "$SB_REAL" "$(cat "$d/stdout" "$d/stderr")"
 ck_has "names the bound workdir" "$WD2_REAL" "$(cat "$d/stdout" "$d/stderr")"
 ck_has "blocked task-log entry" "Status: blocked" "$(cat "$SB/repo/docs/logs/C28.md" 2>/dev/null)"
 ck "no answer written" "missing" "$( [ -e "$SB/repo/out/g28.md" ] && echo present || echo missing )"
+end_case
+
+# G9 no binding + read-only step in a directory that is not a git repo at all:
+# the bot carries on normally (policy: no binding never blocks non-repo work).
+# The directory must sit OUTSIDE the worktree, else git reports the worktree
+# toplevel and the step is no longer repo-less.
+PLAIN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pipe007-plain.XXXXXX")"
+d9="$(new_case 29)"
+run_gin "$PLAIN_DIR" "$d9" "$NOW" codex "read the folder" --out out/g9.md --task C29 --profile nobind
+st=$?
+d="$d9"
+begin_case 29 "G9: no binding + read-only step outside any repo continues normally"
+ck "exit 0" 0 "$st"
+ck "stub ran" "codex" "$(calls_of "$d9")"
+ck "answer kept" "ok" "$( [ -s "$PLAIN_DIR/out/g9.md" ] && echo ok || echo missing )"
+ck_no "no guard output" "repo-guard" "$(cat "$d9/stdout" "$d9/stderr")"
+ck_no "does not ask for a binding" "needs binding" "$(cat "$d9/stdout" "$d9/stderr")"
+end_case
+
+# G10 --edit in a checkout whose origin is known but the profile has no binding:
+# the bind command shown is copy-paste ready (real repo URL, slug, workdir).
+git init -q "$GUARD/wd3" || { say "cannot init the guard wd3 fixture"; exit 2; }
+git -C "$GUARD/wd3" remote add origin https://github.com/acme/Needs-Bind.git
+WD3_REAL="$(cd "$GUARD/wd3" && pwd -P)"
+d10="$(new_case 30)"
+run_gin "$GUARD/wd3" "$d10" "$NOW" codex "edit code" --out out/g10.md --task C30 --edit --profile nobind
+st=$?
+d="$d10"
+begin_case 30 "G10: no binding + --edit prints a copy-paste-ready bind command from the checkout origin"
+ck "exit 9" 9 "$st"
+ck "stub never called" "" "$(calls_of "$d10")"
+ck_has "repo URL filled in" "--repo https://github.com/acme/Needs-Bind.git" "$(cat "$d10/stdout")"
+ck_has "slug derived from the origin" "--project needs-bind" "$(cat "$d10/stdout")"
+ck_has "workdir is the edited checkout" "--workdir $WD3_REAL" "$(cat "$d10/stdout")"
+end_case
+
+# G11 two slugs bound, no --project, cwd outside both -> ambiguous: still not a
+# mismatch, still exit 9, still no model; the hint names --project, not a bind.
+mkdir -p "$GUARD/hermes/profiles/ambig"
+cat > "$GUARD/hermes/profiles/ambig/project.yaml" <<EOF
+schema_version: 2
+projects:
+  demo:
+    github_repo: https://github.com/acme/expected-repo.git
+    default_branch: main
+    workdir: $WD_REAL
+    status: verified
+  other:
+    github_repo: https://github.com/acme/other-repo.git
+    default_branch: main
+    workdir: $WD2_REAL
+    status: verified
+EOF
+d="$(new_case 31)"
+run_g "$d" "$NOW" codex "edit code" --out out/g11.md --task C31 --edit --profile ambig
+st=$?
+begin_case 31 "G11: ambiguous binding + --edit exits 9 with a --project hint, no model"
+ck "exit 9" 9 "$st"
+ck "stub never called" "" "$(calls_of "$d")"
+ck_has "one-sentence reason" "several projects are bound for profile 'ambig'" "$(cat "$d/stdout")"
+ck_has "--project hint" "repo-guard check --profile ambig --project" "$(cat "$d/stdout")"
+ck "no answer written" "missing" "$( [ -e "$SB/repo/out/g11.md" ] && echo present || echo missing )"
 end_case
 
 say ""

@@ -13,8 +13,14 @@
 #   end with a finish marker, otherwise the step counts as failed and the text is kept as <file>.partial
 #   (--no-marker turns that check off). A short answer saying it could not read or access its inputs also counts as failed; terminal junk, the opencode banner and a wrapping ```fence are
 #   removed; an existing --out is never overwritten (a -v2 file is written).
-#   Repo guard: with --edit, delegate runs repo-guard check for the profile before any model
-#   (unless --no-guard). A non-zero check stops the step and logs it as blocked.
+#   Repo guard: --edit steps run repo-guard check for the profile before any model
+#   (unless --no-guard). Two different outcomes:
+#     no binding yet (exit 2: nothing bound, pending, or ambiguous) is NOT an error.
+#       With --edit the step stops before any model runs, prints one sentence plus the
+#       exact `repo-guard bind ...` command, and exits 9, so Ivan can bind and re-run.
+#       Read-only steps never consult the guard at all: a bot with no repo keeps working.
+#     a real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) stops
+#       the step and passes the guard's exit code through.
 #
 # Run it in the foreground and read the output file only after the ✓/✗ line appears.
 # One --in per file. If `delegate` isn't found: ~/.local/bin/delegate
@@ -29,7 +35,8 @@ usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task i
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
---project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard."; }
+--project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard.
+exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch."; }
 
 a="$1"; shift || usage
 is_alias "$a" || usage
@@ -144,7 +151,41 @@ export DELEGATE_WEB="$web"
 short="$(printf '%s' "$instr" | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-120)"; [ "${#instr}" -gt 120 ] && short="$short..."
 readlist="$(printf '%s' "${ins# }" | sed 's/ /, /g')"; [ -n "$readlist" ] || readlist="see task log"
 
-# Repo guard: edit steps only, before any model or fallback runs.
+# Repo guard: only when the step needs the repo (--edit: code/file edits,
+# commits, branches, PRs). Read-only steps never consult it, so a profile with
+# no binding keeps working normally.
+#   exit 2 (nothing bound, binding pending/not verified, ambiguous) is NOT a
+#     mismatch: the step stops here with one plain sentence and the exact bind
+#     command, exit 9, no model call, no file touched — Ivan runs the command
+#     and re-runs the step. It is never a "blocked by guard" error.
+#   exit 3/4/5 (wrong origin, duplicate clone, wrong toplevel) is a real
+#     mismatch: hard fail with the guard's own message, exit passed through.
+needs_bind_text() {
+  # needs_bind_text <profile> <guard-output>
+  nb_profile="$1"; nb_out="$2"
+  nb_slug=""; nb_repo=""
+  nb_repo="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+  [ -n "$nb_repo" ] || nb_repo=""
+  # Prefer the slug the guard already named (pending / not verified cases).
+  nb_slug="$(printf '%s\n' "$nb_out" | sed -n "s/.*project '\\([^']*\\)'.*/\\1/p" | head -n 1)"
+  if [ -z "$nb_slug" ] && [ -n "$nb_repo" ]; then
+    nb_slug="$(printf '%s' "${nb_repo%/}" | sed 's|.*/||; s/\.git$//' | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9._-]/-/g')"
+  fi
+  [ -n "$nb_slug" ] || nb_slug="<slug>"
+  [ -n "$nb_repo" ] || nb_repo="<url>"
+  case "$nb_out" in
+    *ambiguous*)
+      printf 'needs binding: several projects are bound for profile %s and none was named, so this edit step did not run.\n' "'$nb_profile'"
+      printf 'Run: repo-guard check --profile %s --project <slug>  (or give the step --project <slug>), then re-run it.\n' "$nb_profile"
+      ;;
+    *)
+      printf 'needs binding: profile %s has no verified repo bound for this checkout, so this edit step did not run.\n' "'$nb_profile'"
+      printf 'Run: repo-guard bind --profile %s --project %s --repo %s --workdir %s\n' \
+        "$nb_profile" "$nb_slug" "$nb_repo" "$root"
+      ;;
+  esac
+}
+
 if [ "$mode" = edit ]; then
   _self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
   guard_bin="$(dirname "$_self")/repo-guard"
@@ -178,17 +219,24 @@ if [ "$mode" = edit ]; then
     else
       guard_out="$("$guard_bin" check --profile "$guard_profile" --workdir "$root" 2>&1)"; guard_st=$?
     fi
-    case "$guard_out" in
-      *"no binding for profile '$guard_profile'"*) no_bind_out=1 ;;
-      *) no_bind_out=0 ;;
-    esac
     if [ "$guard_st" -eq 0 ]; then
       guard_warn="$(printf '%s\n' "$guard_out" | grep '^repo-guard: warning:' || true)"
       [ -n "$guard_warn" ] && printf '%s\n' "$guard_warn"
       guard_proj="$(printf '%s\n' "$guard_out" | sed -n 's/^bound: \([^ ]*\) .*/\1/p' | head -n 1)"
       echo "guard: ok (${guard_proj:-$proj})"
-    elif [ "$guard_st" -eq 2 ] && [ "$no_bind_out" -eq 1 ]; then
-      echo "note: repo guard skipped (no binding for profile $guard_profile)"
+    elif [ "$guard_st" -eq 2 ]; then
+      # Nothing to work in yet: not a mismatch. Say what is missing, give the
+      # exact command, stop before any model runs, and wait for Ivan.
+      case "$guard_out" in
+        *"no binding for profile"*) ;;   # our own line below says it better
+        *) printf '%s\n' "$guard_out" ;;
+      esac
+      needs_bind_text "$guard_profile" "$guard_out"
+      echo "nothing was edited; waiting for the binding (no model ran)"
+      append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
+        "not started: needs binding; no model ran" "$guard_out" \
+        "Ivan runs the bind command shown, then re-runs the step" "blocked"
+      exit 9
     else
       printf '%s\n' "$guard_out"
       append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
