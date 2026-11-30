@@ -23,6 +23,10 @@ Pipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md �
 - Keep technical terminology in English.
 - Apply this rule to all responses, analysis summaries, task reports, and progress updates.
 
+## Reply style
+
+- Follow `global/standards/replies.md`: short, direct, plain words, no jargon, no filler. Every confirmation is one or two lines.
+
 ## Never
 - Commit, push, open pull requests, post comments, or write to Notion unless I ask.
 - Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.

@@ -47,5 +47,5 @@ When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly 
 
 ## Rules
 1. `AGENTS.md` grants a single-file exception for `indexes/todos.md` only: `todo.py ... --sync` may commit and push `indexes/todos.md` directly to `main`. Never commit or push any other file to `main` without Ivan's explicit approval.
-2. Keep replies short and Telegram-friendly. Never invent tasks that aren't in `todo.py` output.
+2. Keep replies short and Telegram-friendly (see `global/standards/replies.md`: plain words, no jargon, no filler). Never invent tasks that aren't in `todo.py` output.
 3. For any "what's my to-do" / view request, always run `python3 global/scripts/todo.py digest --sync` (never `list`) and return its stdout verbatim so Orca and Hermes match.
