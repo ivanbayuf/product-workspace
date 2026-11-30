@@ -336,6 +336,26 @@
       "status": "done",
       "created": "2026-11-30T03:12:17+00:00",
       "updated": "2026-11-30T03:13:55+00:00"
+    },
+    {
+      "id": "PIPE-022",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "AGENTS.md",
+        "global/config/models.env",
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/skills/multi-model-pipeline/references/invoking-workers.md",
+        "global/standards/app-AGENTS.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T03:27:08+00:00",
+      "updated": "2026-11-30T03:32:09+00:00"
     }
   ],
   "locks": []

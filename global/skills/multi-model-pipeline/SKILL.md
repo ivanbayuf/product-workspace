@@ -27,7 +27,7 @@ Orchestrator runs every project through four phases in order: Product → UX →
 | luna-oc     | GPT-6 Luna via OpenCode (`gpt-6-luna`)      | OpenCode Go   | Default | Cheap / Raw     |
 | agnes       | Agnes (`agnes-3.0-flash`)                   | Free          | Default | Cheap (backup)  |
 | nemotron    | Nemotron (`nemotron-3-ultra-550b-a55b`)     | Free          | Default | Cheap (backup)  |
-| agy-med     | Gemini 4 Hydrogen (`gemini-4-hydrogen-medium`) | Google AI Pro | Medium  | Light research  |
+| agy-med     | Gemini 4 Hydrogen (`gemini-4-hydrogen-medium`) | Google AI Pro | Medium  | Medium UI / light research |
 | agy         | Gemini 4 Hydrogen (`gemini-4-hydrogen-high`) | Google AI Pro | High    | Medium          |
 | agy-neon    | Gemini 4 Neon (`gemini-4-neon-high`)        | Google AI Pro | High    | Medium+         |
 | agy-carbon  | Gemini 4 Carbon (`gemini-4-carbon-high`)    | Google AI Pro | High    | High (escalation) |
@@ -284,7 +284,7 @@ Each touch-up or rework is its own logged run.
 - run <phase> from <step>: run to the end of the phase; stop only at approvals and fallbacks.
 - back <phase> <step> "note": rerun that step with the note added to its input, list the dependent steps that are now stale.
 - fix <file> "change": targeted fix outside the pipeline.
-  Model by file: any fix/bug on existing code or UI → glm-flash (Small) / agy-med (Medium UI) · brand-new feature or new UI screen only → ds-flash · PRD / UX docs → codex · token values → claude. Never use ds-flash for fixes on existing files.
+  Model by file: Minor fix/bug on existing UI or code → glm-flash · Medium UI → agy-med · High UI → agy (park & ask before claude) · brand-new feature or new UI screen only → ds-flash · PRD / UX docs → codex · token values → claude. Never use ds-flash for fixes on existing files.
   Change only what was asked. Show the diff. User approves or rejects.
 - next: run the suggested next step.
 
@@ -296,32 +296,26 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 1) proposed   2) <alternative entry>   3) fix only, no reruns   4) type a step
 ```
 
-If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: a visual defect on an existing screen (alignment, spacing, color, typography, layout) -> UI bug triage (below); a behavior bug -> Dev (`glm-flash`).
+If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: route any defect on existing UI or code via `Bug triage` below (never `§3 UI Step 6`, which is for building brand-new screens only).
 
-### Bug triage: small vs. medium vs. big
-Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`.**
+### Bug triage: Minor vs. Medium vs. High vs. Critical ★
+Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
 
-#### UI bug sizes (focus on objective scope, never guess "complex")
-| Size | Exact UI criteria | Who fixes & escalation |
+When a message mixes tiers, split by item and run **Minor** first, then **Medium** sequentially on the same file (never promote Minor items up, and never run two writers on the same file in parallel). Anytime fixing an item chooses between two valid behaviors, escalate to UX/user first instead of guessing.
+
+| Tier | Objective Scope & Examples | Model & Escalation |
 |---|---|---|
-| **Small** | **All 5 true:** 1 screen/file only (no shared component, global layout, or `tokens.json`) · exact line/cause known · repro `<1 min` · uses existing tokens/pattern · no UX choice & safe 1-line revert | **`glm-flash` only** (`fix <screen>`, max 2 passes; no `ds-flash`, no auto-fallback). If it fails 2 passes or hits quota → **park & ask** before touching `agy-med`/`agy`/`claude`. |
-| **Medium** | **Any of (and nothing from Big):** 2–3 screens/files, or 1 shared UI component · broken handoff state / responsive / dark mode · `tokens.json` value edit (not structure) · deterministic repro matching the pilot | **`agy-med` (`gemini-4-hydrogen-medium`)** with `--fallback "agy"` (`claude` directly only for `tokens.json` values). If `agy-med` + `agy` fail or hit quota → **park & ask** before `claude`. |
-| **Big** | **Any 1:** `>3` screens/files or token structure · pilot/visual direction flaw · non-reproducible/device-only UI bug · UX/design choice between 2 valid behaviors · still broken after Medium (`agy-med` + `agy`) | **UX Step 5** (UX choice), **UI Step 2/5 (`claude`)**, **UI Step 4 ★ (`claude-opus`)**, or **Full Dev pipeline** (`claude-opus` ★ only at Step 4 ★ after asking). |
+| **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) **or** 1-spot plain JS bug · exact line/cause known · repro `<1 min` · uses existing tokens/pattern · no animations, no audio/3D/auth/data, no UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`, no auto-fallback). If it fails 2 passes or hits quota → **park & ask** before moving to `agy-med`. |
+| **Medium** | **Any of (and nothing from High/★):** UI animations/transitions/timing curves · visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile) · 2–3 UI components/files or 1 shared component · deterministic repro matching the pilot | **`agy-med` (`gemini-4-hydrogen-medium`)** with `--fallback "agy"` (`claude` directly only for `tokens.json` value edits). If `agy-med` completes and still misses → ask to escalate to **High (`agy`)**; park & ask before `claude`. |
+| **High** | **UI High:** `>3` UI components/files, pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, or device-only bug (e.g. iOS Safari) | **UI High:** **`agy`** (`gemini-4-hydrogen-high`; park & ask before **`claude`** Sonnet).<br>**Dev Major:** **Full Dev pipeline** (`Step 1→3`, review `agy-neon`).<br>*(UX choice → UX Step 5; `tokens.json` values → `claude`.)* |
+| **Critical ★** | `tokens.json` structure (`UI #4 ★`) **or** hard bugs still failing after High / 3 Dev rounds (`Dev #4 ★`) | **`claude-opus` ★** — always ask first; never auto-triggered or auto-dropped. |
 
-UI bug fixes use the fallback rules in this table (Small: no auto-fallback; Medium: `--fallback "agy"` only)—**never** UI Step 6's `agy → claude` auto-fallback.
+UI bug fixes use the fallback rules in this table—**never** UI Step 6's `agy → claude` auto-fallback.
 
-#### Dev bug triage (4 tests before calling a non-UI bug `small`)
-If any answer is unsafe → `pipeline` (full Dev Steps 1–3; `glm-flash` for code bugs, `ds-flash` for non-bug code changes):
-1. **Blast radius:** 1 file / 1 screen (`small`) vs. `>1` file, shared bundle, or backend (`pipeline`).
-2. **Root cause:** pinpointed to the line (`small`) vs. guess or intermittent (`pipeline`).
-3. **Repro <1 min:** deterministic with clear visual/console result (`small`) vs. non-reproducible or server-log only (`pipeline`).
-4. **Failure impact:** harmless local defect, 1-line revert (`small`) vs. user data, auth, audio, quotas, or safety (`pipeline`).
-- **UX choice:** if a fix chooses between two valid behaviors, escalate to UX instead of guessing in code.
-
-Post one line before delegating (so the user can override before any worker runs), and escalate to the next tier only when scope expands past the criteria (never silently burn `agy` or `claude`):
-- `[<Role> / small (<model>)] — <1 file>, cause: <line/value>, revert: 1 line`
-- `[<Role> / medium (agy-med)] — <2–3 files or shared component>, cause: <module/state>`
-- `[<Role> / big | pipeline] — <reason>, re-enter at <step>`
+Post one line before delegating (so the user can override before any worker runs), and escalate only when scope expands past the tier criteria:
+- `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value>, revert: 1 line`
+- `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state>`
+- `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | claude-opus ★>`
 
 ### Re-entry maps
 
@@ -349,7 +343,7 @@ Post one line before delegating (so the user can override before any worker runs
 |-----------------------------------------|-------------------------------|--------------|
 | Token value (color, spacing, type size) | fix tokens.json (claude)      | screens that use that token, then 7 |
 | Token structure is wrong                | Step 4 polish ★ (claude-opus) | affected screens in 6, then 7 |
-| One screen broken / off-pattern         | UI bug triage (Small → `glm-flash`; Medium → `agy-med --fallback "agy"`; Big → UX/Step 2/4★/5/Dev) | 7 |
+| One screen broken / off-pattern         | UI bug triage (Minor → `glm-flash`; Medium → `agy-med --fallback "agy"`; High → `agy` / Dev; ★ → `claude-opus`) | 7 |
 | Pilot pattern is wrong                  | Step 5 pilot                  | screens using that pattern in 6, then 7 |
 | Visual direction is wrong               | Step 2                        | 3 → 7 (major: confirm first) |
 
