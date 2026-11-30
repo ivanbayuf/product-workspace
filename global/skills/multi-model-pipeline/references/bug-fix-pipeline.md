@@ -14,11 +14,11 @@ Applies to every bug, from a 1-line CSS typo to a cross-layer auth failure. Neve
 
 Split a multi-item report per item first. Never count a list as one big ticket, and never blanket-promote a Minor list.
 
-Post one line per tier, in this exact shape, then continue:
+Post one line per tier, in this exact shape, plus a one-line restatement of the task, then delegate in the same turn. `cause:` only when the report states it, otherwise `worker finds`. Unsure between Minor and Medium: pick Medium.
 
 ```
-[<Role> / minor (glm-flash)] — <1-2 spots in file>, cause: <line/value>, revert: 1 line
-[<Role> / medium (agy-med)] — <animation/state or 2-3 components>, cause: <module/state>
+[<Role> / minor (glm-flash)] — <1-2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line
+[<Role> / medium (agy-med)] — <animation/state or 2-3 components>, cause: <module/state or "worker finds">
 [<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>
 ```
 
@@ -33,54 +33,48 @@ These are the only tier to model mappings. Do not invent one:
 | High, Dev major | Full Dev pipeline Step 1→3, review `agy-neon` | per Dev §3 |
 | Critical ★ | `agy-opus` | `claude-opus`, always ask first |
 
-`ds-flash` never appears. It builds new features and new screens only.
+`ds-flash` never fixes. It builds new features and new screens, and reviews Minor fixes read-only.
 
-## Stage 2: Reproduce
+## Stage 2: Reproduce (the worker, never the orchestrator)
 
-Run the reproduce step BEFORE handing the bug to a worker. A fix without a repro is a guess.
+The orchestrator does not reproduce, browse or measure (SKILL.md Standing Rule #11). The worker reproduces first, as part of its fix run.
 
-- Minor: skip the browser. Read the code path and state the cause and the exact revert in the triage line.
-- Medium and above: run the project's E2E or probe command, or the narrowest script that shows the failure. Record the failing output.
-- If it does not reproduce: stop. Post the evidence and ask, in the §4 park format, whether to (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible. Never delegate a fix for a bug you could not see fail.
+- Minor: the worker reads the code path and states the cause. No browser.
+- Medium and above: the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
+- If it does not reproduce: the worker stops without editing and reports the evidence. The orchestrator relays it in the §4 park format: (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible.
 
 ## Stage 3: Fix (one writer per file)
 
 1. Write the bug note to `.pipeline/plans/<task>.md` before delegating. Work from that file, not from chat.
 2. One writer per file. Never run two fixers on the same file in parallel, and never in the same turn.
 3. Call `hermes-delegate` with the tier's model, the exact fallback list from the table above as `--fallback`, and `--edit`. Pass the fallback list verbatim: never reordered, never extended.
-4. The note given to the worker contains: the symptom, the expected behavior, the failing repro output, the file and function it lives in, and one instruction to change only what the bug requires. For Minor, add: touch nothing else, and keep the revert to one line.
+4. The note given to the worker contains: the symptom, the expected behavior, the file and function if known, and one instruction to change only what the bug requires. Always add: reproduce first; after the fix rerun the same repro and paste its output; with no repro command write `not verified: <why>`. For Minor, add: touch nothing else, and keep the revert to one line.
 5. Workers get the COMPLETE source file, not a slice, when the fix needs a full replacement.
 
 Multi-tier batches: all Minor items on one file in a single `delegate` call (one cold start), then all Medium items on that file in a second call, sequentially. Never parallel writers on the same file.
 
-## Stage 4: Verification (once per batch, never per item)
+## Stage 4: Verification (the worker, never the orchestrator)
 
-The orchestrator verifies, no worker does.
-
-- Minor only: read `git diff` and the worker summary. No browser, no screenshots.
-- Any Medium or High: one scripted headless check after the whole batch, the project's E2E or probe command, text pass/fail.
-- High and 3D: add the one build the tier needs, also once, after the batch.
-- Interactive browser sessions and screenshots only when the user asks for visual QA, or when the scripted check fails and its output does not say why.
-- Re-run the same repro from Stage 2. The bug is fixed only when that exact repro now passes. A green suite that never covered the bug proves nothing.
+The worker reruns the Stage 2 repro after its fix and pastes the output. The bug is fixed only when that exact repro now passes; a green suite that never covered the bug proves nothing. No repro command: `not verified: <why>`, never a bare pass. Rules: SKILL.md §8 'Verification'.
 
 If verification fails:
 - Minor: one more pass by `glm-flash`. Two passes used and still failing: park and ask before `agy-med`.
 - Medium: `agy-med` completed and still missing: ask to escalate to High (`agy`). Park and ask before `claude`.
 - High and still failing: escalate to Dev Step 4 ★ (`agy-opus`, fallback `claude-opus`), always asking first.
 
-## Stage 5: Review (not optional above Minor)
+## Stage 5: Review (every fix, Minor included)
 
 The author never checks its own work. Compare model families, so `agy-sonnet` and `claude` are one family for this rule.
 
 | Tier | Reviewer |
 |---|---|
-| Minor | none. The orchestrator diff read in Stage 4 is the review. |
+| Minor | `ds-flash`, read-only, on the diff (`critique <diff> --only ds-flash --role dev`), chained in the same shell call as the fix |
 | Medium | `agy-sonnet`, on the diff only, when the fix touched more than one file or any shared component |
 | High, UI | `agy`, on the diff, checking against the pilot or approved artifact |
 | High, Dev | Dev Step 3 review by `agy-neon`, security plus acceptance criteria |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
-Review findings are never auto-applied. A verdict of `request-changes` becomes a NEW pending diff (section 7 rules), sent to the same tier's model, approved by the user before it is applied.
+The reviewer fails any pass without pasted repro output. Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` becomes a NEW pending diff (section 7 rules), sent to the same tier's model, approved by the user before it is applied.
 
 ## Stage 6: Log, then stop
 
@@ -122,10 +116,10 @@ Two items, two tiers. Triage first:
 [UI / medium (agy-med)] - loading state never clears, cause: isSubmitting never reset in the catch path
 ```
 
-Stage 2: the font-weight bug is clear from the file, no browser. The spinner bug gets the probe command, which shows the request erroring and the flag stuck.
+Stage 2: the workers reproduce. `glm-flash` reads the file for the font-weight bug; `agy-med` runs the probe command, which shows the request erroring and the flag stuck.
 
 Stage 3: two `delegate` calls, sequentially, `glm-flash` first, then `agy-med --fallback "agy-sonnet"`. Never both at once on `checkout.tsx`.
 
-Stage 4: one headless check after both, rerunning the spinner probe. Stage 5: `agy-sonnet` reviews the diff because the fix touched a shared submit hook.
+Stage 4: each worker reruns its repro and pastes the output. Stage 5: `ds-flash` reviews the Minor diff; `agy-sonnet` reviews the Medium diff because it touched a shared submit hook.
 
 Stage 6: one diff, one approval, one run line, one commit, then stop.
