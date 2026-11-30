@@ -98,11 +98,11 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 - Never state a contrast ratio without computing it. Estimates are not allowed; run a script and record the number.
 
 ### Dev → code + review.md
-Small tasks: glm-flash → agy-med fix loop → user approves.
+Small new features: glm-flash → agy-med fix loop → user approves. Bugs and tweaks on existing code never route here: §8 Bug triage decides the model.
 | # | Role                                         | Case     | Primary                                    | Fallback list                 |
 |---|----------------------------------------------|----------|--------------------------------------------|-------------------------------|
 | 1 | Swarm ∥: code / tests, per feature           | Medium   | ds-flash (code) + glm-flash (tests)        | agy-sonnet → agy → claude     |
-| 2 | Build/test fix loop, max 3 rounds            | Medium   | glm-flash                                  | agy-sonnet → agy → claude     |
+| 2 | Build/test fix loop, max 3 rounds (failures during a build only; bugs → §8) | Medium   | glm-flash                                  | agy-sonnet → agy → claude     |
 | 3 | Review: security + PRD acceptance criteria   | High     | agy-neon (split with codex when reset)     | agy-sonnet → agy-carbon → claude |
 | 4 | Hard bugs / still failing after 3 rounds ★   | Critical | agy-opus                                   | claude-opus → ask user        |
 | 5 | Approve                                      |          | user                                       |                               |
@@ -307,7 +307,7 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 1) proposed   2) <alternative entry>   3) fix only, no reruns   4) type a step
 ```
 
-If the project has a current phase in state.json, a fix belongs to that phase's role (UI phase -> UI fix step, coding phase -> Dev fix loop). Only when there is no phase: route any defect on existing UI or code via `Bug triage` below (never `§3 UI Step 6`, which is for building brand-new screens only).
+**Bug routing — one rule.** The phase in state.json decides only WHO owns a defect (UI phase → UI bot, coding phase → Dev bot; no phase → UI for visual, Dev for behaviour). The `Bug triage` tier below ALWAYS decides the model, for every defect or tweak on an existing file, in every phase. §3 tables (Dev Step 2 fix loop, UI Step 6, "Small tasks") never pick a bug's model, and user or profile preferences (e.g. "uses Codex") never pick a tier.
 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
 Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
@@ -373,7 +373,7 @@ Post one triage line per tier, the one-line restatement and the draft worker not
 #### Dev
 | You found                      | Re-enter at                          | Then propose |
 |--------------------------------|--------------------------------------|--------------|
-| A bug in one feature           | Step 2 fix loop, that feature        | 3 review on the diff only |
+| A bug in one feature           | §8 Bug triage (tier decides model)   | review per bug-fix-pipeline.md Stage 5 |
 | Feature behaviour must change  | Step 1, that feature (code + tests)  | 2, 3 |
 | Security issue                 | Step 3 review (with note)            | 2 if a fix is needed, then 3 on the diff |
 | Still failing after 3 rounds   | Step 4 ★ (agy-opus → claude-opus)    | 3 on the diff |
