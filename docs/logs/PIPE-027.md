@@ -7,3 +7,11 @@
 - Decided: Ivan, 2026-11-30: "agy claude is primary, claude is fallback".
 - Next: Ivan reviews and merges. Sync ~/.orca/bots/{ui,dev}/AGENTS.md separately (they are out of date).
 - Status: done (test-delegate-fallback.sh: all pass)
+
+## 2026-11-30 · dev · claude-opus-5-5 · sync live Orca bots with global/bots
+- Read: global/bots/{product,ux,ui,dev}.md, ~/.orca/bots/*/SOUL.md
+- Did: global/bots/*.md is now the complete bot text. It took over the live-only sections (reply header, Language, Never), and the "Never" line now points to SKILL.md §8 instead of keeping its own model list. UX/UI "Fallbacks" now says park-and-ask by default, auto-fallback only with --fallback, and bug fixes follow §8. Product's delegate line now includes --star/--redacted. Copied each file to ~/.orca/bots/<role>/SOUL.md; the old copies are in ~/.orca/bots/backups-PIPE-027/.
+- Found: the live SOULs still had Medium `--fallback "agy"`, ★ → claude-opus, tokens → claude, and agy listed as a free model; the repo copies did not have the reply-header/Language/Never sections.
+- Decided: Ivan asked for the bot update, 2026-11-30.
+- Next: open each bot in a new Orca session (old sessions keep the old prompt). From now on, change bots in global/bots/ and copy them to SOUL.md.
+- Status: done (no stale routing strings left in ~/.orca/bots/*)
