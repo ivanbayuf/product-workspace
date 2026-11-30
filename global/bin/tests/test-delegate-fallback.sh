@@ -749,6 +749,20 @@ ck "step succeeds" 0 "$st_39"
 ck "one header line" 1 "$(grep -c "^# Task log: C39$" "$SB/repo/docs/logs/C39.md")"
 end_case
 
+# 40 PIPE-028: Antigravity relative "Resets in <h><m><s>" durations parse to now + duration;
+# the absolute codex form still parses through the earlier branch.
+d="$(new_case 40)"
+r1="$(KIT_HOME="$d/kit" DELEGATE_NOW_EPOCH=1000000000 bash -c '. "'"$LIB"'"; parse_reset_epoch "Third-party quota reached. Resets in 1h7m46s."')"
+r2="$(KIT_HOME="$d/kit" DELEGATE_NOW_EPOCH=1000000000 bash -c '. "'"$LIB"'"; parse_reset_epoch "resets in 45m"')"
+r3="$(KIT_HOME="$d/kit" DELEGATE_NOW_EPOCH=1000000000 bash -c '. "'"$LIB"'"; parse_reset_epoch "Resets in 2h"')"
+r4="$(KIT_HOME="$d/kit" DELEGATE_NOW_EPOCH=1000000000 bash -c '. "'"$LIB"'"; parse_reset_epoch "try again at Dec 15th, 2026 2:24 PM"')"
+begin_case 40 "PIPE-028: relative 'Resets in' duration -> now + duration; absolute form still works"
+ck "1h7m46s -> now+4066" "1000004066" "$r1"
+ck "45m -> now+2700" "1000002700" "$r2"
+ck "2h -> now+7200" "1000007200" "$r3"
+ck "absolute codex form still non-empty" "nonempty" "$( [ -n "$r4" ] && echo nonempty || echo empty )"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

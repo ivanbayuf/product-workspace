@@ -425,6 +425,21 @@
       "status": "done",
       "created": "2026-11-30T07:24:47+00:00",
       "updated": "2026-11-30T07:26:14+00:00"
+    },
+    {
+      "id": "PIPE-028",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/orca-kit-lib.sh",
+        "global/bin/tests/test-delegate-fallback.sh"
+      ],
+      "status": "done",
+      "created": "2026-11-30T08:39:05+00:00",
+      "updated": "2026-11-30T08:47:27+00:00"
     }
   ],
   "locks": []
