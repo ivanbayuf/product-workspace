@@ -124,6 +124,15 @@ parse_reset_epoch() {
       pre="$(epoch_from_local "$pyr-$pmo-$pday $phh:$pmi:00")" && [ -n "$pre" ] && { printf '%s\n' "$pre"; return 0; }
     fi
   fi
+  # Antigravity style: relative duration "Resets in 1h7m46s" (case-insensitive, h/m/s parts optional).
+  prr="$(printf '%s' "$prt" | grep -oiE 'resets[[:space:]]+in[[:space:]]+[0-9]+(h|m|s)([[:space:]]*[0-9]+(h|m|s))*' | head -n1)"
+  if [ -n "$prr" ]; then
+    prh="$(printf '%s' "$prr" | grep -oE '[0-9]+h' | head -n1 | tr -d 'h')"
+    prm="$(printf '%s' "$prr" | grep -oE '[0-9]+m' | head -n1 | tr -d 'm')"
+    prs="$(printf '%s' "$prr" | grep -oE '[0-9]+s' | head -n1 | tr -d 's')"
+    pre=$(( $(now_epoch) + 10#${prh:-0} * 3600 + 10#${prm:-0} * 60 + 10#${prs:-0} ))
+    printf '%s\n' "$pre"; return 0
+  fi
   return 1
 }
 
