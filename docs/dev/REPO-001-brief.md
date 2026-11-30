@@ -140,11 +140,11 @@ Two different failures, handled differently:
 When `check` exits 2 **and the step needs the repo**, one message then wait:
 
 ```
-needs binding: profile 'dev' has no verified repo bound for this checkout, so I cannot edit files, commit or push.
-Run: repo-guard bind --profile dev --project product-workspace --repo https://github.com/ivanbayuf/product-workspace.git --workdir /home/ubuntu/code/product-workspace
+needs binding: profile 'dev' has no verified repo bound for this checkout, so this edit step did not run.
+Run: repo-guard bind --profile 'dev' --project 'product-workspace' --repo 'https://github.com/ivanbayuf/product-workspace.git' --workdir '/home/ubuntu/code/product-workspace'
 ```
 
-The command is copy-paste ready: the profile is the one in use, the slug comes from the guard (pending case) or the checkout's origin, `--repo` is the checkout's `origin` URL, `--workdir` is the edited checkout. When there is no origin, `<url>` and `<slug>` stay as placeholders and the bot says so in the same sentence.
+The command is copy-paste ready: the profile is the one in use, the slug comes from the guard (pending case) or the last path segment of the checkout's origin, `--repo` is the checkout's `origin` URL with any credential userinfo stripped, and `--workdir` is the edited checkout. Every value is single-quoted so a path with spaces still works. When there is no origin, `<url>` and `<slug>` stay as placeholders, so fill them in before running the command.
 
 When the step needs no repo (a question, a plan, a Product framing note), the bot says nothing about the guard and carries on.
 

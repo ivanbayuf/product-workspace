@@ -30,7 +30,8 @@ conflict was resolved by hand.
   `<url>` stay as placeholders.
 - Guard block: exit **2** (nothing bound, pending, ambiguous) is now exit **9** — reason
   sentence, bind command, "nothing was edited; waiting for the binding (no model ran)",
-  one task-log entry, no model call, no file touched. Exit 3/4/5 still pass through with
+  one task-log entry, no model call. Only the task log line is written; the `--out`
+  directory may be created and the prompt file is written. Exit 3/4/5 still pass through with
   the guard's own message. `--no-guard` unchanged.
 - Read-only steps still never invoke the guard, so a profile with no binding is untouched
   by this feature (proven by a new test outside any git checkout).

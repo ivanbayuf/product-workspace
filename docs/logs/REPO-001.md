@@ -167,3 +167,32 @@
 - Decided: exit 9 is a new delegate-only code; repo-guard's contract is unchanged
 - Next: Ivan reviews PR #18 and merges (ported from repo-001-repo-guard commit 12db11b; PR #17 closes)
 - Status: done
+## 2026-11-30 11:47 · reviewer (delegated) · opencode-go/glm-5.3-flash · Read /home/ubuntu/.hermes/cache/scratch/repo-001-review4-brief.md (--in) and follow it exactly. Read-only: no edits, no ...
+- Read: /home/ubuntu/.hermes/cache/scratch/repo-001-review4-brief.md
+- Did: wrote → docs/dev/REPO-001-review4.md (10776 bytes, 222s)
+- Found: Now reading the committed `repo-guard` (1571 lines) in chunks:
+- Decided: —
+- Next: reviewer owner reviews docs/dev/REPO-001-review4.md and continues the pipeline
+- Status: done
+
+## 2026-11-30 11:56 · reviewer (delegated) · opencode-go/glm-5.3-flash · Read /home/ubuntu/.hermes/cache/scratch/repo-001-review5-brief.md (--in) and follow it exactly. Read-only: no edits, no ...
+- Read: /home/ubuntu/.hermes/cache/scratch/repo-001-review5-brief.md
+- Did: wrote → docs/dev/REPO-001-review5.md (12468 bytes, 516s)
+- Found: Now the non-vacuity probe: run the current test script against the b464501 deleg
+- Decided: —
+- Next: reviewer owner reviews docs/dev/REPO-001-review5.md and continues the pipeline
+- Status: done
+
+## 2026-11-30 · dev fix round 6 (delegated) · opencode-go/deepseek-v4.1-flash · Execute repo-001-fix6-brief.md exactly (blocker + findings 1-5 from REPO-001-review5.md)
+- Read: /home/ubuntu/.hermes/cache/scratch/repo-001-fix6-brief.md, docs/dev/REPO-001-review5.md, docs/logs/REPO-001.md, global/bin/delegate, global/bin/repo-guard, global/bin/tests/test-delegate-fallback.sh, docs/dev/REPO-001-brief.md, docs/dev/REPO-001-fix5-summary.md, global/skills/multi-model-pipeline/SKILL.md
+- Did:
+  - Finding 1: added `strip_userinfo_print()` to `global/bin/delegate`, a print-time copy of repo-guard's `strip_userinfo` rule, and applied it to the origin before it is printed in the bind command, so a credentialed origin never leaks a token; git config and the remote are untouched -> global/bin/delegate
+  - Finding 2: the fallback slug now drops scheme and userinfo, splits on the last `:` or `/`, strips `.git`, lowercases and maps other chars to `-`, so SCP origins yield `app` instead of `git-github.com-acme-app` -> global/bin/delegate
+  - Finding 3: the printed bind command quotes every value on one line (`--profile 'x' --project 'y' --repo 'z' --workdir '/a b'`) -> global/bin/delegate
+  - Finding 4: the header comment no longer says "no file touched"; it says no model ran, only the task log line was written, the --out directory may be created and the prompt file is written. Same correction in `docs/dev/REPO-001-fix5-summary.md` -> global/bin/delegate, docs/dev/REPO-001-fix5-summary.md
+  - Finding 5: `docs/dev/REPO-001-brief.md` first-session sentence now matches delegate ("so this edit step did not run"), the example command is quoted, and the placeholder sentence describes reality instead of claiming the bot explains placeholders; SKILL.md rule 10's "same one-sentence message" still holds -> docs/dev/REPO-001-brief.md
+  - Tests: G12 (case 32) credentialed https origin prints a token-free repo URL and slug leak-test, no model; G13 (case 33) SCP origin derives slug app and keeps `git@` verbatim; G14 (case 34) a workdir with a space is single-quoted and round-trips. G3 and G10 assertions updated for the quoted output -> global/bin/tests/test-delegate-fallback.sh
+- Found: `bash global/bin/tests/test-repo-guard.sh`: 48 cases, 0 failed. `bash global/bin/tests/test-delegate-fallback.sh`: checks passed: 155, failed: 0, ALL CASES PASS (35 cases, was 32). `bash -n global/bin/delegate` clean; `bash -n` on the test script clean. `global/bin/repo-guard` unchanged. Manual repro with origin `https://user:tok@github.com/acme/leak-test.git` printed `--repo 'https://github.com/acme/leak-test.git'`, exit 9. Manual ssh fixture `ssh://git@github.com:22/acme/My_Repo.git` derived `my_repo`.
+- Decided: quote only the bind line per the brief; the ambiguous `check` hint line is unchanged. Kept repo-guard frozen.
+- Next: reviewer owner re-reviews delegate and the tests; merge blocked on user approval per AGENTS.md. The fix6 summary file is left untracked.
+- Status: done

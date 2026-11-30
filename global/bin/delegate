@@ -156,10 +156,59 @@ readlist="$(printf '%s' "${ins# }" | sed 's/ /, /g')"; [ -n "$readlist" ] || rea
 # no binding keeps working normally.
 #   exit 2 (nothing bound, binding pending/not verified, ambiguous) is NOT a
 #     mismatch: the step stops here with one plain sentence and the exact bind
-#     command, exit 9, no model call, no file touched — Ivan runs the command
-#     and re-runs the step. It is never a "blocked by guard" error.
+#     command, exit 9, no model ran and only the task log line was written
+#     (the --out directory may be created and the prompt file is written),
+#     then Ivan runs the command and re-runs the step. It is never a
+#     "blocked by guard" error.
 #   exit 3/4/5 (wrong origin, duplicate clone, wrong toplevel) is a real
 #     mismatch: hard fail with the guard's own message, exit passed through.
+# Print-time copy of repo-guard's strip_userinfo rule: drop credential userinfo
+# (a colon before the last @, or any http/https userinfo) but keep a plain
+# git@ SCP prefix. This never touches the git config or the remote.
+strip_userinfo_print() {
+  su_text="$1"
+  [ -n "$su_text" ] || { printf '%s' "$su_text"; return; }
+  case "$su_text" in
+    *://*)
+      su_scheme="${su_text%%://*}"
+      su_rest="${su_text#*://}"
+      su_head="${su_rest%%/*}"
+      case "$su_rest" in */*) su_tail="/${su_rest#*/}" ;; *) su_tail="" ;; esac
+      case "$su_head" in
+        *@*)
+          su_userinfo="${su_head%@*}"
+          case "$su_userinfo" in
+            *:*) su_head="${su_head##*@}" ;;
+            *)
+              case "$(printf '%s' "$su_scheme" | tr 'A-Z' 'a-z')" in
+                http|https) su_head="${su_head##*@}" ;;
+              esac ;;
+          esac ;;
+      esac
+      printf '%s://%s%s' "$su_scheme" "$su_head" "$su_tail"
+      ;;
+    *)
+      case "$su_text" in
+        *@*)
+          su_pre="${su_text%@*}"
+          su_post="${su_text##*@}"
+          case "$su_post" in
+            *:*)
+              su_host="${su_post%%:*}"
+              case "$su_host" in
+                *[@:/]*) : ;;
+                *)
+                  case "$su_pre" in
+                    *:*) printf '%s' "$su_post"; return ;;
+                  esac ;;
+              esac ;;
+          esac ;;
+      esac
+      printf '%s' "$su_text"
+      ;;
+  esac
+}
+
 needs_bind_text() {
   # needs_bind_text <profile> <guard-output>
   nb_profile="$1"; nb_out="$2"
@@ -169,8 +218,16 @@ needs_bind_text() {
   # Prefer the slug the guard already named (pending / not verified cases).
   nb_slug="$(printf '%s\n' "$nb_out" | sed -n "s/.*project '\\([^']*\\)'.*/\\1/p" | head -n 1)"
   if [ -z "$nb_slug" ] && [ -n "$nb_repo" ]; then
-    nb_slug="$(printf '%s' "${nb_repo%/}" | sed 's|.*/||; s/\.git$//' | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9._-]/-/g')"
+    # Derive from the last segment of the host/path, not the raw URL: drop any
+    # scheme and userinfo, then split on the last ':' or '/'.
+    nb_src="$nb_repo"
+    case "$nb_src" in *://*) nb_src="${nb_src#*://}" ;; esac
+    nb_src="${nb_src##*@}"
+    nb_src="${nb_src%/}"
+    nb_slug="$(printf '%s' "$nb_src" | sed 's|.*[:/]||; s/\.git$//' | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9._-]/-/g')"
   fi
+  # Never print credentials: strip userinfo from the repo URL, print-time only.
+  [ -n "$nb_repo" ] && nb_repo="$(strip_userinfo_print "$nb_repo")"
   [ -n "$nb_slug" ] || nb_slug="<slug>"
   [ -n "$nb_repo" ] || nb_repo="<url>"
   case "$nb_out" in
@@ -180,7 +237,7 @@ needs_bind_text() {
       ;;
     *)
       printf 'needs binding: profile %s has no verified repo bound for this checkout, so this edit step did not run.\n' "'$nb_profile'"
-      printf 'Run: repo-guard bind --profile %s --project %s --repo %s --workdir %s\n' \
+      printf "Run: repo-guard bind --profile '%s' --project '%s' --repo '%s' --workdir '%s'\n" \
         "$nb_profile" "$nb_slug" "$nb_repo" "$root"
       ;;
   esac

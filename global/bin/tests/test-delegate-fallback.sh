@@ -459,8 +459,8 @@ ck "exit 9 (needs binding, not a guard mismatch)" 9 "$st"
 ck "stub never called" "" "$(calls_of "$d")"
 ck "no answer written" "missing" "$( [ -e "$SB/repo/out/g3.md" ] && echo present || echo missing )"
 ck_has "one-sentence reason" "needs binding: profile 'nobind' has no verified repo bound" "$(cat "$d/stdout")"
-ck_has "exact bind command names the profile" "repo-guard bind --profile nobind" "$(cat "$d/stdout")"
-ck_has "bind command names the edited checkout" "--workdir $SB_REAL" "$(cat "$d/stdout")"
+ck_has "exact bind command names the profile" "repo-guard bind --profile 'nobind'" "$(cat "$d/stdout")"
+ck_has "bind command names the edited checkout" "--workdir '$SB_REAL'" "$(cat "$d/stdout")"
 ck_has "says nothing was edited" "nothing was edited; waiting for the binding" "$(cat "$d/stdout")"
 ck_has "task-log entry says needs binding" "needs binding" "$(cat "$SB/repo/docs/logs/C23.md" 2>/dev/null)"
 end_case
@@ -568,9 +568,9 @@ d="$d10"
 begin_case 30 "G10: no binding + --edit prints a copy-paste-ready bind command from the checkout origin"
 ck "exit 9" 9 "$st"
 ck "stub never called" "" "$(calls_of "$d10")"
-ck_has "repo URL filled in" "--repo https://github.com/acme/Needs-Bind.git" "$(cat "$d10/stdout")"
-ck_has "slug derived from the origin" "--project needs-bind" "$(cat "$d10/stdout")"
-ck_has "workdir is the edited checkout" "--workdir $WD3_REAL" "$(cat "$d10/stdout")"
+ck_has "repo URL filled in" "--repo 'https://github.com/acme/Needs-Bind.git'" "$(cat "$d10/stdout")"
+ck_has "slug derived from the origin" "--project 'needs-bind'" "$(cat "$d10/stdout")"
+ck_has "workdir is the edited checkout" "--workdir '$WD3_REAL'" "$(cat "$d10/stdout")"
 end_case
 
 # G11 two slugs bound, no --project, cwd outside both -> ambiguous: still not a
@@ -599,6 +599,55 @@ ck "stub never called" "" "$(calls_of "$d")"
 ck_has "one-sentence reason" "several projects are bound for profile 'ambig'" "$(cat "$d/stdout")"
 ck_has "--project hint" "repo-guard check --profile ambig --project" "$(cat "$d/stdout")"
 ck "no answer written" "missing" "$( [ -e "$SB/repo/out/g11.md" ] && echo present || echo missing )"
+end_case
+
+# G12 no binding + a credentialed https origin: the printed bind command must
+# not leak the token. The repo URL is printed with userinfo stripped.
+git init -q "$GUARD/wd4" || { say "cannot init the guard wd4 fixture"; exit 2; }
+git -C "$GUARD/wd4" remote add origin https://user:tok@github.com/acme/leak-test.git
+d12="$(new_case 32)"
+run_gin "$GUARD/wd4" "$d12" "$NOW" codex "edit code" --out out/g12.md --task C32 --edit --profile nobind
+st=$?
+d="$d12"
+begin_case 32 "G12: a credentialed https origin is stripped from the printed bind command"
+ck "exit 9" 9 "$st"
+ck "stub never called" "" "$(calls_of "$d12")"
+ck_has "token-free repo URL printed" "--repo 'https://github.com/acme/leak-test.git'" "$(cat "$d12/stdout")"
+ck_has "slug comes from the last path segment" "--project 'leak-test'" "$(cat "$d12/stdout")"
+ck_no "no userinfo credentials" "user:tok@" "$(cat "$d12/stdout")"
+ck_has "command is the bind command" "repo-guard bind --profile 'nobind'" "$(cat "$d12/stdout")"
+end_case
+
+# G13 SCP-style origin: the slug is derived from host/path, not the whole URL,
+# and a plain git@ prefix is kept in the printed repo URL.
+git init -q "$GUARD/wd5" || { say "cannot init the guard wd5 fixture"; exit 2; }
+git -C "$GUARD/wd5" remote add origin git@github.com:acme/app.git
+d13="$(new_case 33)"
+run_gin "$GUARD/wd5" "$d13" "$NOW" codex "edit code" --out out/g13.md --task C33 --edit --profile nobind
+st=$?
+d="$d13"
+begin_case 33 "G13: an SCP origin derives the slug from host/path, not the whole URL"
+ck "exit 9" 9 "$st"
+ck "stub never called" "" "$(calls_of "$d13")"
+ck_has "slug is the last path segment" "--project 'app'" "$(cat "$d13/stdout")"
+ck_no "no garbage slug" "git-github.com-acme-app" "$(cat "$d13/stdout")"
+ck_has "plain git@ SCP URL kept verbatim" "--repo 'git@github.com:acme/app.git'" "$(cat "$d13/stdout")"
+end_case
+
+# G14 a workdir containing a space: every printed value is single-quoted, so the
+# bind command round-trips copy-paste.
+git init -q "$GUARD/wd space" || { say "cannot init the guard space fixture"; exit 2; }
+git -C "$GUARD/wd space" remote add origin https://github.com/acme/space-repo.git
+WD_SPACE_REAL="$(cd "$GUARD/wd space" && pwd -P)"
+d14="$(new_case 34)"
+run_gin "$GUARD/wd space" "$d14" "$NOW" codex "edit code" --out out/g14.md --task C34 --edit --profile nobind
+st=$?
+d="$d14"
+begin_case 34 "G14: a workdir containing a space is single-quoted in the printed command"
+ck "exit 9" 9 "$st"
+ck "stub never called" "" "$(calls_of "$d14")"
+ck_has "workdir is single-quoted" "--workdir '$WD_SPACE_REAL'" "$(cat "$d14/stdout")"
+ck "workdir round-trips from the quoted value" "$WD_SPACE_REAL" "$(sed -n "s/.*--workdir '\\([^']*\\)'.*/\\1/p" "$d14/stdout" | head -n 1)"
 end_case
 
 say ""
