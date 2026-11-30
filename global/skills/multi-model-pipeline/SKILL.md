@@ -163,6 +163,12 @@ Rules:
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
 9. Code changes are made only by the model assigned to the step. A bot that is not the assigned model never edits source files itself.
 10. Session start: run `repo-guard show` (read-only; it reads the profile's project.yaml when no --profile is given). Exit 0 gives this profile's binding, use it. Exit 2 means nothing is bound for this profile: ask once, in exactly these words, "Which GitHub repo is this project? Paste the link, or say 'no repo'." If the user pastes a link, show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after the user says yes. If the user says "no repo", continue normally, but code edits and git (commit, branch, push, PR) stay blocked until a repo is bound. Never ask twice in one session. Then, before the first file edit or git action of EVERY session, the bot runs `repo-guard check` for the active project (it reads project.yaml when no --project is given). Two outcomes, and they are not the same. (a) No binding (exit 2: nothing bound, pending, or ambiguous) never blocks non-repo work: reading, research, planning, Product framing and ordinary conversation continue normally and without a lecture. But the moment the work needs the repo — code or file edits, commits, branches, pushes, PRs — the bot stops, states in one plain sentence what is missing, gives the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command, and waits. (b) A real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) always stops repo work: the bot reports the guard's message and waits. Never edit, commit or push on a non-zero exit. `hermes-delegate` enforces the same check on every --edit step: exit 2 becomes exit 9 with the same one-sentence message and bind command (no model runs), and 3/4/5 pass through; `--no-guard` bypasses it deliberately and prints the bypass.
+11. Orchestrator scope (Orca and Hermes orchestrators, and any bot handing a step to a worker): read the instruction, restate it in one line, triage, delegate, report, stop.
+   - Ask only when the instruction is unclear. If it is clear, delegate in the same turn. When the user says "confirm", it means "ask me if it's unclear", not "stop before delegating".
+   - Framing may use at most one search to locate the file. Never diagnose, measure, reproduce, browse, screenshot, verify or review yourself: workers do that.
+   - Worker note: goal, symptom, expected result, file if known, constraints, done-when. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
+   - Fixes: run fix, diff and review in ONE shell call (§8 Bug triage, Review).
+   - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review ends with `1) back to same tier  2) escalate  3) leave it`. Then stop.
 - Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note.
 
 ## Data rule
@@ -317,16 +323,21 @@ Always triage **per item** (never count a multi-item list as one `>3`-component 
 
 UI bug fixes use the fallback rules in this table—**never** UI Step 6's `agy → claude` auto-fallback.
 
-Stage order for every fix (route check → triage → reproduce → fix → verify once per batch → review → log, then stop) lives in `references/bug-fix-pipeline.md`. This table decides the tier and the model; that file decides the stages.
+Stage order for every fix (route check → triage → delegate → worker reproduces, fixes, verifies → read-only review → report, log, stop) lives in `references/bug-fix-pipeline.md`. This table decides the tier and the model; that file decides the stages.
 
-**Verification budget — once per batch, not per item.** The orchestrator verifies after the whole batch (all tiers) has run, never between items:
-- Minor only: read the `git diff` / worker summary. No browser, no screenshots.
-- Any Medium or High: one scripted headless check (the project's E2E/probe command, text pass/fail) after the batch. High/3D adds the one build it needs, also once.
+**Verification — by the worker, never the orchestrator (Standing Rule #11).** The worker reproduces before fixing and reruns the same repro after, pasting the output:
+- Minor: read the code path; no browser, no screenshots.
+- Medium or High: the project's E2E/probe command (text pass/fail). High/3D adds the one build it needs.
+- No repro command: the worker writes `not verified: <why>`, never a bare pass.
 - Interactive browser sessions or screenshots only when the user asks for visual QA, or the scripted check fails and its output does not show why.
 
-Post one triage line per tier **before** delegating (so the user can override before any worker runs). If the user asks to confirm or review something first, stop after confirming and posting the triage lines — never call `delegate` in that turn. Escalate only when a single item expands past its tier criteria:
-- `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value>, revert: 1 line`
-- `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state>`
+**Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call, e.g.:
+`delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
+The reviewer fails any "pass" without pasted repro output. Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
+
+Post one triage line per tier, plus a one-line restatement of the task, then delegate in the same turn (the user can still stop it). Ask first only when the instruction is unclear. When unsure between Minor and Medium, pick Medium. Escalate only when a single item expands past its tier criteria. `cause:` is filled only when the report states it; the worker finds it otherwise:
+- `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
+- `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state or "worker finds">`
 - `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`
 
 ### Re-entry maps
