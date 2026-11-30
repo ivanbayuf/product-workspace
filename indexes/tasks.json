@@ -374,6 +374,24 @@
       "status": "done",
       "created": "2026-11-30T03:51:12+00:00",
       "updated": "2026-11-30T03:53:16+00:00"
+    },
+    {
+      "id": "REPO-001",
+      "project": null,
+      "role": null,
+      "owner": "dev-fix4b-opencode-glm",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/repo-guard",
+        "global/bin/delegate",
+        "global/bin/tests/test-repo-guard.sh",
+        "global/bin/tests/test-delegate-fallback.sh",
+        "docs/logs/REPO-001.md"
+      ],
+      "status": "in_review",
+      "created": "2026-11-30T03:30:59+00:00",
+      "updated": "2026-11-30T04:24:48+00:00"
     }
   ],
   "locks": []
