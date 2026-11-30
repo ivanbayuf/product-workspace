@@ -15,3 +15,11 @@
 - Decided: Ivan asked for the bot update, 2026-11-30.
 - Next: open each bot in a new Orca session (old sessions keep the old prompt). From now on, change bots in global/bots/ and copy them to SOUL.md.
 - Status: done (no stale routing strings left in ~/.orca/bots/*)
+
+## 2026-11-30 · dev · claude-opus-5-5 · swarm cap 2 everywhere
+- Read: global/config/models.env, Hermes report (delegation.max_concurrent_children: 2)
+- Did: SWARM_MAX_WORKERS 3 → 2, so swarms run only the base pair on every runtime and the optional third worker never runs.
+- Found: Orca allowed 3 workers, but Hermes runs at most 2 at once, so the two pipelines differed.
+- Decided: Ivan, 2026-11-30: "just simple, maximum 2".
+- Next: Hermes sets SWARM_MAX_WORKERS="2" in its own models.env. On Orca it applies once this is merged to main (~/.config/orca-kit/models.env links to the main checkout).
+- Status: done
