@@ -317,6 +317,8 @@ Always triage **per item** (never count a multi-item list as one `>3`-component 
 
 UI bug fixes use the fallback rules in this table—**never** UI Step 6's `agy → claude` auto-fallback.
 
+Stage order for every fix (route check → triage → reproduce → fix → verify once per batch → review → log, then stop) lives in `references/bug-fix-pipeline.md`. This table decides the tier and the model; that file decides the stages.
+
 **Verification budget — once per batch, not per item.** The orchestrator verifies after the whole batch (all tiers) has run, never between items:
 - Minor only: read the `git diff` / worker summary. No browser, no screenshots.
 - Any Medium or High: one scripted headless check (the project's E2E/probe command, text pass/fail) after the batch. High/3D adds the one build it needs, also once.
