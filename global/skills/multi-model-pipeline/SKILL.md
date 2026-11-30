@@ -98,11 +98,11 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 - Never state a contrast ratio without computing it. Estimates are not allowed; run a script and record the number.
 
 ### Dev → code + review.md
-Small tasks: ds-flash → glm-flash fix loop → user approves.
+Small tasks: glm-flash → agy-med fix loop → user approves.
 | # | Role                                         | Case     | Primary                                    | Fallback list                 |
 |---|----------------------------------------------|----------|--------------------------------------------|-------------------------------|
 | 1 | Swarm ∥: code / tests, per feature           | Medium   | ds-flash (code) + glm-flash (tests)        | agy-sonnet → agy → claude     |
-| 2 | Build/test fix loop, max 3 rounds            | Medium   | glm-flash                                  | ds-flash → agy-sonnet → claude |
+| 2 | Build/test fix loop, max 3 rounds            | Medium   | glm-flash                                  | agy-sonnet → agy → claude     |
 | 3 | Review: security + PRD acceptance criteria   | High     | agy-neon (split with codex when reset)     | agy-sonnet → agy-carbon → claude |
 | 4 | Hard bugs / still failing after 3 rounds ★   | Critical | agy-opus                                   | claude-opus → ask user        |
 | 5 | Approve                                      |          | user                                       |                               |
@@ -385,7 +385,7 @@ Same rules as Path A: fallbacks need user approval, critics never check their ow
 ### Product, Path B
 | # | Role                                                     | Case     | Primary              | Fallback list          |
 |---|----------------------------------------------------------|----------|----------------------|------------------------|
-| 1 | Pin commit, create integration branch                    | Medium   | glm-flash            | ds-flash → agy         |
+| 1 | Pin commit, create integration branch                    | Medium   | glm-flash            | agy-sonnet → agy       |
 | 2 | Check against approved direction and scope; flag changes | High     | codex                | luna-oc → agy → claude |
 | 3 | Critique ∥                                               | Medium   | ds-flash + glm-flash | agnes / nemotron → agy |
 | 4 | Revise, resolving critiques                              | High     | codex                | luna-oc → agy → claude |
@@ -397,7 +397,7 @@ Same rules as Path A: fallbacks need user approval, critics never check their ow
 |---|------|------|---------|---------------|
 | 1 | Brief: decision, questions, evidence pack. Add line: "Interview excerpts to Muse? Ivan's call." | High | codex | luna-oc → agy → claude |
 | 2 | Contributors work on own branches on Ivan's Mac, each with a log entry. Agents do NOT run this step. | | Muse, Claude Code | |
-| 3 | When user says ready: git fetch, record both commit hashes in log, create ux/<task>-integration | Medium | glm-flash | ds-flash → agy |
+| 3 | When user says ready: git fetch, record both commit hashes in log, create ux/<task>-integration | Medium | glm-flash | agy-sonnet → agy |
 | 4 | Critique both branches ∥ — ds-flash: traceability, contradictions with approved framing · glm-flash: interpretations, overlooked users, accessibility, edge cases | Medium | ds-flash + glm-flash | agnes / nemotron → agy |
 | 5 | Combine both branches; list where Muse and Claude disagree (optional if user combines) | High | codex | luna-oc → agy → ask user |
 | 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | agy-sonnet (agy-opus ★ if user asks or Big) | claude (claude-opus on ★); if Claude is out: skip, send codex output to user |
@@ -408,7 +408,7 @@ Data: step 4 critics see raw evidence, so only paid models (ds-flash, glm-flash)
 ### UI, Path B
 | # | Role                                                           | Case     | Primary                       | Fallback list  |
 |---|----------------------------------------------------------------|----------|-------------------------------|----------------|
-| 1 | Pin commit, create integration branch                          | Medium   | glm-flash                     | ds-flash → agy |
+| 1 | Pin commit, create integration branch                          | Medium   | glm-flash                     | agy-sonnet → agy |
 | 2 | Review direction or screens visually                           |          | user                          |                |
 | 3 | Run lint script; if design system touched: consistency check ★ | Critical | agy-opus (only if touched) | claude-opus → ask user |
 | 4 | Swarm ∥: integrate, split by screen                            | Medium   | ds-flash + glm-flash          | nemotron → agy |

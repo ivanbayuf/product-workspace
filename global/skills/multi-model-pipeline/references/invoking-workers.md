@@ -32,7 +32,7 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 
 - Triage each failing test as TEST BUG or CODE GAP before fixing anything: wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap.
 - Send test-bug failures back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use — it corrects its own helper/format mistakes far faster than rewriting the tests yourself. Keep the round budget; do not widen scope.
-- Delegate code-gap fixes to the assigned implementer (`ds-flash` / `glm-flash` per Standing Rule #9 — never edit source files directly as the orchestrator), then rerun the full suite (worker tests + your scratch tests) before declaring the round closed.
+- Delegate code-gap fixes to `glm-flash` (the fixer per Standing Rule #9 — never edit source files directly as the orchestrator), then rerun the full suite (worker tests + your scratch tests) before declaring the round closed. `ds-flash` builds new features and screens only; it never receives fixes on existing files and never sits in a fix fallback list.
 
 ## Passing JSON arguments to pipeline-log.py
 
