@@ -21,6 +21,7 @@
 #       Read-only steps never consult the guard at all: a bot with no repo keeps working.
 #     a real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) stops
 #       the step and passes the guard's exit code through.
+#   An Orca session sets ORCA_AGENT_SESSION_ID, so --edit steps skip the guard with a one-line note (the Orca project and worktree are the binding there).
 #
 # Run it in the foreground and read the output file only after the ✓/✗ line appears.
 # One --in per file. If `delegate` isn't found: ~/.local/bin/delegate
@@ -35,7 +36,7 @@ usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task i
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
---project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard.
+--project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch."; }
 
 a="$1"; shift || usage
@@ -246,7 +247,9 @@ needs_bind_text() {
 if [ "$mode" = edit ]; then
   _self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
   guard_bin="$(dirname "$_self")/repo-guard"
-  if [ "$no_guard" -eq 1 ]; then
+  if [ -n "${ORCA_AGENT_SESSION_ID:-}" ]; then
+    echo "note: repo guard skipped (ORCA_AGENT_SESSION_ID set; the Orca project and worktree are the binding)"
+  elif [ "$no_guard" -eq 1 ]; then
     echo "note: repo guard bypassed (--no-guard)"
   else
     guard_profile="$profile_opt"
