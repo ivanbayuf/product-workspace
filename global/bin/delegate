@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard]
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing]
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
 # The model's answer is saved to --out, and a task-log entry is added automatically.
@@ -23,6 +23,7 @@
 #     a real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) stops
 #       the step and passes the guard's exit code through.
 #   An Orca session sets ORCA_AGENT_SESSION_ID, so --edit steps skip the guard with a one-line note (the Orca project and worktree are the binding there).
+#   Policy: ds-flash (and codex-ds) may only create new files on --edit steps; edits to existing tracked files are reverted and the step fails unless you pass --allow-existing.
 #
 # Run it in the foreground and read the output file only after the ✓/✗ line appears.
 # One --in per file. If `delegate` isn't found: ~/.local/bin/delegate
@@ -33,10 +34,11 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard]
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing]
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
+--allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch."; }
 
@@ -45,7 +47,7 @@ is_alias "$a" || usage
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 
-out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0
+out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       out="$2"; shift 2 ;;
@@ -62,6 +64,7 @@ while [ $# -gt 0 ]; do
     --project)   proj="$2"; shift 2 ;;
     --profile)   profile_opt="$2"; shift 2 ;;
     --no-guard)  no_guard=1; shift ;;
+    --allow-existing) allow_existing=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -337,6 +340,15 @@ attempt_run() {
   fi
   echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${tmo}s) → $rel"
   ar_start=$(date +%s)
+  # Policy guard: ds-flash builds new files only. Snapshot the tree before the
+  # model runs so the post-check can tell its edits from pre-existing dirt.
+  nf_guard=0; nf_pre=""
+  if [ "$mode" = edit ] && [ "$allow_existing" -eq 0 ]; then
+    case "$ar_alias" in
+      ds-flash|codex-ds) nf_guard=1 ;;
+    esac
+  fi
+  [ "$nf_guard" -eq 1 ] && nf_pre="$(git -C "$root" status --porcelain -uall 2>/dev/null || true)"
   ( cd "$root" && run_limited "$tmo" "$ar_cmd" ) 2>"$ar_errlog"
   A_ST=$?; A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
@@ -370,6 +382,51 @@ attempt_run() {
     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
       A_PARTIAL=1; A_CLASS=temporary
       A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
+    fi
+  fi
+  # Policy post-check: only for ds-flash builds without --allow-existing, only when
+  # the model itself returned cleanly. A violation is a change to an already tracked
+  # file (status has M/D/R/C and is not a new A file); one that was already dirty
+  # in the pre snapshot is not the model's doing. Revert best effort and fail the
+  # attempt; the retry exists for temporary failures, not for breaking this rule.
+  if [ "$nf_guard" -eq 1 ] && [ "$A_ST" -eq 0 ]; then
+    nf_revert() { git -C "$root" checkout -- "$1" 2>/dev/null || git -C "$root" restore --staged --worktree -- "$1" 2>/dev/null || true; }
+    nf_post="$(git -C "$root" status --porcelain -uall 2>/dev/null || true)"
+    nf_pre_paths=""
+    [ -n "$nf_pre" ] && nf_pre_paths="$(printf '%s\n' "$nf_pre" | sed -e 's/^...//' -e 's/.* -> //')"
+    nf_all=0; nf_shown=0; nf_bad=""
+    while IFS= read -r nf_line; do
+      [ -n "$nf_line" ] || continue
+      nf_code="${nf_line%"${nf_line#??}"}"
+      nf_path="${nf_line#???}"
+      case "$nf_code" in '??'|'A '|'A?'|'AM') continue ;; esac
+      case "$nf_code" in *M*|*D*|*R*|*C*) ;; *) continue ;; esac
+      nf_old=""
+      case "$nf_path" in
+        *' -> '*) nf_old="${nf_path%% -> *}"; nf_path="${nf_path##* -> }" ;;
+      esac
+      if [ -n "$nf_pre_paths" ] && printf '%s\n' "$nf_pre_paths" | grep -Fxq -- "$nf_path"; then continue; fi
+      nf_all=$((nf_all + 1))
+      if [ -z "$nf_bad" ]; then nf_bad="$nf_path"
+      elif [ "$nf_shown" -lt 3 ]; then nf_bad="$nf_bad, $nf_path"
+      fi
+      nf_shown=$((nf_shown + 1))
+      nf_revert "$nf_path"
+      [ -n "$nf_old" ] && nf_revert "$nf_old"
+    done <<EOF
+$nf_post
+EOF
+    if [ "$nf_all" -gt 0 ]; then
+      nf_first="${nf_bad%%, *}"
+      if [ "$nf_all" -gt 1 ]; then
+        echo "✗ policy: $ar_alias may only create new files; it modified $nf_first (+$((nf_all - 1)) more). Reverted. Re-run the step with glm-flash, or pass --allow-existing."
+      else
+        echo "✗ policy: $ar_alias may only create new files; it modified $nf_first. Reverted. Re-run the step with glm-flash, or pass --allow-existing."
+      fi
+      nf_more=$((nf_all - 3))
+      [ "$nf_more" -gt 0 ] && nf_bad="$nf_bad +$nf_more more"
+      A_FAIL="policy: $ar_alias modified existing files ($nf_bad); changes reverted"
+      A_CLASS=policy; A_PARTIAL=0
     fi
   fi
 }
@@ -490,6 +547,21 @@ while [ "$i" -lt "${#models[@]}" ]; do
           "$r owner reviews $rel and continues the pipeline" "done"
       fi
       exit 0
+    fi
+
+    # Policy failure (ds-flash broke the new-file rule) is never retried: the retry
+    # exists for temporary failures only, and re-running the same model would just
+    # break the rule again. Move to the next model, or park when none is left.
+    if [ "$A_CLASS" = policy ]; then
+      next="${models[$((i + 1))]:-}"
+      if [ -n "$next" ]; then
+        echo "policy: $m -> $next ($A_FAIL)"
+        append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
+          "fallback: $m -> $next (policy: no retry, after ${A_SECS}s)" "$A_FAIL" "continue the step" "blocked"
+        rm -f "$tmp"; break
+      fi
+      dispose_failed
+      park_die "$m" "policy block: $A_FAIL"
     fi
 
     if [ "$star" -eq 1 ] && is_opus_model "$m"; then
