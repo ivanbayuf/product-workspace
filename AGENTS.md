@@ -7,7 +7,7 @@ Shared, Git-centered documentation workspace for multi-product development throu
 ```text
 global/            # shared process docs, standards, templates, bots, scripts
   workflows/       # role workflows and handoff rules
-  standards/       # approvals, documentation, coding, portfolio rules
+  standards/       # approvals, documentation, commits, task-logs, app-AGENTS (canonical app rules)
   templates/       # manifest, brief, PRD, research, case study
   scripts/         # tasklock.py — task registry + file locks
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
