@@ -136,7 +136,7 @@ fi
 You may search the web and fetch pages. Cite every outside claim with its URL; mark anything you could not verify."
 cat > "$pf" <<EOP
 You are doing one step of the ${r} pipeline, delegated by the ${r} worker.
-Repo: $root. Follow AGENTS.md there. Process doc: $(role_doc "$r") (current phase only).
+Repo: $root. Follow AGENTS.md there. Process doc (only if phase rules are unclear): $(role_doc "$r") (current phase only).
 Task log: ${log#$root/} (read its latest entry for context).
 
 Step: $instr
@@ -310,6 +310,9 @@ if [ "$mode" = edit ]; then
   fi
 fi
 
+# Create the task log before the worker runs: the prompt tells it to read the log (a missing one caused false failures).
+[ -f "$log" ] || printf "# Task log: %s\n" "$(basename "$log" .md)" > "$log"
+
 # quota / usage limit, else temporary (timeout, overload, 5xx, unknown).
 classify_err() {
   lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
@@ -383,7 +386,7 @@ park_die() {
   echo "  primary: $a; fallback list: ${fbl:-(none)}"
   echo "  Nothing was switched. Ask Ivan which model to run next."
   export LOG_MODEL="${A_ACTUAL:-$(alias_model "$a")}"
-  append_log "$log" "$r (delegated)" "${1:-$a}" "$short" "$readlist" "parked → $rel" "${A_FAIL:-$2}" \
+  append_log "$log" "$r (delegated)" "${1:-$a}" "$short" "$readlist" "parked after ${A_SECS:-0}s → $rel" "${A_FAIL:-$2}" \
     "ask Ivan which model to run next (no allowed model left)" "failed"
   exit 1
 }
@@ -403,7 +406,7 @@ if [ -z "$fbl" ]; then
     elif [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
     echo "  Try: fallback, or delegate with another alias."
-    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed → $rel" "$A_FAIL" \
+    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \
       "retry with another alias (see pipelines.md fallbacks)" "failed"
     exit 1
   fi
@@ -501,7 +504,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         fi
         echo "fallback: $m -> $next (quota, blocked until $iso)"
         append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-          "fallback: $m -> $next (quota, blocked until $iso)" "—" "continue the step" "in progress"
+          "fallback: $m -> $next (quota, blocked until $iso, after ${A_SECS}s)" "—" "continue the step" "in progress"
         rm -f "$tmp"; break
       fi
       if [ "$tries" -lt 2 ]; then
@@ -514,7 +517,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       fi
       echo "fallback: $m -> $next (temporary, no note)"
       append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-        "fallback: $m -> $next (temporary, no note)" "—" "continue the step" "in progress"
+        "fallback: $m -> $next (temporary, no note, after ${A_SECS}s)" "—" "continue the step" "in progress"
       rm -f "$tmp"; break
     fi
 
@@ -529,7 +532,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       fi
       echo "fallback: $m -> $next (quota, blocked until $iso)"
       append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-        "fallback: $m -> $next (quota, blocked until $iso)" "—" "continue the step" "in progress"
+        "fallback: $m -> $next (quota, blocked until $iso, after ${A_SECS}s)" "—" "continue the step" "in progress"
       rm -f "$tmp"; break
     fi
 
@@ -544,7 +547,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
     echo "fallback: $m -> $next (temporary, no note)"
     append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-      "fallback: $m -> $next (temporary, no note)" "—" "continue the step" "in progress"
+      "fallback: $m -> $next (temporary, no note, after ${A_SECS}s)" "—" "continue the step" "in progress"
     rm -f "$tmp"; break
   done
   i=$((i + 1))
