@@ -196,3 +196,19 @@
 - Decided: quote only the bind line per the brief; the ambiguous `check` hint line is unchanged. Kept repo-guard frozen.
 - Next: reviewer owner re-reviews delegate and the tests; merge blocked on user approval per AGENTS.md. The fix6 summary file is left untracked.
 - Status: done
+
+## 2026-11-30 12:00 · dev (delegated) · opencode-go/deepseek-v4.1-flash · Read /home/ubuntu/.hermes/cache/scratch/repo-001-fix6-brief.md (--in) and follow it exactly. You may edit code, run test...
+- Read: /home/ubuntu/.hermes/cache/scratch/repo-001-fix6-brief.md
+- Did: edited files; summary → docs/dev/REPO-001-fix6-report.md (1709 bytes, 217s)
+- Found: Now I'll make the delegate changes.
+- Decided: —
+- Next: dev owner reviews docs/dev/REPO-001-fix6-report.md and continues the pipeline
+- Status: done
+
+## 2026-11-30 12:13 · reviewer (delegated) · opencode-go/glm-5.3-flash · Read /home/ubuntu/.hermes/cache/scratch/repo-001-review6-brief.md (--in) and follow it exactly. Read-only: no edits, no ...
+- Read: /home/ubuntu/.hermes/cache/scratch/repo-001-review6-brief.md
+- Did: wrote → docs/dev/REPO-001-review6.md (19085 bytes, 746s)
+- Found: Now the §1 shape enumeration — extracting `strip_userinfo_print` from the HEA
+- Decided: —
+- Next: reviewer owner reviews docs/dev/REPO-001-review6.md and continues the pipeline
+- Status: done
