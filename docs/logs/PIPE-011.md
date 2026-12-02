@@ -113,3 +113,8 @@
 - Tests: pruned signing/plan tests, added Go-gate and dry-run tests, converted remaining tests to `--yes`. 13 passed; delegate-fallback 60 checks/15 cases; pipeline-log 11 passed; py_compile ok.
 - Live test BLOCKED, no code cause: the existing Orca Notion integration sees zero pages/databases (`post-search` empty; "Notion Publishing Smoke Test" 404s), and an internal integration cannot create a workspace-level page itself. No Mac token file exists for a different integration; the only available token is the MCP process's `NOTION_TOKEN` (same "Orca" integration). Needs Ivan to share ONE throwaway page with the "Orca" integration (or provide a token whose integration already has a throwaway page). No Notion writes made in this step.
 - Status: no commits, no pushes, no production pages touched. Awaiting Ivan's review + one shared throwaway page.
+
+## 2026-12-02 · orchestration (owner session) · opencode-go · Commit + merge + push
+- Did: committed worktree branch notion-shared-updater (3bc72f8, engine+tests+docs+log), merged --no-ff into main (faf97e6, resolved add/add log conflict keeping both entries), pushed origin/main.
+- Verified: 13/13 engine tests on main post-merge.
+- Status: done. Live Notion test still pending (throwaway page not yet shared with Orca integration).
