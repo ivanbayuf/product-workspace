@@ -1,7 +1,7 @@
 ---
 name: multi-model-pipeline
 description: "Run the multi-model Product → UX → UI → Dev pipeline."
-version: 1.3.0
+version: 1.3.1
 author: Ivan Bayu
 license: MIT
 metadata:
@@ -90,7 +90,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | 3 | Design system draft                                            | Critical | agy-sonnet                                      | claude                |
 | 4 | Design system polish ★ + lint script                           | Critical | agy-opus                                        | claude-opus → ask user |
 | 5 | Pilot screen → user approves                                   | High     | agy-sonnet                                      | claude                |
-| 6 | Swarm ∥: remaining screens, by screen                          | Medium   | ds-flash + glm-flash, third luna-oc (or agy on complex screens) | agy-sonnet → claude |
+| 6 | Swarm ∥: remaining screens, by screen                          | Medium   | luna-oc, third agy (gemini-4-hydrogen-high) on complex screens | agy-sonnet → claude |
 | 7 | Design QA                                                      |          | user                                            |               |
 
 #### UI rules

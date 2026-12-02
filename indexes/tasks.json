@@ -526,6 +526,21 @@
       "status": "done",
       "created": "2026-11-30T17:08:20+00:00",
       "updated": "2026-11-30T17:08:20+00:00"
+    },
+    {
+      "id": "PIPE-034",
+      "project": null,
+      "role": null,
+      "owner": "claude-code",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/config/models.env"
+      ],
+      "status": "done",
+      "created": "2026-12-02T09:55:19+00:00",
+      "updated": "2026-12-02T09:58:43+00:00"
     }
   ],
   "locks": []
