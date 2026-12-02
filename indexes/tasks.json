@@ -34,9 +34,9 @@
         ".pipeline/plans/backlog.md",
         "docs/logs/PIPE-002.md"
       ],
-      "status": "in_progress",
+      "status": "done",
       "created": "2026-11-25T07:00:41+00:00",
-      "updated": "2026-11-25T16:06:46+00:00"
+      "updated": "2026-11-29T08:24:59+00:00"
     },
     {
       "id": "PIPE-004",
@@ -67,6 +67,465 @@
       "status": "done",
       "created": "2026-11-25T15:54:27+00:00",
       "updated": "2026-11-25T16:14:54+00:00"
+    },
+    {
+      "id": "PIPE-006",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "docs/logs/PIPE-006.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T16:24:55+00:00",
+      "updated": "2026-11-25T16:26:53+00:00"
+    },
+    {
+      "id": "PIPE-007",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/delegate",
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "docs/logs/PIPE-007.md",
+        ".pipeline/plans/backlog.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T16:31:48+00:00",
+      "updated": "2026-11-25T18:15:49+00:00"
+    },
+    {
+      "id": "PIPE-008",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/orca-kit-lib.sh",
+        "docs/logs/PIPE-008.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T17:36:27+00:00",
+      "updated": "2026-11-25T17:45:08+00:00"
+    },
+    {
+      "id": "PIPE-009",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "docs/logs/PIPE-009.md"
+      ],
+      "status": "done",
+      "created": "2026-11-25T17:56:43+00:00",
+      "updated": "2026-11-25T17:56:45+00:00"
+    },
+    {
+      "id": "PIPE-010",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "docs/logs/PIPE-010.md"
+      ],
+      "status": "done",
+      "created": "2026-11-26T17:51:25+00:00",
+      "updated": "2026-11-29T08:24:59+00:00"
+    },
+    {
+      "id": "PIPE-011",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/config/models.env",
+        "global/bin/orca-kit-lib.sh",
+        "global/bin/delegate",
+        "global/bin/critique",
+        "global/bin/orca-kit-doctor",
+        "global/bin/tests/test-delegate-fallback.sh",
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/skills/multi-model-pipeline/references/invoking-workers.md",
+        "global/process/pipelines.md",
+        "docs/logs/PIPE-011.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T03:01:50+00:00",
+      "updated": "2026-11-29T03:05:44+00:00"
+    },
+    {
+      "id": "PIPE-012",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "indexes/todos.md",
+        "global/scripts/todo.py",
+        "global/scripts/test_todo.py",
+        "global/bots/todo.md",
+        "AGENTS.md",
+        "docs/logs/PIPE-012.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T04:16:23+00:00",
+      "updated": "2026-11-29T04:18:05+00:00"
+    },
+    {
+      "id": "PIPE-013",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/scripts/todo.py",
+        "global/scripts/test_todo.py",
+        "docs/logs/PIPE-013.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T04:37:39+00:00",
+      "updated": "2026-11-29T04:38:17+00:00"
+    },
+    {
+      "id": "PIPE-014",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/scripts/todo.py",
+        "global/scripts/test_todo.py",
+        "global/bots/todo.md",
+        "docs/logs/PIPE-014.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T04:44:20+00:00",
+      "updated": "2026-11-29T04:45:51+00:00"
+    },
+    {
+      "id": "PIPE-015",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/scripts/todo.py",
+        "global/scripts/test_todo.py",
+        "docs/logs/PIPE-015.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T04:46:11+00:00",
+      "updated": "2026-11-29T04:46:53+00:00"
+    },
+    {
+      "id": "PIPE-016",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/orca-kit-lib.sh",
+        "global/bin/tests/test-delegate-fallback.sh",
+        "global/skills/multi-model-pipeline/references/invoking-workers.md",
+        "docs/logs/PIPE-016.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T05:57:06+00:00",
+      "updated": "2026-11-29T05:58:40+00:00"
+    },
+    {
+      "id": "PIPE-017",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/scripts/todo.py",
+        "global/scripts/test_todo.py",
+        "global/bots/todo.md",
+        "docs/logs/PIPE-017.md"
+      ],
+      "status": "done",
+      "created": "2026-11-29T06:05:18+00:00",
+      "updated": "2026-11-29T08:09:04+00:00"
+    },
+    {
+      "id": "PIPE-018",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/skills/multi-model-pipeline/references/invoking-workers.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md",
+        "global/bots/product.md",
+        "global/bots/ux.md",
+        "AGENTS.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T00:53:44+00:00",
+      "updated": "2026-11-30T00:55:52+00:00"
+    },
+    {
+      "id": "PIPE-019",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md",
+        "global/bin/delegate",
+        "global/bin/tests/test-delegate-fallback.sh"
+      ],
+      "status": "done",
+      "created": "2026-11-30T01:00:35+00:00",
+      "updated": "2026-11-30T01:21:22+00:00"
+    },
+    {
+      "id": "PIPE-020",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/standards/app-AGENTS.md",
+        "AGENTS.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T03:00:20+00:00",
+      "updated": "2026-11-30T03:01:17+00:00"
+    },
+    {
+      "id": "PIPE-021",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/standards/app-AGENTS.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T03:12:17+00:00",
+      "updated": "2026-11-30T03:13:55+00:00"
+    },
+    {
+      "id": "PIPE-022",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "AGENTS.md",
+        "global/config/models.env",
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/skills/multi-model-pipeline/references/invoking-workers.md",
+        "global/standards/app-AGENTS.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T03:27:08+00:00",
+      "updated": "2026-11-30T03:32:09+00:00"
+    },
+    {
+      "id": "PIPE-023",
+      "project": null,
+      "role": null,
+      "owner": "agy",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "AGENTS.md",
+        "global/standards/app-AGENTS.md",
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T03:51:12+00:00",
+      "updated": "2026-11-30T03:53:16+00:00"
+    },
+    {
+      "id": "REPO-001",
+      "project": null,
+      "role": null,
+      "owner": "dev-fix4b-opencode-glm",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/repo-guard",
+        "global/bin/delegate",
+        "global/bin/tests/test-repo-guard.sh",
+        "global/bin/tests/test-delegate-fallback.sh",
+        "docs/logs/REPO-001.md"
+      ],
+      "status": "in_review",
+      "created": "2026-11-30T03:30:59+00:00",
+      "updated": "2026-11-30T04:24:48+00:00"
+    },
+    {
+      "id": "PIPE-025",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/delegate"
+      ],
+      "status": "done",
+      "created": "2026-11-30T07:13:05+00:00",
+      "updated": "2026-11-30T07:22:09+00:00"
+    },
+    {
+      "id": "PIPE-026",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "AGENTS.md",
+        "global/standards/app-AGENTS.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md",
+        "global/bots/ux.md",
+        "global/skills/multi-model-pipeline/SKILL.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T07:24:47+00:00",
+      "updated": "2026-11-30T07:26:14+00:00"
+    },
+    {
+      "id": "PIPE-027",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/bots/product.md",
+        "global/bots/ux.md",
+        "global/bots/ui.md",
+        "global/bots/dev.md",
+        "global/config/models.env"
+      ],
+      "status": "done",
+      "created": "2026-11-30T08:34:01+00:00",
+      "updated": "2026-11-30T08:35:50+00:00"
+    },
+    {
+      "id": "PIPE-028",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/orca-kit-lib.sh",
+        "global/bin/tests/test-delegate-fallback.sh"
+      ],
+      "status": "done",
+      "created": "2026-11-30T08:39:05+00:00",
+      "updated": "2026-11-30T08:47:27+00:00"
+    },
+    {
+      "id": "PIPE-029",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "AGENTS.md",
+        "global/skills/multi-model-pipeline/references/bug-fix-pipeline.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md",
+        "global/standards/app-AGENTS.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T16:03:38+00:00",
+      "updated": "2026-11-30T16:13:26+00:00"
+    },
+    {
+      "id": "PIPE-030",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "AGENTS.md",
+        "global/skills/multi-model-pipeline/references/bug-fix-pipeline.md",
+        "global/bots/dev.md",
+        "global/bots/ui.md",
+        "global/standards/app-AGENTS.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T16:42:17+00:00",
+      "updated": "2026-11-30T16:42:27+00:00"
+    },
+    {
+      "id": "PIPE-031",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T16:59:30+00:00",
+      "updated": "2026-11-30T16:59:44+00:00"
+    },
+    {
+      "id": "PIPE-032",
+      "project": null,
+      "role": null,
+      "owner": "claude",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/skills/multi-model-pipeline/references/bug-fix-pipeline.md"
+      ],
+      "status": "done",
+      "created": "2026-11-30T17:08:20+00:00",
+      "updated": "2026-11-30T17:08:20+00:00"
     }
   ],
   "locks": []

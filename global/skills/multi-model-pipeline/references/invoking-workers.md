@@ -22,16 +22,17 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 - Tests need pytest (`python3 -m pip install pytest` if absent); run with `python3 -m pytest <file> -q`.
 - Verify the tests are non-trivial before trusting a green run: list test names and confirm each required area has a test that exercises it, not one that passes vacuously.
 
-## agy headless editing
+## agy headless invocation
 
-- `agy -p "<task>" --mode accept-edits --dangerously-skip-permissions --output-format text` for any step where the worker must EDIT files. Without `--dangerously-skip-permissions`, headless mode auto-denies the command/tool permission and agy silently produces no output — the run looks like an empty result, not an error.
+- `agy --model <gemini-4-hydrogen-medium|gemini-4-hydrogen-high> -p "<task>" --mode accept-edits --dangerously-skip-permissions --output-format text` for any step where `agy-med` (Medium UI fixes) or `agy` (High UI fixes, UI #6 complex screens, Dev #1/#2 fallback) must EDIT files. Without `--dangerously-skip-permissions`, headless mode auto-denies the command/tool permission and agy silently produces no output — the run looks like an empty result, not an error.
+- Read-only `agy` steps (`agy-med` research, `agy` read-only, `agy-neon` = `gemini-4-neon-high`, `agy-carbon` = `gemini-4-carbon-high`) run with `agy --model <id> --mode plan --dangerously-skip-permissions --print "<prompt>"` so `read_file` succeeds headlessly while keeping files read-only.
 - Call HTTP workers through `curl` from a subprocess, not python `urllib` — urllib to the same endpoint has been rejected with HTTP 403 while curl with identical headers succeeded.
 
 ## Fix loop protocol (test failures)
 
 - Triage each failing test as TEST BUG or CODE GAP before fixing anything: wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap.
 - Send test-bug failures back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use — it corrects its own helper/format mistakes far faster than rewriting the tests yourself. Keep the round budget; do not widen scope.
-- Fix code gaps yourself as the implementer, then rerun the full suite (worker tests + your scratch tests) before declaring the round closed.
+- Delegate code-gap fixes to `glm-flash` (the fixer per Standing Rule #9 — never edit source files directly as the orchestrator), then rerun the full suite (worker tests + your scratch tests) before declaring the round closed. `ds-flash` builds new features and screens only; it never receives fixes on existing files and never sits in a fix fallback list.
 
 ## Passing JSON arguments to pipeline-log.py
 
@@ -60,10 +61,12 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 - agnes and nemotron are logged as `skipped (not set up)`, never called.
 - claude headless needs stdin closed (STDIN.DEVNULL) or it prints a 3s 'no stdin data' warning; codex needs `exec --skip-git-repo-check` or it fails on untrusted directory before reaching the API.
 
-## Standing fallbacks (Ivan, 2026-11-25)
+## Standing fallbacks (Ivan, updated 2026-11-29)
 
-- Until codex resets (~2026-12-15 15:24), luna-oc substitutes wherever codex is primary (Dev 3 review, Path B steps, fix on PRD/UX docs). Log: `fallback: luna-oc (standing, codex quota)`. No park, no ask. After the reset, try codex first again and tell Ivan it is back.
-- agnes and nemotron are NOT SET UP — never recommend them until Ivan provides a call path.
+- Until `codex` resets (~2026-12-15 15:24):
+  - Non-PII / redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review, `UX #5` Big `--redacted`) use `agy-neon` (`gemini-4-neon-high`), and standard `--redacted` `UX #5` uses `agy` (`gemini-4-hydrogen-high`).
+  - Raw-PII `UX #5` merges and `Path B` / `fix` on unredacted PRD/UX docs use `luna-oc`. Log: `fallback: <alias> (standing, codex quota)`. No park, no ask. After the reset, try `codex` first again (and split Product #4 / Dev #3 with `agy-neon`) and tell Ivan it is back.
+- `agnes` and `nemotron` are NOT SET UP — never recommend them until Ivan provides a call path.
 - Reset times that cannot be queried print as "reset time unknown".
 
 ## Implemented fixes in pipeline-log.py

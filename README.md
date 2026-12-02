@@ -1,15 +1,17 @@
 # product-workspace
 
-Shared, Git-centered documentation workspace for multi-product development through Hermes-managed specialist workers (Product → UX → UI → Developer), with independent contributions from Muse and Claude Code.
+Shared, Git-centered documentation workspace for multi-product development through Orca bots (`~/.orca/bots`) and Hermes workers (Product → UX → UI → Developer), with independent contributions from Muse and Claude Code.
 
 ## Layout
 
 ```text
 global/
-  workflows/    # shared role workflows and handoff rules
-  standards/    # approvals, documentation, coding, portfolio rules
-  templates/    # manifest, brief, PRD, research, case study
-  scripts/      # task registry / file-lock helper (tasklock.py)
+  bots/         # shared To-Do spec (todo.md) + SOUL generator (soul-template.md, souls.json)
+  process/      # phase deliverables (prd, ux, ui, dev, task-logs, pipelines)
+  skills/       # canonical model pipeline & worker operations (SKILL.md)
+  standards/    # approvals, commits, documentation, handoffs, replies, app-AGENTS
+  templates/    # manifest, brief, PRD, research, decision record, case study
+  scripts/      # task registry / file-lock helper (tasklock.py), todo.py, soulgen.py
 projects/
   <project-slug>/
     manifest.yaml
@@ -28,7 +30,7 @@ indexes/
 ## Rules (summary)
 
 1. Git is the canonical source for documentation, decisions, and change history.
-2. Workers own execution and quality; MiMo/Hermes coordinates; the user alone approves stages, merges, Notion publication, and public releases.
+2. Workers own execution and quality; Orca / Hermes coordinates; the user alone approves stages, merges, Notion publication, and public releases.
 3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
 4. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
 

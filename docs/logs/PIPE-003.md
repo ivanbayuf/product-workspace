@@ -8,3 +8,9 @@
 - Next: Ivan reviews the pasted raw diff and merges bots-soul-sync. No push.
 - Round 2 (Ivan): stripped Orca-only lines from repo copies (reply-header line, ## Language, ## Never) — they stay in ~/.orca SOULs only. Amended.
 - Status: in_review
+
+## 2026-11-29 15:24 · orchestration · antigravity (Gemini 4 Hydrogen Medium) · Close stale PIPE-003 entry
+- Read: `docs/logs/PIPE-003.md`, `global/bots/`
+- Did: Marked `PIPE-003` `done` per Ivan's cleanup (`global/bots/{dev,product,ui,ux}.md` on `main` already match `bots-soul-sync`).
+- Next: —
+- Status: done

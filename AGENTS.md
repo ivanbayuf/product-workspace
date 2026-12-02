@@ -1,17 +1,17 @@
 # product-workspace — agent rules
 
-Shared, Git-centered documentation workspace for multi-product development through Hermes-managed specialist workers (Product → UX → UI → Dev), with independent contributions from Muse and Claude Code. Full context: `README.md`.
+Shared, Git-centered documentation workspace for multi-product development through Orca bots (`~/.orca/bots`) and Hermes workers (Product → UX → UI → Dev), with independent contributions from Muse and Claude Code. Full context: `README.md`.
 
 ## Layout
 
 ```text
 global/            # shared process docs, standards, templates, bots, scripts
-  workflows/       # role workflows and handoff rules
-  standards/       # approvals, documentation, coding, portfolio rules
+  bots/            # shared To-Do spec (todo.md) + SOUL generator (soul-template.md, souls.json)
+  standards/       # approvals, documentation, commits, handoffs, replies, app-AGENTS (canonical app rules)
   templates/       # manifest, brief, PRD, research, case study
-  scripts/         # tasklock.py — task registry + file locks
+  scripts/         # tasklock.py, todo.py, soulgen.py — task registry, file locks, shared to-dos, SOUL sync
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
-  process/         # role docs: prd.md, ux.md, ui.md, dev.md; pipelines.md is a pointer to SKILL.md
+  process/         # role docs: prd.md, ux.md, ui.md, dev.md, task-logs.md; pipelines.md points to SKILL.md
 projects/
   <project-slug>/
     manifest.yaml
@@ -25,6 +25,7 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ## Branches
 
 - `main` — canonical approved state. Merged only with explicit user approval.
+  - **To-Do Bot exception:** `indexes/todos.md` may be committed and pushed directly to `main` via `python3 global/scripts/todo.py ... --sync` so Orca (laptop) and Hermes (mobile) stay in sync without approval prompts.
 - `hermes/work` — shared working branch for Hermes workers. Task-scoped commits only; never force-pushed.
 - `muse/<topic>` — independent Muse proposals; user review before integration.
 - `claude/<topic>` — independent Claude Code work; direct `main` changes only with explicit user authorization.
@@ -43,5 +44,8 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`. A step is not done until its log entry is written.
 5. One active editor per file: claim it with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>` and release it when finished.
 6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
-7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM). Free models (agy, Nemotron, Agnes) get redacted summaries only.
+7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM, and all `agy*` Google AI Pro models). Free models (Nemotron, Agnes) get redacted summaries only.
 8. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
+9. **To-Do requests:** When the user asks to view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return the `todo.py digest` output verbatim (do not reformat into custom Markdown headings/lists) so Orca and Hermes match.
+11. **Reply style (all bots):** every reply follows `global/standards/replies.md`: short, direct, plain words, no jargon, no filler; confirmations are one or two lines.
+10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files.
