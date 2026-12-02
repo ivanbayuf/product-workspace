@@ -41,6 +41,7 @@ The orchestrator does not reproduce, browse or measure (SKILL.md Standing Rule #
 
 - Minor: the worker reads the code path and states the cause. No browser.
 - Medium and above: the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
+- Doc/rule-only or `product-workspace` script/bot changes: follow the reproduction and verification rules in `SKILL.md §8 'Verification'`.
 - If it does not reproduce: the worker stops without editing and reports the evidence. The orchestrator relays it in the §4 park format: (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible.
 
 ## Stage 3: Fix (one writer per file)
@@ -55,7 +56,7 @@ Multi-tier batches: all Minor items on one file in a single `delegate` call (one
 
 ## Stage 4: Verification (the worker, never the orchestrator)
 
-The worker reruns the Stage 2 repro after its fix and pastes the output. The bug is fixed only when that exact repro now passes; a green suite that never covered the bug proves nothing. No repro command: `not verified: <why>`, never a bare pass. Rules: SKILL.md §8 'Verification'.
+The worker reruns the Stage 2 repro after its fix and pastes the output (or the doc/script/bot verification required by `SKILL.md §8 'Verification'`). The bug is fixed only when that exact repro or check now passes; a green suite that never covered the bug proves nothing. No repro command: `not verified: <why>`, never a bare pass. Rules: `SKILL.md §8 'Verification'`.
 
 If verification fails:
 - Minor: one more pass by `glm-flash`. Two passes used and still failing: park and ask before `agy-med`.
@@ -74,7 +75,7 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
 | High, Dev | Dev Step 3 review by `agy-neon`, security plus acceptance criteria |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
-The reviewer fails any pass without pasted repro output. Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` becomes a NEW pending diff (section 7 rules), sent to the same tier's model, approved by the user before it is applied.
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`). Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` becomes a NEW pending diff (section 7 rules), sent to the same tier's model, approved by the user before it is applied.
 
 ## Stage 6: Log, then stop
 
