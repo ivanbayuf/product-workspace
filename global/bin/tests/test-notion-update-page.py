@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""Offline tests for global/bin/notion-update-page (PIPE-011).
+
+Everything runs inside ./.scratch/pipe011-tests/ in this worktree: throwaway git repo +
+bare file:// origin, an in-memory fake Notion. No network, no live Notion, no ~/.config,
+no /tmp.
+"""
+import copy
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+ENGINE = ROOT / "global/bin/notion-update-page"
+
+
+# ------------------------------------------------------------------ engine loader
+def _load_engine():
+    loader = importlib.machinery.SourceFileLoader("notion_update_page", str(ENGINE))
+    spec = importlib.util.spec_from_loader("notion_update_page", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="session")
+def mod():
+    return _load_engine()
+
+
+@pytest.fixture(scope="session")
+def scratch():
+    d = ROOT / ".scratch" / "pipe011-tests"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+# ------------------------------------------------------------------ fake Notion
+def rt(text, bold=False, italic=False, code=False, url=None):
+    r = {"type": "text", "text": {"content": text}, "plain_text": text,
+         "annotations": {"bold": bold, "italic": italic, "strikethrough": False,
+                         "underline": False, "code": code, "color": "default"},
+         "href": url}
+    if url:
+        r["text"]["link"] = {"url": url}
+    return r
+
+
+def table_row(*cells):
+    return {"object": "block", "type": "table_row",
+            "table_row": {"cells": [[rt(c)] for c in cells]}}
+
+
+BASE_BLOCKS = [
+    {"object": "block", "type": "heading_1",
+     "heading_1": {"rich_text": [rt("Page One")], "color": "default"}},
+    {"object": "block", "type": "paragraph",
+     "paragraph": {"rich_text": [rt("Old paragraph text.")], "color": "default"}},
+    {"object": "block", "type": "bulleted_list_item",
+     "bulleted_list_item": {"rich_text": [rt("First bullet")], "color": "default"}},
+    {"object": "block", "type": "table",
+     "table": {"table_width": 2, "has_column_header": True, "has_row_header": False},
+     "children": [table_row("A", "B"), table_row("1", "2")]},
+]
+
+SIMPLE_BLOCKS = [
+    {"object": "block", "type": "heading_1",
+     "heading_1": {"rich_text": [rt("Simple Page")], "color": "default"}},
+    {"object": "block", "type": "paragraph",
+     "paragraph": {"rich_text": [rt("Old paragraph text.")], "color": "default"}},
+    {"object": "block", "type": "bulleted_list_item",
+     "bulleted_list_item": {"rich_text": [rt("A bullet")], "color": "default"}},
+]
+
+
+class NotFound(Exception):
+    pass
+
+
+class FakeNotion:
+    def __init__(self):
+        self.pages = {}
+        self.page_children = {}
+        self.blocks = {}
+        self.children = {}
+        self.seq = 0
+        self.clock = 0
+        self.writes = 0
+        self.created_pages = []
+        self.fail_at_write = None
+        self.stale_after_writes = None
+        self._stale_served = False
+        self._stale_snapshot = None
+
+    # ---- objects
+    def _norm_rt(self, r):
+        r = copy.deepcopy(r)
+        if "plain_text" not in r:
+            r["plain_text"] = (r.get("text") or {}).get("content", "")
+        if "href" not in r:
+            link = (r.get("text") or {}).get("link") or {}
+            r["href"] = link.get("url")
+        anno = r.setdefault("annotations", {})
+        for k in ("bold", "italic", "strikethrough", "underline", "code"):
+            anno.setdefault(k, False)
+        anno.setdefault("color", "default")
+        return r
+
+    def _norm(self, obj):
+        b = copy.deepcopy(obj)
+        t = b.get("type")
+        if t == "table_row":
+            b["table_row"]["cells"] = [[self._norm_rt(x) for x in c]
+                                       for c in b["table_row"].get("cells", [])]
+        elif isinstance(b.get(t), dict) and "rich_text" in b[t]:
+            b[t]["rich_text"] = [self._norm_rt(x) for x in b[t]["rich_text"]]
+        b.pop("id", None)
+        b["object"] = "block"
+        return b
+
+    def _ts(self):
+        self.clock += 1
+        return "2026-11-27T12:%02d:%02d.000Z" % ((self.clock // 60) % 60, self.clock % 60)
+
+    def _new_block(self, obj, parent):
+        bid = "blk%d" % self.seq
+        self.seq += 1
+        b = self._norm(obj)
+        kids = b.pop("children", [])
+        self.children[bid] = []
+        self.blocks[bid] = {"id": bid, "type": b["type"], "block": b, "parent": parent}
+        for child in kids:
+            self.children[bid].append(self._new_block(child, bid))
+        return bid
+
+    def render(self, bid):
+        b = copy.deepcopy(self.blocks[bid]["block"])
+        b["id"] = bid
+        b["object"] = "block"
+        b["has_children"] = bool(self.children.get(bid))
+        return b
+
+    def add_page(self, pid, blocks, last_edited="2026-11-20T10:00:00.000Z"):
+        self.pages[pid] = {"id": pid, "last_edited_time": last_edited, "archived": False,
+                           "properties": {}}
+        self.page_children[pid] = [self._new_block(b, pid) for b in blocks]
+        return pid
+
+    def _page_of(self, bid):
+        p = bid
+        while p not in self.pages:
+            p = self.blocks[p]["parent"]
+        return p
+
+    def _maybe_fail(self):
+        if self.fail_at_write is not None and self.writes >= self.fail_at_write:
+            self.fail_at_write = None
+            raise RuntimeError("forced Notion write failure")
+
+    # ---- http surface
+    def http(self, method, url, token=None, payload=None, headers=None):
+        assert url.startswith("https://api.notion.com/v1/"), url
+        path = url[len("https://api.notion.com/v1/"):].split("?")[0]
+        return self.handle(method, path, payload)
+
+    def handle(self, method, path, payload):
+        parts = [p for p in path.strip("/").split("/") if p]
+        if method == "GET" and parts[0] == "pages" and len(parts) == 2:
+            pid = parts[1]
+            if pid not in self.pages or self.pages[pid]["archived"]:
+                raise NotFound(pid)
+            return copy.deepcopy(self.pages[pid])
+        if method == "POST" and parts == ["pages"]:
+            return self._create_page(payload or {})
+        if method == "PATCH" and parts[0] == "pages" and len(parts) == 2:
+            pid = parts[1]
+            if pid not in self.pages:
+                raise NotFound(pid)
+            self._maybe_fail()
+            if (payload or {}).get("archived"):
+                self.pages[pid]["archived"] = True
+            self.writes += 1
+            return copy.deepcopy(self.pages[pid])
+        if method == "GET" and parts[0] == "blocks" and parts[2:] == ["children"]:
+            bid = parts[1]
+            ids = self.page_children.get(bid) if bid in self.pages else self.children.get(bid)
+            if ids is None:
+                raise NotFound(bid)
+            if (self.stale_after_writes is not None and bid in self.pages
+                    and self.writes >= self.stale_after_writes
+                    and not self._stale_served):
+                self._stale_served = True
+                return {"results": copy.deepcopy(self._stale_snapshot),
+                        "has_more": False}
+            return {"results": [self.render(i) for i in ids], "has_more": False}
+        if method == "PATCH" and parts[0] == "blocks" and parts[2:] == ["children"]:
+            bid = parts[1]
+            if bid in self.pages:
+                target = self.page_children.setdefault(bid, [])
+            elif bid in self.children:
+                target = self.children[bid]
+            else:
+                raise NotFound(bid)
+            self._maybe_fail()
+            for child in (payload or {}).get("children", []):
+                target.append(self._new_block(child, bid))
+            self.writes += 1
+            if bid in self.pages:
+                self.pages[bid]["last_edited_time"] = self._ts()
+            else:
+                self.pages[self._page_of(bid)]["last_edited_time"] = self._ts()
+            return {"results": [self.render(i) for i in target], "has_more": False}
+        if method == "PATCH" and parts[0] == "blocks" and len(parts) == 2:
+            bid = parts[1]
+            if bid not in self.blocks:
+                raise NotFound(bid)
+            self._maybe_fail()
+            b = self._norm(payload or {})
+            b["id"] = bid
+            self.blocks[bid]["block"] = b
+            self.blocks[bid]["type"] = b["type"]
+            self.writes += 1
+            self.pages[self._page_of(bid)]["last_edited_time"] = self._ts()
+            return b
+        if method == "DELETE" and parts[0] == "blocks" and len(parts) == 2:
+            bid = parts[1]
+            if bid not in self.blocks:
+                raise NotFound(bid)
+            self._maybe_fail()
+            parent = self.blocks[bid]["parent"]
+            target = self.page_children[parent] if parent in self.pages else self.children[parent]
+            target.remove(bid)
+            self._drop(bid)
+            self.writes += 1
+            return {"archived": True}
+        raise AssertionError("unhandled fake Notion call: %s %s" % (method, path))
+
+    def _drop(self, bid):
+        for k in self.children.pop(bid, []):
+            self._drop(k)
+        self.blocks.pop(bid, None)
+
+    def _create_page(self, payload):
+        self._maybe_fail()
+        pid = "page%d" % self.seq
+        self.seq += 1
+        self.pages[pid] = {"id": pid, "last_edited_time": self._ts(), "archived": False,
+                           "properties": payload.get("properties", {})}
+        self.page_children[pid] = [self._new_block(c, pid)
+                                   for c in payload.get("children", [])]
+        self.created_pages.append(pid)
+        self.writes += 1
+        return copy.deepcopy(self.pages[pid])
+
+    def snapshot_page(self, pid):
+        return list(self.page_children[pid])
+
+
+# ------------------------------------------------------------------ fixtures / helpers
+FIXTURE_MD = """# Title One
+## Title Two
+### Title Three
+
+**Bold** and *italic* and `inline code` here.
+
+- Parent bullet
+  - Child bullet one
+  - Child bullet two
+
+| Name | Value |
+|---|---|
+| alpha | 1 |
+| beta | 2 |
+
+[Example](https://example.com/page)"""
+
+BASE_MD = """# Page One
+
+Old paragraph text.
+
+- First bullet
+"""
+
+DRAFT_MD = """# Page One
+
+Intro line on the draft.
+
+## Section
+
+**Bold** and *italic* and `code`.
+
+- New parent
+  - New child
+"""
+
+SIMPLE_BASE_MD = """# Simple Page
+
+Old paragraph text.
+
+- A bullet
+"""
+
+SIMPLE_DRAFT_MD = """# Simple Page
+
+Intro line on the draft.
+
+- A bullet
+"""
+
+
+def git(cwd, *args, check=True):
+    r = subprocess.run(["git", "-C", str(cwd)] + list(args), text=True, capture_output=True)
+    if check and r.returncode != 0:
+        raise AssertionError("git %s failed: %s" % (" ".join(args), r.stderr))
+    return r.stdout.strip()
+
+
+def draft_hash(proj):
+    return git(proj, "rev-parse", "draft")
+
+
+def run(mod, argv):
+    old_argv, old_cwd = sys.argv, os.getcwd()
+    out, err = io.StringIO(), io.StringIO()
+    sys.argv = ["notion-update-page"] + argv
+    code = 0
+    try:
+        with redirect_stdout(out), redirect_stderr(err):
+            mod.main()
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    finally:
+        sys.argv, _ = old_argv, os.chdir(old_cwd)
+    return code, out.getvalue(), err.getvalue()
+
+
+def update_plan(fake, page_id="pg1"):
+    para_id = fake.page_children[page_id][1]
+    return {"page": "2.3",
+            "ops": [{"action": "replace", "old_block_ids": [para_id],
+                     "draft_lines": [3, 3]}],
+            "changelog_entry": "2026-11-27 — Draft applied",
+            "confidence": "clear", "notes": ""}
+
+
+def build_env(mod, base, mode="update", simple=False):
+    base.mkdir(parents=True, exist_ok=True)
+    origin = base / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+    proj = base / "proj"
+    proj.mkdir()
+    git(proj, "init", "-q", "-b", "main")
+    git(proj, "config", "user.email", "test@example.invalid")
+    git(proj, "config", "user.name", "Pipe 011 Test")
+    (proj / "docs/define").mkdir(parents=True)
+    tok = base / "token.txt"
+    tok.write_text("test-token\n")
+    os.chmod(tok, 0o600)
+
+    fake = FakeNotion()
+    mod.http = fake.http
+    page_key, md_path = "2.3", "docs/define/page.md"
+    if mode == "update":
+        pid = fake.add_page("pg1", copy.deepcopy(SIMPLE_BLOCKS if simple else BASE_BLOCKS))
+        (proj / md_path).write_text(SIMPLE_BASE_MD if simple else BASE_MD)
+        _, rendered = mod.fetch_page("tok", pid)
+        entry = {"key": page_key, "md_path": md_path, "page_id": pid,
+                 "baseline_last_edited": fake.pages[pid]["last_edited_time"],
+                 "baseline_hash": mod.page_hash(rendered)}
+    else:
+        pid = None
+        md_path = "docs/define/new.md"
+        fake.add_page("parent1", [])
+        entry = {"key": "new-page", "md_path": md_path, "create": True,
+                 "parent_page_id": "parent1", "title": "New Page"}
+        page_key = "new-page"
+    cfg = {"branch": "main", "token_file": str(tok), "backup_dir": str(base / "backups"),
+           "history_file": "docs/define/update-history.json", "pages": [entry]}
+    (proj / ".notion-update.json").write_text(json.dumps(cfg, indent=1) + "\n")
+
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "base")
+    git(proj, "remote", "add", "origin", str(origin))
+    git(proj, "push", "-q", "-u", "origin", "main")
+
+    git(proj, "checkout", "-q", "-b", "draft")
+    if mode == "update":
+        (proj / md_path).write_text(SIMPLE_DRAFT_MD if simple else DRAFT_MD)
+    else:
+        (proj / md_path).write_text(FIXTURE_MD)
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "draft")
+    git(proj, "push", "-q", "-u", "origin", "draft")
+    git(proj, "checkout", "-q", "main")
+
+    return {"base": base, "proj": proj, "origin": origin, "fake": fake,
+            "key": page_key, "md_path": md_path, "page_id": pid}
+
+
+def rewrite_branch_md(env, branch, text):
+    proj = env["proj"]
+    git(proj, "checkout", "-q", branch)
+    (proj / env["md_path"]).write_text(text)
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "rewrite %s md" % branch)
+    git(proj, "push", "-q", "origin", branch)
+    git(proj, "checkout", "-q", "main")
+
+
+def common_args(env, *extra):
+    return ["--project", str(env["proj"]), "--from-draft", "draft",
+            "--page", env["key"]] + list(extra)
+
+
+def page_signature(mod, env):
+    pid = env["page_id"] or env["fake"].created_pages[-1]
+    _, rendered = mod.fetch_page("tok", pid)
+    sigs = []
+    for r in rendered:
+        kids = mod.get_children("tok", r["id"]) if r["block"].get("has_children") else []
+        sigs.append((mod.block_sig(r["block"]), tuple(mod.block_sig(k) for k in kids)))
+    return sigs
+
+
+# ------------------------------------------------------------------ 1. formatting fidelity
+def test_formatting_fidelity_is_deterministic(mod):
+    lines = FIXTURE_MD.splitlines()
+    first = mod.build_create_blocks(lines)
+    second = mod.build_create_blocks(lines)
+    assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+    types = [e["block"]["type"] for e in first]
+    assert types[:6] == ["heading_1", "heading_2", "heading_3", "paragraph",
+                         "bulleted_list_item", "table"]
+
+    bold_italic = next(e["block"] for e in first
+                       if e["block"]["type"] == "paragraph"
+                       and any(r.get("annotations", {}).get("bold")
+                               for r in e["block"]["paragraph"]["rich_text"]))
+    runs = bold_italic["paragraph"]["rich_text"]
+    assert any(r["annotations"]["bold"] and r["text"]["content"] == "Bold" for r in runs)
+    assert any(r["annotations"]["italic"] and r["text"]["content"] == "italic" for r in runs)
+    assert any(r["annotations"]["code"] and r["text"]["content"] == "inline code"
+               for r in runs)
+
+    nested = next(e for e in first if e["block"]["type"] == "bulleted_list_item")
+    assert [c["bulleted_list_item"]["rich_text"][0]["text"]["content"]
+            for c in nested["children"]] == ["Child bullet one", "Child bullet two"]
+
+    table = next(e for e in first if e["block"]["type"] == "table")
+    assert table["block"]["table"]["table_width"] == 2
+    assert len(table["children"]) == 3  # header + 2 data rows (separator skipped)
+
+    link = next(e["block"] for e in first if e["block"]["type"] == "paragraph"
+                and e["block"]["paragraph"]["rich_text"][0].get("text", {})
+                .get("link", {}).get("url"))
+    assert link["paragraph"]["rich_text"][0]["text"]["link"]["url"] == \
+        "https://example.com/page"
+
+
+# ------------------------------------------------------------------ 2. preview + Go gate
+def test_preview_asks_go_and_writes_nothing(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "go-gate")
+    monkeypatch.setattr(mod, "call_writer",
+                        lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
+    code, out, err = run(mod, common_args(env, "publish",
+                                          draft_hash(env["proj"]), "apply"))
+    assert code == 3, err
+    assert "Ready to publish? Go?" in out
+    assert env["fake"].writes == 0
+
+
+# ------------------------------------------------------------------ 3. dry-run
+def test_dry_run_writes_nothing(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "dryrun")
+    monkeypatch.setattr(mod, "call_writer",
+                        lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
+    for _ in range(2):
+        code, out, err = run(mod, common_args(env, "--dry-run", "publish",
+                                              draft_hash(env["proj"]), "apply"))
+        assert code == 0, err
+        assert "PREVIEW" in out
+    assert env["fake"].writes == 0
+
+
+# ------------------------------------------------------------------ 4. publish
+def test_publish_applies_verifies_and_pushes(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "publish-ok")
+    monkeypatch.setattr(mod, "call_writer",
+                        lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
+    before = env["fake"].writes
+    code, out, err = run(mod, common_args(env, "--yes", "publish",
+                                          draft_hash(env["proj"]), "apply"))
+    assert code == 0, err
+    assert env["fake"].writes > before
+    assert "Notion write verified" in out
+
+    rendered_text = " ".join(r["md"] for r in mod.fetch_page("tok", "pg1")[1])
+    assert "Intro line on the draft." in rendered_text
+
+    cfg = json.loads((env["proj"] / ".notion-update.json").read_text())
+    page = cfg["pages"][0]
+    assert page["baseline_last_edited"] == env["fake"].pages["pg1"]["last_edited_time"]
+    hist = json.loads((env["proj"] / "docs/define/update-history.json").read_text())
+    assert hist[-1]["page"] == env["key"]
+    assert git(env["proj"], "rev-parse", "HEAD") == git(env["proj"], "rev-parse", "origin/main")
+    assert "notion-update" in git(env["proj"], "log", "-1", "--pretty=%s")
+
+
+# ------------------------------------------------------------------ 6. staleness
+def test_stale_page_refused(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "stale")
+    monkeypatch.setattr(mod, "call_writer",
+                        lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
+    env["fake"].pages["pg1"]["last_edited_time"] = "2099-01-01T00:00:00.000Z"
+    writes = env["fake"].writes
+    code, out, err = run(mod, common_args(env, "--yes", "publish",
+                                          draft_hash(env["proj"]), "apply"))
+    assert code == 1, err
+    assert "changed in Notion" in err
+    assert env["fake"].writes == writes
+
+
+# ------------------------------------------------------------------ 7. rollback
+def test_readback_failure_rolls_back_notion_and_git(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "rollback", simple=True)
+    monkeypatch.setattr(mod, "call_writer",
+                        lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
+    before_sig = page_signature(mod, env)
+    before_head = git(env["proj"], "rev-parse", "HEAD")
+    snap = env["fake"].snapshot_page("pg1")
+    env["fake"]._stale_snapshot = [env["fake"].render(i) for i in snap]
+    env["fake"].stale_after_writes = env["fake"].writes + 1  # first apply write
+    code, out, err = run(mod, common_args(env, "--yes", "publish",
+                                          draft_hash(env["proj"]), "apply"))
+    assert code == 1, err
+    assert "read-back mismatch" in err
+    assert page_signature(mod, env) == before_sig
+    assert git(env["proj"], "rev-parse", "HEAD") == before_head
+    assert git(env["proj"], "status", "--porcelain") == ""
+
+
+# ------------------------------------------------------------------ 8. create
+def test_create_builds_page_flat_then_children(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "create", mode="create")
+    code, out, err = run(mod, common_args(env, "--yes", "create",
+                                          draft_hash(env["proj"]), "build the page"))
+    assert code == 0, err
+    pid = env["fake"].created_pages[-1]
+    assert env["fake"].pages[pid]["archived"] is False
+
+    _, rendered = mod.fetch_page("tok", pid)
+    types = [r["type"] for r in rendered]
+    assert types[:4] == ["heading_1", "heading_2", "heading_3", "paragraph"]
+    assert "table" in types and "bulleted_list_item" in types
+
+    table = next(r for r in rendered if r["type"] == "table")
+    assert len(mod.get_children("tok", table["id"])) == 3
+    parent_bullet = next(r for r in rendered if r["type"] == "bulleted_list_item")
+    assert len(mod.get_children("tok", parent_bullet["id"])) == 2
+
+    cfg = json.loads((env["proj"] / ".notion-update.json").read_text())
+    entry = cfg["pages"][0]
+    assert entry["page_id"] == pid
+    assert entry["baseline_last_edited"] == env["fake"].pages[pid]["last_edited_time"]
+    assert entry["baseline_hash"]
+    hist = json.loads((env["proj"] / "docs/define/update-history.json").read_text())
+    assert hist[-1]["page_id"] == pid
+    md = (env["proj"] / "docs/define/new.md").read_text()
+    assert "NOTION_BASELINE page_id=%s" % pid in md
+    assert git(env["proj"], "rev-parse", "HEAD") == git(env["proj"], "rev-parse", "origin/main")
+
+
+def test_create_asks_go_and_dry_run_writes_nothing(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "create-go", mode="create")
+    code, out, err = run(mod, common_args(env, "create",
+                                          draft_hash(env["proj"]), "build"))
+    assert code == 3, err
+    assert "Ready to publish? Go?" in out
+    assert env["fake"].created_pages == []
+    code, out, err = run(mod, common_args(env, "--dry-run", "create",
+                                          draft_hash(env["proj"]), "build"))
+    assert code == 0, err
+    assert "CREATE PREVIEW" in out
+    assert env["fake"].created_pages == []
+
+
+def test_create_archives_page_on_verify_failure(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "create-rollback", mode="create")
+    before_head = git(env["proj"], "rev-parse", "HEAD")
+
+    def boom(*a, **k):
+        mod.die("forced read-back mismatch")
+
+    monkeypatch.setattr(mod, "verify_create", boom)
+    code, out, err = run(mod, common_args(env, "--yes", "create",
+                                          draft_hash(env["proj"]), "build"))
+    assert code == 1, err
+    pid = env["fake"].created_pages[-1]
+    assert env["fake"].pages[pid]["archived"] is True
+    assert git(env["proj"], "rev-parse", "HEAD") == before_head
+    entry = json.loads((env["proj"] / ".notion-update.json").read_text())["pages"][0]
+    assert "page_id" not in entry
+
+
+def test_create_refuses_unregistered_duplicate(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "create-dup", mode="create")
+    fake = env["fake"]
+    fake.page_children["parent1"].append(fake._new_block(
+        {"object": "block", "type": "child_page",
+         "child_page": {"title": "New Page"}}, "parent1"))
+    before_head = git(env["proj"], "rev-parse", "HEAD")
+    code, out, err = run(mod, common_args(env, "--yes", "create",
+                                          draft_hash(env["proj"]), "build"))
+    assert code == 1, err
+    assert "already exists" in err
+    assert fake.created_pages == []
+    assert git(env["proj"], "rev-parse", "HEAD") == before_head
+
+
+def test_create_patch_failure_archives_page(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "create-patch-fail", mode="create")
+    before_head = git(env["proj"], "rev-parse", "HEAD")
+    env["fake"].fail_at_write = 1  # POST succeeds, the first block PATCH fails
+    with pytest.raises(RuntimeError):
+        run(mod, common_args(env, "--yes", "create",
+                             draft_hash(env["proj"]), "build"))
+    pid = env["fake"].created_pages[-1]
+    assert env["fake"].pages[pid]["archived"] is True
+    assert git(env["proj"], "rev-parse", "HEAD") == before_head
+    entry = json.loads((env["proj"] / ".notion-update.json").read_text())["pages"][0]
+    assert "page_id" not in entry
+
+
+def test_fenced_code_refused_for_create_and_update(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "fence-create", mode="create")
+    rewrite_branch_md(env, "draft",
+                      "# New Page\n\n```python\nprint('x')\n```\n")
+    code, out, err = run(mod, common_args(env, "--yes", "create",
+                                          draft_hash(env["proj"]), "build"))
+    assert code == 1, err
+    assert "fenced code" in err
+    assert env["fake"].created_pages == []
+
+    env2 = build_env(mod, scratch / "fence-update")
+    rewrite_branch_md(env2, "draft",
+                      SIMPLE_DRAFT_MD + "\n```sh\necho hi\n```\n")
+    code, out, err = run(mod, common_args(env2, "--yes", "publish",
+                                          draft_hash(env2["proj"]), "apply"))
+    assert code == 1, err
+    assert "fenced code" in err
+
+
+# ------------------------------------------------------------------ 9. writer key
+def test_opencode_key_env_then_file(mod, scratch, monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "env-key")
+    assert mod.opencode_key() == "env-key"
+
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    env_file = scratch / "fake-hermes.env"
+    env_file.write_text("OTHER=1\nOPENCODE_API_KEY=file-key\n")
+    monkeypatch.setattr(mod, "OPENCODE_ENV_FILE", str(env_file))
+    assert mod.opencode_key() == "file-key"
+
+    env_file.write_text("OTHER=1\n")
+    with pytest.raises(SystemExit):
+        mod.opencode_key()
+

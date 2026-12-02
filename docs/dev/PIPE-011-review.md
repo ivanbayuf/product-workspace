@@ -1,0 +1,18 @@
+# PIPE-011 review
+
+## Change summary
+
+The updater adds saved plan artifacts, Ed25519 SSHSIG approval, expiry and replay checks, and a CREATE flow that converts draft Markdown into Notion blocks. It also adds a Mac environment-variable fallback for the writer key and enforces mode-600 token files. The diff leaves the listed formatting and rendering functions untouched; the normal Hermes request, draft-hash, and preview gates remain in place. It also changes the post-publish baseline refresh from amending a commit to making a new commit and pushing it.
+
+## Findings
+
+- **High — CREATE does not check whether the page already exists in Notion.** It refuses when the configured entry already has a `page_id`, but the diff contains no live lookup for an existing page without a recorded ID. That leaves the duplicate-page case the brief explicitly says to refuse.
+- **High — CREATE approval does not enforce the signed destination and title.** The artifact records `parent_page_id` and `title`, but publish uses the current config values and does not compare them with the artifact. A config change after signing can therefore redirect the create. For updates, publish re-resolves the saved plan and checks its hash, but does not verify that the artifact’s `resolved` field matches those re-resolved operations. These checks leave room for the displayed resolved changes or signed destination to differ from what is applied.
+- **High — CREATE rollback does not cover all failures after POST.** The page ID is captured inside `create_page`, but errors during subsequent top-level or child PATCH calls can occur before that function returns, with no archive handler around it. The outer handler archives only when `verify_create` raises `SystemExit`; other read-back or Notion errors can also leave a newly created page behind.
+- **Medium — fenced code is silently converted to paragraphs.** The summary and test confirm this behavior, but the brief requires unsupported create content to fail explicitly rather than degrade. The test validates the conversion instead of the required refusal.
+- **Medium — some tests do not prove the named scenario.** The “different plan” test changes only `changelog_entry`, not the resolved operations; it demonstrates rejection of altered signed bytes, but not rejection of different proposed changes specifically. The CREATE archive test forces `verify_create` to raise, so it checks that handler branch but not rollback after an actual read-back mismatch or a failure during PATCH. There is no test for an already-existing unregistered Notion page or a mismatched configured approval principal.
+- **Risk — failed CREATE can discard unrelated local edits.** The push-failure handler runs `git reset --hard` to the prior commit. No clean-worktree guard is visible in this diff; if unrelated dirty files are present, that reset could erase them.
+
+The approval checks otherwise appear to require `--plan-file`, fail closed without `orca_allowed_signers`, use the fixed namespace, check the configured principal, return exit 5 on approval failures, enforce the 24-hour age limit, and reject previously used `plan_sha256` values. Verification signs the plan file bytes; the tests use a throwaway key, route Notion HTTP through the fake, and use a bare `file://` Git remote. I found no private-key access or `~/.config` writes in the test file. The supplied test status is 18/18, 11/11, and 60 checks across 15 cases; the summary and log instead report 16/16 delegate-fallback cases, so reconcile that count.
+
+Safe to approve: no, because CREATE can duplicate an existing page, apply a destination or resolved plan different from the artifact fields, and leave a partial page after failures.
