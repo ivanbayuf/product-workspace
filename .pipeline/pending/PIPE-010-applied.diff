@@ -1,0 +1,44 @@
+diff --git a/global/bin/orca-kit-lib.sh b/global/bin/orca-kit-lib.sh
+index 8894d75..a61d61a 100755
+--- a/global/bin/orca-kit-lib.sh
++++ b/global/bin/orca-kit-lib.sh
+@@ -3,8 +3,15 @@
+ 
+ # A caller-provided KIT_HOME wins (the tests point it inside the worktree).
+ KIT_HOME="${KIT_HOME:-${ORCA_KIT_HOME:-$HOME/.config/orca-kit}}"
++# Model settings: the per-machine copy wins; without one, fall back to the repo
++# copy (../config/models.env) so a single checked-in file serves Mac + VPS.
++_kit_models="$KIT_HOME/models.env"
++if [ ! -f "$_kit_models" ]; then
++  _repo_models="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/models.env"
++  [ -f "$_repo_models" ] && _kit_models="$_repo_models"
++fi
+ # shellcheck source=/dev/null
+-[ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
++[ -f "$_kit_models" ] && . "$_kit_models"
+ # shellcheck source=/dev/null
+ [ -f "$KIT_HOME/keys.env" ] && { set -a; . "$KIT_HOME/keys.env"; set +a; }
+ 
+diff --git a/global/config/models.env b/global/config/models.env
+index 605d98d..40dd2d3 100644
+--- a/global/config/models.env
++++ b/global/config/models.env
+@@ -39,6 +39,15 @@ CRITICS_UX="ds-flash glm-flash"                      # = SKILL.md §3 UX critiqu
+ CRITICS_DEV="luna-oc"                                # SKILL.md §3 Dev review = Luna only; standing swap while codex is out of quota — set back to "codex" after ~2026-12-15
+ OPTIONAL_CRITICS="nemotron agnes"   # add one with: critique <file> --extra nemotron
+ 
+-# --- Where things live ---
+-CODE_DIR="$HOME/code"
+-PROCESS_DIR="$HOME/code/product-workspace/global/process"
++# --- Where things live (one file for Mac + VPS) ---
++# Workspace root: first of these paths that exists on this machine
++# (Mac: ~/code/product-workspace, VPS: ~/product-workspace).
++# Pre-set WS_ROOT in the environment to force one.
++_ws_root=""
++for _ws in "$HOME/code/product-workspace" "$HOME/product-workspace"; do
++  if [ -d "$_ws" ]; then _ws_root="$_ws"; break; fi
++done
++[ -n "$_ws_root" ] || _ws_root="$HOME/product-workspace"   # created on first use
++WS_ROOT="${WS_ROOT:-$_ws_root}"
++CODE_DIR="$WS_ROOT"
++PROCESS_DIR="$WS_ROOT/global/process"
