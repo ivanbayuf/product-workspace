@@ -6,10 +6,12 @@ Shared, Git-centered documentation workspace for multi-product development throu
 
 ```text
 global/
-  workflows/    # shared role workflows and handoff rules
-  standards/    # approvals, documentation, coding, portfolio rules
-  templates/    # manifest, brief, PRD, research, case study
-  scripts/      # task registry / file-lock helper (tasklock.py)
+  bots/         # shared To-Do spec (todo.md) + SOUL generator (soul-template.md, souls.json)
+  process/      # phase deliverables (prd, ux, ui, dev, task-logs, pipelines)
+  skills/       # canonical model pipeline & worker operations (SKILL.md)
+  standards/    # approvals, commits, documentation, handoffs, replies, app-AGENTS
+  templates/    # manifest, brief, PRD, research, decision record, case study
+  scripts/      # task registry / file-lock helper (tasklock.py), todo.py, soulgen.py
 projects/
   <project-slug>/
     manifest.yaml

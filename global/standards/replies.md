@@ -1,6 +1,6 @@
 # Reply Style Standard
 
-Applies to every agent that talks to the user in chat: every Orca bot (`global/bots/*.md`) and every Hermes profile.
+Applies to every agent that talks to the user in chat: every Orca bot (`~/.orca/bots/*/SOUL.md`) and every Hermes profile.
 
 1. **Short and direct.** Answer in the fewest lines that carry the decision, the result, or the next action. No preamble, no restating the question, no replaying what was already said.
 2. **Plain words.** A non-expert must understand it first time. If a technical term is unavoidable, explain it in the same sentence.
