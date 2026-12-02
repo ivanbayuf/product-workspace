@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# repo-guard-autobind: give every Hermes profile a repo-guard binding, automatically.
+#
+# Safety rules (deliberate):
+#   - never touches a profile that already has a binding (idempotent, no rewrites)
+#   - binds only when EXACTLY ONE git checkout with a github origin matches the
+#     profile name (exact, or <profile>-<suffix>); zero or several candidates
+#     means "leave unbound and say so" - a wrong binding would grant access to
+#     code the bot does not own
+#   - read-only until it writes that single profile's project.yaml via
+#     `repo-guard bind`
+#
+# usage: repo-guard-autobind [--profile NAME] [--all] [--dry-run] [--json]
+
+set -uo pipefail
+
+GUARD="$(cd "$(dirname "$0")" && pwd)/repo-guard"
+if [[ ! -x "$GUARD" ]]; then
+    GUARD="/home/ubuntu/product-workspace/global/bin/repo-guard"
+fi
+if [[ ! -x "$GUARD" ]]; then
+    echo "repo-guard-autobind: cannot find repo-guard next to this script" >&2
+    exit 2
+fi
+
+HERMES_ROOT="${HERMES_HOME:-$HOME/.hermes}"
+HERMES_ROOT="${HERMES_ROOT%/profiles/*}"
+
+SCAN_ROOTS=("$HOME" "$HOME/apps" "$HOME/projects" "$HOME/code" "$HOME/work")
+EXCLUDE_RE='^('"$(printf '%s|' "${HOME}/.hermes" "${HOME}/.cache" "${HOME}/.local" "${HOME}/.config" "${HOME}/.claude" "${HOME}/.gemini" | sed 's/|$//')"')'
+
+PROFILE=""
+ALL=0
+DRY=0
+JSON=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --profile) PROFILE="${2:-}"; shift 2 ;;
+        --profile=*) PROFILE="${1#*=}"; shift ;;
+        --all) ALL=1; shift ;;
+        --dry-run) DRY=1; shift ;;
+        --json) JSON=1; shift ;;
+        -h|--help)
+            echo "usage: repo-guard-autobind [--profile NAME] [--all] [--dry-run] [--json]"
+            exit 0 ;;
+        *) echo "repo-guard-autobind: unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+
+if [[ $ALL -eq 0 && -z "$PROFILE" ]]; then
+    echo "usage: repo-guard-autobind [--profile NAME] [--all] [--dry-run] [--json]" >&2
+    exit 2
+fi
+
+norm() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g; s/^-//; s/-$//'; }
+
+# A profile "has a binding" when its project.yaml exists and lists a project.
+has_binding() {
+    local p="$1"
+    "$GUARD" show --profile "$p" --json 2>/dev/null \
+        | python3 -c 'import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(1)
+sys.exit(0 if d.get("projects") else 1)'
+}
+
+# Print "<dir>|<repo-url>|<slug>" for the single matching checkout, or nothing.
+find_candidate() {
+    local prof="$1" base d name url hits=()
+    prof="$(norm "$prof")"
+    for root in "${SCAN_ROOTS[@]}"; do
+        [[ -d "$root" ]] || continue
+        for d in "$root"/*/; do
+            d="${d%/}"
+            [[ "$d" =~ $EXCLUDE_RE ]] && continue
+            [[ -d "$d/.git" ]] || continue
+            name="$(norm "$(basename "$d")")"
+            if [[ "$name" == "$prof" || "$name" == "$prof"-* ]]; then
+                url="$(git -C "$d" remote get-url origin 2>/dev/null || true)"
+                [[ "$url" == *github.com* ]] || continue
+                hits+=("$d|$url|$name")
+            fi
+        done
+    done
+    # de-duplicate (same path can be reachable from two roots)
+    local uniq
+    uniq="$(printf '%s\n' "${hits[@]:-}" | awk 'NF' | sort -u)"
+    local count
+    count="$(printf '%s\n' "$uniq" | awk 'NF' | wc -l | tr -d ' ')"
+    if [[ "$count" == "1" ]]; then
+        printf '%s' "$uniq"
+    elif [[ "$count" -gt 1 ]]; then
+        printf 'AMBIGUOUS:%s' "$count"
+    fi
+}
+
+run_one() {
+    local p="$1" cand dir url slug result status
+
+    if has_binding "$p"; then
+        echo "already-bound  $p"
+        return 0
+    fi
+
+    cand="$(find_candidate "$p")"
+    if [[ -z "$cand" ]]; then
+        echo "no-repo        $p   (unbound: no git checkout named like the profile)"
+        return 0
+    fi
+    if [[ "$cand" == AMBIGUOUS:* ]]; then
+        echo "ambiguous      $p   (unbound: ${cand#AMBIGUOUS:} matching checkouts, bind by hand)"
+        return 0
+    fi
+
+    dir="${cand%%|*}"
+    url="${cand#*|}"
+    url="${url%%|*}"
+    slug="$(basename "$dir" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]\+/-/g')"
+
+    if [[ $DRY -eq 1 ]]; then
+        echo "would-bind     $p -> $dir ($slug)"
+        return 0
+    fi
+
+    if result="$("$GUARD" bind --profile "$p" --project "$slug" --repo "$url" \
+            --workdir "$dir" --set-active 2>&1)"; then
+        echo "bound          $p -> $dir ($slug)"
+    else
+        echo "bind-failed    $p   ($result)"
+        return 1
+    fi
+}
+
+targets=()
+if [[ $ALL -eq 1 ]]; then
+    targets+=("default")
+    for d in "$HERMES_ROOT"/profiles/*/; do
+        [[ -d "$d" ]] || continue
+        targets+=("$(basename "$d")")
+    done
+else
+    targets+=("$PROFILE")
+fi
+
+rc=0
+for p in "${targets[@]}"; do
+    run_one "$p" || rc=1
+done
+
+exit $rc
