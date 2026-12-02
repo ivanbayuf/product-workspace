@@ -536,11 +536,12 @@
       "scope": "",
       "files": [
         "global/skills/multi-model-pipeline/SKILL.md",
-        "global/config/models.env"
+        "global/config/models.env",
+        "docs/logs/PIPE-034.md"
       ],
       "status": "done",
       "created": "2026-12-02T09:55:19+00:00",
-      "updated": "2026-12-02T09:58:43+00:00"
+      "updated": "2026-12-02T09:59:32+00:00"
     }
   ],
   "locks": []

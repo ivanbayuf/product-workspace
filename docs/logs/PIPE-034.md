@@ -9,3 +9,11 @@
 - Decided: Ivan approved the swap and asked for the `agy` model to be named explicitly (2026-12-02)
 - Next: merge to main and push so Hermes picks it up; retest on one real screen before further changes
 - Status: done
+
+## 2026-12-02 16:59 · docs · claude-code · close-out
+- Read: `docs/logs/PIPE-034.md`, merge commit `8804eb7`
+- Did: merged `ui-step6-luna` (`8677f0a`) into `main` with --no-ff (`8804eb7`) and pushed to `origin/main`
+- Found: 11/11 pipeline-log tests, 179/179 delegate-fallback checks, `orca-kit-doctor` all good; only untracked `.orca/` left in the checkout
+- Decided: —
+- Next: Hermes pulls `origin/main`; retest step 6 on one real screen before further changes
+- Status: done
