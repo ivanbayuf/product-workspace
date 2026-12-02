@@ -6,12 +6,12 @@ Shared, Git-centered documentation workspace for multi-product development throu
 
 ```text
 global/            # shared process docs, standards, templates, bots, scripts
-  workflows/       # role workflows and handoff rules
-  standards/       # approvals, documentation, commits, task-logs, app-AGENTS (canonical app rules)
+  bots/            # shared To-Do spec (todo.md) + SOUL generator (soul-template.md, souls.json)
+  standards/       # approvals, documentation, commits, handoffs, replies, app-AGENTS (canonical app rules)
   templates/       # manifest, brief, PRD, research, case study
-  scripts/         # tasklock.py — task registry + file locks
+  scripts/         # tasklock.py, todo.py, soulgen.py — task registry, file locks, shared to-dos, SOUL sync
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
-  process/         # role docs: prd.md, ux.md, ui.md, dev.md; pipelines.md is a pointer to SKILL.md
+  process/         # role docs: prd.md, ux.md, ui.md, dev.md, task-logs.md; pipelines.md points to SKILL.md
 projects/
   <project-slug>/
     manifest.yaml
@@ -48,4 +48,4 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 8. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
 9. **To-Do requests:** When the user asks to view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return the `todo.py digest` output verbatim (do not reformat into custom Markdown headings/lists) so Orca and Hermes match.
 11. **Reply style (all bots):** every reply follows `global/standards/replies.md`: short, direct, plain words, no jargon, no filler; confirmations are one or two lines.
-10. **No direct source edits (Orca & Hermes):** Per `global/skills/multi-model-pipeline/SKILL.md` Standing Rule #9, orchestrators and role bots never edit source files directly—even for 1-line UI or code fixes; delegate via `delegate` / `hermes-delegate`. Always triage **per item** and split mixed-tier batches automatically (lower tier first, sequentially on the same file; never blanket-promote, never ask to split), and post the 1-line tier triage before delegating. Orchestrator scope (restate, triage, draft note, wait for "go", delegate, report, stop; never diagnose or verify yourself): SKILL.md Standing Rule #11. Models, tiers, fallbacks and verification: SKILL.md §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files.
+10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files.
