@@ -307,6 +307,15 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 
 **Bug routing — one rule.** The phase in state.json decides only WHO owns a defect (UI phase → UI bot, coding phase → Dev bot; no phase → UI for visual, Dev for behaviour). The `Bug triage` tier below ALWAYS decides the model, for every defect or tweak on an existing file, in every phase. §3 tables (Dev Step 2 fix loop, UI Step 6, "Small tasks") never pick a bug's model, and user or profile preferences (e.g. "uses Codex") never pick a tier.
 
+**`product-workspace` routing (canonical rule):**
+- Any change to `product-workspace` (pipeline rules, skills, `global/bots/`, `global/scripts/`, `global/bin/`, `AGENTS.md`) routes through Dev triage and runs `--edit` in a separate git worktree off `main` (verify `git branch --show-current` is not `main` and `git rev-parse --git-dir` != `git rev-parse --git-common-dir`, per `AGENTS.md` "Checkout and worktrees").
+- Tier mapping for `product-workspace`:
+  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
+  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
+  - `High (Dev Step 1→3, review agy-neon)`: new scripts/tools, cross-file behavior changes, or `Medium` still failing.
+  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
+- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `plans/` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
+
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
 Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
 
@@ -326,12 +335,16 @@ Stage order for every fix (route check → triage → delegate → worker reprod
 **Verification — by the worker, never the orchestrator (Standing Rule #11).** The worker reproduces before fixing and reruns the same repro after, pasting the output:
 - Minor: read the code path; no browser, no screenshots.
 - Medium or High: the project's E2E/probe command (text pass/fail). High/3D adds the one build it needs.
+- Doc/rule-only edits: paste `git diff --stat` (confirming only target files changed) plus a `grep` check or quoted lines confirming the new rule text appears without duplicate copies. (Keep `not verified: <why>` strictly for cases with no check.)
+- `global/bin/` changes: run matching tests in `global/bin/tests/` (`bash global/bin/tests/test-*.sh` / `python3 -m pytest global/bin/tests/`).
+- `global/scripts/` changes: run `python3 -m unittest` / `pytest` on matching `global/scripts/test_*.py`.
+- `global/bots/` changes: run `python3 global/scripts/soulgen.py --out-dir /tmp/soulgen-check` and `python3 -m unittest global/scripts/test_soulgen.py` (never overwrite live `~/.orca/bots` or `~/.hermes` from a worktree).
 - No repro command: the worker writes `not verified: <why>`, never a bare pass.
 - Interactive browser sessions or screenshots only when the user asks for visual QA, or the scripted check fails and its output does not show why.
 
 **Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call, e.g.:
 `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
-The reviewer fails any "pass" without pasted repro output. Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
 
 Post one triage line per tier, the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11); delegate in the same turn only when the message already says go. When unsure between Minor and Medium, pick Medium. Escalate only when a single item expands past its tier criteria. `cause:` is filled only when the report states it; the worker finds it otherwise:
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
