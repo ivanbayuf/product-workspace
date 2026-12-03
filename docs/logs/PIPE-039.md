@@ -8,3 +8,11 @@
 - Decided: Ivan: "can you do that? but i dont want anything breaks" → structural move only; rewording rules and SOUL dedupe left for a later, separately approved step.
 - Next: Ivan reviews the branch and merges; then Hermes pulls main and starts `/new` sessions. Separately: Ivan's yes needed to delete the GitHub webhook.
 - Status: in review
+
+## 2026-12-03 18:05 · contributor (Claude Code) · claude-opus-5-5 · SOUL dedupe (souls.json)
+- Read: `global/bots/soul-template.md`, `global/bots/souls.json` (one source for all 5 Orca + 8 Hermes SOULs); `soulgen --check` → live Orca SOULs match HEAD
+- Did: removed only lines repeated inside the same SOUL: "Never edit source files directly… (Standing Rule #9)" from scope_line (11 bots; the fuller line stays in ## Never) and the app-AGENTS commit/push/Notion clause from 3 role bullets (product/ux/ui; the ## Never line covers it, incl. merge). Template untouched.
+- Found: rendered to scratch (`soulgen --out-dir`), each SOUL still has Rule #9 once and the app-AGENTS line once; test_soulgen OK; dev 802→788, ui 949→912 words. Kept repo-guard text in SOUL on purpose (SKILL.md loads only on pipeline tasks; SOUL is the only every-session prompt).
+- Decided: no rewording of repo-guard or Language blocks without Ivan's approval of exact text.
+- Next: after merge, Orca: `python3 global/scripts/soulgen.py --platform orca`; Hermes: pull main, `python3 global/scripts/soulgen.py --platform hermes`, then `/new`.
+- Status: in review
