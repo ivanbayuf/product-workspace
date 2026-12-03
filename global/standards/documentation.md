@@ -2,8 +2,8 @@
 
 ## Source of truth
 
-- **Git (this repository) is canonical** for all editable documentation, decisions, and change history.
-- **Notion** acts as a live Product/UX mirror of `docs/ux-product`, synced (Notion + `docs/ux-product` commit/push) on user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed before review); merges to the repo's default branch and public portfolio releases still require user approval.
+- **Git (this repository) is canonical** for this workspace's shared standards, process docs, bots, scripts, and change history.
+- **Notion is canonical for each project's PRD and phase docs** (Product → UX → UI → Dev), which live in that project's own Notion space, linked from its root page (the single entry point); no duplicate copies in git or chat. Phase-doc Notion updates are synced (including the root-page link update) on user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed or auto-edited before review); merges to the repo's default branch and public portfolio releases still require user approval.
 - **Figma** holds design-system documentation and selected main-screen references only; implemented screens are code-first.
 - Large/binary design assets stay in their source system, referenced by stable link + metadata in Git — not copied into Git.
 
@@ -17,6 +17,7 @@ Each app keeps its docs in its own repo under `<app>/docs/` (`product/`, `ux/`, 
 2. State limitations and uncertainty explicitly; unfinished work is labeled `draft`.
 3. Never commit credentials, private user data, or unapproved sensitive evidence. Redact first. (Retention/redaction rules for sensitive research are an open item — define before handling such material.)
 4. Naming: lowercase-kebab. One active file per artifact; history lives in Git, not in `final-v2-real.md` copies.
+5. Every phase doc (Product → UX → UI → Dev) ends with a short chain: Source → Decision → Output, naming the input doc, the decision made, and the artifact produced — one line each.
 
 ## Publication to Notion
 

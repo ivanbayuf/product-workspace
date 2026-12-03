@@ -285,6 +285,11 @@ Fill in real dates: `M0 = [date]`, then add durations.
 - **Scope changes** after M3 need a decision log entry and an updated timeline.
 - **Status updates:** after each step, update the step table status (not started / in progress / done / blocked) and the milestone date.
 
+#### Traceability
+- Each project's PRD and phase docs (Product → UX → UI → Dev) live in that project's own Notion space, linked from its root page. The root page is the single entry point — do not duplicate doc content in git or chat.
+- If a project already has a prd.md (lowercase-kebab, under `<app>/docs/product/`), flag it and do not delete or modify it. Report its path and ask the user what to do.
+- When a phase doc is published to Notion, update the link on the project's Notion root page on the user's "push", after review. Never auto-push or auto-edit Notion before review.
+
 ### 23. Status tracker
 
 | # | Step | Status | Started | Done | Notes / blockers |
