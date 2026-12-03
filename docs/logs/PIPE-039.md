@@ -16,3 +16,11 @@
 - Decided: no rewording of repo-guard or Language blocks without Ivan's approval of exact text.
 - Next: after merge, Orca: `python3 global/scripts/soulgen.py --platform orca`; Hermes: pull main, `python3 global/scripts/soulgen.py --platform hermes`, then `/new`.
 - Status: in review
+
+## 2026-12-03 18:40 · contributor (Claude Code) · claude-opus-5-5 · reword §4, Standing Rule #10, §8 Bug triage
+- Read: SKILL.md @ 8722338
+- Did: reformatted the three sections into labelled bullets; same rules, same quoted phrases, commands, numbers. Prompt-format block, triage table, one-shell-call example and triage-line templates copied verbatim.
+- Found: token check (every backticked command, quoted phrase, number, model alias and never/always/only word in the old sections) → 0 missing in Rule #10 and Bug triage; §4 only reports the verbatim code block (regex artifact). Words: 5,033 → 4,931; the rules are the words, so rewording alone cannot reach ~1,500.
+- Decided: Ivan: "rewording is fine as long as the rules stays intact".
+- Next: Ivan reviews `git diff 8722338` on branch claude/pipe-039-orchestrator-skim.
+- Status: in review

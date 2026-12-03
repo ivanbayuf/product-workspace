@@ -118,31 +118,32 @@ Hermes bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-carbon`
 
 ## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below
 
-- Never switch models automatically. When a model fails, PARK the step and ask. One exception: when the step's §3 fallback list was provided to the runner, it may switch automatically without asking, by failure class: quota or usage limit -> save a "blocked until" note per pool (parsed reset time, else 6 hours; Antigravity uses two pools: `agy-gemini` for `agy`/`agy-med`/`agy-neon`/`agy-carbon` and `agy-claude` for `agy-sonnet`/`agy-opus`), use the next model in the list, and when the date passes try the original again and clear the note; temporary errors (timeout, overload, 5xx) -> retry once, then use the next model for that call only. Guards, never violated: raw-research steps never auto-switch to free models (nemotron, agnes); ★ steps never drop below Opus (`agy-opus`, `claude-opus`); if no allowed model remains in the list, park and ask. Every switch, in either direction, is logged in the task log and reported; no asking.
-- `--fallback` lists are validated by the runner: `agy-neon` is **read-only** and is rejected on any `--edit` step (`error: agy-neon can only run read-only steps here`). Never put `agy-neon` in the fallback list of a fix/build call; use `agy-med → agy-sonnet → agy-carbon` (or `agy-sonnet → agy-carbon`). A rejected-fallback line still exits 0 when the command is piped through `tail`, so never read exit code as proof the step ran — check the task log.
-- Recommended option = the first model in that step's fallback list that hasn't failed and didn't write the work being checked.
-- Batch: if several models in the same parallel group fail, ask once for the whole group. Phases run sequentially, so decisions are never collected across the whole pipeline.
-- Swarm: if a worker fails, park and ask, with "continue with fewer workers" as an option.
-- Critique pair: if one critic fails, always ask. Never silently continue with a single critic.
-- "!" after a choice = use it for the rest of this run for that model and step (e.g. "1!"). Don't ask again.
-- The user can also type any model (option 5). No model is "down" by rule: the user decides.
-- If Claude's limit is hit on a claude or claude-opus step, recommend Luna (luna-oc when codex is out), flag it in the log, and the user decides.
+**Default:** never switch models automatically. When a model fails, PARK the step and ask.
+
+**Exception: the runner was given the step's §3 `--fallback` list.** It may then switch without asking, by failure class:
+- Quota or usage limit: save a "blocked until" note per pool (parsed reset time, else 6 hours) and use the next model in the list; when that time passes, try the original again and clear the note. Antigravity has two pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`, `agy-carbon`) and `agy-claude` (`agy-sonnet`, `agy-opus`).
+- Temporary error (timeout, overload, 5xx): retry once, then use the next model for that call only.
+- Guards, never violated: raw-research steps never auto-switch to free models (`nemotron`, `agnes`); ★ steps never drop below Opus (`agy-opus`, `claude-opus`); if no allowed model remains in the list, park and ask.
+- Every switch, in either direction, is logged in the task log and reported; no asking.
+
+**`--fallback` validation:** `agy-neon` is **read-only**; the runner rejects it on any `--edit` step (`error: agy-neon can only run read-only steps here`). Never put `agy-neon` in the fallback list of a fix/build call; use `agy-med → agy-sonnet → agy-carbon` (or `agy-sonnet → agy-carbon`). Piped through `tail`, a rejected-fallback line still exits 0: never read the exit code as proof the step ran; check the task log.
+
+**When you ask:**
+- Recommended option = the first model in the step's fallback list that hasn't failed and didn't write the work being checked.
+- Several models fail in the same parallel group: ask once for the whole group. Phases run sequentially, so decisions are never collected across the whole pipeline.
+- A swarm worker fails: park and ask, with "continue with fewer workers" as an option.
+- One critic of a critique pair fails: always ask. Never silently continue with a single critic.
+- "!" after a choice (e.g. "1!") = use it for the rest of this run for that model and step. Don't ask again.
+- The user can type any model (option 5). No model is "down" by rule: the user decides.
+- Claude's limit hit on a `claude` or `claude-opus` step: recommend Luna (`luna-oc` when `codex` is out), flag it in the log; the user decides.
 
 Prompt format (always the same):
 
 ```
-[Parked · <Phase> · <Feature/Task> · Step <#>: <role> · <round if loop>]
-<model> failed (<reason>, resets ~<time if known>) · inputs <unchanged | CHANGED>
-Recommended: <model>
-1) <recommended>  2) <next option>  3) wait for <model> reset  4) skip  5) type a model
-Add "!" to use this for the rest of the run
-```
 
-If inputs changed, make option 1 "rerun from start".
-
-Option 3 shows the reset time when known; if it is more than 30 minutes away, the recommendation flips to the next fallback candidate and "wait" stays as option 3. If unknown: `wait for reset (time unknown)`.
-
-"Skip" on a worker means the swarm continues with fewer workers; on a solo step it means the step waits.
+- Inputs changed: option 1 becomes "rerun from start".
+- Option 3 shows the reset time when known; if it is more than 30 minutes away, the recommendation flips to the next fallback candidate and "wait" stays option 3. Unknown: `wait for reset (time unknown)`.
+- "Skip" on a worker: the swarm continues with fewer workers. On a solo step: the step waits.
 
 ## 5. Parking and resume
 
@@ -170,7 +171,13 @@ Rules:
 7. Claude runs at normal effort, never max. The log records the model that actually ran.
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
 9. Code changes are made only by the model assigned to the step. A bot that is not the assigned model never edits source files itself.
-10. Session start: run `repo-guard show` (read-only; it reads the profile's project.yaml when no --profile is given). Exit 0 gives this profile's binding, use it. Exit 2 means nothing is bound for this profile: ask once, in exactly these words, "Which GitHub repo is this project? Paste the link, or say 'no repo'." If the user pastes a link, show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after the user says yes. If the user says "no repo", continue normally, but code edits and git (commit, branch, push, PR) stay blocked until a repo is bound. Never ask twice in one session. Then, before the first file edit or git action of EVERY session, the bot runs `repo-guard check` for the active project (it reads project.yaml when no --project is given). Two outcomes, and they are not the same. (a) No binding (exit 2: nothing bound, pending, or ambiguous) never blocks non-repo work: reading, research, planning, Product framing and ordinary conversation continue normally and without a lecture. But the moment the work needs the repo — code or file edits, commits, branches, pushes, PRs — the bot stops, states in one plain sentence what is missing, gives the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command, and waits. (b) A real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) always stops repo work: the bot reports the guard's message and waits. Never edit, commit or push on a non-zero exit. `hermes-delegate` enforces the same check on every --edit step: exit 2 becomes exit 9 with the same one-sentence message and bind command (no model runs), and 3/4/5 pass through; `--no-guard` bypasses it deliberately and prints the bypass.
+10. Repo binding (`repo-guard`):
+   - Session start: run `repo-guard show` (read-only; it reads the profile's project.yaml when no `--profile` is given). Exit 0: use this profile's binding. Exit 2 (nothing bound for this profile): ask once, in exactly these words, "Which GitHub repo is this project? Paste the link, or say 'no repo'." A pasted link: show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after the user says yes. "no repo": continue normally, but code edits and git (commit, branch, push, PR) stay blocked until a repo is bound. Never ask twice in one session.
+   - Before the first file edit or git action of EVERY session: run `repo-guard check` for the active project (it reads project.yaml when no `--project` is given). Two different outcomes:
+     - (a) No binding (exit 2: nothing bound, pending, or ambiguous) never blocks non-repo work: reading, research, planning, Product framing and ordinary conversation continue normally, without a lecture. The moment the work needs the repo (code or file edits, commits, branches, pushes, PRs): stop, state in one plain sentence what is missing, give the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command, and wait.
+     - (b) A real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) always stops repo work: report the guard's message and wait.
+   - Never edit, commit or push on a non-zero exit.
+   - `hermes-delegate` enforces the same check on every `--edit` step: exit 2 becomes exit 9 with the same one-sentence message and bind command (no model runs); 3/4/5 pass through; `--no-guard` bypasses it deliberately and prints the bypass.
 11. Orchestrator scope (Orca and Hermes orchestrators, and any bot handing a step to a worker): read the instruction, restate it in one line, triage, draft the worker note, wait for the user's "go", delegate, report, stop.
    - Before "go": post the restatement, the triage line(s) and the draft worker note, then ask "Anything else before I start?" and wait. Fold the user's feedback into the note. If the instruction is unclear, ask about that instead. If the message already says go ("go", "just do it"), delegate in the same turn.
    - An explicit "go", push, merge or delegate instruction is approval for that action. Check the real capability (command, guard, connector) before saying something is impossible. The "never push unless asked" rule already carries the approval: do not answer "I cannot" when the user just asked and the path exists; report the guard's actual message instead if it blocks.
@@ -258,9 +265,12 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 - Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `plans/` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
-Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6) — never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
+Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6): never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
 
-Always triage **per item** (never count a multi-item list as one `>3`-component High ticket or blanket-promote Minor items). When a message mixes tiers, **automatically** split by item and run **Minor** first (`glm-flash`), then **Medium** (`agy-med --fallback "agy-sonnet"`) sequentially on the same file — never ask "want that split?", and never run two writers on the same file in parallel. Items of the **same tier** on the same file go in **one** `delegate` call (one cold start); different tiers stay separate calls. Anytime fixing an item chooses between two valid behaviors, escalate to UX/user first instead of guessing.
+- Triage **per item**: never count a multi-item list as one `>3`-component High ticket, and never blanket-promote Minor items.
+- Mixed tiers in one message: split by item **automatically** (never ask "want that split?"). Run **Minor** first (`glm-flash`), then **Medium** (`agy-med --fallback "agy-sonnet"`), sequentially on the same file. Never run two writers on the same file in parallel.
+- Items of the **same tier** on the same file go in **one** `delegate` call (one cold start); different tiers stay separate calls.
+- Whenever a fix must choose between two valid behaviors, escalate to UX/user first instead of guessing.
 
 | Tier | Objective Scope & Examples | Model & Escalation |
 |---|---|---|
@@ -269,29 +279,28 @@ Always triage **per item** (never count a multi-item list as one `>3`-component 
 | **High** | **UI High:** single item `>3` UI components/files, pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, or device-only bug (e.g. iOS Safari) | **UI High:** **`agy`** (`gemini-4-hydrogen-high`; fallback **`agy-sonnet`**, park & ask before **`claude`** Sonnet).<br>**Dev Major:** **Full Dev pipeline** (`Step 1→3`, review `agy-neon`).<br>*(UX choice → UX Step 5; `tokens.json` values → `agy-sonnet` → `claude`.)* |
 | **Critical ★** | `tokens.json` structure (`UI #4 ★`) **or** hard bugs still failing after High / 3 Dev rounds (`Dev #4 ★`) | **`agy-opus` ★** (fallback **`claude-opus`**) — always ask first; never auto-triggered or auto-dropped below Opus. |
 
-UI bug fixes use the fallback rules in this table—**never** UI Step 6's `agy → claude` auto-fallback.
+UI bug fixes use the fallback rules in this table, **never** UI Step 6's `agy → claude` auto-fallback.
 
-Stage order for every fix (route check → triage → delegate → worker reproduces, fixes, verifies → read-only review → report, log, stop) lives in `references/bug-fix-pipeline.md`. This table decides the tier and the model; that file decides the stages.
+Stages for every fix (route check → triage → delegate → worker reproduces, fixes, verifies → read-only review → report, log, stop): `references/bug-fix-pipeline.md`. This table decides the tier and the model; that file decides the stages.
 
-**Verification — by the worker, never the orchestrator (Standing Rule #11).** The worker reproduces before fixing and reruns the same repro after, pasting the output:
+**Verification — by the worker, never the orchestrator (Standing Rule #11).** The worker reproduces before fixing, reruns the same repro after, and pastes the output:
 - Minor: read the code path; no browser, no screenshots.
 - Medium or High: the project's E2E/probe command (text pass/fail). High/3D adds the one build it needs.
-- Doc/rule-only edits: paste `git diff --stat` (confirming only target files changed) plus a `grep` check or quoted lines confirming the new rule text appears without duplicate copies. (Keep `not verified: <why>` strictly for cases with no check.)
-- `global/bin/` changes: run matching tests in `global/bin/tests/` (`bash global/bin/tests/test-*.sh` / `python3 -m pytest global/bin/tests/`).
-- `global/scripts/` changes: run `python3 -m unittest` / `pytest` on matching `global/scripts/test_*.py`.
-- `global/bots/` changes: run `python3 global/scripts/soulgen.py --out-dir /tmp/soulgen-check` and `python3 -m unittest global/scripts/test_soulgen.py` (never overwrite live `~/.orca/bots` or `~/.hermes` from a worktree).
-- No repro command: the worker writes `not verified: <why>`, never a bare pass.
+- Doc/rule-only edits: paste `git diff --stat` (only target files changed) plus a `grep` check or quoted lines showing the new rule text, with no duplicate copies.
+- `global/bin/` changes: matching tests in `global/bin/tests/` (`bash global/bin/tests/test-*.sh` / `python3 -m pytest global/bin/tests/`).
+- `global/scripts/` changes: `python3 -m unittest` / `pytest` on matching `global/scripts/test_*.py`.
+- `global/bots/` changes: `python3 global/scripts/soulgen.py --out-dir /tmp/soulgen-check` and `python3 -m unittest global/scripts/test_soulgen.py` (never overwrite live `~/.orca/bots` or `~/.hermes` from a worktree).
+- No repro command (and only then): the worker writes `not verified: <why>`, never a bare pass.
 - Interactive browser sessions or screenshots only when the user asks for visual QA, or the scripted check fails and its output does not show why.
 
 **Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call, e.g.:
 `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
 The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
 
-Post one triage line per tier, the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11); delegate in the same turn only when the message already says go. When unsure between Minor and Medium, pick Medium. Escalate only when a single item expands past its tier criteria. `cause:` is filled only when the report states it; the worker finds it otherwise:
+Before delegating: post one triage line per tier, the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11); delegate in the same turn only when the message already says go. Unsure between Minor and Medium: pick Medium. Escalate only when a single item expands past its tier criteria. Fill `cause:` only when the report states it; otherwise the worker finds it:
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
 - `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state or "worker finds">`
 - `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`
-
 
 ### Re-entry maps
 
