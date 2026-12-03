@@ -8,8 +8,8 @@
 | UX findings / problem framing | User |
 | Visual direction, design-system foundation, UI implementation | User |
 | Completed deliverables (any role) | User |
-| Merge into `main` | User (PR — see `commits.md`) |
-| Notion publication | User (separate explicit approval) |
+| Merge into `main` (or repo's default branch) | User (PR — see `commits.md`) |
+| Notion publication | See `global/standards/app-AGENTS.md` (synced on user's `"push"` after review; merges & public releases stay User-gated) |
 | Public portfolio release | User (separate explicit approval) |
 
 - No agent approves its own work or advances a gated stage.
@@ -30,4 +30,4 @@
 
 ## Publication gates are separate from merge
 
-Merging to `main` ≠ Notion publication ≠ portfolio release. Each requires its own explicit user approval. Default until the user says otherwise: **one approval per publication** — never publish silently.
+Merging to `main` (or the repo's default branch) ≠ Notion publication ≠ portfolio release. Default-branch merges and public portfolio releases always require explicit user approval; Notion + `docs/ux-product` commit/push are synced on the user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed before review).

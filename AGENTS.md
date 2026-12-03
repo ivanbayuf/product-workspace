@@ -39,13 +39,13 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ## Rules
 
 1. Git is the canonical source for documentation, decisions, and change history.
-2. Workers own execution and quality; the user alone approves stages, merges, Notion publication, and public releases. No agent approves anything.
+2. Workers own execution and quality; the user alone approves stages, merges to `main`, and public releases (for app-repo Product/UX live Notion mirror updates, follow `global/standards/app-AGENTS.md`). No agent approves anything.
 3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
 4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`. A step is not done until its log entry is written.
 5. One active editor per file: claim it with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>` and release it when finished.
 6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
 7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM, and all `agy*` Google AI Pro models). Free models (Nemotron, Agnes) get redacted summaries only.
-8. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
+8. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
 9. **To-Do requests:** When the user asks to view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return the `todo.py digest` output verbatim (do not reformat into custom Markdown headings/lists) so Orca and Hermes match.
 11. **Reply style (all bots):** every reply follows `global/standards/replies.md`: short, direct, plain words, no jargon, no filler; confirmations are one or two lines.
 10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files. The same no-direct-edit / Dev-triage rule applies to changes to `product-workspace` itself (see `SKILL.md §8` and `Checkout and worktrees` above).

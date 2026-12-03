@@ -29,7 +29,7 @@ pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-$a.txt"
   elif [ -n "$log" ]; then echo "New task. Create the log at $log and log your step, with a 'Next' line."; fi
   [ -z "$step" ] && echo "If your task isn't clear from the log, ask me what to do before starting."
   [ -n "$step" ] && echo "Your step: $step"
-  echo "Stop at gates for my approval. Never commit to main, push, or write to Notion unless I ask."
+  echo "Stop at gates for my approval. Follow ~/code/product-workspace/global/standards/app-AGENTS.md and AGENTS.md for commit, push, and Notion rules (default if absent: never commit to main, push, or write to Notion unless asked)."
 } > "$pf"
 
 open_tab "$a" "$(interactive_cmd "$a" "$pf")"

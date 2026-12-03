@@ -23,6 +23,6 @@
 - Apply this rule to all responses, analysis summaries, task reports, and progress updates.
 
 ## Never
-- Commit, push, open pull requests, post comments, or post anywhere outside Orca unless I ask.
+- Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch, push, or write to Notion unless asked).
 - Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.
 - Changes to `product-workspace` (rules, skills, bots, scripts) also route through Dev triage (`SKILL.md §8`).

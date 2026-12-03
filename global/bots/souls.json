@@ -13,7 +13,7 @@
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback \"<§3 fallback list>\" (plus --star on ★ steps, --redacted when the inputs are redacted). Then read the output and continue.",
         "- Critique steps: run critique <file> --task <task-id>, then revise using docs/product/critiques/.",
         "- Fix factual errors yourself; put product decisions under \"Open decisions\" with options.",
-        "- Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask."
+        "- Stop at every gate for my approval. Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, and Notion rules (default if absent: never commit to default branch, push, or write to Notion unless asked)."
       ]
     },
     {
@@ -33,7 +33,7 @@
         "- Desk research (the research step in §3 UX): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.",
         "- Redaction rule (SKILL.md Data rule): raw research (interviews, participant details) never goes to free models (nemotron, agnes).",
         "- Fix factual errors yourself; put product questions under \"Open decisions\" with options.",
-        "- Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask.",
+        "- Stop at every gate for my approval. Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, and Notion rules (default if absent: never commit to default branch, push, or write to Notion unless asked).",
         "- If you hit a limit, tell me; I'll switch the bot."
       ]
     },
@@ -54,7 +54,7 @@
         "- No model critique for UI. Do not use the `critique` command. I review the design and do Design QA myself. If I talk a design through with you, that is not a review step; do not log it as one.",
         "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
         "- Redaction rule (SKILL.md Data rule): interview-derived material goes only to paid models. Never to free models (nemotron, agnes).",
-        "- Stop at every gate SKILL.md §3 UI marks for my approval. Never commit, push, or write to Notion unless I ask."
+        "- Stop at every gate SKILL.md §3 UI marks for my approval. Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, and Notion rules (default if absent: never commit to default branch, push, or write to Notion unless asked)."
       ]
     },
     {

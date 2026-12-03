@@ -15,7 +15,11 @@ Who does each step: `product-workspace/global/process/pipelines.md` (canonical s
 Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<model>.md`. Decisions → `docs/decisions/log.md`.
 
 ## Every step
-1. Read the latest entry of `docs/logs/<task-id>.md` first (create the file if the task is new).
+1. **Session start sync & log:**
+   - **Product / UX:** When `git status --short` is clean, check out the project's `docs/ux-product` branch (`docs/`-only, never app code) and run `git fetch origin && git pull --ff-only`; if dirty or conflicting, stop and report in one line. For `~/code/product-workspace`, stay on `main` and run `git pull --ff-only origin main` only if clean (skip silently if dirty).
+   - **Dev / UI:** **No auto-pull and no auto-push** (never move branches while the user is reviewing; only pull, commit, or push when explicitly asked).
+   - **Precedence:** **`Git → live Notion → bot memory`** (pulled git `docs/logs/` and `docs/decisions/log.md` win on conflict; live Notion overrides stale bot memory).
+   - Read the latest entry of `docs/logs/<task-id>.md` first (create the file if the task is new).
 2. Do the step. Save output to a file, not only in chat.
 3. Append a log entry (format in `task-logs.md`). Always fill "Next".
 4. Steps owned by another model in `pipelines.md`: run `delegate <alias> "<step>" --in <inputs> --out <file> --task <id>` (`--edit` for code; on Hermes VPS use `hermes-delegate`). Critiques: `critique <file> --task <id>`. UX: do not use `critique`; run the two critics from `pipelines.md` with `delegate`. UI: no model critique.
@@ -25,7 +29,9 @@ Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<mode
 5. Stop at gates. Only the user approves.
 
 ## Never
-- Commit to `main`, push, merge, delete branches, or write to Notion unless the user asks for that action.
+- **Default/canonical branch (`main`, or the repo's default branch such as `heartbreak-recovery`):** Never commit directly to it, merge to it, delete branches, or release publicly without explicit user approval.
+- **Product / UX orchestrator scope (`docs/ux-product` + Notion MCP):** Workers (`delegate` / `hermes-delegate`, always with explicit `--in <file>`) originate all thinking, reviews, synthesis, and code edits (workers never commit, push, or edit Notion). Orchestrator never originates Product/UX substance or edits code, and **never auto-pushes to Notion or git before the user reviews**. On the user's **`"push"`** (or `"push to Notion"` / `"update Notion"`): orchestrator applies worker-synthesized output faithfully to Notion (via MCP, writing the dated change-log entry) **and** to `docs/` + `docs/logs/<task-id>.md` (avoid `.pipeline/state.json`/`runs.jsonl` for routine Product/UX edits/reviews), then commits and pushes `docs/ux-product` in the same turn (stopping loudly if push fails). Saying **`"push git only"`** syncs `docs/ux-product` without touching Notion.
+- **Dev / UI:** Never edit code directly (Standing Rule #9); commit/push/ship only after review + explicit user instruction (`pull` / `push` / `ship`).
 - Read `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files, or `graphify-out/` (except `GRAPH_REPORT.md`).
 - Put secrets, tokens, or personal data in files, logs, or prompts.
 - Send raw research data (interviews, participant details) to free models (`nemotron`, `agnes`). Give them redacted summaries.
