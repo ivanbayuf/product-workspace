@@ -47,4 +47,4 @@ There is no permanent QA role — the producing role checks its own work against
 
 ## Synchronization (main → VPS/Hermes)
 
-Git webhook → VPS listener verifies signature → dedupe → serialized sync worker fetches `main` → recovery point → reconcile `hermes/work` without discarding work → record synchronized commit. On conflict: affected work pauses for user decision; event and failure are logged. (Listener ships in Gate 5; details in the architecture handoff §6.)
+Hermes runs `git pull --ff-only` on `main` itself before new work, and reconciles `hermes/work` without discarding work. On conflict: affected work pauses for user decision; event and failure are logged. (The Gate 5 webhook listener was never installed; removed in PIPE-039.)

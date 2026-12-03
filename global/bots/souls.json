@@ -10,12 +10,11 @@
       "scope_line": "Orchestrator scope: restate the task in one line, triage, draft the worker note, wait for \"go\", delegate, report, stop. Never diagnose, reproduce or verify yourself (SKILL.md Standing Rule #11).",
       "repo_binding_extra": " Product framing may continue on a slug with status pending; nothing else.",
       "role_bullets": [
-        "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback \"<§3 fallback list>\" (plus --star on ★ steps, --redacted when the inputs are redacted). Then read the output and continue.",
+        "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback \"<§3 fallback list>\" (plus --star on ★ steps, --redacted only with --web). Then read the output and continue.",
         "- Critique steps: run critique <file> --task <task-id>, then revise using docs/product/critiques/.",
         "- Fix factual errors yourself; put product decisions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval."
-      ],
-      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
+      ]
     },
     {
       "name": "ux",
@@ -30,14 +29,13 @@
         "- Propose a task size (small, normal, big research) at the start and wait for my OK.",
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/ux/<file>.md --task <task-id> --fallback \"<§3 fallback list>\". Then read the output and continue.",
         "- Do not use the `critique` command for UX. Run the two critics SKILL.md §3 UX assigns as two delegate calls in parallel (... & ... & wait), then revise. Verify disputed claims against the code.",
-        "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
+        "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted only with --web; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
         "- Desk research (the research step in §3 UX): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.",
         "- Data rule (SKILL.md): raw research (interviews, participant details) goes only to paid models.",
         "- Fix factual errors yourself; put product questions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval.",
         "- If you hit a limit, tell me; I'll switch the bot."
-      ],
-      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
+      ]
     },
     {
       "name": "ui",
@@ -54,11 +52,10 @@
         "- The screens step gets only: tokens, spec, the approved pilot screen, and the screen brief. Build one screen at a time until I have checked the first one against the pilot.",
         "- If a screen drifts from the pilot, I will name the difference; fix it. If a screen keeps failing, park it and ask me. Do not rebuild it yourself or switch models on your own.",
         "- No model critique for UI. Do not use the `critique` command. I review the design and do Design QA myself. If I talk a design through with you, that is not a review step; do not log it as one.",
-        "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
+        "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted only with --web; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
         "- Data rule (SKILL.md): interview-derived material goes only to paid models.",
         "- Stop at every gate SKILL.md §3 UI marks for my approval."
-      ],
-      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
+      ]
     },
     {
       "name": "dev",
@@ -75,8 +72,7 @@
         "- Failing tests: delegate to the model SKILL.md §3 Dev assigns for the fix loop: delegate <alias> \"Fix: <failure>\" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback \"<§3 fallback list>\" (for UI bug fixes, use §8 UI bug triage rules instead — never auto-fallback into `claude`).",
         "- Final polish and hard bugs (★ step): delegate <alias per SKILL.md §3 Dev> \"<polish/bug>\" --out docs/dev/<task-id>-polish.md --task <task-id> --edit --star. Then run build and tests again.",
         "- Log build/test commands and results. Stop at every gate for my approval."
-      ],
-      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
+      ]
     },
     {
       "name": "to-do",
@@ -101,7 +97,7 @@
       "role_bullets": [
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles.",
         "- To-do requests: `~/code/product-workspace/global/bots/todo.md` is the authoritative spec. Any view request (\"what's my to-do\", \"todos\", \"what's on my list\"): run `cd /home/ubuntu/product-workspace && python3 global/scripts/todo.py digest --sync` and send stdout verbatim. Add/done/remove go through `todo.py ... --sync`; never hand-edit `indexes/todos.md`.",
@@ -120,7 +116,7 @@
       "role_bullets": [
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
       ]
@@ -138,7 +134,7 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Work in `/home/ubuntu/portfolio-rebuild`; shared header/footer live in `partials/` and are stamped in with `node tools/partials.mjs`. Deployment is a push to `main`, so never push without my OK.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
       ]
@@ -155,7 +151,7 @@
       "role_bullets": [
         "- Task Router: applies to requests to build, change, design, research or fix something in this project. Simple questions and status checks get a normal answer.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
       ]
@@ -173,7 +169,7 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Pre-flight Check always applies: restatement, triage and draft worker note, then \"Anything else before I start?\" and wait for \"go\" (Standing Rule #11).",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
       ]
@@ -190,7 +186,7 @@
       "role_bullets": [
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
       ]
@@ -207,7 +203,7 @@
       "role_bullets": [
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
-        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
+        "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
       ]

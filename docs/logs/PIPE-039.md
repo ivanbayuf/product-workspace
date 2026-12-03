@@ -35,3 +35,11 @@
 - Decided: Ivan: "okay push it" for A–E.
 - Next: Ivan / other IDE reviews branch; after merge: Orca `soulgen.py --platform orca`; Hermes pull main, `soulgen.py --platform hermes`, `/new`; one real fix on each bot. Optional: revoke AGNES_API_KEY and drop it from keys.env.
 - Status: in review
+
+## 2026-12-03 21:10 · contributor (Claude Code) · claude-opus-5-5 · fixes from 4 reviews
+- Read: 4 review reports on 5dd3058 (Ivan relayed); SKILL.md @ origin/main for the lost prompt block
+- Did: restored the §4 `[Parked …]` prompt block and its closing fence (lost in c52de5d: the reword script stopped at the opening fence; my token check flagged it and I wrongly dismissed it). Deleted stray `docs/logs/X.md` (written by my `fallback X` menu test). Intro: phase outputs need approval, fallbacks follow §4 and are reported. Quick map: `--redacted` only with `--web`; souls.json bullets say the same. §8 `fix <file>`: bugs → Bug triage table (non-bug rows kept). path-b.md: header no longer says verbatim; agy redaction note aligned to the Data rule (Ivan: align). handoffs.md: Gate 5 listener marked never installed/removed. dev.md Phase 5: new builds only; bug fixes follow §8. soulgen derives the Orca line from the platform (no per-entry copy); test_soulgen now checks Hermes SOULs have no Orca line and no `{{`. SKILL version 1.3.1 → 1.4.0. tasks.json: all 43 touched files recorded, status in_review.
+- Found: structural check — no unclosed fences in the 28 changed .md files; all 4 code blocks from main's SKILL.md present (2 moved to run-log.md). Correction to my 19:30 entry: "no remaining refs outside logs" was wrong; kept history docs (e.g. docs/dev/PIPE-007-hermes-launcher-spec.md) still mention the free-model guard and are left as historical records. Tests: 45 passed (pipeline-log + scripts incl. new soulgen check); delegate-fallback, newfile-guard ALL PASS; repo-guard 48/0; notion 13 passed.
+- Decided: Ivan: "just do what you want the best" → A align, B delete webhook, C in PIPE-040, D delete merged branches/worktrees (keeping `hermes/work`). High UI `agy` self-review stays (Ivan reviews UI in Design QA); note it in PIPE-040.
+- Next: Ivan / other IDE re-reviews; merge; then soulgen on Orca and Hermes, one real fix per bot. Follow-ups: PIPE-040 (lighter prompts), PIPE-041 (retire projects/ + templates layer).
+- Status: in review

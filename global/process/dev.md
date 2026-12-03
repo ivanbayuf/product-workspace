@@ -97,7 +97,7 @@ This loop can run several times, at any point after setup.
 
 ## Phase 5: Review cascade
 
-**Goal:** catch defects cheaply before expensive polish. Applies to every change, including contributor branches.
+**Goal:** catch defects cheaply before expensive polish. Applies to new builds and contributor branches. Bug fixes and tweaks on existing files follow `SKILL.md §8 'Bug triage'` instead (no polish step unless the tier is Critical ★).
 
 1. **Review:** security, quality, patterns, defects. Fix what's found.
 2. **Architecture review (optional):** structure and testability.

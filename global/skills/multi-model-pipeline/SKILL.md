@@ -1,7 +1,7 @@
 ---
 name: multi-model-pipeline
 description: "Run the multi-model Product → UX → UI → Dev pipeline."
-version: 1.3.1
+version: 1.4.0
 author: Ivan Bayu
 license: MIT
 metadata:
@@ -16,7 +16,7 @@ metadata:
 
 Load whenever the user asks to run a project through the multi-model pipeline, or any Product/UX/UI/Dev phase step within it.
 
-Orchestrator runs every project through four phases in order: Product → UX → UI → Dev. The user approves the end of every phase and every model fallback.
+Orchestrator runs every project through four phases in order: Product → UX → UI → Dev. The user approves the end of every phase. Model fallbacks follow §4: park and ask by default, automatic switches only with a `--fallback` list, and every switch is reported.
 
 ## Quick map (orchestrators read this first)
 
@@ -24,6 +24,7 @@ Orchestrator runs every project through four phases in order: Product → UX →
 - Who runs each step: §3 tables. Bugs and tweaks on existing files: §8 Bug triage (the tier picks the model).
 - Until ~2026-12-15 `codex` is out of quota: see the standing override at the top of §3.
 - When a model fails: §4 (park and ask). Data rule: raw research to paid models only (all §1 models are paid).
+- `--redacted` is only needed with `--web` (desk research on Product/UX); every model is paid.
 - Read only when needed: `references/bug-fix-pipeline.md` (fix stages) · `references/invoking-workers.md` (worker CLIs) · `references/run-log.md` (`.pipeline/` formats, staleness) · `references/re-entry-maps.md` (where to re-enter) · `references/path-b.md` (contributor branches) · `references/dry-run-procedure.md` (dry runs) · `references/maintenance.md` (before editing this skill).
 
 ## 1. Models
@@ -143,6 +144,12 @@ Hermes bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`
 Prompt format (always the same):
 
 ```
+[Parked · <Phase> · <Feature/Task> · Step <#>: <role> · <round if loop>]
+<model> failed (<reason>, resets ~<time if known>) · inputs <unchanged | CHANGED>
+Recommended: <model>
+1) <recommended>  2) <next option>  3) wait for <model> reset  4) skip  5) type a model
+Add "!" to use this for the rest of the run
+```
 
 - Inputs changed: option 1 becomes "rerun from start".
 - Option 3 shows the reset time when known; if it is more than 30 minutes away, the recommendation flips to the next fallback candidate and "wait" stays option 3. Unknown: `wait for reset (time unknown)`.
@@ -244,7 +251,7 @@ Each touch-up or rework is its own logged run.
 - run <phase> from <step>: run to the end of the phase; stop only at approvals and fallbacks.
 - back <phase> <step> "note": rerun that step with the note added to its input, list the dependent steps that are now stale.
 - fix <file> "change": targeted fix outside the pipeline.
-  Model by file: Minor fix/bug on existing UI or code → glm-flash · Medium UI → agy-med · High UI → agy (park & ask before claude) · brand-new feature or new UI screen only → ds-flash · PRD / UX docs → codex · token values → agy-sonnet (fallback claude). Never use ds-flash for fixes on existing files.
+  Model: bugs and tweaks on existing UI or code → `Bug triage` below (the tier picks the model) · brand-new feature or new UI screen only → ds-flash · PRD / UX docs → codex · token values → agy-sonnet (fallback claude). Never use ds-flash for fixes on existing files.
   Change only what was asked. Show the diff. User approves or rejects.
 - next: run the suggested next step.
 

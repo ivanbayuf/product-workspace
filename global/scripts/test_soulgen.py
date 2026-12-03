@@ -23,6 +23,14 @@ class SoulgenTest(unittest.TestCase):
             self.assertIn("## Language", todo_soul)
             self.assertIn("## Never", todo_soul)
             self.assertNotIn("repo-guard", todo_soul)
+            self.assertIn("ORCA_AGENT_SESSION_ID", dev_soul)
+
+            # Hermes pipeline bots get no Orca-only line and no leftover placeholder.
+            self.assertEqual(soulgen.main(["--platform", "hermes", "--out-dir", str(out_dir)]), 0)
+            for soul in (out_dir / "hermes").glob("*/SOUL.md"):
+                text = soul.read_text(encoding="utf-8")
+                self.assertNotIn("ORCA_AGENT_SESSION_ID", text, soul)
+                self.assertNotIn("{{", text, soul)
 
             # Mutating one generated file causes --check to fail.
             dev_path = out_dir / "orca" / "dev" / "SOUL.md"

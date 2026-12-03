@@ -1,6 +1,6 @@
 # Path B: contributor branches (muse/*, claude/*)
 
-Moved verbatim from SKILL.md. Read only when integrating a `muse/*` or `claude/*` contributor branch.
+Moved from SKILL.md (PIPE-039); free-model fallbacks and the agy redaction note were removed with the free models. Read only when integrating a `muse/*` or `claude/*` contributor branch.
 
 
 Same rules as Path A: fallbacks need user approval, critics never check their own work, claude-opus only on ★ steps, swarms are a base pair plus an optional third worker capped by the runtime setting, raw research goes to paid models only.
@@ -26,7 +26,7 @@ Same rules as Path A: fallbacks need user approval, critics never check their ow
 | 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | agy-sonnet (agy-opus ★ if user asks or Big) | claude (claude-opus on ★); if Claude is out: skip, send codex output to user |
 | 7 | Approve and decide disagreements | | user | |
 
-Data: step 4 critics see raw evidence, so only paid models (ds-flash, glm-flash). If falling back to agy, send redacted summaries only.
+Data: step 4 critics see raw evidence; every model listed here is paid (SKILL.md Data rule).
 
 ### UI, Path B
 | # | Role                                                           | Case     | Primary                       | Fallback list  |
