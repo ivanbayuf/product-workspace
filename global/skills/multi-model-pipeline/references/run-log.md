@@ -1,0 +1,74 @@
+# Run log: file formats and staleness
+
+Moved verbatim from SKILL.md §7. Read before running `pipeline-log.py` by hand, changing it, or reasoning about `.pipeline/` state or staleness.
+
+- .pipeline/state.json: latest state of every step, overwritten after each run
+- .pipeline/runs.jsonl: one line per run, append-only, never edited
+- .pipeline/parked/<run_id>.json: saved state of a parked step (see section 5)
+
+state.json, one entry per step, or per item where a step works per screen or per feature:
+
+```json
+{
+  "ui.6/checkout-screen": {
+    "status": "done",
+    "approved": "full",
+    "model": "ds-flash",
+    "run_id": "r-0042",
+    "output": "screens/checkout.tsx",
+    "output_hash": "…",
+    "inputs": [
+      { "file": "tokens.json", "hash": "…", "refs": { "color.primary": "#3366EE", "space.4": "16px" } },
+      { "file": "ux-synthesis.md", "hash": "…", "refs": { "F3": "<finding text hash>", "FL2": "<flow text hash>" } }
+    ]
+  }
+}
+```
+
+- status: done | parked | not_run. Stale is NEVER stored; it is computed.
+- approved: full | diff | none
+- refs: the parts of an input the step actually used (token names, finding IDs, flow IDs, feature names). Empty if the whole file was used.
+
+runs.jsonl, one line per run:
+
+```json
+{ "run_id": "r-0043", "time": "…", "command": "fix tokens.json \"primary darker\"",
+  "type": "touch-up", "phase": "ui", "step": "fix", "item": null,
+  "model": "claude", "fallback": null, "reason": "",
+  "inputs": [], "outputs": [{ "file": "tokens.json", "hash": "…" }],
+  "changed_refs": ["color.primary"],
+  "marked_stale": ["ui.6/checkout-screen", "ui.6/cart-screen"],
+  "approval": "diff" }
+```
+
+- type: full | touch-up | rework
+
+How staleness is computed:
+1. For each step or item, compare each input's recorded hash with the file's current hash.
+2. If a hash differs and the input has refs: at RUN TIME each ref's value was stored in state.json (JSON inputs: the ref's value, e.g. "refs": {"color.primary": "#3366EE"}; non-JSON files: a hash of the referenced section). Stale = any current ref value differs from the stored one. Never use git HEAD as the baseline — it breaks once files are committed after a step ran.
+3. If a hash differs and the input has no refs: stale.
+4. Never match refs against the whole file — a dotted ref like `color.primary` never appears literally in nested JSON (`"color": { "primary": … }`), so whole-file substring matching never fires.
+5. Legacy entries whose refs are still a LIST of names (no stored values) are stale by definition (`no baseline values`); never fall back to git HEAD for them.
+
+Rules:
+- Every approved artifact has a state entry (e.g. ui.4/tokens.json, approved full).
+  No approval exists unless it is recorded in state.json.
+  State keys: `<phase>.<step>/<item>`; phase and step are plain identifiers, the ITEM
+  component may contain one dot so FILENAME keys like `ui.4/tokens.json` are valid
+  (ITEM_COMPONENT_RE = `^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`).
+- append-run OVERWRITES run_id and time on an existing state entry, so a resumed entry
+  always carries the completing run's ID, not the park run's.
+- Apply the approved diff BEFORE logging the run — append-run records the output file's hash, so logging first stores the pre-change hash and runs.jsonl (append-only) keeps it wrong forever.
+- Every approved artifact has its own state entry, including its own approval (full/diff) recorded at setup time.
+- Run IDs are unique across BOTH runs.jsonl and state.json; a run-id generator that reads only runs.jsonl reuses IDs whenever runs.jsonl is missing or younger than state.json.
+- status reads state.json and computes staleness on the fly.
+- After any run: write the runs.jsonl line first, then update state.json. If they disagree, runs.jsonl wins.
+- state.json is a cache: everything in it is derivable from runs.jsonl plus the artifacts.
+- Screens must use token names, never raw values. UX items need stable IDs.
+- Renaming a token or ID counts as a change to everything that used it: treat it as a full re-approval change.
+- pipeline-log.py resolves .pipeline/ from the CURRENT WORKING DIRECTORY (or the
+  PIPELINE_DIR env var), never from the script's own location. Run it from the repo root
+  you want to log into — a run log must never end up inside the skill folder.
+- After running pipeline-log.py or pytest inside a repo folder, delete .pytest_cache/
+  and __pycache__/ from it before `git add` of that folder — a folder add sweeps the
+  cache dirs into the commit.
