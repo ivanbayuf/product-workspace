@@ -15,10 +15,10 @@ There is no permanent QA role — the producing role checks its own work against
 
 ## Work lifecycle
 
-1. **MiMo** receives the task, identifies the responsible role, supplies project context, and records: task ID, owner, scope, files, dependencies, expected outputs.
+1. **The orchestrator** (Orca or Hermes bot) receives the task, identifies the responsible role, supplies project context, and records: task ID, owner, scope, files, dependencies, expected outputs.
 2. **Worker** performs the task, self-checks against explicit completion criteria, corrects defects, records evidence and unresolved issues.
-3. **MiMo** may identify missing criteria, request revisions (stating issue, evidence, expected correction, acceptance criteria), track progress, and recommend acceptance.
-4. **MiMo** presents a deliverable only after the completion check passes, with evidence and known limitations. Incomplete work goes back to its owner — never presented as complete.
+3. **The orchestrator** may identify missing criteria, request revisions (stating issue, evidence, expected correction, acceptance criteria), track progress, and recommend acceptance.
+4. **The orchestrator** presents a deliverable only after the completion check passes, with evidence and known limitations. Incomplete work goes back to its owner — never presented as complete.
 5. **User** may approve, reject, or request revisions at any time. Only explicit user approval approves a stage or authorizes progression.
 6. Material scope/decision changes return to the user. No silent progression, no agent self-approval.
 

@@ -637,95 +637,37 @@
         "global/bin/tests/test-delegate-fallback.sh",
         "AGENTS.md"
       ],
-      "status": "in_progress",
+      "status": "in_review",
       "created": "2026-12-03T11:26:46+00:00",
-      "updated": "2026-12-03T11:26:47+00:00"
+      "updated": "2026-12-03T11:28:42+00:00"
+    },
+    {
+      "id": "PIPE-041",
+      "project": null,
+      "role": null,
+      "owner": "claude-code",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "README.md",
+        "global/standards/approvals.md",
+        "global/standards/documentation.md",
+        "global/standards/handoffs.md",
+        "global/standards/commits.md",
+        "indexes/projects.yaml",
+        "projects/.gitkeep",
+        "global/templates/brief.md",
+        "global/templates/case-study.md",
+        "global/templates/decision-record.md",
+        "global/templates/manifest.yaml",
+        "global/templates/prd.md",
+        "global/templates/research.md",
+        "AGENTS.md"
+      ],
+      "status": "in_review",
+      "created": "2026-12-03T11:28:34+00:00",
+      "updated": "2026-12-03T11:29:40+00:00"
     }
   ],
-  "locks": [
-    {
-      "path": "global/bots/soul-template.md",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:46+00:00",
-      "expires": "2026-12-04T11:26:46+00:00"
-    },
-    {
-      "path": "global/bots/souls.json",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:46+00:00",
-      "expires": "2026-12-04T11:26:46+00:00"
-    },
-    {
-      "path": "global/scripts/soulgen.py",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:46+00:00",
-      "expires": "2026-12-04T11:26:46+00:00"
-    },
-    {
-      "path": "global/scripts/test_soulgen.py",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:46+00:00",
-      "expires": "2026-12-04T11:26:46+00:00"
-    },
-    {
-      "path": "global/skills/multi-model-pipeline/SKILL.md",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "global/skills/multi-model-pipeline/references/bug-fix-pipeline.md",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "global/standards/app-AGENTS.md",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "global/process/pipelines.md",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "global/bin/fallback",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "global/bin/delegate",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "global/bin/tests/test-delegate-fallback.sh",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    },
-    {
-      "path": "AGENTS.md",
-      "task": "PIPE-040",
-      "owner": "claude-code",
-      "acquired": "2026-12-03T11:26:47+00:00",
-      "expires": "2026-12-04T11:26:47+00:00"
-    }
-  ]
+  "locks": []
 }

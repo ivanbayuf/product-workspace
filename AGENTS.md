@@ -5,22 +5,18 @@ Shared, Git-centered documentation workspace for multi-product development throu
 ## Layout
 
 ```text
-global/            # shared process docs, standards, templates, bots, scripts
+global/            # shared process docs, standards, bots, scripts
   bots/            # shared To-Do spec (todo.md) + SOUL generator (soul-template.md, souls.json)
   standards/       # approvals, documentation, commits, handoffs, replies, app-AGENTS (canonical app rules)
-  templates/       # manifest, brief, PRD, research, case study
   scripts/         # tasklock.py, todo.py, soulgen.py — task registry, file locks, shared to-dos, SOUL sync
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
   process/         # role docs (worker inputs): prd.md, ux.md, ui.md, dev.md, task-logs.md
-projects/
-  <project-slug>/
-    manifest.yaml
-    product/  ux/  ui/  engineering/  decisions/  evidence/  portfolio/
 indexes/
-  projects.yaml    # project registry
   tasks.json       # task registry + file locks (managed by tasklock.py; tasks.yaml kept as legacy backup)
 docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ```
+
+Apps live in their own repos (`~/code/<app>`), with docs under `<app>/docs/` per `global/standards/app-AGENTS.md`.
 
 ## Branches
 

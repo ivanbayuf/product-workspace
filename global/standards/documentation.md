@@ -9,17 +9,7 @@
 
 ## Where artifacts live
 
-| Role | Path |
-|---|---|
-| Product | `projects/<slug>/product/` — brief, opportunity assessment, strategy, scope, PRD |
-| UX | `projects/<slug>/ux/` — research, findings, personas, journeys, IA, flows, usability reports |
-| UI | `projects/<slug>/ui/` — visual direction, design-system docs, review findings |
-| Engineering | `projects/<slug>/engineering/` — technical plan, architecture, release/ops notes |
-| Decisions | `projects/<slug>/decisions/` — decision records, including stage approvals |
-| Evidence | `projects/<slug>/evidence/` — source references, approved assets, verification evidence |
-| Portfolio | `projects/<slug>/portfolio/` — case-study drafts and publication status |
-
-App repositories keep active project docs under `<app>/docs/` per `global/standards/app-AGENTS.md` (not `projects/<slug>/`).
+Each app keeps its docs in its own repo under `<app>/docs/` (`product/`, `ux/`, `ui/`, `dev/`, `decisions/log.md`, `logs/`) per `global/standards/app-AGENTS.md`. This workspace holds only shared process, standards, bots and scripts.
 
 ## Writing rules
 
@@ -27,10 +17,9 @@ App repositories keep active project docs under `<app>/docs/` per `global/standa
 2. State limitations and uncertainty explicitly; unfinished work is labeled `draft`.
 3. Never commit credentials, private user data, or unapproved sensitive evidence. Redact first. (Retention/redaction rules for sensitive research are an open item — define before handling such material.)
 4. Naming: lowercase-kebab. One active file per artifact; history lives in Git, not in `final-v2-real.md` copies.
-5. New project → copy the files from `global/templates/`, then register it in `indexes/projects.yaml` and fill in `manifest.yaml`.
 
 ## Publication to Notion
 
 1. See `global/standards/app-AGENTS.md` for live Product/UX Notion mirror updates (synced on user's `"push"` after review; never auto-pushed before review); merges to the repo's default branch and public portfolio releases still require user approval.
-2. Record provenance in the manifest: source commit + Notion page ID.
+2. Record provenance in the task log: source commit + Notion page ID.
 3. Merging does not trigger portfolio release. If manual Notion edits conflict with Git, Git wins and the conflict is raised to the user (open item: exact conflict policy).

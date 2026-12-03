@@ -27,7 +27,7 @@ Task: UX-014
 Agent: UX
 Reason: Incorporate reviewed research findings
 Files:
-- projects/<slug>/ux/research/emotion-intensity.md
+- docs/ux/research/emotion-intensity.md
 ```
 
 ## Rules

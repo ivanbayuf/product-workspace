@@ -19,8 +19,7 @@
 ## How approval is recorded
 
 1. Approval is an explicit user action in chat, or the user merging the PR.
-2. Record it in `projects/<slug>/decisions/` as a decision record: what was approved, artifact path + commit, date, and a short reference to the user's wording.
-3. Update `projects/<slug>/manifest.yaml`: deliverable `status: approved`, plus `approved_commit` and `approved_at`.
+2. Record it in the app repo's `docs/decisions/log.md`: what was approved, artifact path + commit, date, and a short reference to the user's wording; link it from the task log's approval entry (`task-logs.md`).
 
 ## Revisions
 
