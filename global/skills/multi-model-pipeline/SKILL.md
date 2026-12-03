@@ -212,12 +212,14 @@ Implementation: `skills/multi-model-pipeline/pipeline-log.py` (see `references/i
 
 All pipeline state lives in .pipeline/ in the project repo. It is the only source of truth for status, back, staleness and resume.
 
+**Scope:** `pipeline-log.py`, `state.json` and `runs.jsonl` track full phase runs (the §3 tables) and fixes that change an approved artifact other items depend on (`tokens.json`, `PRD.md`, `ux-synthesis.md`), so staleness still works. Every other bug fix, `fix <file>` and routine edit logs only to `docs/logs/<task-id>.md` (written by `delegate`) plus `.pipeline/pending/<run_id>.diff`; on "ship" its diff sha256 goes in the task log instead of a run line.
+
 File formats (`state.json`, `runs.jsonl`, `parked/`), how staleness is computed, and the `pipeline-log.py` technical rules: `references/run-log.md` (read it before running or changing `pipeline-log.py` by hand).
 
 Rules:
 - Workers edit the working tree directly (`--edit`). Before asking for approval, save the
   change as .pipeline/pending/<run_id>.diff: a RECORD for review, never applied.
-- On the user's "ship": record the diff file's sha256 in the run line, deploy if the project
+- On the user's "ship": record the diff file's sha256 in the run line (or the task log, per Scope above), deploy if the project
   deploys, commit on the fix branch, update state. No `git apply`, no re-verify, no re-reading:
   these are plain commands, not checks (Standing Rule #11).
 - Review findings (verdict request-changes) never auto-fix: they go to the user, and a fix
@@ -227,7 +229,7 @@ Rules:
 - A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
   until the run is finished and summarised. If something blocks the run, stop and ask me.
 - Never log an output that was not produced, even in a simulation: outputs [] and output_hash null.
-- Every step uses skills/multi-model-pipeline/pipeline-log.py (subcommands: append-run, set-state, park, resume, status). Never write state.json or runs.jsonl by hand.
+- Every in-scope step (see Scope above) uses skills/multi-model-pipeline/pipeline-log.py (subcommands: append-run, set-state, park, resume, status). Never write state.json or runs.jsonl by hand.
 
 ## 8. Control mode: manual, non-linear
 
@@ -265,14 +267,7 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 
 **Bug routing — one rule.** The phase in state.json decides only WHO owns a defect (UI phase → UI bot, coding phase → Dev bot; no phase → UI for visual, Dev for behaviour). The `Bug triage` tier below ALWAYS decides the model, for every defect or tweak on an existing file, in every phase. §3 tables (Dev Step 2 fix loop, UI Step 6, "Small tasks") never pick a bug's model, and user or profile preferences (e.g. "uses Codex") never pick a tier.
 
-**`product-workspace` routing (canonical rule):**
-- Any change to `product-workspace` (pipeline rules, skills, `global/bots/`, `global/scripts/`, `global/bin/`, `AGENTS.md`) routes through Dev triage and runs `--edit` in a separate git worktree off `main` (verify `git branch --show-current` is not `main` and `git rev-parse --git-dir` != `git rev-parse --git-common-dir`, per `AGENTS.md` "Checkout and worktrees").
-- Tier mapping for `product-workspace`:
-  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
-  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
-  - `High (Dev Step 1→3, review agy-neon)`: new scripts/tools, cross-file behavior changes, or `Medium` still failing.
-  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
-- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `plans/` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
+**`product-workspace` routing:** changes to `product-workspace` itself follow `product-workspace/AGENTS.md` → "Changing product-workspace" (Dev triage in a separate worktree).
 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
 Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6): never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**

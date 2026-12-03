@@ -7,3 +7,11 @@
 - Decided: —
 - Next: dev owner reviews /home/ubuntu/.hermes/cache/scratch/orca-skip-report.md and continues the pipeline
 - Status: done
+
+## 2026-12-03 18:27 · fallback · antigravity (gemini-4-neon-high) · takeover
+- Read: latest entry
+- Did: took over from codex (automatic per SKILL.md §4 — reported after the switch)
+- Found: —
+- Decided: —
+- Next: continue the step named in the previous entry's Next line
+- Status: in progress

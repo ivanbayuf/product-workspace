@@ -31,6 +31,9 @@ class SoulgenTest(unittest.TestCase):
                 text = soul.read_text(encoding="utf-8")
                 self.assertNotIn("ORCA_AGENT_SESSION_ID", text, soul)
                 self.assertNotIn("{{", text, soul)
+                if soul.parent.name != "todo":  # the To-Do bot is not a pipeline bot
+                    self.assertIn("repo-guard check", text, soul)
+            self.assertNotIn("repo-guard check", dev_soul)
 
             # Mutating one generated file causes --check to fail.
             dev_path = out_dir / "orca" / "dev" / "SOUL.md"

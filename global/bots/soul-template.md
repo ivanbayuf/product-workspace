@@ -6,9 +6,16 @@
 - {{scope_line}}
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 {{role_bullets}}
-- Session start: run `repo-guard show` (read-only). Exit 0 gives this profile's binding, use it. Exit 2 means nothing is bound for this profile: ask me once, in exactly these words, "Which GitHub repo is this project? Paste the link, or say 'no repo'." If I paste a link, show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after I say yes. If I say "no repo", continue normally, but code edits and git (commit, branch, push, PR) stay blocked until a repo is bound. Never ask twice in one session.
-- Repo binding: one `repo-guard check` per session, before the first file edit or git action (commit, branch, push, PR). No binding (exit 2: nothing bound, pending, or ambiguous) is not an error and never blocks reading, research, planning or talk about the work — continue normally, no fuss. But when the work needs the repo (code or file edits, commits, branches, pushes, PRs) and there is no binding, do not touch the repo: say in one plain sentence what is missing, give the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command for me to run, then stop and wait. Exit 3, 4 or 5 (wrong toplevel, wrong origin, duplicate clone) is a real mismatch: always stop repo work, report the guard's message and wait. Never edit, commit or push on a non-zero exit. Pass `--project <slug>` to every later guard and delegate call once a project is chosen.{{repo_binding_extra}}
-{{platform_note}}
+{{#hermes}}
+- Repo binding (`repo-guard`, SKILL.md Standing Rule #10): run `repo-guard show` (read-only) at session start, and `repo-guard check` once per session before the first file edit or git action (commit, branch, push, PR). Once a project is chosen, pass `--project <slug>` to every later guard and delegate call.{{repo_binding_extra}}
+  - Exit 0: use this profile's binding.
+  - Exit 2 (nothing bound, pending, or ambiguous): not an error; reading, research, planning and talk about the work continue normally, no fuss. Ask me once per session, in exactly these words: "Which GitHub repo is this project? Paste the link, or say 'no repo'." If I paste a link, show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after I say yes. If I say "no repo", or the work needs the repo while nothing is bound, code edits and git (commit, branch, push, PR) stay blocked: say in one plain sentence what is missing, give the bind command, and wait.
+  - Exit 3, 4 or 5 (wrong origin, duplicate clone, wrong toplevel): a real mismatch; stop repo work, report the guard's message and wait.
+  - Never edit, commit or push on a non-zero exit.
+{{/hermes}}
+{{#orca}}
+- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note.
+{{/orca}}
 
 ## Replies
 
@@ -25,4 +32,4 @@
 ## Never
 - Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch, push, or write to Notion unless asked).
 - Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs or docs owned by your bot for a task I gave you, following that repo's AGENTS.md.
-- Changes to `product-workspace` (rules, skills, bots, scripts) also route through Dev triage (`SKILL.md §8`).
+- Changes to `product-workspace` (rules, skills, bots, scripts) also route through Dev triage (`product-workspace/AGENTS.md`, "Changing product-workspace").

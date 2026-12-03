@@ -460,7 +460,7 @@ if [ -z "$fbl" ]; then
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
     echo "  Try: fallback, or delegate with another alias."
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \
-      "retry with another alias (see pipelines.md fallbacks)" "failed"
+      "retry with another alias (see the step's SKILL.md §3 fallback list)" "failed"
     exit 1
   fi
   exit 0

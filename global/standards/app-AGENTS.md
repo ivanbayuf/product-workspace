@@ -2,8 +2,8 @@
 
 Shared rules for every app repository (`~/code/<app>` on Mac, `~/apps/<app>` on Hermes VPS). Keep each app repo's `AGENTS.md` as a short pointer to this file.
 
-Process (read only the phase you're on): `product-workspace/global/process/` → `prd.md`, `ux.md`, `ui.md`, `dev.md`
-Who does each step: `product-workspace/global/process/pipelines.md` (canonical spec: `global/skills/multi-model-pipeline/SKILL.md`) · Logging: `product-workspace/global/process/task-logs.md`
+Process docs (`product-workspace/global/process/` → `prd.md`, `ux.md`, `ui.md`, `dev.md`): worker inputs. Workers read the current phase's doc; orchestrators pass it with `--in` on full builds and don't need it to route or triage.
+Who does each step: `product-workspace/global/skills/multi-model-pipeline/SKILL.md` §3 (models: §1) · Logging: `product-workspace/global/process/task-logs.md`
 
 *(On Mac, `product-workspace` lives at `/Users/ivanbayu/code/product-workspace`; on VPS, use your local `product-workspace` checkout.)*
 
@@ -22,7 +22,7 @@ Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<mode
    - Read the latest entry of `docs/logs/<task-id>.md` first (create the file if the task is new).
 2. Do the step. Save output to a file, not only in chat.
 3. Append a log entry (format in `task-logs.md`). Always fill "Next".
-4. Steps owned by another model in `pipelines.md`: run `delegate <alias> "<step>" --in <inputs> --out <file> --task <id>` (`--edit` for code; on Hermes VPS use `hermes-delegate`). Critiques: `critique <file> --task <id>`. UX: do not use `critique`; run the two critics from `pipelines.md` with `delegate`. UI: no model critique.
+4. Steps owned by another model in `SKILL.md` §3: run `delegate <alias> "<step>" --in <inputs> --out <file> --task <id>` (`--edit` for code; on Hermes VPS use `hermes-delegate`). Critiques: `critique <file> --task <id>`. UX: do not use `critique`; run the two critics from `SKILL.md` §3 UX with `delegate`. UI: no model critique.
    Run `delegate` and `critique` in the foreground and read the output only after the ✓/✗ line. If `delegate` is not found, use `~/.local/bin/delegate`. One `--in` per file. With `--edit`, `--out` is only a short summary: never point it at a file you want to keep.
    Failures, timeouts, and fallback: `multi-model-pipeline/SKILL.md §4` is the only rule — pass each step's §3 fallback list to `delegate --fallback` and follow it; no second copy here.
    Code/UI edits, bug triage & orchestrator scope: follow `multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files.

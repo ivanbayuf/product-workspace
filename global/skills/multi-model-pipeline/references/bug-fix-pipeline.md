@@ -47,7 +47,7 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
 |---|---|
 | Minor | `ds-flash`, read-only, on the diff (`critique <diff> --only ds-flash --role dev`), chained in the same shell call as the fix |
 | Medium | `agy-sonnet`, on the diff only, when the fix touched more than one file or any shared component |
-| High, UI | `agy`, on the diff, checking against the pilot or approved artifact |
+| High, UI | `agy`, on the diff, checking against the pilot or approved artifact (a first pass; the user's Design QA is the real review) |
 | High, Dev | Dev Step 3 review by `agy-neon`, security plus acceptance criteria |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
@@ -56,8 +56,8 @@ The reviewer fails any pass without pasted verification output (runtime repro, t
 ## Stage 6: Log, then stop
 
 1. The fix is already in the working tree (worker `--edit`). `.pipeline/pending/<run_id>.diff` is the review record, never applied.
-2. On the user's "ship": `pipeline-log.py append-run` with the diff's sha256, deploy if the project deploys. No `git apply`, no re-verify (SKILL.md §7).
-3. Record inputs and refs so the scoping rule can mark downstream items stale: a token change marks only screens using that token, one feature fixes mark only that feature's tests and review.
+2. On the user's "ship": record the diff's sha256 in the task log (`pipeline-log.py append-run` only when the fix changes an approved artifact others depend on, per SKILL.md §7 Scope), deploy if the project deploys. No `git apply`, no re-verify (SKILL.md §7).
+3. For those artifact fixes, record inputs and refs so the scoping rule can mark downstream items stale: a token change marks only screens using that token, one feature fixes mark only that feature's tests and review.
 4. Commit on the fix branch. Push and open the PR through the normal path; direct pushes to `main` stay blocked.
 5. Run `graphify update .` after code changes.
 6. Post the result summary: tier, model that actually ran, files changed, repro before and after, review verdict, and the items now stale.

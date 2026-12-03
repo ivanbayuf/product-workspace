@@ -292,8 +292,8 @@ end_case
 
 # 19 fallback option 2 validates alias, rejects repeating failed alias, and labels §3.
 d="$(new_case 19)"
-fb_bad="$(printf '2\nnot-a-model\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_bad=$?
-fb_loop="$(printf '2\nagy-neon\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_loop=$?
+fb_bad="$(printf 'agy-neon\nnot-a-model\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_bad=$?
+fb_loop="$(printf 'agy-neon\nagy-neon\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_loop=$?
 begin_case 19 "fallback option 2 validates alias, rejects failed-alias loop, and references §3"
 ck "unknown alias rejected" "nonzero" "$( [ "$st_bad" -ne 0 ] && echo nonzero || echo zero )"
 ck_has "unknown alias message" "unknown alias 'not-a-model'" "$fb_bad"

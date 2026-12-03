@@ -11,7 +11,7 @@ global/            # shared process docs, standards, templates, bots, scripts
   templates/       # manifest, brief, PRD, research, case study
   scripts/         # tasklock.py, todo.py, soulgen.py — task registry, file locks, shared to-dos, SOUL sync
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
-  process/         # role docs: prd.md, ux.md, ui.md, dev.md, task-logs.md; pipelines.md points to SKILL.md
+  process/         # role docs (worker inputs): prd.md, ux.md, ui.md, dev.md, task-logs.md
 projects/
   <project-slug>/
     manifest.yaml
@@ -36,6 +36,18 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 - New work branches start from the current `main`.
 - Do branch work in a separate git worktree, never by switching the main checkout, because the tooling in `global/bin/` and `global/config/models.env` is symlinked into this checkout from `~/.local/bin` and `~/.config/orca-kit`.
 
+## Changing product-workspace (Dev triage)
+
+Moved from SKILL.md §8 (PIPE-040).
+
+- Any change to `product-workspace` (pipeline rules, skills, `global/bots/`, `global/scripts/`, `global/bin/`, `AGENTS.md`) routes through Dev triage and runs `--edit` in a separate git worktree off `main` (verify `git branch --show-current` is not `main` and `git rev-parse --git-dir` != `git rev-parse --git-common-dir`, per `AGENTS.md` "Checkout and worktrees").
+- Tier mapping for `product-workspace`:
+  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
+  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
+  - `High (Dev Step 1→3, review agy-neon)`: new scripts/tools, cross-file behavior changes, or `Medium` still failing.
+  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
+- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `plans/` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
+
 ## Rules
 
 1. Git is the canonical source for documentation, decisions, and change history.
@@ -48,4 +60,4 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 8. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
 9. **To-Do requests:** When the user asks to view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return the `todo.py digest` output verbatim (do not reformat into custom Markdown headings/lists) so Orca and Hermes match.
 11. **Reply style (all bots):** every reply follows `global/standards/replies.md`: short, direct, plain words, no jargon, no filler; confirmations are one or two lines.
-10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files. The same no-direct-edit / Dev-triage rule applies to changes to `product-workspace` itself (see `SKILL.md §8` and `Checkout and worktrees` above).
+10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files. The same no-direct-edit / Dev-triage rule applies to changes to `product-workspace` itself (see "Changing product-workspace" and "Checkout and worktrees" above).
