@@ -14,8 +14,7 @@
         "- Critique steps: run critique <file> --task <task-id>, then revise using docs/product/critiques/.",
         "- Fix factual errors yourself; put product decisions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "ux",
@@ -36,8 +35,7 @@
         "- Fix factual errors yourself; put product questions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval. Never commit, push, or write to Notion unless I ask.",
         "- If you hit a limit, tell me; I'll switch the bot."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "ui",
@@ -57,8 +55,7 @@
         "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
         "- Redaction rule (SKILL.md Data rule): interview-derived material goes only to paid models. Never to free models (nemotron, agnes).",
         "- Stop at every gate SKILL.md §3 UI marks for my approval. Never commit, push, or write to Notion unless I ask."
-      ],
-      "reply_prefix_extra": " The log records the model that actually ran."
+      ]
     },
     {
       "name": "dev",
@@ -75,8 +72,7 @@
         "- Failing tests: delegate to the model SKILL.md §3 Dev assigns for the fix loop: delegate <alias> \"Fix: <failure>\" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback \"<§3 fallback list>\" (for UI bug fixes, use §8 UI bug triage rules instead — never auto-fallback into `claude`).",
         "- Final polish and hard bugs (★ step): delegate <alias per SKILL.md §3 Dev> \"<polish/bug>\" --out docs/dev/<task-id>-polish.md --task <task-id> --edit --star. Then run build and tests again.",
         "- Log build/test commands and results. Stop at every gate for my approval."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "to-do",
@@ -106,8 +102,7 @@
         "- Slash commands are retired. Do not load skills/pipeline-roles.",
         "- To-do requests: `~/code/product-workspace/global/bots/todo.md` is the authoritative spec. Any view request (\"what's my to-do\", \"todos\", \"what's on my list\"): run `cd /home/ubuntu/product-workspace && python3 global/scripts/todo.py digest --sync` and send stdout verbatim. Add/done/remove go through `todo.py ... --sync`; never hand-edit `indexes/todos.md`.",
         "- weixinpay payment approval: NEVER call `weixinpay_pay` unless Ivan has explicitly said yes in chat for THAT specific payment. Show the amount and payee first and wait for his yes."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "general",
@@ -124,8 +119,7 @@
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "newbot2",
@@ -143,8 +137,7 @@
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "dadjoke",
@@ -161,8 +154,7 @@
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "heartbreak",
@@ -180,8 +172,7 @@
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "ielts",
@@ -198,8 +189,7 @@
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "meeting-transcriber",
@@ -216,8 +206,7 @@
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` when inputs are redacted.",
         "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
         "- Slash commands are retired. Do not load skills/pipeline-roles."
-      ],
-      "reply_prefix_extra": ""
+      ]
     },
     {
       "name": "todo",
