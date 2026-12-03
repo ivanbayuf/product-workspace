@@ -23,3 +23,7 @@
 - Decided: single pointer in `app-AGENTS.md` reaches every worker, no per-phase duplication
 - Next: none
 - Status: done
+
+## 2026-12-03 · orchestrator (Mac/Orca) · amend
+- Did: replaced `prd.md` Traceability block with the agreed rule (Why: @HMW, HMW → problem → insight, Parked list, Notion canonical once pushed); dropped the one-off "flag prd.md" and Notion-publish bullets; reverted `documentation.md` item 5 and the `app-AGENTS.md` pointer (Product workers already read `prd.md`); `documentation.md` now says git drafts are working copies, Notion canonical once pushed.
+- Status: done
