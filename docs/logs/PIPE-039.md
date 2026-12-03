@@ -43,3 +43,10 @@
 - Decided: Ivan: "just do what you want the best" → A align, B delete webhook, C in PIPE-040, D delete merged branches/worktrees (keeping `hermes/work`). High UI `agy` self-review stays (Ivan reviews UI in Design QA); note it in PIPE-040.
 - Next: Ivan / other IDE re-reviews; merge; then soulgen on Orca and Hermes, one real fix per bot. Follow-ups: PIPE-040 (lighter prompts), PIPE-041 (retire projects/ + templates layer).
 - Status: in review
+
+## 2026-12-03 18:35 · contributor (Claude Code) · claude-opus-5-5 · merged to main
+- Read: origin/main @ 0b6a662, claude/pipe-039-orchestrator-skim @ f615f1c
+- Did: fast-forward merge into main (PIPE-039, 040, 041 together) and push origin/main; Ivan's uncommitted BENCH-001 / PIPE-036 registry entries and 2 locks were set aside and restored, still uncommitted
+- Decided: Ivan, 2026-12-03 18:35: "okay merge it tomain"
+- Next: Orca: soulgen --platform orca (done by Claude Code right after this entry); Hermes: pull main, soulgen --platform hermes, /new; one real task per bot to confirm behavior
+- Status: done

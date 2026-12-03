@@ -612,7 +612,7 @@
         "global/skills/multi-model-pipeline/references/run-log.md",
         "global/standards/app-AGENTS.md"
       ],
-      "status": "in_review",
+      "status": "done",
       "created": "2026-12-03T10:33:56+00:00",
       "updated": "2026-12-03T11:21:39+00:00"
     },
@@ -637,7 +637,7 @@
         "global/bin/tests/test-delegate-fallback.sh",
         "AGENTS.md"
       ],
-      "status": "in_review",
+      "status": "done",
       "created": "2026-12-03T11:26:46+00:00",
       "updated": "2026-12-03T11:32:53+00:00"
     },
@@ -664,7 +664,7 @@
         "global/templates/research.md",
         "AGENTS.md"
       ],
-      "status": "in_review",
+      "status": "done",
       "created": "2026-12-03T11:28:34+00:00",
       "updated": "2026-12-03T11:29:40+00:00"
     }
