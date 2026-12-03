@@ -149,18 +149,6 @@ ck "retry then next" "codex codex luna-oc" "$(calls_of "$d")"
 ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
 end_case
 
-# 6 guard (a): raw inputs (no --redacted), free model in the list is skipped.
-d="$(new_case 6)"; plan "$d" "quota:quota exceeded; resets 2027-01-20T09:30:00Z" codex
-plan "$d" ok nemotron; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c6.md --task C6 --fallback "nemotron luna-oc"
-st=$?
-begin_case 6 "guard (a): free model skipped on raw inputs, next allowed used"
-ck "exit 0" 0 "$st"
-ck "nemotron never ran" "codex luna-oc" "$(calls_of "$d")"
-ck_has "skip note" "skipping free model nemotron" "$(cat "$d/stdout")"
-ck "note points at the allowed model" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
-end_case
-
 # 7 guard (b): ★ step, primary claude-opus -> park, never switch.
 d="$(new_case 7)"; plan "$d" "quota:usage limit reached; resets 2027-01-20T09:30:00Z" claude-opus
 plan "$d" ok luna-oc
@@ -292,21 +280,14 @@ ck "agy-neon fallback --edit rejected" "nonzero" "$( [ "$st_fb" -ne 0 ] && echo 
 ck "agy --edit succeeds" 0 "$st_ok"
 end_case
 
-# 18 agy fallback runs on product without --redacted; nemotron is still skipped on product without --redacted.
+# 18 agy fallback runs on product without --redacted.
 d="$(new_case 18)"; plan "$d" "temp:503 down" ds-flash; plan "$d" ok agy; plan "$d" ok claude
 run_d "$d" "$NOW" ds-flash "frame prd" --out docs/product/c18-prd.md --task C18 --role product --fallback "agy claude"
 st_prd=$?
 calls_prd="$(calls_of "$d")"
-: > "$d/calls"
-plan "$d" "temp:503 down" ds-flash; plan "$d" ok nemotron; plan "$d" ok claude
-run_d "$d" "$NOW" ds-flash "frame prd 2" --out docs/product/c18-prd2.md --task C18 --role product --fallback "nemotron claude"
-st_nem=$?
-calls_nem="$(calls_of "$d")"
-begin_case 18 "agy allowed on product without --redacted; free model nemotron skipped without --redacted"
+begin_case 18 "agy allowed on product without --redacted"
 ck "product agy exit 0" 0 "$st_prd"
 ck "product used agy fallback" "ds-flash ds-flash agy" "$calls_prd"
-ck "product nemotron exit 0" 0 "$st_nem"
-ck "product skipped nemotron and used claude" "ds-flash ds-flash claude" "$calls_nem"
 end_case
 
 # 19 fallback option 2 validates alias, rejects repeating failed alias, and labels §3.

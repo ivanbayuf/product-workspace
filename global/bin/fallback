@@ -12,8 +12,7 @@ echo "  2) ${CODEX_FALLBACK:-agy-neon} stuck → type the next alias from the st
 echo "  3) DeepSeek Flash    → GLM-5.3-Flash"
 echo "  4) GLM-5.3-Flash     → DeepSeek V4.1 Flash"
 echo "  5) agy (Hydrogen)    → agy-neon (Neon High)"
-echo "  6) agy-neon (Neon)   → agy-carbon (Carbon High)"
-echo "  7) Claude Sonnet     → Claude Opus (★ steps only) or park & ask"
+echo "  6) Claude Sonnet     → Claude Opus (★ steps only) or park & ask"
 echo "  (Note: claude-opus on ★ steps never auto-downgrades — park and ask Ivan.)"
 printf "> "; read -r n
 case "$n" in
@@ -25,9 +24,8 @@ case "$n" in
   3) from=ds-flash;    to=glm-flash ;;
   4) from=glm-flash;   to=ds-flash ;;
   5) from=agy;         to=agy-neon ;;
-  6) from=agy-neon;    to=agy-carbon ;;
-  7) from=claude;      to=claude-opus ;;
-  *) die "pick 1-7" ;;
+  6) from=claude;      to=claude-opus ;;
+  *) die "pick 1-6" ;;
 esac
 
 note="took over from $from"

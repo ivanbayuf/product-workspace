@@ -44,7 +44,7 @@ docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`. A step is not done until its log entry is written.
 5. One active editor per file: claim it with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>` and release it when finished.
 6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
-7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM, and all `agy*` Google AI Pro models). Free models (Nemotron, Agnes) get redacted summaries only.
+7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM, and all `agy*` Google AI Pro models). Every pipeline model is paid; do not add a free model without updating this rule.
 8. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
 9. **To-Do requests:** When the user asks to view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return the `todo.py digest` output verbatim (do not reformat into custom Markdown headings/lists) so Orca and Hermes match.
 11. **Reply style (all bots):** every reply follows `global/standards/replies.md`: short, direct, plain words, no jargon, no filler; confirmations are one or two lines.

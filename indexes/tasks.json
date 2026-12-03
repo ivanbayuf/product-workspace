@@ -568,11 +568,18 @@
       "contributors": [],
       "scope": "",
       "files": [
-        "global/skills/multi-model-pipeline/SKILL.md"
+        "global/skills/multi-model-pipeline/SKILL.md",
+        "global/skills/multi-model-pipeline/references/bug-fix-pipeline.md",
+        "global/skills/multi-model-pipeline/references/invoking-workers.md",
+        "global/bots/souls.json",
+        "global/bots/soul-template.md",
+        "global/bin/delegate",
+        "global/bin/orca-kit-lib.sh",
+        "global/config/models.env"
       ],
       "status": "in_progress",
       "created": "2026-12-03T10:33:56+00:00",
-      "updated": "2026-12-03T10:43:00+00:00"
+      "updated": "2026-12-03T11:04:09+00:00"
     }
   ],
   "locks": []

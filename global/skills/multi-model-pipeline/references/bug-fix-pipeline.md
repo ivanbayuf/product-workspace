@@ -12,28 +12,7 @@ Applies to every bug, from a 1-line CSS typo to a cross-layer auth failure. Neve
 
 ## Stage 1: Triage (one line per tier, before any worker runs)
 
-Split a multi-item report per item first. Never count a list as one big ticket, and never blanket-promote a Minor list.
-
-Post one line per tier, in this exact shape, plus a one-line restatement and the draft worker note, then wait for "go" (SKILL.md Standing Rule #11). `cause:` only when the report states it, otherwise `worker finds`. Unsure between Minor and Medium: pick Medium.
-
-```
-[<Role> / minor (glm-flash)] — <1-2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line
-[<Role> / medium (agy-med)] — <animation/state or 2-3 components>, cause: <module/state or "worker finds">
-[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>
-```
-
-These are the only tier to model mappings. Do not invent one:
-
-| Tier | Model | Fallback |
-|---|---|---|
-| Minor | `glm-flash` | none, max 2 passes, then park and ask |
-| Medium | `agy-med` | `agy-sonnet` (auto) |
-| Medium, `tokens.json` values | `agy-sonnet` | `claude` |
-| High, UI | `agy` | `agy-sonnet` (auto), park and ask before `claude` |
-| High, Dev major | Full Dev pipeline Step 1→3, review `agy-neon` | per Dev §3 |
-| Critical ★ | `agy-opus` | `claude-opus`, always ask first |
-
-`ds-flash` never fixes. It builds new features and new screens, and reviews Minor fixes read-only.
+Follow `SKILL.md §8 'Bug triage'`: split per item, post one triage line per tier in its exact templates, plus the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11). The §8 table is the only tier-to-model mapping; do not invent one. `ds-flash` never fixes.
 
 ## Stage 2: Reproduce (the worker, never the orchestrator)
 
@@ -48,20 +27,17 @@ The orchestrator does not reproduce, browse or measure (SKILL.md Standing Rule #
 
 1. Write the bug note to `.pipeline/plans/<task>.md` before delegating. Work from that file, not from chat.
 2. One writer per file. Never run two fixers on the same file in parallel, and never in the same turn.
-3. Call `hermes-delegate` with the tier's model, the exact fallback list from the table above as `--fallback`, and `--edit`. Pass the fallback list verbatim: never reordered, never extended.
+3. Call `hermes-delegate` with the tier's model, the exact fallback list from the `SKILL.md §8` table as `--fallback`, and `--edit`. Pass the fallback list verbatim: never reordered, never extended.
 4. The note given to the worker contains: the symptom, the expected behavior, the file and function if known, and one instruction to change only what the bug requires. Always add: reproduce first; after the fix rerun the same repro and paste its output; with no repro command write `not verified: <why>`. For Minor, add: touch nothing else, and keep the revert to one line.
 5. Workers get the COMPLETE source file, not a slice, when the fix needs a full replacement.
 
-Multi-tier batches: all Minor items on one file in a single `delegate` call (one cold start), then all Medium items on that file in a second call, sequentially. Never parallel writers on the same file.
+Multi-tier batches: per `SKILL.md §8 'Bug triage'` (same tier on one file = one call; Minor first, then Medium, sequentially).
 
 ## Stage 4: Verification (the worker, never the orchestrator)
 
 The worker reruns the Stage 2 repro after its fix and pastes the output (or the doc/script/bot verification required by `SKILL.md §8 'Verification'`). The bug is fixed only when that exact repro or check now passes; a green suite that never covered the bug proves nothing. No repro command: `not verified: <why>`, never a bare pass. Rules: `SKILL.md §8 'Verification'`.
 
-If verification fails:
-- Minor: one more pass by `glm-flash`. Two passes used and still failing: park and ask before `agy-med`.
-- Medium: `agy-med` completed and still missing: ask to escalate to High (`agy`). Park and ask before `claude`.
-- High and still failing: escalate to Dev Step 4 ★ (`agy-opus`, fallback `claude-opus`), always asking first.
+If verification fails, escalate per the `SKILL.md §8` table (Minor: max 2 `glm-flash` passes, then park and ask; Medium: ask to escalate to High; High still failing: Dev Step 4 ★, always asking first).
 
 ## Stage 5: Review (every fix, Minor included)
 
@@ -89,11 +65,7 @@ The reviewer fails any pass without pasted verification output (runtime repro, t
 
 ## Fallbacks during a fix
 
-Section 4 applies unchanged.
-
-- The tier's `--fallback` list may switch automatically on quota or usage limits, and retry once on transient errors. ★ steps never drop below Opus.
-- Anything outside those two cases parks the step and asks, in the §4 prompt format.
-- Every switch is reported in the final summary. No silent model swaps mid-batch.
+`SKILL.md §4` applies unchanged. Every switch is reported in the final summary; no silent model swaps mid-batch.
 
 ## Hard stops
 

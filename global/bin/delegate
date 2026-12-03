@@ -5,9 +5,8 @@
 # The model's answer is saved to --out, and a task-log entry is added automatically.
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
-#   Redacted-only models on Product/UX (nemotron, agnes) are refused unless you pass
-#   --redacted, confirming the inputs hold no raw research or participant details. agy, agy-med, and agy-sonnet
-#   are allowed on UI/Dev (--edit or read); agy-opus may --edit only on ★ steps (--star); agy-neon/agy-carbon stay read-only.
+#   agy, agy-med, and agy-sonnet are allowed on UI/Dev (--edit or read); agy-opus may --edit only on ★ steps (--star);
+#   agy-neon stays read-only.
 #   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
 #   because search queries leave your machine.
 #   Safety: a step is stopped after 300s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
@@ -74,7 +73,7 @@ for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'";
 if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     case "$mchk" in
-      agy-neon|agy-carbon|nemotron|agnes)
+      agy-neon)
         die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-sonnet, or claude for --edit" ;;
       agy-opus)
         [ "$star" -eq 1 ] || die "agy-opus may --edit only on ★ steps (pass --star)" ;;
@@ -102,9 +101,6 @@ if [ -z "$r" ]; then
 fi
 
 # Data rule, non-interactive so it never hangs inside a bot.
-if is_free_model "$a" && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
-  die "$a is a redacted-only model. For $r steps it may only see redacted material. Re-run with --redacted if the inputs contain no raw research or participant details, or use claude/codex/luna-oc."
-fi
 if [ "$web" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
   die "--web sends search queries off your machine. For $r steps add --redacted to confirm the inputs hold no raw research or participant details."
 fi
@@ -498,12 +494,6 @@ for m in $queue; do
   if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_opus_model "$m"; then
     echo "note: skipping non-Opus model $m (★ step never drops below Opus)"
     continue
-  fi
-  if [ "$m" != "$a" ] && is_free_model "$m" && [ "$redacted" -ne 1 ]; then
-    case "$m:$r" in
-      agy*:ui|agy*:dev) ;;
-      *) echo "note: skipping free model $m (raw inputs; --redacted not set)"; continue ;;
-    esac
   fi
   bu="$(block_get "$m")"
   if [ -n "$bu" ] && [ "$bu" -gt "$now" ]; then

@@ -34,7 +34,7 @@ Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<mode
 - **Dev / UI:** Never edit code directly (Standing Rule #9); commit/push/ship only after review + explicit user instruction (`pull` / `push` / `ship`).
 - Read `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files, or `graphify-out/` (except `GRAPH_REPORT.md`).
 - Put secrets, tokens, or personal data in files, logs, or prompts.
-- Send raw research data (interviews, participant details) to free models (`nemotron`, `agnes`). Give them redacted summaries.
+- Send raw research data (interviews, participant details) to any model outside the paid list in SKILL.md §1.
 - Change an approved product, UX, or UI decision. Flag it and ask.
 - Edit a contributor branch (`muse/*`, `claude/*`). Integrate on a separate branch.
 

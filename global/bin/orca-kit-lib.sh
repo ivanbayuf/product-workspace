@@ -139,7 +139,7 @@ parse_reset_epoch() {
 # Quota pool key: Antigravity Gemini and Antigravity Claude are tracked as two separate pools.
 pool_key() {
   case "$1" in
-    agy|agy-med|agy-neon|agy-carbon) echo "agy-gemini" ;;
+    agy|agy-med|agy-neon) echo "agy-gemini" ;;
     agy-sonnet|agy-opus)             echo "agy-claude" ;;
     *)                               echo "$1" ;;
   esac
@@ -169,11 +169,8 @@ block_clear() {
   bft="$bf.tmp.$$"; sed "/^$k=/d" "$bf" > "$bft" && mv "$bft" "$bf"
 }
 
-# Free / redacted-only models (AGENTS.md rule 7).
-is_free_model() { case "$1" in nemotron|agnes) return 0 ;; esac; return 1; }
-
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm nemotron agnes agy agy-med agy-neon agy-carbon agy-sonnet agy-opus"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 
@@ -189,12 +186,9 @@ alias_model() {
     ds-flash)    echo "$M_DS_FLASH" ;;
     glm-flash)   echo "$M_GLM_FLASH" ;;
     glm)         echo "$M_GLM" ;;
-    nemotron)    echo "$M_NEMOTRON" ;;
-    agnes)       echo "$M_AGNES" ;;
     agy-med)     echo "antigravity (${M_AGY_MED:-gemini-4-hydrogen-medium})" ;;
     agy)         echo "antigravity (${M_AGY:-gemini-4-hydrogen-high})" ;;
     agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
-    agy-carbon)  echo "antigravity (${M_AGY_CARBON:-gemini-4-carbon-high})" ;;
     agy-sonnet)  echo "antigravity (${M_AGY_SONNET:-claude-sonnet-5-5-medium})" ;;
     agy-opus)    echo "antigravity (${M_AGY_OPUS:-claude-opus-5-5-medium})" ;;
     *)           echo "$1" ;;
@@ -215,12 +209,9 @@ interactive_cmd() {
     ds-flash)    echo "opencode --model $M_DS_FLASH --prompt $p" ;;
     glm-flash)   echo "opencode --model $M_GLM_FLASH --prompt $p" ;;
     glm)         echo "opencode --model $M_GLM --prompt $p" ;;
-    nemotron)    echo "opencode --model $M_NEMOTRON --prompt $p" ;;
-    agnes)       echo "opencode --model $M_AGNES --prompt $p" ;;
     agy-med)     echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium}" ;;
     agy)         echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY:-gemini-4-hydrogen-high}" ;;
     agy-neon)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_NEON:-gemini-4-neon-high}" ;;
-    agy-carbon)  echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_CARBON:-gemini-4-carbon-high}" ;;
     agy-sonnet)  echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium}" ;;
     agy-opus)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium}" ;;
     *)           return 1 ;;
@@ -258,15 +249,12 @@ headless_cmd() {
     agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag --print $p > '$out'" ;;
     agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$out'" ;;
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$out'" ;;
-    agy-carbon)  echo "agy --model ${M_AGY_CARBON:-gemini-4-carbon-high} $ag --print $p > '$out'" ;;
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag --print $p > '$out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag --print $p > '$out'" ;;
     luna-oc)     echo "opencode run --model $M_LUNA $p > '$out'" ;;
     ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$out'" ;;
     glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$out'" ;;
     glm)         echo "opencode run --model $M_GLM $p > '$out'" ;;
-    nemotron)    echo "opencode run --model $M_NEMOTRON $p > '$out'" ;;
-    agnes)       echo "opencode run --model $M_AGNES $p > '$out'" ;;
     *)           return 1 ;;
   esac
 }

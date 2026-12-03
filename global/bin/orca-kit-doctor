@@ -17,7 +17,7 @@ done
 "$ORCA_BIN" status --json >/dev/null 2>&1 && ok "Orca running" || warn "Orca not running (open the app)"
 
 echo "Keys (names only)"
-for k in OPENCODE_API_KEY NVIDIA_API_KEY NVIDIA_BASE_URL AGNES_API_KEY; do
+for k in OPENCODE_API_KEY; do
   eval "v=\${$k}"; [ -n "$v" ] && ok "$k set" || bad "$k missing in $KIT_HOME/keys.env"
 done
 
@@ -105,7 +105,7 @@ if [ "$live" -eq 1 ]; then
   try "codex ds-flash"  codex exec --sandbox read-only --profile ds-flash "Reply with exactly: OK"
   try "codex glm-flash" codex exec --sandbox read-only --profile glm-flash "Reply with exactly: OK"
   try "codex mimo"      codex exec --sandbox read-only --profile mimo "Reply with exactly: OK"
-  for m in "$M_DS_FLASH" "$M_GLM_FLASH" "$M_NEMOTRON" "$M_AGNES"; do
+  for m in "$M_DS_FLASH" "$M_GLM_FLASH"; do
     try "opencode $m" opencode run --model "$m" "Reply with exactly: OK"
   done
   try "agy" agy --print "Reply with exactly: OK"

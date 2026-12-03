@@ -43,19 +43,11 @@ focus() {
     ux:agy*)       echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:ds-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
-    dev:codex|dev:agy-neon|dev:agy-carbon) echo "security, code quality, patterns, defects" ;;
+    dev:codex|dev:agy-neon) echo "security, code quality, patterns, defects" ;;
     dev:agy*)      echo "architecture and testability" ;;
     *)             echo "the weakest assumptions, reasoning gaps, and the strongest counterargument" ;;
   esac
 }
-
-# Data rule: free/redacted-only critics on UX/Product docs need a redacted file.
-free=""
-for c in $critics; do is_free_model "$c" && free="$free $c"; done
-if [ -n "$free" ] && { [ "$r" = "ux" ] || [ "$r" = "product" ]; }; then
-  printf "Free models (%s ) will read %s.\nIt must not contain raw interview data or participant details. Continue? [y/N] " "$free" "$rel"
-  read -r ok; case "$ok" in y|Y) ;; *) die "stopped. Make a redacted summary and critique that instead.";; esac
-fi
 
 log="$(task_log "$id")"
 [ -n "$log" ] || { printf "Task id for the log (e.g. UX-014): "; read -r id; log="$(task_log "$id")"; }

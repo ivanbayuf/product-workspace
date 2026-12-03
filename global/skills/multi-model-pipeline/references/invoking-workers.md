@@ -25,7 +25,7 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 ## agy headless invocation
 
 - `agy --model <gemini-4-hydrogen-medium|gemini-4-hydrogen-high> -p "<task>" --mode accept-edits --dangerously-skip-permissions --output-format text` for any step where `agy-med` (Medium UI fixes) or `agy` (High UI fixes, UI #6 complex screens, Dev #1/#2 fallback) must EDIT files. Without `--dangerously-skip-permissions`, headless mode auto-denies the command/tool permission and agy silently produces no output — the run looks like an empty result, not an error.
-- Read-only `agy` steps (`agy-med` research, `agy` read-only, `agy-neon` = `gemini-4-neon-high`, `agy-carbon` = `gemini-4-carbon-high`) run with `agy --model <id> --mode plan --dangerously-skip-permissions --print "<prompt>"` so `read_file` succeeds headlessly while keeping files read-only.
+- Read-only `agy` steps (`agy-med` research, `agy` read-only, `agy-neon` = `gemini-4-neon-high`) run with `agy --model <id> --mode plan --dangerously-skip-permissions --print "<prompt>"` so `read_file` succeeds headlessly while keeping files read-only.
 - Call HTTP workers through `curl` from a subprocess, not python `urllib` — urllib to the same endpoint has been rejected with HTTP 403 while curl with identical headers succeeded.
 
 ## Fix loop protocol (test failures)
@@ -58,15 +58,11 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 
 - For each alias in SKILL.md section 1, send one tiny prompt (`Reply with the word OK`), record call works / fails / skipped plus duration, and log every call with pipeline-log.py append-run (state key `smoke.call/<alias>`).
 - OPENCODE_API_KEY is in /etc/hermes/.env, NOT in the subprocess environment — extract it (regex over the file) before any curl call or the request is sent with a Bearer of 'None'.
-- agnes and nemotron are logged as `skipped (not set up)`, never called.
 - claude headless needs stdin closed (STDIN.DEVNULL) or it prints a 3s 'no stdin data' warning; codex needs `exec --skip-git-repo-check` or it fails on untrusted directory before reaching the API.
 
-## Standing fallbacks (Ivan, updated 2026-11-29)
+## Standing fallbacks
 
-- Until `codex` resets (~2026-12-15 15:24):
-  - Non-PII / redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review, `UX #5` Big `--redacted`) use `agy-neon` (`gemini-4-neon-high`), and standard `--redacted` `UX #5` uses `agy` (`gemini-4-hydrogen-high`).
-  - Raw-PII `UX #5` merges and `Path B` / `fix` on unredacted PRD/UX docs use `luna-oc`. Log: `fallback: <alias> (standing, codex quota)`. No park, no ask. After the reset, try `codex` first again (and split Product #4 / Dev #3 with `agy-neon`) and tell Ivan it is back.
-- `agnes` and `nemotron` are NOT SET UP — never recommend them until Ivan provides a call path.
+- The current standing override (codex quota) lives in SKILL.md §3, under the pipeline intro.
 - Reset times that cannot be queried print as "reset time unknown".
 
 ## Implemented fixes in pipeline-log.py

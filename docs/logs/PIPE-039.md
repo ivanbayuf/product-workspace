@@ -24,3 +24,14 @@
 - Decided: Ivan: "rewording is fine as long as the rules stays intact".
 - Next: Ivan reviews `git diff 8722338` on branch claude/pipe-039-orchestrator-skim.
 - Status: in review
+
+## 2026-12-03 19:30 · contributor (Claude Code) · claude-opus-5-5 · A–E: drop 3 models, dedupe bug-fix, surface codex override, SOUL order
+- Read: SKILL.md, references (bug-fix-pipeline, invoking-workers, path-b), AGENTS.md, app-AGENTS.md, pipelines.md, souls.json, soul-template.md, soulgen.py, delegate, orca-kit-lib.sh, critique, fallback, orca-kit-doctor, models.env, test-delegate-fallback.sh
+- Did (A): removed `agnes`, `nemotron`, `agy-carbon` from rules, code, config and tests (Ivan: "dropping the free is fine"; agy-carbon never ran). Standing Rule #5 and Data rule keep their numbers/headings: raw research to paid models only, all §1 models are paid. Fallback lists Product 4 / UX 5 Big / Dev 3 now `agy-sonnet → claude`. Fixes contradiction: §4 recommended `agy-carbon` for --edit fallbacks, which delegate refuses.
+- Did (D): bug-fix-pipeline.md Stage 1, multi-tier batches, Stage 4 escalation and "Fallbacks during a fix" now point to SKILL.md §8/§4 instead of restating them (content already in §8/§4).
+- Did (E): codex standing override moved verbatim from invoking-workers.md to the top of SKILL.md §3 (+ Quick map line); free-model line dropped.
+- Did (B/C): soul-template: role bullets now come right after the job line, repo-guard after them; the Orca-terminal line renders only for Orca bots (new `platform_note` field in souls.json, soulgen support). "Slash commands are retired" line kept (cannot verify VPS skills from here).
+- Found: no remaining agnes/nemotron/agy-carbon refs outside logs. Tests: pipeline-log + scripts 45 passed; delegate-fallback ALL PASS (case 6 removed, case 18 trimmed: both tested the free-model guard); newfile-guard ALL PASS; repo-guard 48/0; notion 13 passed; test_soulgen OK; bash -n on edited scripts OK. Words: SKILL.md 6,612 → 4,922 (vs main); bug-fix-pipeline 1,502 → 1,251; SOUL dev 802 → 788, heartbreak 788 → 738.
+- Decided: Ivan: "okay push it" for A–E.
+- Next: Ivan / other IDE reviews branch; after merge: Orca `soulgen.py --platform orca`; Hermes pull main, `soulgen.py --platform hermes`, `/new`; one real fix on each bot. Optional: revoke AGNES_API_KEY and drop it from keys.env.
+- Status: in review

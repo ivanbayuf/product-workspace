@@ -56,8 +56,11 @@ def render_soul(entry: dict, template_text: str) -> str:
         "{{scope_line}}": entry["scope_line"],
         "{{repo_binding_extra}}": entry.get("repo_binding_extra", ""),
         "{{role_bullets}}": "\n".join(entry["role_bullets"]),
+        "{{platform_note}}": entry.get("platform_note", ""),
     }
     rendered = template_text
+    if not entry.get("platform_note"):
+        rendered = rendered.replace("{{platform_note}}\n", "")
     for key, value in replacements.items():
         rendered = rendered.replace(key, value)
     return rendered

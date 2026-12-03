@@ -22,7 +22,8 @@ Orchestrator runs every project through four phases in order: Product → UX →
 
 - Your job: Standing Rule #11 (§6): restate, triage, draft the worker note, wait for "go", delegate, report, stop.
 - Who runs each step: §3 tables. Bugs and tweaks on existing files: §8 Bug triage (the tier picks the model).
-- When a model fails: §4 (park and ask). Data rule: raw research to paid models only.
+- Until ~2026-12-15 `codex` is out of quota: see the standing override at the top of §3.
+- When a model fails: §4 (park and ask). Data rule: raw research to paid models only (all §1 models are paid).
 - Read only when needed: `references/bug-fix-pipeline.md` (fix stages) · `references/invoking-workers.md` (worker CLIs) · `references/run-log.md` (`.pipeline/` formats, staleness) · `references/re-entry-maps.md` (where to re-enter) · `references/path-b.md` (contributor branches) · `references/dry-run-procedure.md` (dry runs) · `references/maintenance.md` (before editing this skill).
 
 ## 1. Models
@@ -32,12 +33,9 @@ Orchestrator runs every project through four phases in order: Product → UX →
 | ds-flash    | DeepSeek V4.1 Flash (`deepseek-v4.1-flash`) | OpenCode Go   | Default | Cheap           |
 | glm-flash   | GLM-5.3-Flash (`glm-5.3-flash`)             | OpenCode Go   | Default | Cheap           |
 | luna-oc     | GPT-6 Luna via OpenCode (`gpt-6-luna`)      | OpenCode Go   | Default | Cheap / Raw     |
-| agnes       | Agnes (`agnes-3.0-flash`)                   | Free          | Default | Cheap (backup)  |
-| nemotron    | Nemotron (`nemotron-3-ultra-550b-a55b`)     | Free          | Default | Cheap (backup)  |
 | agy-med     | Gemini 4 Hydrogen (`gemini-4-hydrogen-medium`) | Google AI Pro | Medium  | Medium UI / light research |
 | agy         | Gemini 4 Hydrogen (`gemini-4-hydrogen-high`) | Google AI Pro | High    | Medium          |
 | agy-neon    | Gemini 4 Neon (`gemini-4-neon-high`)        | Google AI Pro | High    | Medium+         |
-| agy-carbon  | Gemini 4 Carbon (`gemini-4-carbon-high`)    | Google AI Pro | High    | High (escalation) |
 | agy-sonnet  | Claude Sonnet 5.5 (`claude-sonnet-5-5-medium`) | Google AI Pro | Medium  | High            |
 | agy-opus    | Claude Opus 5.5 (`claude-opus-5-5-medium`)  | Google AI Pro | Medium  | Highest         |
 | codex       | GPT-6 Luna via Codex                        | ChatGPT Go    | Default | Medium          |
@@ -45,12 +43,12 @@ Orchestrator runs every project through four phases in order: Product → UX →
 | claude-opus | Claude Opus (`opus`)                        | Claude Pro    | Normal  | Highest         |
 
 Within a tier, prefer best Value Score (`Task Performance / Total Cost`) first:
-- Cheap: `ds-flash`, `glm-flash` (coding/tests/critiques); `luna-oc` (fast extraction & raw-data swarms/merges); `agnes`, `nemotron` (manual last-resort backup only)
+- Cheap: `ds-flash`, `glm-flash` (coding/tests/critiques); `luna-oc` (fast extraction & raw-data swarms/merges)
 - Medium: `agy` (`gemini-4-hydrogen-high`, execution/UX #5) → `agy-neon` (`gemini-4-neon-high`, PRD merge & Dev review) → `codex` (when in quota)
-- High: `agy-sonnet` (Antigravity Claude pool first) → `claude` (Claude Pro fallback), `agy-carbon` (`gemini-4-carbon-high`, escalation only)
+- High: `agy-sonnet` (Antigravity Claude pool first) → `claude` (Claude Pro fallback)
 - Highest (★ only): `agy-opus` → `claude-opus`
 
-`agnes` and `nemotron` count as UNAVAILABLE unless the runtime config says the runtime has a call path for them. They appear as fallback candidates only on such runtimes. Availability is runtime config (e.g. `models.env` for Orca), never this spec: on a runtime without a call path, skip them in all fallback recommendations and never list them as an option.
+Every model above is paid. Do not add a free model without updating the Data rule.
 
 ## 2. Case priority
 
@@ -66,13 +64,18 @@ Within a tier, prefer best Value Score (`Task Performance / Total Cost`) first:
 
 Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + screens · Dev → code + review.md.
 
+**Standing override (Ivan, updated 2026-11-29), read before the tables below:**
+- Until `codex` resets (~2026-12-15 15:24):
+  - Non-PII / redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review, `UX #5` Big `--redacted`) use `agy-neon` (`gemini-4-neon-high`), and standard `--redacted` `UX #5` uses `agy` (`gemini-4-hydrogen-high`).
+  - Raw-PII `UX #5` merges and `Path B` / `fix` on unredacted PRD/UX docs use `luna-oc`. Log: `fallback: <alias> (standing, codex quota)`. No park, no ask. After the reset, try `codex` first again (and split Product #4 / Dev #3 with `agy-neon`) and tell Ivan it is back.
+
 ### Product (critical) → PRD.md
 | # | Role                                           | Primary                                    | Fallback list               |
 |---|------------------------------------------------|--------------------------------------------|-----------------------------|
 | 1 | Swarm ∥: problem hypotheses, users, risks      | ds-flash + luna-oc, third glm-flash        | agy-sonnet → agy            |
 | 2 | Draft framing from swarm output                | ds-flash (or codex when reset)             | agy-sonnet → agy → claude   |
 | 3 | Critique ∥                                     | ds-flash + glm-flash                       | agy-sonnet → agy            |
-| 4 | Merge: brief, scope, PRD, acceptance criteria  | agy-neon (or codex when reset)             | agy-sonnet → agy-carbon → claude |
+| 4 | Merge: brief, scope, PRD, acceptance criteria  | agy-neon (or codex when reset)             | agy-sonnet → claude |
 | 5 | Review                                         | agy-sonnet                                 | claude (ask user if #4 used agy-sonnet/claude) |
 | 6 | Polish ★                                       | agy-opus                                   | claude-opus → ask user      |
 | 7 | Approve                                        | user                                       |                             |
@@ -85,7 +88,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | 2 | Swarm ∥: extract candidate insights, split by source            | ds-flash + luna-oc, third glm-flash                                     | agy-sonnet → claude                                        |
 | 3 | Draft findings, personas, journeys (with IDs; read originals)   | agy-sonnet                                                              | claude                                                      |
 | 4 | Critique ∥                                                      | ds-flash + glm-flash                                                    | luna-oc                                                    |
-| 5 | Merge: problems, IA, flows (cite finding IDs)                   | codex (while out: agy std; agy-neon Big)                                | Std: agy-sonnet → claude · Big: agy-sonnet → agy-carbon → claude |
+| 5 | Merge: problems, IA, flows (cite finding IDs)                   | codex (while out: agy std; agy-neon Big)                                | Std: agy-sonnet → claude · Big: agy-sonnet → claude |
 | 6 | Polish ★ (Big only)                                             | agy-opus                                                                | claude-opus → ask user                                     |
 | 7 | Approve                                                         | user                                                                    |                                                            |
 
@@ -110,23 +113,23 @@ Small new features: glm-flash → agy-med fix loop → user approves. Bugs and t
 |---|----------------------------------------------|----------|--------------------------------------------|-------------------------------|
 | 1 | Swarm ∥: code / tests, per feature           | Medium   | ds-flash (code) + glm-flash (tests)        | agy-sonnet → agy → claude     |
 | 2 | Build/test fix loop, max 3 rounds (failures during a build only; bugs → §8) | Medium   | glm-flash                                  | agy-sonnet → agy → claude     |
-| 3 | Review: security + PRD acceptance criteria   | High     | agy-neon (split with codex when reset)     | agy-sonnet → agy-carbon → claude |
+| 3 | Review: security + PRD acceptance criteria   | High     | agy-neon (split with codex when reset)     | agy-sonnet → claude |
 | 4 | Hard bugs / still failing after 3 rounds ★   | Critical | agy-opus                                   | claude-opus → ask user        |
 | 5 | Approve                                      |          | user                                       |                               |
 
-Hermes bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-carbon`, `agy-sonnet`, `agy-opus`) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only, so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
+Hermes bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only, so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
 
 ## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below
 
 **Default:** never switch models automatically. When a model fails, PARK the step and ask.
 
 **Exception: the runner was given the step's §3 `--fallback` list.** It may then switch without asking, by failure class:
-- Quota or usage limit: save a "blocked until" note per pool (parsed reset time, else 6 hours) and use the next model in the list; when that time passes, try the original again and clear the note. Antigravity has two pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`, `agy-carbon`) and `agy-claude` (`agy-sonnet`, `agy-opus`).
+- Quota or usage limit: save a "blocked until" note per pool (parsed reset time, else 6 hours) and use the next model in the list; when that time passes, try the original again and clear the note. Antigravity has two pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`) and `agy-claude` (`agy-sonnet`, `agy-opus`).
 - Temporary error (timeout, overload, 5xx): retry once, then use the next model for that call only.
-- Guards, never violated: raw-research steps never auto-switch to free models (`nemotron`, `agnes`); ★ steps never drop below Opus (`agy-opus`, `claude-opus`); if no allowed model remains in the list, park and ask.
+- Guards, never violated: ★ steps never drop below Opus (`agy-opus`, `claude-opus`); if no allowed model remains in the list, park and ask.
 - Every switch, in either direction, is logged in the task log and reported; no asking.
 
-**`--fallback` validation:** `agy-neon` is **read-only**; the runner rejects it on any `--edit` step (`error: agy-neon can only run read-only steps here`). Never put `agy-neon` in the fallback list of a fix/build call; use `agy-med → agy-sonnet → agy-carbon` (or `agy-sonnet → agy-carbon`). Piped through `tail`, a rejected-fallback line still exits 0: never read the exit code as proof the step ran; check the task log.
+**`--fallback` validation:** `agy-neon` is **read-only**; the runner rejects it on any `--edit` step (`error: agy-neon can only run read-only steps here`). Never put `agy-neon` in the fallback list of a fix/build call; use `agy-med → agy-sonnet` (or `agy-sonnet` alone). Piped through `tail`, a rejected-fallback line still exits 0: never read the exit code as proof the step ran; check the task log.
 
 **When you ask:**
 - Recommended option = the first model in the step's fallback list that hasn't failed and didn't write the work being checked.
@@ -166,7 +169,7 @@ Rules:
 2. A critic or fallback never checks work it wrote. The author check compares model families, so `agy-sonnet` and `claude` count as the same family (skip both if either wrote the work being checked).
 3. The model after a swarm checks the original evidence, not just the swarm's output.
 4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps, and `agy-opus` may `--edit` only on ★ steps. `agy-sonnet` may `--edit`.
-5. Free / redacted-only models (`agnes`, `nemotron`) get redacted data only on Product/UX. Raw interviews go to paid models (`claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `glm-flash`, and all `agy*` models) only.
+5. Raw interviews go to paid models (`claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `glm-flash`, and all `agy*` models) only. Every model in §1 is paid.
 6. Tests change only with reviewer approval (`codex` or `agy-neon`) in Dev step 3.
 7. Claude runs at normal effort, never max. The log records the model that actually ran.
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
@@ -189,7 +192,7 @@ Rules:
 
 ## Data rule
 
-Raw research (interviews, participant details) goes only to paid models: `claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `glm-flash`, and all `agy*` models (`agy`, `agy-med`, `agy-neon`, `agy-carbon`, `agy-sonnet`, `agy-opus`). Free models (`nemotron`, `agnes`) get redacted summaries only on Product/UX and never receive raw interview material.
+Raw research (interviews, participant details) goes only to paid models: `claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `glm-flash`, and all `agy*` models (`agy`, `agy-med`, `agy-neon`, `agy-sonnet`, `agy-opus`). Every model in §1 is paid; no free model may be added without changing this rule.
 
 ## Across roles
 

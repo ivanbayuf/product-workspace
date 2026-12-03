@@ -14,7 +14,8 @@
         "- Critique steps: run critique <file> --task <task-id>, then revise using docs/product/critiques/.",
         "- Fix factual errors yourself; put product decisions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval."
-      ]
+      ],
+      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
     },
     {
       "name": "ux",
@@ -31,11 +32,12 @@
         "- Do not use the `critique` command for UX. Run the two critics SKILL.md §3 UX assigns as two delegate calls in parallel (... & ... & wait), then revise. Verify disputed claims against the code.",
         "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
         "- Desk research (the research step in §3 UX): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.",
-        "- Redaction rule (SKILL.md Data rule): raw research (interviews, participant details) never goes to free models (nemotron, agnes).",
+        "- Data rule (SKILL.md): raw research (interviews, participant details) goes only to paid models.",
         "- Fix factual errors yourself; put product questions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval.",
         "- If you hit a limit, tell me; I'll switch the bot."
-      ]
+      ],
+      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
     },
     {
       "name": "ui",
@@ -53,9 +55,10 @@
         "- If a screen drifts from the pilot, I will name the difference; fix it. If a screen keeps failing, park it and ask me. Do not rebuild it yourself or switch models on your own.",
         "- No model critique for UI. Do not use the `critique` command. I review the design and do Design QA myself. If I talk a design through with you, that is not a review step; do not log it as one.",
         "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted when the inputs are redacted; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
-        "- Redaction rule (SKILL.md Data rule): interview-derived material goes only to paid models. Never to free models (nemotron, agnes).",
+        "- Data rule (SKILL.md): interview-derived material goes only to paid models.",
         "- Stop at every gate SKILL.md §3 UI marks for my approval."
-      ]
+      ],
+      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
     },
     {
       "name": "dev",
@@ -72,7 +75,8 @@
         "- Failing tests: delegate to the model SKILL.md §3 Dev assigns for the fix loop: delegate <alias> \"Fix: <failure>\" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback \"<§3 fallback list>\" (for UI bug fixes, use §8 UI bug triage rules instead — never auto-fallback into `claude`).",
         "- Final polish and hard bugs (★ step): delegate <alias per SKILL.md §3 Dev> \"<polish/bug>\" --out docs/dev/<task-id>-polish.md --task <task-id> --edit --star. Then run build and tests again.",
         "- Log build/test commands and results. Stop at every gate for my approval."
-      ]
+      ],
+      "platform_note": "- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note."
     },
     {
       "name": "to-do",
