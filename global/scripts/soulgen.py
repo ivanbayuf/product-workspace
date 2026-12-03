@@ -56,7 +56,6 @@ def render_soul(entry: dict, template_text: str) -> str:
         "{{scope_line}}": entry["scope_line"],
         "{{repo_binding_extra}}": entry.get("repo_binding_extra", ""),
         "{{role_bullets}}": "\n".join(entry["role_bullets"]),
-        "{{reply_prefix_extra}}": entry.get("reply_prefix_extra", ""),
     }
     rendered = template_text
     for key, value in replacements.items():
