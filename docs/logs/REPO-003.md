@@ -15,3 +15,11 @@
 - Decided: —
 - Next: continue the step named in the previous entry's Next line
 - Status: in progress
+
+## 2026-12-03 18:37 · contributor (Claude Code) · claude-opus-5-5 · correction
+- Read: the 2026-12-03 18:27 "fallback · takeover" entry above
+- Did: nothing ran. That entry was written by Claude Code testing the new `fallback` menu during PIPE-040 (run without a task id, so it appended to the newest log). No model took over REPO-003.
+- Found: REPO-003's real status is the 2026-11-30 12:46 entry (done)
+- Decided: entry kept (logs are append-only); this correction supersedes it
+- Next: none
+- Status: done
