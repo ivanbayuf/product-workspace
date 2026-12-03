@@ -10,3 +10,11 @@
 - Decided: Ivan: "okay do pipe 040-041".
 - Next: PIPE-041 on the same branch; then review.
 - Status: in review
+
+## 2026-12-03 23:05 · contributor (Claude Code) · claude-opus-5-5 · orchestrator scope consistency
+- Read: SKILL.md Standing Rule #11, souls.json scope/role bullets, app-AGENTS.md Product/UX scope, PIPE-030 log
+- Did: Rule #11 gets a narrow exception (Ivan: yes): Product/UX orchestrators may fix small factual typos in docs (date, name, number, link, spelling) themselves, never substance/decisions/scope/code, logged. Orca Product/UX "Fix factual errors yourself" → that exception. UX "Verify disputed claims against the code" → send to a worker (was a Rule #11 conflict). app-AGENTS.md Product/UX scope cites Rule #11 + the exception; the Notion/git "push" flow is now its own bullet (text unchanged).
+- Decided: kept Hermes Heartbreak "Pre-flight Check" bullet: restored on purpose in PIPE-030 and carries "Anything else before I start?", which the short scope line lacks.
+- Found: soulgen render OK; global/scripts tests 34 passed (pipeline-log suite not affected).
+- Next: review with the rest of the branch.
+- Status: in review

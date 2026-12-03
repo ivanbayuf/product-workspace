@@ -194,6 +194,7 @@ Rules:
    - Framing may use at most one search to locate the file. Never diagnose, measure, reproduce, browse, screenshot, verify or review yourself: workers do that.
    - Worker note: goal, symptom, expected result, file if known, constraints, done-when. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
    - Fixes: run fix, diff and review in ONE shell call (§8 Bug triage, Review).
+   - Narrow exception (Product/UX docs only): the orchestrator may fix small factual typos itself (a wrong date, name, number, link or spelling). Never substance, decisions, scope or code; log the fix in the task log.
    - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review ends with `1) back to same tier  2) escalate  3) leave it`. Then stop.
 - Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note.
 

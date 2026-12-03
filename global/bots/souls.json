@@ -12,7 +12,7 @@
       "role_bullets": [
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback \"<§3 fallback list>\" (plus --star on ★ steps, --redacted only with --web). Then read the output and continue.",
         "- Critique steps: run critique <file> --task <task-id>, then revise using docs/product/critiques/.",
-        "- Fix factual errors yourself; put product decisions under \"Open decisions\" with options.",
+        "- Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product decisions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval."
       ]
     },
@@ -28,11 +28,11 @@
       "role_bullets": [
         "- Propose a task size (small, normal, big research) at the start and wait for my OK.",
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/ux/<file>.md --task <task-id> --fallback \"<§3 fallback list>\". Then read the output and continue.",
-        "- Do not use the `critique` command for UX. Run the two critics SKILL.md §3 UX assigns as two delegate calls in parallel (... & ... & wait), then revise. Verify disputed claims against the code.",
+        "- Do not use the `critique` command for UX. Run the two critics SKILL.md §3 UX assigns as two delegate calls in parallel (... & ... & wait), then revise. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).",
         "- Fallbacks: SKILL.md §4 — park and ask by default. When calling delegate for §3 pipeline steps, pass --fallback with your step's §3 fallback list (same order), --star on ★ steps, and --redacted only with --web; the runner then handles automatic fallback and return. Bug fixes follow SKILL.md §8 Bug triage instead.",
         "- Desk research (the research step in §3 UX): ask me to run it in the Antigravity app or Claude deep research, and wait for the file.",
         "- Data rule (SKILL.md): raw research (interviews, participant details) goes only to paid models.",
-        "- Fix factual errors yourself; put product questions under \"Open decisions\" with options.",
+        "- Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product questions under \"Open decisions\" with options.",
         "- Stop at every gate for my approval.",
         "- If you hit a limit, tell me; I'll switch the bot."
       ]
