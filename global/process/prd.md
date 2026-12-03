@@ -285,6 +285,11 @@ Fill in real dates: `M0 = [date]`, then add durations.
 - **Scope changes** after M3 need a decision log entry and an updated timeline.
 - **Status updates:** after each step, update the step table status (not started / in progress / done / blocked) and the milestone date.
 
+#### Traceability
+- Every PRD feature has `Why: @HMW` (Notion page mention, one or more). The HMW mentions its problem; the problem mentions its research insight.
+- A feature with no Why goes in "Parked" at the bottom of the PRD.
+- Each project's PRD lives in its own Notion space. Workers may draft in `docs/product/`; the Notion page is canonical once pushed.
+
 ### 23. Status tracker
 
 | # | Step | Status | Started | Done | Notes / blockers |

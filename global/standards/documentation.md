@@ -2,8 +2,8 @@
 
 ## Source of truth
 
-- **Git (this repository) is canonical** for all editable documentation, decisions, and change history.
-- **Notion** acts as a live Product/UX mirror of `docs/ux-product`, synced (Notion + `docs/ux-product` commit/push) on user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed before review); merges to the repo's default branch and public portfolio releases still require user approval.
+- **Git (this repository) is canonical** for this workspace's shared standards, process docs, bots, scripts, and change history.
+- **Notion is canonical for each project's PRD and phase docs** (Product → UX → UI → Dev), which live in that project's own Notion space, linked from its root page (the single entry point); git drafts under `<app>/docs/` are working copies, and Notion is canonical once pushed. Phase-doc Notion updates are synced (including the root-page link update) on user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed or auto-edited before review); merges to the repo's default branch and public portfolio releases still require user approval.
 - **Figma** holds design-system documentation and selected main-screen references only; implemented screens are code-first.
 - Large/binary design assets stay in their source system, referenced by stable link + metadata in Git — not copied into Git.
 
