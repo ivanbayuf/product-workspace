@@ -39,3 +39,23 @@ Per CLI: read the Discover page, create a test page under the scratch page, dele
 ## Blocked
 
 `NOTION_WORKERS_TOKEN` is not present in `/etc/hermes/.env` or the shell as of this log. Nothing was configured and no probe ran. No push yet. Do not claim the integration is installed until the token is present, configs applied, and probes return real results.
+
+## Applied and probed (2026-12-04, WIB)
+
+Token source: `NOTION_WORKERS_TOKEN` in `/etc/hermes/.env` (made group-readable with mode 640 so the ubuntu user can source it; value never printed). All three CLI add commands from the plan above ran successfully, with the token expanded into each config as a literal. Config files were then set to mode 600:
+- `/home/ubuntu/.gemini/config/mcp_config.json` (agy), 600, 1 token occurrence
+- `/home/ubuntu/.claude.json` (claude), 600, 1 token occurrence
+- `/home/ubuntu/.config/opencode/opencode.jsonc` (opencode), 600, 1 token occurrence
+
+All three `mcp list` commands report `Workers` connected (`npx -y @notionhq/notion-mcp-server`).
+
+Probe parent: scratch page `42cd3564-4db7-8192-8894-fa5be6768b9f` under `3fad3564-4db7-81ef-a462-d844aab00fc8` (Heartbreak Recovery App), created via the Notion connector. Each CLI was told to use only the Workers MCP tools, then: read page `42ad3564-4db7-814f-a3c0-ee37edf09265`, create a test page under the scratch parent, archive it. Raw outputs saved in `/home/ubuntu/ops/notion-probes/{agy,claude,opencode}.txt`.
+
+| CLI | Read Discover page | Created test page | Archived |
+|---|---|---|---|
+| agy | `1. Discover`, first blocks: User Interviews, Desk Research, `How to read this: canonical counts` | `42cd3564-4db7-81a1-a3fd-ee98db9fc5ef` | `archived: true`, `in_trash: true` |
+| claude | `1. Discover`, first lines: linked DBs User Interviews and Desk Research, `## How to read this: canonical counts` | `42cd3564-4db7-8193-8549-d62b9e41a509` | `archived: true`, `in_trash: true` |
+| opencode | `1. Discover`, first lines: User Interviews, Desk Research, `## How to read this: canonical counts` | `42cd3564-4db7-813b-9cb3-e80e6216c06b` | `archived: true`, `in_trash: true` |
+
+Independent API re-fetch confirmed all three test pages have `archived: true` and `in_trash: true`. The scratch parent was then archived as well (`archived: true`, `in_trash: true`). No research or product pages were modified during the probes. Status: integration installed and verified on all three CLIs.
+
