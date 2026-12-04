@@ -181,6 +181,28 @@ def test_sync_non_conflict_failure_does_not_claim_rebase_aborted(tmp_path):
     assert "rebase aborted" not in msg
 
 
+def test_sync_noop_when_clean_and_up_to_date(tmp_path, capsys):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+
+    c1 = tmp_path / "orca"
+    subprocess.run(["git", "clone", "-q", str(bare), str(c1)], check=True)
+    for cfg in [("user.email", "test@example.com"), ("user.name", "Test")]:
+        subprocess.run(["git", "-C", str(c1), "config", *cfg], check=True)
+    subprocess.run(["git", "-C", str(c1), "checkout", "-q", "-b", "main"], check=True)
+    (c1 / "indexes").mkdir()
+    (c1 / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n## Done\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(c1), "add", "indexes/todos.md"], check=True)
+    subprocess.run(["git", "-C", str(c1), "commit", "-q", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(c1), "push", "-q", "-u", "origin", "main"], check=True)
+    capsys.readouterr()
+
+    todo.sync_todos(c1)
+    out = capsys.readouterr().out
+    assert "No todo changes to sync." in out
+    assert "Synced indexes/todos.md to origin/main." not in out
+
+
 def test_repo_root_resolves_from_script_location_when_cwd_outside_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     resolved = todo.repo_root()
