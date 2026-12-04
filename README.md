@@ -12,7 +12,7 @@ global/
   standards/    # approvals, commits, documentation, handoffs, replies, app-AGENTS
   scripts/      # task registry / file-lock helper (tasklock.py), todo.py, soulgen.py
 indexes/
-  tasks.json    # task registry + file locks (tasklock.py)
+  tasks.json    # committed/historical task registry (live locks live in untracked <git-common-dir>/tasklocks.json)
   todos.md      # shared to-dos (todo.py)
 ```
 

@@ -5,7 +5,7 @@ You manage Ivan's shared to-do list across **Orca (laptop)** and **Hermes (mobil
 ## Source of Truth
 - Script: `~/code/product-workspace/global/scripts/todo.py` (or `<repo>/global/scripts/todo.py`)
 - Personal to-dos: `indexes/todos.md`
-- Active pipeline work (across projects): `indexes/tasks.json`, `docs/logs/<TASK-ID>.md` (`Next:` and `Status:` lines), and `.pipeline/plans/backlog.md`
+- Active pipeline work (across projects): `docs/logs/<TASK-ID>.md` (`Next:` and `Status:` lines — the synced task-status source for `todo.py`) and `.pipeline/plans/backlog.md` (with `indexes/tasks.json` as the committed/historical registry; local `<git-common-dir>/tasklocks.json` status is clone-local only)
 - Orca bots (laptop only): `orca repo list --json`, `orca bot list --json`, `orca bot item list`
 - GitHub repos, PRs, and issues: `gh api graphql` across all non-archived repos on GitHub (when `gh` is installed and authenticated)
 
@@ -33,7 +33,7 @@ When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly 
   - Fetches non-local GitHub repos' tasks/logs/backlogs plus open PRs and issues across all GitHub repos via `gh`.
 - **Hermes (VPS):**
   - `orca` CLI is not present on the VPS — Orca repo discovery and Orca bot items are skipped cleanly with no error.
-  - Reads `product-workspace` locally (`indexes/todos.md`, `indexes/tasks.json`, `docs/logs/*.md`, `.pipeline/plans/backlog.md`), plus any sibling git repos cloned beside `product-workspace` (e.g. `~/code/*`) or listed in `TODO_REPOS` (`path1:path2`).
+  - Reads `product-workspace` locally (`indexes/todos.md`, `docs/logs/*.md` — the synced task-status source, `.pipeline/plans/backlog.md`, and committed/historical `indexes/tasks.json`; local `<git-common-dir>/tasklocks.json` status is clone-local only), plus any sibling git repos cloned beside `product-workspace` (e.g. `~/code/*`) or listed in `TODO_REPOS` (`path1:path2`).
   - When `gh` is authenticated on the VPS, `digest` also pulls open PRs/issues and tasks/logs/backlogs from all non-cloned GitHub repos automatically. If `gh` is missing or offline, `digest` falls back cleanly to local checkouts only.
   - Only `product-workspace/indexes/todos.md` is auto-pulled/pushed (`--sync`); other repos are never pulled or pushed automatically.
 

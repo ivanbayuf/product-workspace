@@ -26,7 +26,7 @@ There is no permanent QA role — the producing role checks its own work against
 
 - Every active task declares an owner and a file set. Distinct files may proceed in parallel; **the same file has one active editor at a time**.
 - Other workers request changes from the owner. Locks are coordination hints only — Git is the final conflict detector.
-- Lock format: records in `indexes/tasks.json`, managed by `global/scripts/tasklock.py` (`claim` / `release` / `status` / `set-status`). Default expiry 24 h; expired locks are reclaimable. A competing claim on a locked file is refused.
+- Lock format: live file locks and `tasklock.py` claims live in untracked `<git-common-dir>/tasklocks.json` (not in tracked `indexes/tasks.json`) to coordinate file locks on the same host/clone only (cross-machine conflicts are caught by Git merge detection and `docs/logs/<TASK-ID>.md`; `tasklocks.json` status is local to that clone while `docs/logs/<TASK-ID>.md` is the synced task-status source for `todo.py`), managed by `global/scripts/tasklock.py` (`claim` / `release` / `status` / `set-status`). Default expiry 24 h; expired locks are reclaimable. A competing claim on a locked file is refused.
 
 ## Independent contributor intervention (Muse / Claude Code)
 

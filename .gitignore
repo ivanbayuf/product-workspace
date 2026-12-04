@@ -1,7 +1,11 @@
-# transient files from global/scripts/tasklock.py (never commit)
+# transient files when running tasklock.py with legacy --registry indexes/tasks.json (default store puts .lock/.tmp in <git-common-dir>)
 indexes/tasks.json.lock
 indexes/tasks.json.tmp
 __pycache__/
 
 # local secrets (never commit)
 global/config/keys.env
+
+# local agent/scratch state (never commit; keep .pipeline/plans/ trackable)
+.orca/
+.scratch/

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Task registry + file-lock helper for product-workspace (Gate 4).
+"""Task lock/claim helper for product-workspace (Gate 4).
 
 Locks are coordination hints only — Git remains the final conflict detector.
-Single-process, no daemon: read-modify-write on indexes/tasks.json.
+Single-process, no daemon: read-modify-write on <git-common-dir>/tasklocks.json
+by default (untracked; coordinates file locks on the same host/clone only —
+cross-machine conflicts are caught by Git merge detection and docs/logs/<TASK-ID>.md;
+tasklocks.json status is local to that clone, while docs/logs/<TASK-ID>.md is the
+synced task-status source for todo.py), merging/seeding task metadata read-only
+from tracked indexes/tasks.json, or an isolated --registry PATH.
 
 Usage:
   tasklock.py claim TASK_ID --file PATH --owner NAME [--ttl-hours N] [--registry PATH]
@@ -27,18 +32,37 @@ from contextlib import contextmanager
 
 
 def _default_registry():
-    # Resolve against the git root so subdirectory invocations work.
+    # Resolve against the shared git common dir so linked worktrees share locks
+    # without modifying tracked indexes/tasks.json.
     try:
-        root = subprocess.check_output(
+        common_dir = subprocess.check_output(
+            ["git", "rev-parse", "--git-common-dir"],
+            stderr=subprocess.DEVNULL,
+        ).decode().strip()
+        if common_dir:
+            return os.path.abspath(os.path.join(common_dir, "tasklocks.json"))
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    if os.path.isdir(".git"):
+        return os.path.abspath(os.path.join(".git", "tasklocks.json"))
+    return os.path.abspath("tasklocks.json")
+
+
+def _tracked_tasks_path():
+    try:
+        top = subprocess.check_output(
             ["git", "rev-parse", "--show-toplevel"],
             stderr=subprocess.DEVNULL,
         ).decode().strip()
-        return os.path.join(root, "indexes/tasks.json")
+        if top:
+            p = os.path.join(top, "indexes", "tasks.json")
+            if os.path.isfile(p):
+                return p
     except (OSError, subprocess.CalledProcessError):
-        return "indexes/tasks.json"
+        pass
+    return None
 
 
-DEFAULT_REGISTRY = _default_registry()
 DEFAULT_TTL_HOURS = 24
 STATUSES = ("open", "in_progress", "blocked", "in_review", "done", "paused")
 
@@ -76,6 +100,8 @@ LOCK_FIELDS = ("path", "task", "owner", "expires")
 
 
 def load(path):
+    if os.path.isdir(path):
+        sys.exit(f"ERROR: registry not found: {path}")
     try:
         with open(path) as f:
             text = f.read()
@@ -126,19 +152,72 @@ def save(path, data):
 
 
 @contextmanager
-def write_lock(path):
+def write_lock(path, create=False):
     """Inter-process exclusion: serializes load -> check -> save across
     claim/release/set-status, so two simultaneous claims cannot both pass
     the conflict check. flock is released by the OS if the process dies."""
-    if not os.path.isfile(path):
+    if os.path.exists(path):
+        if not os.path.isfile(path):
+            sys.exit(f"ERROR: registry not found: {path}")
+    elif not create:
         sys.exit(f"ERROR: registry not found: {path}")
+    else:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
     try:
         f = open(path + ".lock", "w")
     except FileNotFoundError:
         sys.exit(f"ERROR: registry not found: {path}")
     with f:
         fcntl.flock(f, fcntl.LOCK_EX)
+        if create and not os.path.exists(path):
+            _write(path, {"tasks": [], "locks": []})
         yield
+
+
+def _find_tracked_task(task_id):
+    tracked_path = _tracked_tasks_path()
+    if not tracked_path:
+        return None
+    tracked = load(tracked_path)
+    match = next((x for x in tracked["tasks"] if x["id"] == task_id), None)
+    return copy.deepcopy(match) if match is not None else None
+
+
+def _parse_updated(task):
+    val = task.get("updated")
+    if not isinstance(val, str):
+        return None
+    try:
+        return dt.datetime.fromisoformat(val)
+    except ValueError:
+        return None
+
+
+def _tracked_is_newer(tracked_task, overlay_task):
+    t_ts = _parse_updated(tracked_task)
+    o_ts = _parse_updated(overlay_task)
+    if t_ts is None or o_ts is None:
+        return False
+    try:
+        return t_ts > o_ts
+    except TypeError:
+        return False
+
+
+def _get_or_seed_task(data, task_id, auto_seed):
+    idx = next((i for i, x in enumerate(data["tasks"]) if x["id"] == task_id), None)
+    if not auto_seed:
+        return data["tasks"][idx] if idx is not None else None
+    tracked = _find_tracked_task(task_id)
+    if idx is None:
+        if tracked is not None:
+            data["tasks"].append(tracked)
+        return tracked
+    if tracked is not None and _tracked_is_newer(tracked, data["tasks"][idx]):
+        data["tasks"][idx] = tracked
+    return data["tasks"][idx]
 
 
 def unexpired(lock, t):
@@ -146,7 +225,7 @@ def unexpired(lock, t):
 
 
 def cmd_claim(args):
-    with write_lock(args.registry):
+    with write_lock(args.registry, create=getattr(args, "auto_create", False)):
         return _claim(args)
 
 
@@ -183,7 +262,7 @@ def _claim(args):
         })
         print(f"LOCKED  {path}  (task {args.task_id}, expires {expires.isoformat(timespec='seconds')})")
 
-    task = next((x for x in data["tasks"] if x["id"] == args.task_id), None)
+    task = _get_or_seed_task(data, args.task_id, getattr(args, "auto_create", False))
     if task is None:
         data["tasks"].append({
             "id": args.task_id, "project": None, "role": None, "owner": args.owner,
@@ -204,7 +283,7 @@ def _claim(args):
 
 
 def cmd_release(args):
-    with write_lock(args.registry):
+    with write_lock(args.registry, create=getattr(args, "auto_create", False)):
         return _release(args)
 
 
@@ -228,7 +307,21 @@ def _release(args):
 
 
 def cmd_status(args):
-    data = load(args.registry)
+    if getattr(args, "auto_create", False):
+        overlay = load(args.registry) if os.path.lexists(args.registry) else {"tasks": [], "locks": []}
+        tracked_path = _tracked_tasks_path()
+        if tracked_path:
+            tracked = load(tracked_path)
+            merged = {x["id"]: x for x in tracked["tasks"]}
+            for x in overlay["tasks"]:
+                if x["id"] not in merged or not _tracked_is_newer(merged[x["id"]], x):
+                    merged[x["id"]] = x
+            tasks = list(merged.values())
+        else:
+            tasks = overlay["tasks"]
+        data = {"tasks": tasks, "locks": overlay["locks"]}
+    else:
+        data = load(args.registry)
     t = now()
     print(f"Tasks ({len(data['tasks'])}):")
     if not data["tasks"]:
@@ -245,7 +338,7 @@ def cmd_status(args):
 
 
 def cmd_set_status(args):
-    with write_lock(args.registry):
+    with write_lock(args.registry, create=getattr(args, "auto_create", False)):
         return _set_status(args)
 
 
@@ -254,7 +347,7 @@ def _set_status(args):
         print(f"ERROR: status must be one of {', '.join(STATUSES)}")
         return 1
     data = load(args.registry)
-    task = next((x for x in data["tasks"] if x["id"] == args.task_id), None)
+    task = _get_or_seed_task(data, args.task_id, getattr(args, "auto_create", False))
     if task is None:
         print(f"ERROR: unknown task {args.task_id}")
         return 1
@@ -271,7 +364,7 @@ def _set_status(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--registry", default=DEFAULT_REGISTRY, help="path to tasks.json")
+    p.add_argument("--registry", default=None, help="path to lock store (default: <git-common-dir>/tasklocks.json)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("claim", help="claim file lock(s) for a task")
@@ -295,6 +388,9 @@ def main():
     st.set_defaults(func=cmd_set_status)
 
     args = p.parse_args()
+    args.auto_create = args.registry is None
+    if args.registry is None:
+        args.registry = _default_registry()
     sys.exit(args.func(args))
 
 

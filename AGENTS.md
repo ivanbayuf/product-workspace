@@ -12,7 +12,7 @@ global/            # shared process docs, standards, bots, scripts
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
   process/         # role docs (worker inputs): prd.md, ux.md, ui.md, dev.md, task-logs.md
 indexes/
-  tasks.json       # task registry + file locks (managed by tasklock.py)
+  tasks.json       # committed/historical task registry, read-only for tasklock.py (live locks/claims live in untracked <git-common-dir>/tasklocks.json on the same host/clone only; cross-machine conflicts use Git merge detection and docs/logs/<TASK-ID>.md)
 docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ```
 
@@ -42,7 +42,7 @@ Moved from SKILL.md §8 (PIPE-040).
   - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
   - `High`: brand-new scripts/tools → `Dev Step 1→3` (review `agy-neon`); cross-file behavior changes or `Medium` still failing on existing files → `agy` (fallback `agy-sonnet`, review `agy-sonnet` — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored it, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).
   - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
-- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
+- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), and `.pipeline/` generated outputs via `pipeline-log.py` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
 
 ## Rules
 
@@ -50,7 +50,7 @@ Moved from SKILL.md §8 (PIPE-040).
 2. Workers own execution and quality; the user alone approves stages, merges to `main`, and public releases (for app-repo Product/UX live Notion mirror updates, follow `global/standards/app-AGENTS.md`). No agent approves anything.
 3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
 4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`. A step is not done until its log entry is written.
-5. One active editor per file: claim it with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>` and release it when finished.
+5. One active editor per file: claim it with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>` and release it when finished (live locks and claims live in untracked `<git-common-dir>/tasklocks.json` to coordinate file locks on the same host/clone only without modifying `indexes/tasks.json`; cross-machine conflicts are caught by Git merge detection and `docs/logs/<TASK-ID>.md`, and `tasklocks.json` status is local to that clone while `docs/logs/<TASK-ID>.md` is the synced task-status source for `todo.py`).
 6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
 7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM, and all `agy*` Google AI Pro models). Every pipeline model is paid; do not add a free model without updating this rule.
 8. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
