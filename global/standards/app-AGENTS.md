@@ -18,7 +18,7 @@ Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<mode
 Every project's Notion space uses the same tree, mirroring `ux.md` / `prd.md`. Reuse existing pages; create a slot's page only when its work exists (until then mark it "not created yet").
 ```
 Project home — Decision Log; note: Notion = product thinking + UX logic, Figma = visual design, Code = implementation
-1. Discover — User Research, Research Synthesis (current alternatives come from interviews)
+1. Discover — page shows the Research Synthesis; children: Desk Research, User Interviews (incl. expert interviews; current alternatives come from here). One findings db with a Source field, split by filtered views, not separate dbs
 2. Define   — Users & Journeys, Problem Statements + HMW, Competitive Analysis + Market Gaps, Opportunity Prioritization, Positioning
 3. Develop  — Solution Exploration, Intervention Concepts, Product Logic, Information Architecture, User Flows, Validation Findings
 4. Deliver  — Solution Prioritization, PRD
