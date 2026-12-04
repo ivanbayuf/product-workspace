@@ -7,6 +7,7 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 - [ ] #6 [NOTION-002] Smoke-test position:{type:start} and after on scratch Notion page (NV=2022-06-28) · added:2026-12-04 · via:orca
 - [ ] #7 [NOTION-002] Update preview label when non-in-place replace changes block type · added:2026-12-04 · via:orca
 - [ ] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca
+- [ ] #9 [NOTION-002] Validate Notion 1-100 table_row limit and reject read-only plain_text/href in FakeNotion · added:2026-12-05 · via:orca
 
 ## Done
 - [x] #4 ROUNDLIMIT-001 follow-up: delegate fallback-skip note should print the model's real failed-round count, not ROUND_LIMIT · added:2026-12-04 · via:cli · done:2026-12-04 · auto
