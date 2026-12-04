@@ -33,11 +33,11 @@ Goal: decide what to build and prove the core flow works for real users. Output 
 - **Interviews:** one fixed script; probe broadly; reframe later. Record consent for each participant.
 - **Secondary research:** studies, reports, competitor reviews. Label each source verified/unverified and rate strength (e.g., peer-reviewed and indexed = strong; blogs = weak).
 - **Expert interviews:** domain experts confirm or challenge patterns.
-- **Competitor analysis:** what exists, what it does well, where it fails users.
+- **Current alternatives:** what users use today and why (from interviews). Full competitor analysis waits for Define, once the problem is known.
 - **Synthesis:** code data (affinity mapping or tagging); score patterns by frequency × severity. A second person checks the coding.
 - **Saturation check:** stop interviewing when new sessions add no new patterns.
 
-**Outputs:** research findings, ranked pattern list with evidence strength, competitor table.
+**Outputs:** research findings, ranked pattern list with evidence strength, current alternatives.
 
 **Gate:** coding complete, second coder checked, every source labeled.
 
@@ -52,11 +52,12 @@ Goal: decide what to build and prove the core flow works for real users. Output 
 - **Journey map:** stages, actions, thoughts, feelings, pain points, opportunities. Show loops and drop-offs if users move back and forth.
 - **Jobs to be done (optional):** "When [situation], I want to [motivation], so I can [outcome]."
 - **Problem statement:** one sentence.
+- **Competitive analysis + market gaps:** for the lead problem, who already solves it, how well, where they fail users, and what gap is left.
 - **HMW questions:** turn top needs into "How might we…"
 - **Prioritize:** score by frequency, severity, and whether the product can act on it. Record the scoring rule. Record any business override separately from evidence.
 - **Positioning input:** recommend what the product is and isn't (decision goes in the PRD).
 
-**Outputs:** user definition, journey map, problem statement, ranked HMWs.
+**Outputs:** user definition, journey map, problem statement, competitor table with market gaps, ranked HMWs.
 
 **Gate:** lead problem and positioning recorded in the decision log, with reasons.
 

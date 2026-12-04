@@ -237,8 +237,8 @@ This part tells each agent **what to do, in what order, and when**. Durations ar
 | # | Step | Owner | Follow | Input | Output | Gate to move on | Duration [DEFAULT] |
 |---|---|---|---|---|---|---|---|
 | 1 | Project brief + PRD draft (Part A) | prd | `prd.md` | Idea, constraints | Brief, PRD v0.1 (PROVISIONAL) | Goal, constraints, stop criteria written | 2–3 days |
-| 2 | Discover | ux | `ux.md` P1 | Brief | Ranked patterns, competitor table | Coding done, sources labeled | 2–3 weeks |
-| 3 | Define | ux | `ux.md` P2 | Patterns | Problem, HMWs, positioning input | Positioning + lead problem logged | 1 week |
+| 2 | Discover | ux | `ux.md` P1 | Brief | Ranked patterns, current alternatives | Coding done, sources labeled | 2–3 weeks |
+| 3 | Define | ux | `ux.md` P2 | Patterns | Problem, competitor table + market gaps, HMWs, positioning input | Positioning + lead problem logged | 1 week |
 | 4 | Update PRD scope | prd | `prd.md` Part A | Define outputs | PRD v0.2: v1 scope, metrics | Every v1 item traces to goal + evidence | 2–3 days |
 | 5 | Ideate + validate (test builds) | ux | `ux.md` P3 | PRD scope | Assumption results, cut list | Top assumptions have results | 2 weeks |
 | 6 | Technical plan (Part B) | prd | `prd.md` Part B | Validated scope | Architecture, data, infra, costs | Every service has cost + fallback | 3–5 days |
