@@ -910,6 +910,11 @@ def sync_todos(root):
     diff = _run_git(root, ["diff", "--cached", "--quiet", "--", "indexes/todos.md"], check=False)
     if diff.returncode != 0:
         _run_git(root, ["commit", "--only", "indexes/todos.md", "-m", "todo: update indexes/todos.md"])
+    else:
+        ahead = _run_git(root, ["rev-list", "--count", "origin/main..HEAD"], check=False)
+        if ahead.returncode == 0 and ahead.stdout.strip() == "0":
+            print("No todo changes to sync.")
+            return
     push = _run_git(root, ["push", "origin", "main"], check=False)
     if push.returncode != 0:
         pull = _run_git(root, ["pull", "--rebase", "origin", "main"], check=False)

@@ -1,0 +1,80 @@
+docs/logs/TODO-001.md       | 23 +++++++++++++++++++++++
+ global/scripts/test_todo.py | 22 ++++++++++++++++++++++
+ global/scripts/todo.py      |  5 +++++
+ 3 files changed, 50 insertions(+)
+
+Changes:
+
+docs/logs/TODO-001.md
+@@ -0,0 +1,23 @@
++# TODO-001 — honest todo sync result
++
++[Dev / medium (agy-med)] — one function in `global/scripts/todo.py`, cause: `sync_todos()` prints success unconditionally after its push call, revert: one function
++
++Restatement: the digest said "Synced indexes/todos.md to origin/main" while no commit ever existed, so the auto-completed #3/#4 stayed open on origin/main.
++
++## 2026-12-04 · opencode · triage + worker note
++- Branch: `claude/todo-sync-honesty` off main @ 3f7b2d9 (separate worktree; git-dir != git-common-dir).
++- File locked: `global/scripts/todo.py` (TODO-001, owner opencode).
++- Cause (verified): `sync_todos()` at lines 909-925 commits only when there is a staged diff, then calls `git push` unconditionally and prints the success line unconditionally; a no-op push still reports success. `git log --all -S 'done:2026-12-04 · auto' -- indexes/todos.md` found no commit with the auto-done state.
++- Worker note: reproduce the no-op sync, change only what the bug requires, add one focused test, rerun the repro and paste output.
++
++- Next: delegate agy-med (fallback agy-sonnet) --edit; review diff with agy-sonnet.
++- Status: in progress
++
++## 2026-12-04 23:29 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Fix in global/scripts/todo.py: sync_todos() prints 'Synced indexes/todos.md to origin/main.' unconditionally after its p...
++- Read: see task log
++- Did: edited files; summary → /tmp/todo001-fix.md (1184 bytes, 100s)
++- Found: Files changed
++- Decided: —
++- Next: dev owner reviews /tmp/todo001-fix.md and continues the pipeline
++- Status: done
++- Round: edit agy-med
+  +23 -0
+
+global/scripts/test_todo.py
+@@ -181,6 +181,28 @@ def test_sync_non_conflict_failure_does_not_claim_rebase_aborted(tmp_path):
+     assert "rebase aborted" not in msg
+ 
+ 
++def test_sync_noop_when_clean_and_up_to_date(tmp_path, capsys):
++    bare = tmp_path / "remote.git"
++    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
++
++    c1 = tmp_path / "orca"
++    subprocess.run(["git", "clone", "-q", str(bare), str(c1)], check=True)
++    for cfg in [("user.email", "test@example.com"), ("user.name", "Test")]:
++        subprocess.run(["git", "-C", str(c1), "config", *cfg], check=True)
++    subprocess.run(["git", "-C", str(c1), "checkout", "-q", "-b", "main"], check=True)
++    (c1 / "indexes").mkdir()
++    (c1 / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n## Done\n", encoding="utf-8")
++    subprocess.run(["git", "-C", str(c1), "add", "indexes/todos.md"], check=True)
++    subprocess.run(["git", "-C", str(c1), "commit", "-q", "-m", "init"], check=True)
++    subprocess.run(["git", "-C", str(c1), "push", "-q", "-u", "origin", "main"], check=True)
++    capsys.readouterr()
++
++    todo.sync_todos(c1)
++    out = capsys.readouterr().out
++    assert "No todo changes to sync." in out
++    assert "Synced indexes/todos.md to origin/main." not in out
++
++
+ def test_repo_root_resolves_from_script_location_when_cwd_outside_repo(tmp_path, monkeypatch):
+     monkeypatch.chdir(tmp_path)
+     resolved = todo.repo_root()
+  +22 -0
+
+global/scripts/todo.py
+@@ -910,6 +910,11 @@ def sync_todos(root):
+     diff = _run_git(root, ["diff", "--cached", "--quiet", "--", "indexes/todos.md"], check=False)
+     if diff.returncode != 0:
+         _run_git(root, ["commit", "--only", "indexes/todos.md", "-m", "todo: update indexes/todos.md"])
++    else:
++        ahead = _run_git(root, ["rev-list", "--count", "origin/main..HEAD"], check=False)
++        if ahead.returncode == 0 and ahead.stdout.strip() == "0":
++            print("No todo changes to sync.")
++            return
+     push = _run_git(root, ["push", "origin", "main"], check=False)
+     if push.returncode != 0:
+         pull = _run_git(root, ["pull", "--rebase", "origin", "main"], check=False)
+  +5 -0
