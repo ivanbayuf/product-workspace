@@ -25,6 +25,8 @@ case "$mode" in
   pass)      printf '## Issues\n- [FOLLOW-UP] nit\n## Confidence\nhigh\nVERDICT: pass\n===END===\n' > "$out" ;;
   fail)      printf '## Issues\n- [BLOCKING] broken\n- [BLOCKING] also broken\n## Confidence\nhigh\n**VERDICT: fail**\n===END===\n' > "$out" ;;
   noverdict) printf '## Issues\n- something\n===END===\n' > "$out" ;;
+  password)  printf '## Issues\nnone\nVERDICT: pass (no failures; previous failure fixed)\n===END===\n' > "$out" ;;
+  boldfail)  printf '## Issues\n1. **[BLOCKING]** x\n**VERDICT:** FAIL\n===END===\n' > "$out" ;;
   *)         printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
 esac
 EOS
@@ -82,6 +84,27 @@ ck "draft 3 refused" 10 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "
 
 echo "case 9: no --task -> no limit"
 ck "no task" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-med "x" --out docs/dev/n.md --edit ) >"$SB/o" 2>&1; echo $?)"
+
+echo "case 10: verdict token parsing"
+plan ds-flash password; crit ds-flash T10 >/dev/null
+has "'pass (no failures)' is a pass" "verdict: pass" "$(tail -5 "$LOG/T10.md")"
+plan ds-flash boldfail; crit ds-flash T10 >/dev/null
+has "'**VERDICT:** FAIL' is a fail" "verdict: fail (1 blocking)" "$(tail -5 "$LOG/T10.md")"
+
+echo "case 11: 2 critics, mixed verdicts = failed round (both orders)"
+two() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "ds-flash glm-flash" --task "$1" ) >/dev/null 2>&1; }
+plan ds-flash fail; plan glm-flash pass
+work agy-med T11 >/dev/null; two T11; work agy-med T11 >/dev/null; two T11
+ck "fail+pass twice -> refused" 10 "$(work agy-med T11)"
+plan ds-flash pass; plan glm-flash fail
+work agy-med T11b >/dev/null; two T11b; work agy-med T11b >/dev/null; two T11b
+ck "pass+fail twice -> refused" 10 "$(work agy-med T11b)"
+
+echo "case 12: a pass after escalation ends the loop for the old model too"
+plan ds-flash fail; plan glm-flash fail
+work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null; work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null
+work agy T12 >/dev/null; plan ds-flash pass; crit ds-flash T12 >/dev/null
+ck "agy-med allowed again" 0 "$(work agy-med T12)"
 
 echo; echo "pass: $PASS  fail: $FAIL"
 [ "$FAIL" -eq 0 ]

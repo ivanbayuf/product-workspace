@@ -120,11 +120,12 @@ for p in $pids; do
   if wait "$p" && [ -s "$out" ]; then
     info="$("$(dirname "$0")/orca-kit-clean" "$out")"
     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
-    vline="$(grep -E '^[[:space:]*]*VERDICT:[[:space:]]*(pass|fail)' "$out" | tail -n 1)"
-    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vline" ]; then ok=1
+    # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
+    vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
+    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then ok=1
       # The VERDICT line decides; the count is for the log only (re-reviews may name fixed [BLOCKING] items).
       nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
-      case "$vline" in *fail*) verdict="fail ($nblock blocking)" ;; *) verdict="pass" ;; esac
+      if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
     elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
       mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial"
     else
