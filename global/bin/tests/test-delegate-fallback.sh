@@ -829,6 +829,109 @@ ck "exit non-zero" "nonzero" "$( [ "$st_46" -ne 0 ] && echo nonzero || echo zero
 ck_has "requires a value message" "--role requires a value" "$out_46"
 end_case
 
+# 47 OPENCODE-PERMS-001: headless_cmd emits OPENCODE_PERMISSION for OpenCode aliases only.
+d="$(new_case 47)"
+mkdir -p "$d/kit" "$d/main-repo"
+cat > "$d/kit/models.env" <<'EOF'
+M_DS_FLASH=opencode-go/deepseek-v4.1-flash
+M_GLM_FLASH=opencode-go/glm-4.5-flash
+M_GLM=opencode-go/glm-4.5
+M_LUNA=opencode-go/luna-oc-1
+EOF
+( cd "$d/main-repo" && git init -q && git config user.email t@t.test && git config user.name t && : > f && git add f && git commit -qm init && git worktree add -q "$d/linked-wt" -b wt47 )
+main_real_47="$(cd "$d/main-repo" && pwd -P)"
+cmd_oc_read="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_oc_edit="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md edit /dev/null')"
+cmd_oc_glm="$(cd "$SB/repo" && PROCESS_DIR="$WT/global" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd glm-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_oc_glm2="$(cd "$SB/repo" && PROCESS_DIR="$WT/global" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd glm /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_oc_luna="$(cd "$SB/repo" && PROCESS_DIR="$WT/global" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd luna-oc /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_oc_wt="$(cd "$d/linked-wt" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_cx_47="$(cd "$SB/repo" && KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_cl_47="$(cd "$SB/repo" && KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_ag_47="$(cd "$SB/repo" && KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy /tmp/pf.txt /tmp/out.md read /dev/null')"
+bash -n -c "$cmd_oc_read" 2>/dev/null; st_47r=$?
+bash -n -c "$cmd_oc_edit" 2>/dev/null; st_47e=$?
+bash_deny_47='"bash":{"git commit *":"deny","git push *":"deny","git -* commit *":"deny","git -* push *":"deny","rtk git commit *":"deny","rtk git push *":"deny","rtk git -* commit *":"deny","rtk git -* push *":"deny"}'
+begin_case 47 "OPENCODE-PERMS-001: OpenCode aliases emit OPENCODE_PERMISSION; others do not"
+ck "read cmd is valid bash" 0 "$st_47r"
+ck "edit cmd is valid bash" 0 "$st_47e"
+ck_has "ds-flash read has OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_oc_read"
+ck_has "ds-flash passes --model" "--model opencode-go/deepseek-v4.1-flash " "$cmd_oc_read"
+ck_has "glm-flash passes --model" "--model opencode-go/glm-4.5-flash " "$cmd_oc_glm"
+ck_has "glm passes --model" "--model opencode-go/glm-4.5 " "$cmd_oc_glm2"
+ck_has "luna-oc passes --model" "--model opencode-go/luna-oc-1 " "$cmd_oc_luna"
+ck_has "read allows global/*" "\"$WT/global/*\":\"allow\"" "$cmd_oc_read"
+ck_has "read allows /tmp/*" "\"/tmp/*\":\"allow\"" "$cmd_oc_read"
+ck_no "normal clone omits in-repo .git/*" "$SB_REAL/.git/*" "$cmd_oc_read"
+ck_has "linked worktree allows main <git-common-dir>/*" "\"$main_real_47/.git/*\":\"allow\"" "$cmd_oc_wt"
+ck_has "read denies edit" '"edit":"deny"' "$cmd_oc_read"
+ck_has "read restricts git commit/push in bash" "$bash_deny_47" "$cmd_oc_read"
+ck_no "read bash does not emit *:allow" '"bash":{"*":"allow"' "$cmd_oc_read"
+ck_has "edit mode allows worktree edits and denies .. and .git" '"edit":{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}' "$cmd_oc_edit"
+ck_has "edit mode also restricts git commit/push in bash" "$bash_deny_47" "$cmd_oc_edit"
+ck_has "glm-flash accepts PROCESS_DIR=/global" "\"$WT/global/*\":\"allow\"" "$cmd_oc_glm"
+ck_has "luna-oc has OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_oc_luna"
+ck_no "codex has no OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_cx_47"
+ck_no "claude has no OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_cl_47"
+ck_no "agy has no OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_ag_47"
+end_case
+
+# 48 OPENCODE-PERMS-001: quote/space-safe paths (valid bash + valid JSON), custom PROCESS_DIR, and non-git dir.
+d="$(new_case 48)"
+mkdir -p "$d/bin" "$d/kit" "$d/nongit" "$d/custom-proc"
+printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
+printf 'prompt\n' > "$d/pf.txt"
+printf '#!/bin/sh\nprintf "%%s\\n" "$OPENCODE_PERMISSION"\n' > "$d/bin/opencode"
+chmod +x "$d/bin/opencode"
+q_proc="$d/it's \"my\"\\dir/global/process"
+q_tmp="$d/tmp 'q'"
+mkdir -p "$q_proc" "$q_tmp"
+esc_48="$(bash -c '. "'"$LIB"'"; json_esc "$1"' _ $'a\\b\tc\nd')"
+cmd_48q="$(cd "$SB/repo" && PROCESS_DIR="$q_proc" TMPDIR="$q_tmp/" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash "'"$d"'/pf.txt" "'"$d"'/out48.json" read /dev/null')"
+bash -n -c "$cmd_48q" 2>/dev/null; st_48n=$?
+PATH="$d/bin:$PATH" bash -c "$cmd_48q"
+st_48run=$?
+py_48="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); ext=d["external_directory"]; assert ext.get(sys.argv[2])=="allow"; assert ext.get(sys.argv[3])=="allow"; assert ext.get("/tmp/*")=="allow"; assert "*" not in d["bash"]; assert d["bash"].get("git -* commit *")=="deny"; assert d["bash"].get("rtk git -* push *")=="deny"; print("ok")' "$d/out48.json" "$d/it's \"my\"\\dir/global/*" "$q_tmp/*" 2>&1 || true)"
+cmd_48cp="$(cd "$SB/repo" && PROCESS_DIR="$d/custom-proc" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
+cmd_48ng="$(cd "$d/nongit" && GIT_CEILING_DIRECTORIES="$d" PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
+st_48ng=$?
+cmd_48nge="$(cd "$d/nongit" && GIT_CEILING_DIRECTORIES="$d" PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md edit /dev/null')"
+st_48nge=$?
+nongit_real_48="$(cd "$d/nongit" && pwd -P)"
+tmp_real_48="$(cd /tmp 2>/dev/null && pwd -P || true)"
+begin_case 48 "OPENCODE-PERMS-001: quote/space-safe JSON + bash quoting, custom PROCESS_DIR, and non-git dir"
+ck "json_esc escapes backslash, tab, newline" 'a\\b\u0009c\u000ad' "$esc_48"
+ck "quoted cmd passes bash -n" 0 "$st_48n"
+ck "quoted cmd executes cleanly" 0 "$st_48run"
+ck_has "quoted cmd passes --model from models.env" "--model opencode-go/deepseek-v4.1-flash " "$cmd_48q"
+ck "mock opencode received valid JSON with escaped paths and bash rules" "ok" "$py_48"
+ck_has "custom PROCESS_DIR (non-/global) is allowed" "\"$d/custom-proc/*\":\"allow\"" "$cmd_48cp"
+if [ "$tmp_real_48" = "/private/tmp" ]; then
+  ck_has "/tmp resolves to /private/tmp/*" '"/private/tmp/*":"allow"' "$cmd_48cp"
+fi
+ck "non-git dir read exits 0" 0 "$st_48ng"
+ck_has "non-git dir still allows global/*" "\"$WT/global/*\":\"allow\"" "$cmd_48ng"
+ck_no "non-git dir has no .git/*" ".git/*" "$cmd_48ng"
+ck "non-git dir edit exits 0" 0 "$st_48nge"
+ck_has "non-git dir edit confines edits to nongit dir" "\"edit\":{\"*\":\"deny\",\"${nongit_real_48#/}/*\":\"allow\"" "$cmd_48nge"
+end_case
+
+# 49 OPENCODE-PERMS-001: symlinked non-git dir edit keeps logical+canonical paths; .git dir edit fails closed.
+d="$(new_case 49)"
+mkdir -p "$d/kit" "$d/real-nongit" "$d/repo49"
+printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
+ln -s "$d/real-nongit" "$d/link-nongit"
+( cd "$d/repo49" && git init -q && git config user.email t@t.test && git config user.name t && : > f && git add f && git commit -qm init )
+link_real_49="$(cd "$d/real-nongit" && pwd -P)"
+link_log_49="$(cd -L "$d/link-nongit" && pwd)"
+perm_49sym="$(cd -L "$d/link-nongit" && GIT_CEILING_DIRECTORIES="$d" PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit')"
+perm_49git="$(cd "$d/repo49/.git" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit')"
+begin_case 49 "OPENCODE-PERMS-001: symlinked non-git dir and .git dir edit mode"
+ck_has "symlinked non-git edit allows canonical path" "\"${link_real_49#/}/*\":\"allow\"" "$perm_49sym"
+ck_has "symlinked non-git edit allows logical path" "\"${link_log_49#/}/*\":\"allow\"" "$perm_49sym"
+ck_has ".git dir edit mode denies edits" '"edit":"deny"' "$perm_49git"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

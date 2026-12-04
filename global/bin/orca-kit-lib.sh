@@ -204,6 +204,58 @@ alias_model() {
 # DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch (desk research).
 sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
+json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
+
+opencode_perm_json() {
+  oc_mode="${1:-read}"
+  oc_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  oc_root="${oc_top:-$(pwd)}"
+  oc_root_real="$(cd "$oc_root" 2>/dev/null && pwd -P || printf '%s' "$oc_root")"
+  oc_global="${PROCESS_DIR:-${CODE_DIR:-$HOME/code}/product-workspace/global}"
+  oc_global="${oc_global%/}"
+  case "$oc_global" in */global/process) oc_global="${oc_global%/process}" ;; esac
+  oc_tmp="${TMPDIR:-}"; oc_tmp="${oc_tmp%/}"
+  oc_ext=""
+  for oc_p in "$oc_global" "/tmp" "$oc_tmp"; do
+    [ -n "$oc_p" ] || continue
+    oc_pr="$(cd "$oc_p" 2>/dev/null && pwd -P || true)"
+    for oc_cand in "$oc_p" "$oc_pr"; do
+      [ -n "$oc_cand" ] || continue
+      oc_entry="\"$(json_esc "$oc_cand")/*\":\"allow\""
+      case ",$oc_ext," in *,"$oc_entry",*) continue ;; esac
+      oc_ext="${oc_ext:+$oc_ext,}$oc_entry"
+    done
+  done
+  [ -d /private/tmp ] && case ",$oc_ext," in *,'"/private/tmp/*":"allow"',*) ;; *) oc_ext="$oc_ext,\"/private/tmp/*\":\"allow\"" ;; esac
+  oc_gcd="$(git -C "$oc_root" rev-parse --git-common-dir 2>/dev/null || true)"
+  if [ -n "$oc_gcd" ]; then
+    case "$oc_gcd" in /*) ;; *) oc_gcd="$oc_root/$oc_gcd" ;; esac
+    oc_gcd="$(cd "$oc_gcd" 2>/dev/null && pwd -P || printf '%s' "${oc_gcd%/}")"
+    case "$oc_gcd" in
+      "$oc_root_real"|"$oc_root_real"/*) ;;
+      *) oc_ext="$oc_ext,\"$(json_esc "$oc_gcd")/*\":\"allow\"" ;;
+    esac
+  fi
+  if [ "$oc_mode" = edit ]; then
+    if [ -n "$oc_top" ]; then
+      oc_edit='{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}'
+    elif [ -n "$oc_gcd" ]; then
+      oc_edit='"deny"'
+    elif [ "$oc_root_real" = "/" ]; then
+      oc_edit='"deny"'
+    else
+      oc_edit="{\"*\":\"deny\",\"$(json_esc "${oc_root_real#/}")/*\":\"allow\""
+      [ "$oc_root" != "$oc_root_real" ] && [ "$oc_root" != "/" ] && oc_edit="$oc_edit,\"$(json_esc "${oc_root#/}")/*\":\"allow\""
+      oc_edit="$oc_edit}"
+    fi
+  else
+    oc_edit='"deny"'
+  fi
+  # shortcut: OpenCode bash rules match command prefixes (not resolved paths/redirections), and read-mode external_directory allows path-checked bash commands
+  oc_bash=',"bash":{"git commit *":"deny","git push *":"deny","git -* commit *":"deny","git -* push *":"deny","rtk git commit *":"deny","rtk git push *":"deny","rtk git -* commit *":"deny","rtk git -* push *":"deny"}'
+  printf '{"external_directory":{%s},"edit":%s%s}' "$oc_ext" "$oc_edit" "$oc_bash"
+}
+
 headless_cmd() {
   a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"
   q_pf="$(sq "$pf")"; q_out="$(sq "$out")"; q_rl="$(sq "$rl")"
@@ -245,10 +297,14 @@ headless_cmd() {
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$q_out'" ;;
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag --print $p > '$q_out'" ;;
-    luna-oc)     echo "opencode run --model $M_LUNA $p > '$q_out'" ;;
-    ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$q_out'" ;;
-    glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$q_out'" ;;
-    glm)         echo "opencode run --model $M_GLM $p > '$q_out'" ;;
+    luna-oc|ds-flash|glm-flash|glm)
+      case "$a" in
+        luna-oc)   oc_m="$M_LUNA" ;;
+        ds-flash)  oc_m="$M_DS_FLASH" ;;
+        glm-flash) oc_m="$M_GLM_FLASH" ;;
+        glm)       oc_m="$M_GLM" ;;
+      esac
+      printf '%s\n' "OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode")")' opencode run --model $oc_m $p > '$q_out'" ;;
     *)           return 1 ;;
   esac
 }
