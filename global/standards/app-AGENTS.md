@@ -26,7 +26,7 @@ Post-launch findings → Discover (new rows, then update the synthesis)
 ```
 Phase pages: the top of each phase page shows a short summary of that phase's outputs and status (about 5–10 lines; Discover's is the research synthesis); detail lives in the child pages. A summary is written by a worker and updated when the phase's outputs change.
 Traceability: each Feature in the PRD links (direct Notion page link) to its HMW → Problem → Research insight; features without that chain stay Parked. Each phase page states what it owns.
-New projects start with this tree; existing projects move to it only when the user asks.
+New projects: duplicate the Notion page *Project Template* (under Projects & Work), rename it and fill it in; don't rebuild the tree by hand. Existing projects move to it only when the user asks.
 
 ## Every step
 1. **Session start sync & log:**
