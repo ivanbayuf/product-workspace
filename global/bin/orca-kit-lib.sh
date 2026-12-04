@@ -272,6 +272,7 @@ headless_cmd() {
   # Edit steps may run only these checks; anything else (commit, push, rm, curl, env...) is denied in -p.
   # shortcut: pytest/unittest/test-*.sh run code the worker can edit, so keys.env is also dropped below; a real sandbox is the upgrade.
   # The rtk hook (Mac) rewrites git/ls/grep to `rtk ...` before the permission check, so both forms are listed.
+  # It also rewrites both `python3 -m pytest` and `pytest` to `rtk pytest`, so both forms are listed in edit-mode allowedTools.
   if [ "$mode" = edit ]; then
     for b in "git status:*" "git diff:*" "git branch --show-current" "ls:*" "grep:*"; do ct="$ct,Bash($b),Bash(rtk $b)"; done
     ct="$ct,Bash(python3 -m pytest:*),Bash(rtk bypass python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)"

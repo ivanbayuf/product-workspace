@@ -118,9 +118,27 @@ class FakeNotion:
         anno.setdefault("color", "default")
         return r
 
+    def _reject_readonly_rt(self, obj):
+        if not isinstance(obj, dict):
+            return
+        t = obj.get("type")
+        bodies = [obj[t]] if t and isinstance(obj.get(t), dict) else [
+            v for v in obj.values() if isinstance(v, dict)
+        ]
+        for body in bodies:
+            for rt in body.get("rich_text", []):
+                if isinstance(rt, dict) and ("plain_text" in rt or "href" in rt):
+                    raise RuntimeError("read-only rich_text field in Notion write payload")
+            for cell in body.get("cells", []):
+                for rt in cell:
+                    if isinstance(rt, dict) and ("plain_text" in rt or "href" in rt):
+                        raise RuntimeError("read-only rich_text field in Notion write payload")
+        for child in obj.get("children", []):
+            self._reject_readonly_rt(child)
+
     def _norm(self, obj):
         b = copy.deepcopy(obj)
-        t = b.get("type")
+        t = b.get("type") or ("table_row" if "table_row" in b else None)
         if t == "table_row":
             b["table_row"]["cells"] = [[self._norm_rt(x) for x in c]
                                        for c in b["table_row"].get("cells", [])]
@@ -215,6 +233,8 @@ class FakeNotion:
                 raise NotFound(bid)
             self._maybe_fail()
             for child in (payload or {}).get("children", []):
+                self._reject_readonly_rt(child)
+            for child in (payload or {}).get("children", []):
                 target.append(self._new_block(child, bid))
             self.writes += 1
             if bid in self.pages:
@@ -227,8 +247,10 @@ class FakeNotion:
             if bid not in self.blocks:
                 raise NotFound(bid)
             self._maybe_fail()
+            self._reject_readonly_rt(payload or {})
             b = self._norm(payload or {})
             b["id"] = bid
+            b.setdefault("type", self.blocks[bid]["type"])
             self.blocks[bid]["block"] = b
             self.blocks[bid]["type"] = b["type"]
             self.writes += 1
@@ -254,6 +276,8 @@ class FakeNotion:
 
     def _create_page(self, payload):
         self._maybe_fail()
+        for c in payload.get("children", []):
+            self._reject_readonly_rt(c)
         pid = "page%d" % self.seq
         self.seq += 1
         self.pages[pid] = {"id": pid, "last_edited_time": self._ts(), "archived": False,
@@ -790,4 +814,144 @@ def test_apply_insert_after_and_cmd_update_rollback(mod, scratch, monkeypatch):
     finally:
         sys.argv, _ = old_argv, os.chdir(old_cwd)
     assert "WARNING: Notion rollback failed" in err_buf.getvalue()
+
+
+def test_nontoggle_children_rendered_without_writer_duplication(mod):
+    fake = FakeNotion()
+    pid = fake.add_page("pg_kids", [
+        {"type": "callout",
+         "callout": {"rich_text": [{"type": "text", "text": {"content": "Note header"}}],
+                     "icon": {"type": "emoji", "emoji": "💡"}},
+         "children": [
+             {"type": "bulleted_list_item",
+              "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "Child item"}}]}},
+         ]},
+        {"type": "bulleted_list_item",
+         "bulleted_list_item": {"rich_text": [{"type": "text", "text": {"content": "Top item"}}]},
+         "children": [
+             {"type": "paragraph",
+              "paragraph": {"rich_text": [{"type": "text", "text": {"content": "Nested para"}}]}},
+         ]},
+    ])
+    orig = mod.http
+    mod.http = fake.http
+    try:
+        _, rendered = mod.fetch_page("tok", pid)
+        assert rendered[0]["md"] == "> 💡 Note header\n  - Child item"
+        assert rendered[1]["md"] == "- Top item\n  Nested para"
+        ext = mod.fetch_page_ext("tok", rendered)
+    finally:
+        mod.http = orig
+    assert [e["md"] for e in ext] == [
+        "> 💡 Note header",
+        "- Child item",
+        "- Top item",
+        "Nested para",
+    ]
+    assert ext[1]["parent"] == rendered[0]["id"]
+    assert ext[3]["parent"] == rendered[1]["id"]
+
+
+def fake_fetch(mod, fake, pid):
+    orig = mod.http
+    mod.http = fake.http
+    try:
+        return mod.fetch_page("tok", pid)
+    finally:
+        mod.http = orig
+
+
+def test_render_preview_states_block_type_change_for_non_inplace_replace(mod):
+    fake = FakeNotion()
+    pid = fake.add_page("pg_prev", [
+        {"type": "paragraph",
+         "paragraph": {"rich_text": [{"type": "text", "text": {"content": "Old para"}}]}},
+    ])
+    old_id = fake.page_children[pid][0]
+    _, rendered = fake_fetch(mod, fake, pid)
+    plan = {"ops": [{"action": "replace", "old_block_ids": [old_id], "draft_lines": [1, 2]}],
+            "changelog_entry": "2026-11-27 - Switched to bullets"}
+    dr_lines = ["- Bullet one", "- Bullet two"]
+    orig = mod.http
+    mod.http = fake.http
+    try:
+        resolved = mod.validate_and_resolve(plan, rendered, dr_lines, "tok")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mod.render_preview(plan, resolved, rendered, "tok")
+    finally:
+        mod.http = orig
+    out = buf.getvalue()
+    assert not resolved[0]["in_place"]
+    assert "block type changes from paragraph to bulleted_list_item" in out
+
+
+def test_table_row_bounds_on_append_and_verification(mod):
+    fake = FakeNotion()
+    rows = [{"type": "table_row",
+             "table_row": {"cells": [[{"type": "text", "text": {"content": "r%d" % i}}]]}}
+            for i in range(99)]
+    pid = fake.add_page("pg_tbl", [
+        {"type": "table",
+         "table": {"table_width": 1, "has_column_header": True, "has_row_header": False},
+         "children": rows},
+    ])
+    tid = fake.page_children[pid][0]
+    cfg = {"_token": "tok"}
+    p = {"page_id": pid}
+    orig = mod.http
+    mod.http = fake.http
+    try:
+        # 0-row append rejected
+        with pytest.raises(SystemExit):
+            mod.apply_notion(cfg, p, [{"kind": "table_row", "table_id": tid, "mode": "append",
+                                       "row_index": 0, "rows": [], "draft_txt": []}], {})
+        # >100-row batch rejected
+        with pytest.raises(SystemExit):
+            mod.apply_notion(cfg, p, [{"kind": "table_row", "table_id": tid, "mode": "append",
+                                       "row_index": 0, "rows": [["x"]] * 101,
+                                       "draft_txt": ["| x |"] * 101}], {})
+        # pushing total rows past 100 succeeds (99 + 2 = 101)
+        mod.apply_notion(cfg, p, [{"kind": "table_row", "table_id": tid, "mode": "append",
+                                   "row_index": 0, "rows": [["r99"], ["r100"]],
+                                   "draft_txt": ["| r99 |", "| r100 |"]}], {})
+        assert len(fake.children[tid]) == 101
+        # editing a row in a >100-row table succeeds through apply and verify_readback
+        edit_op = [{"kind": "table_row", "table_id": tid, "mode": "edit",
+                    "row_index": 5, "rows": [["r5-edited"]],
+                    "draft_txt": ["| r5-edited |"]}]
+        mod.apply_notion(cfg, p, edit_op, {})
+        mod.verify_readback(cfg, p, edit_op, {})
+        assert fake.blocks[fake.children[tid][5]]["block"]["table_row"]["cells"][0][0]["text"]["content"] == "r5-edited"
+    finally:
+        mod.http = orig
+
+
+def test_fake_notion_rejects_readonly_plain_text_and_href():
+    fake = FakeNotion()
+    pid = fake.add_page("pg_ro", [
+        {"type": "paragraph",
+         "paragraph": {"rich_text": [{"type": "text", "text": {"content": "hi"}}]}},
+    ])
+    bid = fake.page_children[pid][0]
+    with pytest.raises(RuntimeError, match="read-only"):
+        fake.http("POST", "https://api.notion.com/v1/pages", payload={
+            "properties": {},
+            "children": [{"object": "block", "type": "paragraph",
+                          "paragraph": {"rich_text": [{"type": "text", "text": {"content": "x"},
+                                                       "plain_text": "x"}]}}],
+        })
+    with pytest.raises(RuntimeError, match="read-only"):
+        fake.http("PATCH", "https://api.notion.com/v1/blocks/%s/children" % pid, payload={
+            "children": [{"object": "block", "type": "paragraph",
+                          "paragraph": {"rich_text": [{"type": "text", "text": {"content": "x"},
+                                                       "href": "https://example.com"}]}}],
+        })
+    with pytest.raises(RuntimeError, match="read-only"):
+        fake.http("PATCH", "https://api.notion.com/v1/blocks/%s" % bid, payload={
+            "object": "block", "type": "paragraph",
+            "paragraph": {"rich_text": [{"type": "text", "text": {"content": "y"},
+                                         "plain_text": "y"}]},
+        })
+
 
