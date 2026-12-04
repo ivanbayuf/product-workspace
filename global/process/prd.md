@@ -237,22 +237,22 @@ This part tells each agent **what to do, in what order, and when**. Durations ar
 | # | Step | Owner | Follow | Input | Output | Gate to move on | Duration [DEFAULT] |
 |---|---|---|---|---|---|---|---|
 | 1 | Project brief + PRD draft (Part A) | prd | `prd.md` | Idea, constraints | Brief, PRD v0.1 (PROVISIONAL) | Goal, constraints, stop criteria written | 2–3 days |
-| 2 | Discover | ux | `ux.md` P1 | Brief | Ranked patterns, current alternatives | Coding done, sources labeled | 2–3 weeks |
-| 3 | Define | ux | `ux.md` P2 | Patterns | Problem, competitor table + market gaps, HMWs, positioning input | Positioning + lead problem logged | 1 week |
+| 2 | Discover | ux | `ux.md` Discover | Brief | Ranked patterns, current alternatives | Coding done, sources labeled | 2–3 weeks |
+| 3 | Define | ux | `ux.md` Define | Patterns | Problem, competitor table + market gaps, HMWs, positioning input | Positioning + lead problem logged | 1 week |
 | 4 | Update PRD scope | prd | `prd.md` Part A | Define outputs | PRD v0.2: v1 scope, metrics | Every v1 item traces to goal + evidence | 2–3 days |
-| 5 | Ideate + validate (test builds) | ux | `ux.md` P3 | PRD scope | Assumption results, cut list | Top assumptions have results | 2 weeks |
+| 5 | Develop: concepts + validate (test builds) | ux | `ux.md` Develop | PRD scope | Assumption results, cut list | Top assumptions have results | 2 weeks |
 | 6 | Technical plan (Part B) | prd | `prd.md` Part B | Validated scope | Architecture, data, infra, costs | Every service has cost + fallback | 3–5 days |
-| 7 | Flows | ux | `ux.md` P4 | Validated scope | Complete flows + copy, screen list | Every core branch written with copy | 1 week |
+| 7 | Develop: IA + flows | ux | `ux.md` Develop | Validated scope | Complete flows + copy, screen list | Every core branch written with copy | 1 week |
 | 8 | Visual direction + design system | ui | `ui.md` P1–2 | Positioning | Tokens, components | Core components exist | 1–2 weeks (parallel with 6–7; skip if system exists) |
 | 9 | Screens + copy + accessibility + handoff | ui | `ui.md` P3–6 | Flows, system | Core screens, handoff spec | Grayscale + accessibility checks pass | 1–2 weeks |
 | 10 | Project setup | build | `prd.md` §16 | Technical plan | Repo, CI, environments | CI green on empty app | 2–3 days (parallel with 9) |
-| 11 | Build–test loop | build + ux + ui | `ui.md` P7, `ux.md` P5 | Handoff | Working core flow | Core flow passes usability; no critical issues | 3–5 weeks (max 3 test rounds) |
+| 11 | Build–test loop | build + ux + ui | `ui.md` P7, `ux.md` Develop (usability test) | Handoff | Working core flow | Core flow passes usability; no critical issues | 3–5 weeks (max 3 test rounds) |
 | 12 | Rest of v1 scope | build + ui | `prd.md` §9 | Passing core flow | All v1 features | Each feature meets its FR acceptance test | 2–4 weeks |
 | 13 | Design QA | ui | `ui.md` P8 | Feature-complete build | QA log | No critical mismatches | 3–5 days |
 | 14 | Pre-launch gates | launch | `prd.md` §17 | QA-passed build | Sign-offs, analytics live | All §17 gates pass | 1–2 weeks (start reviews during step 12) |
 | 15 | Beta | launch | `prd.md` §18 | Gated build | Beta report | No open safety issue; crash-free at target | 2 weeks |
 | 16 | Store submission + staged rollout | launch | `prd.md` §18 | Beta-passed build | Live product | Stop criteria not triggered | 1–2 weeks |
-| 17 | Post-launch review | launch + ux | `prd.md` §19, `ux.md` P6 | Live data | Keep / change / cut per feature | Outcome review done | Ongoing; first review at [6] weeks |
+| 17 | Post-launch review | launch + ux | `prd.md` §19, `ux.md` Post-launch | Live data | Keep / change / cut per feature | Outcome review done | Ongoing; first review at [6] weeks |
 
 **Default total:** about 18–26 weeks from brief to staged rollout.
 

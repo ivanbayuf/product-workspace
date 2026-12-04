@@ -63,7 +63,7 @@ Runs in parallel with UI Phase 3 (screens).
 
 ## Phase 3: Test builds (loop with UX)
 
-**Goal:** answer a UX assumption with the cheapest working code. See `ux.md` Phase 3.
+**Goal:** answer a UX assumption with the cheapest working code. See `ux.md` Develop (concept test).
 
 **Activities**
 - UX defines the assumption, the task, and the pass threshold.
@@ -115,14 +115,14 @@ This loop can run several times, at any point after setup.
 
 ## Phase 6: Build–test loop (with UX and UI)
 
-**Goal:** the core flow works with real users. See `ui.md` Phase 7 and `ux.md` Phase 5.
+**Goal:** the core flow works with real users. See `ui.md` Phase 7 and `ux.md` Develop (usability test).
 
 1. Core flow passes Phase 5.
 2. The user runs usability testing on the build.
-3. Each issue is routed: flow → UX Phase 4; visual or copy → UI; bug → Dev Phase 5.
+3. Each issue is routed: flow → UX Develop (IA / User Flows); visual or copy → UI; bug → Dev Phase 5.
 4. Fix, rebuild, retest.
 
-**Timebox:** max 3 rounds. If the core flow still fails, go back to UX Phase 3 (stop or pivot), not more polish.
+**Timebox:** max 3 rounds. If the core flow still fails, go back to UX Develop (stop or pivot), not more polish.
 
 ---
 

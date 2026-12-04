@@ -135,12 +135,12 @@ Standard: [e.g., WCAG 2.2 AA]
 **Goal:** get the core flow working and passing usability on real code.
 
 1. Code the core flow from the handoff.
-2. Run usability testing on the build (see `ux.md` Phase 5).
-3. Route each issue: flow → UX Phase 4; visual or copy → UI Phase 3/4; bug → build.
+2. Run usability testing on the build (see `ux.md` Develop, usability test).
+3. Route each issue: flow → UX Develop (IA / User Flows); visual or copy → UI Phase 3/4; bug → build.
 4. Fix, rebuild, retest.
 5. Repeat until the core flow passes with no open critical issues.
 
-**Timebox:** set a maximum number of rounds (e.g., 3). If the core flow still fails, go back to UX Phase 3 (stop or pivot), not more polish.
+**Timebox:** set a maximum number of rounds (e.g., 3). If the core flow still fails, go back to UX Develop (stop or pivot), not more polish.
 
 ---
 
