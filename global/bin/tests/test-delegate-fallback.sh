@@ -253,7 +253,7 @@ h_edit="$(env -u DELEGATE_WEB KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_
 h_read="$(env -u DELEGATE_WEB KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 tools_of() { printf '%s' "$1" | sed -nE "s/.*--allowedTools '([^']*)'.*/\1/p"; }
 begin_case 14b "headless_cmd exact --allowedTools per mode; keys.env not inherited by claude"
-ck "edit allowedTools" "mcp__claude_ai_Notion,mcp__Workers,Bash(git status:*),Bash(rtk git status:*),Bash(git diff:*),Bash(rtk git diff:*),Bash(git branch --show-current),Bash(rtk git branch --show-current),Bash(ls:*),Bash(rtk ls:*),Bash(grep:*),Bash(rtk grep:*),Bash(python3 -m pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)" "$(tools_of "$h_edit")"
+ck "edit allowedTools" "mcp__claude_ai_Notion,mcp__Workers,Bash(git status:*),Bash(rtk git status:*),Bash(git diff:*),Bash(rtk git diff:*),Bash(git branch --show-current),Bash(rtk git branch --show-current),Bash(ls:*),Bash(rtk ls:*),Bash(grep:*),Bash(rtk grep:*),Bash(python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)" "$(tools_of "$h_edit")"
 ck "read allowedTools" "mcp__claude_ai_Notion,mcp__Workers" "$(tools_of "$h_read")"
 KIT_HOME="$d/kit" PATH="$d/bin:$PATH" bash -c '. "'"$LIB"'"; [ "$FAKE_SECRET" = s3cr3t ] || exit 9; eval "$(headless_cmd claude '"$d"'/pf.txt '"$d"'/out.md edit)"'
 ck "parent had the key, claude child did not" "unset" "$(cat "$d/out.md" 2>/dev/null)"
