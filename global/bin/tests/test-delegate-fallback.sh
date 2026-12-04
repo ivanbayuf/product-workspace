@@ -120,7 +120,7 @@ end_case
 d="$(new_case 3)"; plan "$d" "quota:quota exceeded for codex, please wait" codex; plan "$d" ok luna-oc
 run_d "$d" "$NOW" codex "do the step" --out out/c3.md --task C3 --fallback "luna-oc"
 st=$?
-SIXH="$(date -u -r "$((NOW + 21600))" "+%Y-%m-%dT%H:%M:%SZ")"
+SIXH="$(date -u -d "@$((NOW + 21600))" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$((NOW + 21600))" "+%Y-%m-%dT%H:%M:%SZ")"
 begin_case 3 "quota, unparseable reset -> note expires in 6h"
 ck "exit 0" 0 "$st"
 ck "note is now+6h" "$((NOW + 21600))" "$(block_epoch "$d" codex)"
@@ -415,6 +415,7 @@ run_gin() { # <cwd> <dir> <fake-now> <delegate args...>; like run_g, run from <c
   gw="$1"; d="$2"; n="$3"; shift 3
   ( cd "$gw" &&
     env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+        GIT_CEILING_DIRECTORIES="$(dirname "$gw")" \
         KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
         DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$n" \
         STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
