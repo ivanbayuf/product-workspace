@@ -14,3 +14,10 @@
 - Decided: no new models or renumbering; tests stay with the user, test builds with Dev, PRD with Product
 - Next: user reviews branch and approves merge to main
 - Status: done
+
+## 2026-12-04 16:00 · claude code (independent) · claude-opus-5-5 · split UX Step 5
+- Read: SKILL.md §3 UX, references/re-entry-maps.md
+- Did: user agreed codex is weak for Develop/Deliver; split Step 5 → 5 (Define merge, codex rules unchanged) + 5b (Develop + Deliver, agy-neon → agy-sonnet → claude); pointed bug-triage "UX choice" and re-entry rows for flows/tests to 5b → branch claude/ux-notion-align
+- Decided: kept "Step 5" name for the Define merge so codex quota override lines stay valid
+- Next: user reviews branch and approves merge to main
+- Status: done
