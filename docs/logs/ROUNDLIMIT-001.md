@@ -69,3 +69,10 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-04-*
 - Status: done
+
+## 2026-12-05 00:10 · claude code (independent) · claude-opus-5-5 · user approval
+- Read: branch claude/review-round-limit
+- Did: user approved merge to main ("merge")
+- Decided: merged; 2 follow-ups tracked as to-dos #3, #4
+- Next: none
+- Status: done
