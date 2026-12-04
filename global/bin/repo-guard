@@ -480,10 +480,25 @@ def origin_has_canon(workdir, expected_canon):
     return False
 
 
+def git_common_dir(path):
+    # A missing cwd makes run_git report "git is not installed"; say what is really wrong.
+    if not os.path.isdir(path):
+        raise GuardError(EXIT_ORIGIN, "bound workdir not found: %s" % path)
+    if not os.path.exists(os.path.join(path, ".git")):
+        return None
+    proc = run_git(["rev-parse", "--git-common-dir"], cwd=path)
+    # join(path, "") is path itself, so empty output must not reach it.
+    common = proc.stdout.strip()
+    if proc.returncode != 0 or not common:
+        return None
+    return os.path.realpath(os.path.join(path, common))
+
+
 def scan_duplicates(roots, bound_canon, bound_workdir):
     duplicates = []
     seen = set()
     bound_real = os.path.realpath(bound_workdir) if bound_workdir else None
+    bound_common = git_common_dir(bound_real) if bound_real else None
     for root in roots:
         root = os.path.abspath(os.path.expanduser(root))
         if not os.path.isdir(root):
@@ -508,6 +523,9 @@ def scan_duplicates(roots, bound_canon, bound_workdir):
             if real in seen:
                 continue
             if not origin_has_canon(candidate, bound_canon):
+                continue
+            # A worktree of the bound checkout is the same clone, not a second one.
+            if bound_common and git_common_dir(candidate) == bound_common:
                 continue
             duplicates.append(
                 {"path": candidate, "branch": git_branch(candidate) or "unknown"}
@@ -748,7 +766,7 @@ def do_check(profile, project_arg=None, workdir_override=None, scan_roots=None):
 
     workdir = os.path.abspath(os.path.expanduser(str(workdir)))
     if not os.path.isdir(workdir):
-        message = "workdir %s is not a git checkout" % workdir
+        message = "bound workdir not found: %s" % workdir
         return make_result(profile, slug, repo, workdir, EXIT_ORIGIN, message)
 
     try:
@@ -781,7 +799,12 @@ def do_check(profile, project_arg=None, workdir_override=None, scan_roots=None):
     entry_workdir = entry.get("workdir")
     if workdir_override and entry_workdir:
         bound_real = os.path.realpath(os.path.expanduser(str(entry_workdir)))
-        if os.path.realpath(toplevel) != bound_real:
+        same_clone = os.path.realpath(toplevel) == bound_real
+        # A linked worktree of the bound checkout (which must itself be a checkout root) is fine.
+        if not same_clone and os.path.exists(os.path.join(bound_real, ".git")):
+            bound_common = git_common_dir(bound_real)
+            same_clone = bool(bound_common) and git_common_dir(toplevel) == bound_common
+        if not same_clone:
             message = "workdir %s is not the bound workdir %s; bind the checkout you are editing" % (
                 workdir,
                 bound_real,
@@ -1175,6 +1198,18 @@ def cmd_check(argv):
             raise GuardError(EXIT_ENV, "unknown option for check: %s" % arg)
     profile = resolve_profile(profile_arg)
     result = do_check(profile, project_arg, workdir, scan_roots or None)
+    # Same skip as delegate (SKILL.md Standing Rule #10), but only for "nothing bound":
+    # a bound checkout that mismatches (exits 3/4/5) still fails inside Orca.
+    if result["code"] == EXIT_NO_BINDING and os.environ.get("ORCA_AGENT_SESSION_ID"):
+        note = (
+            "note: repo guard skipped (ORCA_AGENT_SESSION_ID set; "
+            "the Orca project and worktree are the binding)"
+        )
+        if as_json:
+            emit_check(make_result(profile, project_arg, None, workdir, EXIT_OK, note), True)
+        else:
+            print(note)
+        return EXIT_OK
     emit_check(result, as_json, quiet)
     return result["code"]
 

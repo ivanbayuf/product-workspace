@@ -6,7 +6,7 @@ Goal: turn the approved PRD, flows, and UI handoff into a working, tested, relea
 
 **Overall order:** technical plan → project setup → (test builds for UX, as needed) → build core flow → build–test loop with UX and UI → rest of v1 → release.
 
-This file defines **what** Dev does and **when it's done**. Which model does each step lives in `AGENTS.md`.
+This file defines **what** Dev does and **when it's done**. Which model does each step lives in `global/skills/multi-model-pipeline/SKILL.md` §3 (`global/config/models.env`).
 
 **Logging:** log every step per `task-logs.md`, including branches, commits, and build/test results. A step isn't done until its log entry is written.
 

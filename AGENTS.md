@@ -12,7 +12,7 @@ global/            # shared process docs, standards, bots, scripts
   skills/multi-model-pipeline/  # SKILL.md — canonical model-pipeline spec (who does each step)
   process/         # role docs (worker inputs): prd.md, ux.md, ui.md, dev.md, task-logs.md
 indexes/
-  tasks.json       # task registry + file locks (managed by tasklock.py; tasks.yaml kept as legacy backup)
+  tasks.json       # task registry + file locks (managed by tasklock.py)
 docs/logs/         # one append-only log per task id: docs/logs/<task-id>.md
 ```
 
@@ -42,7 +42,7 @@ Moved from SKILL.md §8 (PIPE-040).
   - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
   - `High (Dev Step 1→3, review agy-neon)`: new scripts/tools, cross-file behavior changes, or `Medium` still failing.
   - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
-- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `plans/` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
+- Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `indexes/tasks.json` (only via `tasklock.py`), and `.pipeline/` generated outputs via `pipeline-log.py` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
 
 ## Rules
 

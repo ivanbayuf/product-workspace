@@ -243,6 +243,31 @@ ck_has "prefix swapped" "pipeline-codex --sandbox read-only --output-last-messag
 ck_no "plain codex exec gone" "codex exec" "$got"
 end_case
 
+# 14b claude -p: exact --allowedTools per mode (edit = narrow Bash checks only, read = no Bash),
+#     and keys.env variables are not inherited by the claude child.
+d="$(new_case 14b)"
+mkdir -p "$d/bin" "$d/kit"; printf 'FAKE_SECRET=s3cr3t\n' > "$d/kit/keys.env"
+printf '#!/bin/sh\nprintf "%%s\\n" "${FAKE_SECRET:-unset}"\n' > "$d/bin/claude"; chmod +x "$d/bin/claude"
+printf 'x\n' > "$d/pf.txt"
+h_edit="$(env -u DELEGATE_WEB KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md edit')"
+h_read="$(env -u DELEGATE_WEB KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+tools_of() { printf '%s' "$1" | sed -nE "s/.*--allowedTools '([^']*)'.*/\1/p"; }
+begin_case 14b "headless_cmd exact --allowedTools per mode; keys.env not inherited by claude"
+ck "edit allowedTools" "mcp__claude_ai_Notion,mcp__Workers,Bash(git status:*),Bash(rtk git status:*),Bash(git diff:*),Bash(rtk git diff:*),Bash(git branch --show-current),Bash(rtk git branch --show-current),Bash(ls:*),Bash(rtk ls:*),Bash(grep:*),Bash(rtk grep:*),Bash(python3 -m pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)" "$(tools_of "$h_edit")"
+ck "read allowedTools" "mcp__claude_ai_Notion,mcp__Workers" "$(tools_of "$h_read")"
+KIT_HOME="$d/kit" PATH="$d/bin:$PATH" bash -c '. "'"$LIB"'"; [ "$FAKE_SECRET" = s3cr3t ] || exit 9; eval "$(headless_cmd claude '"$d"'/pf.txt '"$d"'/out.md edit)"'
+ck "parent had the key, claude child did not" "unset" "$(cat "$d/out.md" 2>/dev/null)"
+end_case
+
+# 14c pipeline-codex on PATH is NOT picked up without the explicit DELEGATE_CODEX_EXEC opt-in.
+d="$(new_case 14c)"
+mkdir -p "$d/bin"; printf '#!/bin/sh\n' > "$d/bin/pipeline-codex"; chmod +x "$d/bin/pipeline-codex"
+got="$(env -u DELEGATE_CODEX_EXEC PATH="$d/bin:$PATH" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read')"
+begin_case 14c "pipeline-codex on PATH is ignored without DELEGATE_CODEX_EXEC"
+ck_has "plain codex exec" "codex exec --sandbox read-only" "$got"
+ck_no "no pipeline-codex" "pipeline-codex" "$got"
+end_case
+
 # 15 lowercase am/pm with an ordinal day must parse exactly like the uppercase form.
 d="$(new_case 15)"; plan "$d" "quota:You've hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok luna-oc
 run_d "$d" 1765000000 codex "do the step" --out out/c15.md --task C15 --fallback "luna-oc"
@@ -288,18 +313,6 @@ calls_prd="$(calls_of "$d")"
 begin_case 18 "agy allowed on product without --redacted"
 ck "product agy exit 0" 0 "$st_prd"
 ck "product used agy fallback" "ds-flash ds-flash agy" "$calls_prd"
-end_case
-
-# 19 fallback option 2 validates alias, rejects repeating failed alias, and labels §3.
-d="$(new_case 19)"
-fb_bad="$(printf 'agy-neon\nnot-a-model\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_bad=$?
-fb_loop="$(printf 'agy-neon\nagy-neon\n' | KIT_HOME="$d/kit" CODEX_FALLBACK=agy-neon "$WT/global/bin/fallback" C19 2>&1)"; st_loop=$?
-begin_case 19 "fallback option 2 validates alias, rejects failed-alias loop, and references §3"
-ck "unknown alias rejected" "nonzero" "$( [ "$st_bad" -ne 0 ] && echo nonzero || echo zero )"
-ck_has "unknown alias message" "unknown alias 'not-a-model'" "$fb_bad"
-ck "repeat failed alias rejected" "nonzero" "$( [ "$st_loop" -ne 0 ] && echo nonzero || echo zero )"
-ck_has "repeat failed alias message" "cannot pick 'agy-neon' again" "$fb_loop"
-ck_has "prompt cites SKILL.md §3" "SKILL.md §3 fallback list" "$fb_bad"
 end_case
 
 # 20 agy-med allowed on --edit and emits gemini-4-hydrogen-medium with accept-edits.

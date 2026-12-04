@@ -7,6 +7,9 @@ KIT_HOME="${KIT_HOME:-${ORCA_KIT_HOME:-$HOME/.config/orca-kit}}"
 [ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/keys.env" ] && { set -a; . "$KIT_HOME/keys.env"; set +a; }
+# Names exported from keys.env; headless claude runs start without them (they never need them).
+KIT_KEY_VARS=""
+[ -f "$KIT_HOME/keys.env" ] && KIT_KEY_VARS="$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$KIT_HOME/keys.env")"
 
 ORCA_BIN="${ORCA_CLI_COMMAND:-orca}"
 
@@ -195,29 +198,6 @@ alias_model() {
   esac
 }
 
-# Interactive command for an alias. $2 = path to a prompt file.
-# The prompt is read from the file at run time, which avoids nested quoting.
-interactive_cmd() {
-  a="$1"; pf="$2"; p="\"\$(cat '$pf')\""
-  case "$a" in
-    claude-opus) echo "claude --model $CLAUDE_OPUS_MODEL $p" ;;
-    claude)      echo "claude --model $CLAUDE_MODEL $p" ;;
-    codex)       echo "codex $p" ;;
-    codex-ds)    echo "codex --profile ds-flash $p" ;;
-    codex-glm)   echo "codex --profile glm-flash $p" ;;
-    luna-oc)     echo "opencode --model $M_LUNA --prompt $p" ;;
-    ds-flash)    echo "opencode --model $M_DS_FLASH --prompt $p" ;;
-    glm-flash)   echo "opencode --model $M_GLM_FLASH --prompt $p" ;;
-    glm)         echo "opencode --model $M_GLM --prompt $p" ;;
-    agy-med)     echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium}" ;;
-    agy)         echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY:-gemini-4-hydrogen-high}" ;;
-    agy-neon)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_NEON:-gemini-4-neon-high}" ;;
-    agy-sonnet)  echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium}" ;;
-    agy-opus)    echo "pbcopy < '$pf' 2>/dev/null; echo '(prompt copied: paste it into agy)'; agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium}" ;;
-    *)           return 1 ;;
-  esac
-}
-
 # Headless command. Writes the model's final answer to $3.
 # $4 = "edit" lets the model change files in the repo; otherwise read-only (where the tool supports it).
 # $5 = optional run-log file: codex's banner (which names the model it really used) is saved there.
@@ -233,22 +213,29 @@ headless_cmd() {
   fi
   # Pre-approve Notion MCP for claude -p (no permission prompt in background runs); Mac server name, then VPS "Workers"
   ct="mcp__claude_ai_Notion,mcp__Workers"
+  # Edit steps may run only these checks; anything else (commit, push, rm, curl, env...) is denied in -p.
+  # shortcut: pytest/unittest/test-*.sh run code the worker can edit, so keys.env is also dropped below; a real sandbox is the upgrade.
+  # The rtk hook (Mac) rewrites git/ls/grep to `rtk ...` before the permission check, so both forms are listed.
+  if [ "$mode" = edit ]; then
+    for b in "git status:*" "git diff:*" "git branch --show-current" "ls:*" "grep:*"; do ct="$ct,Bash($b),Bash(rtk $b)"; done
+    ct="$ct,Bash(python3 -m pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)"
+  fi
   [ "${DELEGATE_WEB:-0}" = 1 ] && ct="$ct,WebSearch,WebFetch"
-  cl="$cl --allowedTools $ct"
+  cl="$cl --allowedTools '$ct'"
+  ce=""; for v in $KIT_KEY_VARS; do ce="$ce -u $v"; done; [ -n "$ce" ] && ce="env$ce "
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables
   # (session, thread, home...) and can behave differently from a plain Terminal run (e.g. it answers
   # without opening any file). Start the child clean. Set DELEGATE_KEEP_CODEX_ENV=1 to keep them.
   sc='for v in $(env | cut -d= -f1 | grep "^CODEX_"); do unset "$v"; done; '
   [ "${DELEGATE_KEEP_CODEX_ENV:-0}" = 1 ] && sc=""
-  # DELEGATE_CODEX_EXEC overrides the `codex exec` prefix (Hermes VPS: pipeline-codex,
-  # which re-runs it as user codexrun inside its sandbox).
+  # Opt-in only (never PATH detection): the Hermes VPS sets DELEGATE_CODEX_EXEC=pipeline-codex.
   cxe="${DELEGATE_CODEX_EXEC:-codex exec}"
   case "$a" in
     codex)       echo "${sc}$cxe $cx --output-last-message '$out' $p >'$rl' 2>&1" ;;
     codex-ds)    echo "${sc}$cxe $cx --profile ds-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
     codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
-    claude)      echo "claude --model $CLAUDE_MODEL $cl -p $p > '$out'" ;;
-    claude-opus) echo "claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$out'" ;;
+    claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl -p $p > '$out'" ;;
+    claude-opus) echo "${ce}claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$out'" ;;
     agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag --print $p > '$out'" ;;
     agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$out'" ;;
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$out'" ;;
@@ -260,29 +247,6 @@ headless_cmd() {
     glm)         echo "opencode run --model $M_GLM $p > '$out'" ;;
     *)           return 1 ;;
   esac
-}
-
-# Open a command in a new Orca tab in the active worktree; fall back to running it here.
-open_tab() {
-  title="$1"; cmd="$2"
-  if command -v "$ORCA_BIN" >/dev/null 2>&1 && "$ORCA_BIN" status --json >/dev/null 2>&1; then
-    root="$(repo_root)"
-    active="$("$ORCA_BIN" worktree show --worktree active --json 2>/dev/null)"
-    if [ -z "${ORCA_KIT_NO_CHECK:-}" ] && ! printf '%s' "$active" | grep -q "\"$root\""; then
-      echo "Orca's active project is not $root." >&2
-      echo "(Orca reported: $(printf '%s' "$active" | head -c 300))" >&2
-      echo "If this is wrong, skip the check once with: ORCA_KIT_NO_CHECK=1 <command>" >&2
-      echo "Click this project in Orca's sidebar first (add it with: orca repo add --path $root), then run again." >&2
-      exit 1
-    fi
-    if "$ORCA_BIN" terminal create --worktree active --title "$title" --command "$cmd" --json >/dev/null 2>&1; then
-      echo "Opened Orca tab: $title"
-      return 0
-    fi
-    echo "Orca couldn't open a tab; running here instead." >&2
-  fi
-  echo "\$ $cmd"
-  eval "$cmd"
 }
 
 # Find the task log: explicit id, else the most recently changed log in this repo.

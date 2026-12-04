@@ -11,6 +11,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+unset ORCA_AGENT_SESSION_ID
 export HOME="$BASE/home"
 export HERMES_HOME="$BASE/hermes"
 export GIT_AUTHOR_NAME="repo-guard test"
@@ -286,6 +287,21 @@ run "$BASE" check --profile c6 --scan-root "$root"
 assert_rc 4
 assert_has "$root/app-copy"
 end_case "duplicate clone of the same origin exits 4 and lists the sibling"
+
+begin_case
+root="$BASE/c6w/root"
+repo="$root/app"
+make_repo "$repo" "https://github.com/acme/app.git"
+git -C "$repo" commit -q --allow-empty -m wt
+git -C "$repo" worktree add -q "$root/app-wt" -b wt
+make_profile c6w
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$repo" | write_projects c6w app
+run "$BASE" check --profile c6w --scan-root "$root"
+assert_rc 0
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/app-wt" | write_projects c6w app
+run "$BASE" check --profile c6w --scan-root "$root"
+assert_rc 0
+end_case "a worktree sharing the git common dir is not a duplicate clone"
 
 begin_case
 root="$BASE/c7/root"
@@ -1127,6 +1143,68 @@ assert_has "bind the checkout you are editing"
 assert_has "$other"
 assert_has "$repo"
 end_case "workdir override on a different clean checkout exits 5 and names both paths"
+
+begin_case
+make_profile c49
+run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49 --scan-root "$BASE/none"
+assert_rc 0
+assert_has "note: repo guard skipped (ORCA_AGENT_SESSION_ID set; the Orca project and worktree are the binding)"
+run "$BASE" check --profile c49 --scan-root "$BASE/none"
+assert_rc 2
+end_case "Orca session skips check with the delegate note"
+
+begin_case
+root="$BASE/c49b/root"
+make_repo "$root/app" "https://github.com/evil/other.git"
+make_profile c49b
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/app" | write_projects c49b app
+run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49b --scan-root "$BASE/none"
+assert_rc 3
+assert_not_has "repo guard skipped"
+make_repo "$root/good" "https://github.com/acme/app.git"
+make_repo "$root/good-copy" "https://github.com/acme/app.git"
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/good" | write_projects c49b app
+run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49b --scan-root "$root"
+assert_rc 4
+mkdir -p "$root/good/sub"
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/good/sub" | write_projects c49b app
+run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49b --scan-root "$BASE/none"
+assert_rc 5
+end_case "Orca session still fails real mismatches (exits 3, 4, 5)"
+
+begin_case
+make_profile c49c
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$BASE/c49c/gone" | write_projects c49c app
+run "$BASE" check --profile c49c --scan-root "$BASE/none"
+assert_rc 3
+assert_has "bound workdir not found: $BASE/c49c/gone"
+OUT="$(python3 - "$GUARD" "$BASE/c49c/gone" 2>&1 <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("repo_guard", sys.argv[1])
+spec = importlib.util.spec_from_loader("repo_guard", loader)
+rg = importlib.util.module_from_spec(spec)
+loader.exec_module(rg)
+try:
+    rg.scan_duplicates([], "github.com/acme/app", sys.argv[2])
+except rg.GuardError as exc:
+    print(exc.code, exc.message)
+PY
+)"
+assert_has "3 bound workdir not found: "
+assert_has "/c49c/gone"
+assert_not_has "git is not installed"
+end_case "missing bound workdir says 'bound workdir not found', not 'git is not installed'"
+
+begin_case
+repo="$BASE/c50/app"
+wt="$BASE/c50/app-wt"
+make_repo "$repo" "https://github.com/acme/app.git"
+git -C "$repo" worktree add -q "$wt" -b wt
+make_profile c50
+printf 'app|https://github.com/acme/app.git|%s|verified\n' "$repo" | write_projects c50 app
+run "$BASE" check --profile c50 --workdir "$wt" --scan-root "$BASE/c50"
+assert_rc 0
+end_case "workdir override on a linked worktree of the bound checkout exits 0"
 
 printf '\n%d cases, %d failed\n' "$CASE" "$FAILED"
 if [ "$FAILED" -ne 0 ]; then

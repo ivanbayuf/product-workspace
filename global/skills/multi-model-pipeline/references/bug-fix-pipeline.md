@@ -6,7 +6,7 @@ Applies to every bug, from a 1-line CSS typo to a cross-layer auth failure. Neve
 
 ## Stage 0: Route check
 
-1. `repo-guard check` for the active project (Standing Rule #10). A non-zero exit stops all repo work.
+1. `delegate` enforces `repo-guard check` on every `--edit` step (Standing Rule #10). A non-zero exit stops all repo work.
 2. Decide the owning phase from `state.json`. If `ui.*` is the current phase, the bug is a UI bug. If `dev.*` is current, it is a Dev bug. Only with no current phase do you classify from the bug text alone.
 3. Load the inputs the tier needs: the reported symptom, the file and line if known, and the pilot or approved artifact the bug violates.
 
@@ -25,11 +25,10 @@ The orchestrator does not reproduce, browse or measure (SKILL.md Standing Rule #
 
 ## Stage 3: Fix (one writer per file)
 
-1. Write the bug note to `.pipeline/plans/<task>.md` before delegating. Work from that file, not from chat.
-2. One writer per file. Never run two fixers on the same file in parallel, and never in the same turn.
-3. Call `hermes-delegate` with the tier's model, the exact fallback list from the `SKILL.md §8` table as `--fallback`, and `--edit`. Pass the fallback list verbatim: never reordered, never extended.
-4. The note given to the worker contains: the symptom, the expected behavior, the file and function if known, and one instruction to change only what the bug requires. Always add: reproduce first; after the fix rerun the same repro and paste its output; with no repro command write `not verified: <why>`. For Minor, add: touch nothing else, and keep the revert to one line.
-5. Workers get the COMPLETE source file, not a slice, when the fix needs a full replacement.
+1. One writer per file. Never run two fixers on the same file in parallel, and never in the same turn.
+2. Call `delegate` with the tier's model, the exact fallback list from the `SKILL.md §8` table as `--fallback`, and `--edit`. Pass the fallback list verbatim: never reordered, never extended.
+3. The note given to the worker contains: the symptom, the expected behavior, the file and function if known, and one instruction to change only what the bug requires. Always add: reproduce first; after the fix rerun the same repro and paste its output; with no repro command write `not verified: <why>`. For Minor, add: touch nothing else, and keep the revert to one line.
+4. Workers get the COMPLETE source file, not a slice, when the fix needs a full replacement.
 
 Multi-tier batches: per `SKILL.md §8 'Bug triage'` (same tier on one file = one call; Minor first, then Medium, sequentially).
 
@@ -51,12 +50,12 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
 | High, Dev | Dev Step 3 review by `agy-neon`, security plus acceptance criteria |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`). Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` becomes a NEW pending diff (section 7 rules), sent to the same tier's model, approved by the user before it is applied.
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`). Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` is sent to the same tier's model as a new worker run after the user's "go".
 
 ## Stage 6: Log, then stop
 
-1. The fix is already in the working tree (worker `--edit`). `.pipeline/pending/<run_id>.diff` is the review record, never applied.
-2. On the user's "ship": record the diff's sha256 in the task log (`pipeline-log.py append-run` only when the fix changes an approved artifact others depend on, per SKILL.md §7 Scope), deploy if the project deploys. No `git apply`, no re-verify (SKILL.md §7).
+1. The fix is already in the working tree (worker `--edit`); `delegate` saves the prompt and logs to `docs/logs/<task-id>.md`. Keep `.pipeline/pending/<run_id>.diff`, the review record `critique` read (SKILL.md §7): never applied.
+2. On the user's "ship": run `pipeline-log.py append-run` only when the fix changes an approved artifact others depend on (per SKILL.md §7 Scope), deploy if the project deploys. No `git apply`, no re-verify, no sha256 check (SKILL.md §7).
 3. For those artifact fixes, record inputs and refs so the scoping rule can mark downstream items stale: a token change marks only screens using that token, one feature fixes mark only that feature's tests and review.
 4. Commit on the fix branch. Push and open the PR through the normal path; direct pushes to `main` stay blocked.
 5. Run `graphify update .` after code changes.

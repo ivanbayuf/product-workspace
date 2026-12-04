@@ -81,6 +81,10 @@ Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + 
 | 6 | Polish ★                                       | agy-opus                                   | claude-opus → ask user      |
 | 7 | Approve                                        | user                                       |                             |
 
+#### Product rules
+- Critique steps: run `critique <file> --task <task-id>`, then revise using `docs/product/critiques/`.
+- Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product decisions under "Open decisions" with options.
+
 ### UX (high; Big tasks = critical) → ux-synthesis.md
 Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | # | Role                                                            | Primary                                                                 | Fallback list                                              |
@@ -92,6 +96,12 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | 5 | Merge: problems, IA, flows (cite finding IDs)                   | codex (while out: agy std; agy-neon Big)                                | Std: agy-sonnet → claude · Big: agy-sonnet → claude |
 | 6 | Polish ★ (Big only)                                             | agy-opus                                                                | claude-opus → ask user                                     |
 | 7 | Approve                                                         | user                                                                    |                                                            |
+
+#### UX rules
+- Propose a task size (small, normal, big research) at the start and wait for user OK.
+- Do not use the `critique` command for UX. Run the two critics §3 UX assigns as two `delegate` calls in parallel (`... & ... & wait`), then revise. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
+- Desk research (the research step in §3 UX): ask the user to run it in the Antigravity app or Claude deep research, and wait for the file.
+- Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product questions under "Open decisions" with options.
 
 ### UI → tokens.json + screens
 | # | Role                                                           | Case     | Primary                                         | Fallback list |
@@ -107,6 +117,9 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 #### UI rules
 - The tokens must include the font source (provider and link), so every screen loads the same fonts.
 - Never state a contrast ratio without computing it. Estimates are not allowed; run a script and record the number.
+- The screens step gets only: tokens, spec, the approved pilot screen, and the screen brief. Build one screen at a time until the user has checked the first one against the pilot.
+- If a screen drifts from the pilot, the user will name the difference; fix it. If a screen keeps failing, park it and ask the user. Do not rebuild it yourself or switch models on your own.
+- No model critique for UI. Do not use the `critique` command. The user reviews the design and does Design QA. Talking a design through is not a review step; do not log it as one.
 
 ### Dev → code + review.md
 Small new features: glm-flash → agy-med fix loop → user approves. Bugs and tweaks on existing code never route here: §8 Bug triage decides the model.
@@ -118,7 +131,13 @@ Small new features: glm-flash → agy-med fix loop → user approves. Bugs and t
 | 4 | Hard bugs / still failing after 3 rounds ★   | Critical | agy-opus                                   | claude-opus → ask user        |
 | 5 | Approve                                      |          | user                                       |                               |
 
-Hermes bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) through `hermes-delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only, so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
+#### Dev rules
+- New builds: build → review → build and tests until green → final polish → tests again. Bug fixes and tweaks: §8 'Bug triage' only (no polish step unless Critical ★).
+- Review: run `critique <changed file or folder> --task <task-id>` with the reviewer §3 Dev assigns.
+- Failing tests: delegate to the model §3 Dev assigns for the fix loop (`delegate <alias> "Fix: <failure>" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback "<§3 fallback list>"`; for UI bug fixes, use §8 UI bug triage rules instead — never auto-fallback into `claude`).
+- Final polish and hard bugs (★ step): `delegate <alias per §3 Dev> "<polish/bug>" --out docs/dev/<task-id>-polish.md --task <task-id> --edit --star`, then run build and tests again. Log build/test commands and results.
+
+Bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) through `delegate`, passing this step's §3 fallback list verbatim as `--fallback "<aliases in table order>"` (never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only, so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
 
 ## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below
 
@@ -182,12 +201,10 @@ Rules:
 8. In UI Design QA, remind the user to check the first 2–3 screens closely against the pilot.
 9. Code changes are made only by the model assigned to the step. A bot that is not the assigned model never edits source files itself.
 10. Repo binding (`repo-guard`):
-   - Session start: run `repo-guard show` (read-only; it reads the profile's project.yaml when no `--profile` is given). Exit 0: use this profile's binding. Exit 2 (nothing bound for this profile): ask once, in exactly these words, "Which GitHub repo is this project? Paste the link, or say 'no repo'." A pasted link: show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after the user says yes. "no repo": continue normally, but code edits and git (commit, branch, push, PR) stay blocked until a repo is bound. Never ask twice in one session.
-   - Before the first file edit or git action of EVERY session: run `repo-guard check` for the active project (it reads project.yaml when no `--project` is given). Two different outcomes:
-     - (a) No binding (exit 2: nothing bound, pending, or ambiguous) never blocks non-repo work: reading, research, planning, Product framing and ordinary conversation continue normally, without a lecture. The moment the work needs the repo (code or file edits, commits, branches, pushes, PRs): stop, state in one plain sentence what is missing, give the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command, and wait.
-     - (b) A real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) always stops repo work: report the guard's message and wait.
-   - Never edit, commit or push on a non-zero exit.
-   - `hermes-delegate` enforces the same check on every `--edit` step: exit 2 becomes exit 9 with the same one-sentence message and bind command (no model runs); 3/4/5 pass through; `--no-guard` bypasses it deliberately and prints the bypass.
+   - Before any git action (commit, branch, push, PR), run `repo-guard check`; `delegate` covers `--edit`.
+   - `delegate` enforces `repo-guard check` on every `--edit` step: exit 2 (nothing bound, pending, or ambiguous) becomes exit 9 with a one-sentence message and the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command (no model runs); exits 3/4/5 (wrong origin, duplicate clone, wrong toplevel) pass through; `--no-guard` bypasses it deliberately and prints the bypass.
+   - Never edit, commit or push on a non-zero exit. If `repo-guard` reports nothing bound, ask once for the repo link (or 'no repo') and run `repo-guard bind` only after the user says yes; non-repo work (reading, research, planning, Product framing) continues normally.
+   - In an Orca terminal (`ORCA_AGENT_SESSION_ID` set), the Orca project and worktree are the binding, so `repo-guard` is skipped and `delegate` prints a one-line note.
 11. Orchestrator scope (Orca and Hermes orchestrators, and any bot handing a step to a worker): read the instruction, restate it in one line, triage, draft the worker note, wait for the user's "go", delegate, report, stop.
    - Before "go": post the restatement, the triage line(s) and the draft worker note, then ask "Anything else before I start?" and wait. Fold the user's feedback into the note. If the instruction is unclear, ask about that instead. If the message already says go ("go", "just do it"), delegate in the same turn.
    - An explicit "go", push, merge or delegate instruction is approval for that action. Check the real capability (command, guard, connector) before saying something is impossible. The "never push unless asked" rule already carries the approval: do not answer "I cannot" when the user just asked and the path exists; report the guard's actual message instead if it blocks.
@@ -196,7 +213,6 @@ Rules:
    - Fixes: run fix, diff and review in ONE shell call (§8 Bug triage, Review).
    - Narrow exception (Product/UX docs only): the orchestrator may fix small factual typos itself (a wrong date, name, number, link or spelling). Never substance, decisions, scope or code; log the fix in the task log.
    - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review ends with `1) back to same tier  2) escalate  3) leave it`. Then stop.
-- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note.
 
 ## Data rule
 
@@ -213,20 +229,19 @@ Implementation: `skills/multi-model-pipeline/pipeline-log.py` (see `references/i
 
 All pipeline state lives in .pipeline/ in the project repo. It is the only source of truth for status, back, staleness and resume.
 
-**Scope:** `pipeline-log.py`, `state.json` and `runs.jsonl` track full phase runs (the §3 tables) and fixes that change an approved artifact other items depend on (`tokens.json`, `PRD.md`, `ux-synthesis.md`), so staleness still works. Every other bug fix, `fix <file>` and routine edit logs only to `docs/logs/<task-id>.md` (written by `delegate`) plus `.pipeline/pending/<run_id>.diff`; on "ship" its diff sha256 goes in the task log instead of a run line.
+**Scope:** `pipeline-log.py`, `state.json` and `runs.jsonl` track full phase runs (the §3 tables) and fixes that change an approved artifact other items depend on (`tokens.json`, `PRD.md`, `ux-synthesis.md`), so staleness still works. Every other bug fix, `fix <file>` and routine edit logs only to `docs/logs/<task-id>.md` (written by `delegate`). Tracked or not, every worker code edit also keeps its review diff `.pipeline/pending/<run_id>.diff` (Rules below).
 
 File formats (`state.json`, `runs.jsonl`, `parked/`), how staleness is computed, and the `pipeline-log.py` technical rules: `references/run-log.md` (read it before running or changing `pipeline-log.py` by hand).
 
 Rules:
 - Workers edit the working tree directly (`--edit`). Before asking for approval, save the
-  change as .pipeline/pending/<run_id>.diff: a RECORD for review, never applied.
-- On the user's "ship": record the diff file's sha256 in the run line (or the task log, per Scope above), deploy if the project
+  change as .pipeline/pending/<run_id>.diff: a RECORD for review (critique's input), never applied
+  and not sha256-checked on ship.
+- On the user's "ship": deploy if the project
   deploys, commit on the fix branch, update state. No `git apply`, no re-verify, no re-reading:
   these are plain commands, not checks (Standing Rule #11).
 - Review findings (verdict request-changes) never auto-fix: they go to the user, and a fix
   for them is a NEW worker run after the user's "go".
-- Every multi-step instruction from me is saved to .pipeline/plans/<task>.md before you act on it.
-  Work from that file, not from chat history.
 - A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
   until the run is finished and summarised. If something blocks the run, stop and ask me.
 - Never log an output that was not produced, even in a simulation: outputs [] and output_hash null.
@@ -271,7 +286,7 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 **`product-workspace` routing:** changes to `product-workspace` itself follow `product-workspace/AGENTS.md` → "Changing product-workspace" (Dev triage in a separate worktree).
 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
-Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate` / `hermes-delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6): never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
+Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6): never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**
 
 - Triage **per item**: never count a multi-item list as one `>3`-component High ticket, and never blanket-promote Minor items.
 - Mixed tiers in one message: split by item **automatically** (never ask "want that split?"). Run **Minor** first (`glm-flash`), then **Medium** (`agy-med --fallback "agy-sonnet"`), sequentially on the same file. Never run two writers on the same file in parallel.
@@ -299,7 +314,7 @@ Stages for every fix (route check → triage → delegate → worker reproduces,
 - No repro command (and only then): the worker writes `not verified: <why>`, never a bare pass.
 - Interactive browser sessions or screenshots only when the user asks for visual QA, or the scripted check fails and its output does not show why.
 
-**Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call, e.g.:
+**Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call (the diff is the §7 review record: kept, never applied, no sha256 check on ship), e.g.:
 `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
 The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
 

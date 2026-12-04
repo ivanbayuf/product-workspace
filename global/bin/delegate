@@ -458,7 +458,7 @@ if [ -z "$fbl" ]; then
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
-    echo "  Try: fallback, or delegate with another alias."
+    echo "  Try: delegate with another alias."
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \
       "retry with another alias (see the step's SKILL.md §3 fallback list)" "failed"
     exit 1

@@ -50,7 +50,7 @@ focus() {
 }
 
 log="$(task_log "$id")"
-[ -n "$log" ] || { printf "Task id for the log (e.g. UX-014): "; read -r id; log="$(task_log "$id")"; }
+[ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
 
 outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts"
 pids=""; outs=""; t0=$(date +%s)

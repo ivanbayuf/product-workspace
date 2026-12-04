@@ -1,11 +1,11 @@
 # Canonical App Agent Rules
 
-Shared rules for every app repository (`~/code/<app>` on Mac, `~/apps/<app>` on Hermes VPS). Keep each app repo's `AGENTS.md` as a short pointer to this file.
+Shared rules for every app repository (`~/code/<app>`). Keep each app repo's `AGENTS.md` as a short pointer to this file.
 
 Process docs (`product-workspace/global/process/` → `prd.md`, `ux.md`, `ui.md`, `dev.md`): worker inputs. Workers read the current phase's doc; orchestrators pass it with `--in` on full builds and don't need it to route or triage.
 Who does each step: `product-workspace/global/skills/multi-model-pipeline/SKILL.md` §3 (models: §1) · Logging: `product-workspace/global/process/task-logs.md`
 
-*(On Mac, `product-workspace` lives at `/Users/ivanbayu/code/product-workspace`; on VPS, use your local `product-workspace` checkout.)*
+*(Use your local `~/code/product-workspace` checkout.)*
 
 ## Roles and where they write
 - Product → `docs/product/` · `prd.md` (Parts A, C, D)
@@ -36,7 +36,7 @@ New projects: duplicate the Notion page *Project Template* (under Projects & Wor
    - Read the latest entry of `docs/logs/<task-id>.md` first (create the file if the task is new).
 2. Do the step. Save output to a file, not only in chat.
 3. Append a log entry (format in `task-logs.md`). Always fill "Next".
-4. Steps owned by another model in `SKILL.md` §3: run `delegate <alias> "<step>" --in <inputs> --out <file> --task <id>` (`--edit` for code; on Hermes VPS use `hermes-delegate`). Critiques: `critique <file> --task <id>`. UX: do not use `critique`; run the two critics from `SKILL.md` §3 UX with `delegate`. UI: no model critique.
+4. Steps owned by another model in `SKILL.md` §3: run `delegate <alias> "<step>" --in <inputs> --out <file> --task <id>` (`--edit` for code). Critiques: `critique <file> --task <id>`. UX: do not use `critique`; run the two critics from `SKILL.md` §3 UX with `delegate`. UI: no model critique.
    Run `delegate` and `critique` in the foreground and read the output only after the ✓/✗ line. If `delegate` is not found, use `~/.local/bin/delegate`. One `--in` per file. With `--edit`, `--out` is only a short summary: never point it at a file you want to keep.
    Failures, timeouts, and fallback: `multi-model-pipeline/SKILL.md §4` is the only rule — pass each step's §3 fallback list to `delegate --fallback` and follow it; no second copy here.
    Code/UI edits, bug triage & orchestrator scope: follow `multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files.
@@ -44,8 +44,8 @@ New projects: duplicate the Notion page *Project Template* (under Projects & Wor
 
 ## Never
 - **Default/canonical branch (`main`, or the repo's default branch such as `heartbreak-recovery`):** Never commit directly to it, merge to it, delete branches, or release publicly without explicit user approval.
-- **Product / UX orchestrator scope (`docs/ux-product` + Notion MCP):** Standing Rule #11. Workers (`delegate` / `hermes-delegate`, always with explicit `--in <file>`) originate all thinking, reviews, synthesis, and code edits (workers never commit, push, or edit Notion). The orchestrator never originates Product/UX substance or edits code (only small factual typos in docs, per the Rule #11 exception), and **never auto-pushes to Notion or git before the user reviews**.
-- **Product / UX "push" (Notion + git):** On the user's **`"push"`** (or `"push to Notion"` / `"update Notion"`): orchestrator applies worker-synthesized output faithfully to Notion (via MCP, writing the dated change-log entry and preserving the existing Notion template/structure (callouts, toggles, tables, icons, headings, and sections) unless asked to change the structure, and syncing/flagging any linked Product/UX docs and Notion pages affected by the worker's synthesis) **and** to `docs/` + `docs/logs/<task-id>.md` (avoid `.pipeline/state.json`/`runs.jsonl` for routine Product/UX edits/reviews), then commits and pushes `docs/ux-product` in the same turn (stopping loudly if push fails). Saying **`"push git only"`** syncs `docs/ux-product` without touching Notion.
+- **Product / UX orchestrator scope (`docs/ux-product` + Notion MCP):** Standing Rule #11. Workers (`delegate`, always with explicit `--in <file>`) originate all thinking, reviews, synthesis, and code edits (workers never commit, push, or edit Notion). The orchestrator never originates Product/UX substance or edits code (only small factual typos in docs, per the Rule #11 exception), and **never auto-pushes to Notion or git before the user reviews**.
+- **Product / UX "push" (Notion + git):** On the user's **`"push"`** (or `"push to Notion"` / `"update Notion"`): orchestrator applies worker-synthesized output faithfully to Notion (via Notion MCP, or `notion-update-page` when headless: Notion token file from `NOTION_UPDATE_TOKEN_FILE`, else `token_file` in `.notion-update.json`; writer key from `OPENCODE_API_KEY`, else `/etc/hermes/.env` on the VPS; both share the same `"push"` approval trigger, write the dated change-log entry, preserve the existing Notion template/structure (callouts, toggles, tables, icons, headings, and sections) unless asked to change the structure, and sync/flag any linked Product/UX docs and Notion pages affected by the worker's synthesis) **and** to `docs/` + `docs/logs/<task-id>.md` (avoid `.pipeline/state.json`/`runs.jsonl` for routine Product/UX edits/reviews), then commits and pushes `docs/ux-product` in the same turn (stopping loudly if push fails). Saying **`"push git only"`** syncs `docs/ux-product` without touching Notion.
 - **Dev / UI:** Never edit code directly (Standing Rule #9); commit/push/ship only after review + explicit user instruction (`pull` / `push` / `ship`).
 - Read `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files, or `graphify-out/` (except `GRAPH_REPORT.md`).
 - Put secrets, tokens, or personal data in files, logs, or prompts.

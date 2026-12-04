@@ -6,16 +6,9 @@
 - {{scope_line}}
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 {{role_bullets}}
-{{#hermes}}
-- Repo binding (`repo-guard`, SKILL.md Standing Rule #10): run `repo-guard show` (read-only) at session start, and `repo-guard check` once per session before the first file edit or git action (commit, branch, push, PR). Once a project is chosen, pass `--project <slug>` to every later guard and delegate call.{{repo_binding_extra}}
-  - Exit 0: use this profile's binding.
-  - Exit 2 (nothing bound, pending, or ambiguous): not an error; reading, research, planning and talk about the work continue normally, no fuss. Ask me once per session, in exactly these words: "Which GitHub repo is this project? Paste the link, or say 'no repo'." If I paste a link, show the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command and run it only after I say yes. If I say "no repo", or the work needs the repo while nothing is bound, code edits and git (commit, branch, push, PR) stay blocked: say in one plain sentence what is missing, give the bind command, and wait.
-  - Exit 3, 4 or 5 (wrong origin, duplicate clone, wrong toplevel): a real mismatch; stop repo work, report the guard's message and wait.
-  - Never edit, commit or push on a non-zero exit.
-{{/hermes}}
-{{#orca}}
-- Orca: in an Orca terminal the Orca project and worktree are the binding, and Orca bots never ask for a repo; ORCA_AGENT_SESSION_ID is set there, so repo-guard is skipped and delegate prints a one-line note.
-{{/orca}}
+- Project root: `~/code/<project>`.
+- Before any git action (commit, branch, push, PR), run `repo-guard check`; `delegate` covers `--edit`.
+- Repo binding (`repo-guard`, SKILL.md Standing Rule #10): `delegate` enforces `repo-guard check` on every `--edit` step.{{repo_binding_extra}} If `repo-guard` reports nothing bound (exit 9 from `delegate`), ask once for the GitHub repo link (or 'no repo') and run `repo-guard bind` only after the user says yes; on a mismatch (exits 3–5), stop repo work and report the guard's message. Never edit, commit or push on a non-zero exit.
 
 ## Replies
 

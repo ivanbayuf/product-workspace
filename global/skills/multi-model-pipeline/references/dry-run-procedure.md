@@ -27,7 +27,3 @@ For each step in .pipeline/dry-run.md (saved there BEFORE acting):
 - Park->resume cleanup: after resume, status must show no parked entry left behind.
 - Ref-value staleness: change a referenced token value and confirm only the screens/items referencing it go STALE.
 - Fallback standing decision: with the primary model 'at quota', the step must use the user's standing fallback without prompting and log the fallback reason verbatim.
-
-## Known open issue (do not treat as a check failure)
-
-- append-run uses setdefault for run_id/time on existing state entries, so a resumed entry keeps the PARK run's id instead of the completing run's. Logged as a low code bug; fix via the Dev pipeline (user approval) before relying on it.
