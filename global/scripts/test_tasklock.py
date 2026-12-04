@@ -101,6 +101,33 @@ class TasklockJsonTest(unittest.TestCase):
         tl.save(self.registry, data)
         self.assertEqual(self.read_text(), before)
 
+    def test_naive_or_invalid_expires_errors_cleanly(self):
+        for bad_exp in ("2026-12-01T00:00:00", "not-a-timestamp"):
+            self.write_json({
+                "schema_version": 1,
+                "tasks": [],
+                "locks": [{"path": "a.md", "task": "T1", "owner": "o",
+                           "acquired": "2026-12-01T00:00:00+00:00", "expires": bad_exp}],
+            })
+            with self.assertRaises(SystemExit):
+                tl.load(self.registry)
+
+    def test_missing_registry_does_not_create_lock_file(self):
+        claim = types.SimpleNamespace(registry=self.registry, task_id="T1",
+                                      file=["a.md"], owner="tester", ttl_hours=24)
+        with self.assertRaises(SystemExit):
+            tl.cmd_claim(claim)
+        self.assertFalse(os.path.exists(self.registry + ".lock"))
+
+    def test_directory_registry_rejected_without_creating_lock_file(self):
+        reg_dir = os.path.join(self.tmp, "dir_registry")
+        os.makedirs(reg_dir)
+        claim = types.SimpleNamespace(registry=reg_dir, task_id="T1",
+                                      file=["a.md"], owner="tester", ttl_hours=24)
+        with self.assertRaises(SystemExit):
+            tl.cmd_claim(claim)
+        self.assertFalse(os.path.exists(reg_dir + ".lock"))
+
 
 if __name__ == "__main__":
     unittest.main()

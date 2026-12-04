@@ -49,7 +49,7 @@ for f in prd ux ui dev task-logs; do
 done
 skill="$doc_dir/../skills/multi-model-pipeline/SKILL.md"
 [ -f "$skill" ] && ok "SKILL.md (canonical pipeline spec)" || bad "$skill missing"
-grep -q "SWARM_MAX_WORKERS" "$HOME/.config/orca-kit/models.env" 2>/dev/null \
+grep -q "SWARM_MAX_WORKERS" "$KIT_HOME/models.env" 2>/dev/null \
   && ok "SWARM_MAX_WORKERS set" || warn "SWARM_MAX_WORKERS unset in models.env (swarm cap defaults to 2)"
 
 echo "Bot routing sync"

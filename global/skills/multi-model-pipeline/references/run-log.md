@@ -58,7 +58,7 @@ Rules:
   (ITEM_COMPONENT_RE = `^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`).
 - append-run OVERWRITES run_id and time on an existing state entry, so a resumed entry
   always carries the completing run's ID, not the park run's.
-- Apply the approved diff BEFORE logging the run — append-run records the output file's hash, so logging first stores the pre-change hash and runs.jsonl (append-only) keeps it wrong forever.
+- `--edit` changes are already in the working tree before `append-run` (append-run records the output file's hash, and runs.jsonl is append-only). `.pipeline/pending/<run_id>.diff` is a review record only, never applied.
 - Every approved artifact has its own state entry, including its own approval (full/diff) recorded at setup time.
 - Run IDs are unique across BOTH runs.jsonl and state.json; a run-id generator that reads only runs.jsonl reuses IDs whenever runs.jsonl is missing or younger than state.json.
 - status reads state.json and computes staleness on the fly.

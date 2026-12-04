@@ -28,8 +28,8 @@ Apps live in their own repos (`~/code/<app>`), with docs under `<app>/docs/` per
 ## Rules (summary)
 
 1. Git is the canonical source for documentation, decisions, and change history.
-2. Workers own execution and quality; Orca / Hermes coordinates; the user alone approves stages, merges, Notion publication, and public releases.
+2. Workers own execution and quality; Orca / Hermes coordinates; the user alone approves stages, merges to `main`, and public releases (Notion updates sync on the user's `"push"` after review per `global/standards/approvals.md` and `global/standards/app-AGENTS.md`).
 3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
-4. Internal Notion publication and public portfolio deployment are separate pipelines with separate approval gates.
+4. Internal Notion publication, `main` merges, and public portfolio deployment are separate gates (see `global/standards/approvals.md`).
 
-Full specification: see the architecture handoff document (23 Nov 2026).
+Full specification: see [AGENTS.md](AGENTS.md) and [SKILL.md](global/skills/multi-model-pipeline/SKILL.md).

@@ -1,6 +1,6 @@
 # Hermes-only items
 
-Not part of Orca/Hermes parity: these live in Hermes's own config on the VPS, not in `product-workspace` rules. Shared rules (same `SKILL.md`, same orchestrator model hy4-flash, codex quota override in `SKILL.md` §4) are not listed here.
+Not part of Orca/Hermes parity: these live in Hermes's own config on the VPS, not in `product-workspace` rules. Shared rules (same `SKILL.md`, same orchestrator model hy4-flash, codex quota override in `SKILL.md` §3) are not listed here.
 
 ## Open
 

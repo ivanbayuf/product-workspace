@@ -10,7 +10,7 @@ main                 approved, integrated state (or repo's default/canonical bra
 └── claude/<topic>   independent Claude Code work
 ```
 
-- **`main` (or the repo's default/canonical branch, e.g. `heartbreak-recovery`):** no agent commits directly to it. The only exception is Claude Code's user-authorized direct-`main` mode, which requires explicit user authorization for that specific change and cannot be triggered by a worker or an implicit instruction.
+- **`main` (or the repo's default/canonical branch, e.g. `heartbreak-recovery`):** no agent commits directly to it. Exceptions: (1) Claude Code's user-authorized direct-`main` mode, which requires explicit user authorization for that specific change and cannot be triggered by a worker or an implicit instruction; and (2) `indexes/todos.md` via `python3 global/scripts/todo.py ... --sync` (To-Do Bot exception in `AGENTS.md`).
 - **`docs/ux-product`:** per-project Product/UX `docs/`-only branch synced (Notion + `docs/ux-product` commit/push) on user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed before review).
 - **`hermes/work`:** shared working branch for Hermes workers; Dev/UI code commits and pushes (including `hermes/work`) wait for review + user OK per `SKILL.md` §7-8 unless explicitly told to push/pull WIP. Never force-pushed.
 - **`muse/*`:** Muse only. The user reviews before Hermes integrates — Muse never merges to `hermes/work` or `main` itself.

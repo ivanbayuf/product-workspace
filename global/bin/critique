@@ -11,11 +11,11 @@ target="$1"; shift || true
 id=""; r=""; swap=""; only=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --task)  id="$2"; shift 2 ;;
-    --role)  r="$2"; shift 2 ;;
-    --swap)  swap="$2"; shift 2 ;;
+    --task)  [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+    --role)  [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
+    --swap)  [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
     --extra) die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
-    --only)  only="$2"; shift 2 ;;
+    --only)  [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -30,8 +30,12 @@ if [ -z "$r" ]; then
 fi
 [ "$r" = "ui" ] && die "UI has no model critique by design. You critique UI work."
 
-critics_var="CRITICS_$(echo "$r" | tr '[:lower:]' '[:upper:]')"
-eval "critics=\${$critics_var}"
+case "$r" in
+  product) critics="$CRITICS_PRODUCT" ;;
+  ux)      critics="$CRITICS_UX" ;;
+  dev)     critics="$CRITICS_DEV" ;;
+  *)       die "unknown role '$r' (expected product|ux|dev)" ;;
+esac
 [ -n "$only" ] && critics="$only"
 if [ -n "$swap" ]; then set -- $critics; critics="$1 $swap"; fi
 set -- $critics; [ $# -le 2 ] || die "max 2 critics (got: $critics)"
@@ -43,7 +47,7 @@ focus() {
     ux:agy*)       echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:ds-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
-    dev:codex|dev:agy-neon) echo "security, code quality, patterns, defects" ;;
+    dev:codex|dev:agy-neon|dev:agy-sonnet) echo "security, code quality, patterns, defects" ;;
     dev:agy*)      echo "architecture and testability" ;;
     *)             echo "the weakest assumptions, reasoning gaps, and the strongest counterargument" ;;
   esac
@@ -53,7 +57,7 @@ log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
 
 outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts"
-pids=""; outs=""; t0=$(date +%s)
+pids=""; outs=(); t0=$(date +%s)
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
   out="$outdir/$(today)-$c.md"; n=2
@@ -77,7 +81,7 @@ Otherwise finish with one last line containing exactly ===END=== (nothing after 
 EOF
   cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }
   ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) &
-  pids="$pids $!"; outs="$outs $c=$out"
+  pids="$pids $!"; outs+=("$c=$out")
   echo "▶ $c → ${out#$root/}"
 done
 
@@ -85,8 +89,8 @@ done
 echo "Running in parallel…"
 fail=0; i=0
 for p in $pids; do
+  pair="${outs[$i]}"; c="${pair%%=*}"; out="${pair#*=}"
   i=$((i+1))
-  pair="$(echo $outs | cut -d' ' -f$i)"; c="${pair%%=*}"; out="${pair#*=}"
   ok=0
   if wait "$p" && [ -s "$out" ]; then
     info="$("$(dirname "$0")/orca-kit-clean" "$out")"

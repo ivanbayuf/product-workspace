@@ -135,6 +135,52 @@ def test_sync_pushes_and_rebases_on_concurrent_update(tmp_path):
     assert [i["text"] for i in open_items] == ["From Orca", "From Hermes"]
 
 
+def test_sync_aborts_rebase_on_conflict(tmp_path):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+
+    c1 = tmp_path / "orca"
+    subprocess.run(["git", "clone", "-q", str(bare), str(c1)], check=True)
+    for cfg in [("user.email", "test@example.com"), ("user.name", "Test")]:
+        subprocess.run(["git", "-C", str(c1), "config", *cfg], check=True)
+    subprocess.run(["git", "-C", str(c1), "checkout", "-q", "-b", "main"], check=True)
+    (c1 / "indexes").mkdir()
+    (c1 / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n- [ ] #1 base\n\n## Done\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(c1), "add", "indexes/todos.md"], check=True)
+    subprocess.run(["git", "-C", str(c1), "commit", "-q", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(c1), "push", "-q", "-u", "origin", "main"], check=True)
+
+    c2 = tmp_path / "hermes"
+    subprocess.run(["git", "clone", "-q", "-b", "main", str(bare), str(c2)], check=True)
+    for cfg in [("user.email", "test@example.com"), ("user.name", "Test")]:
+        subprocess.run(["git", "-C", str(c2), "config", *cfg], check=True)
+
+    (c1 / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n- [ ] #1 from orca\n\n## Done\n", encoding="utf-8")
+    todo.sync_todos(c1)
+
+    (c2 / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n- [ ] #1 from hermes\n\n## Done\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        todo.sync_todos(c2)
+    assert "rebase aborted" in str(exc.value)
+    status = subprocess.run(["git", "-C", str(c2), "status"], check=True, capture_output=True, text=True).stdout
+    assert "rebase in progress" not in status
+
+
+def test_sync_non_conflict_failure_does_not_claim_rebase_aborted(tmp_path):
+    repo = tmp_path / "local"
+    _init_git_repo(repo)
+    (repo / "indexes").mkdir()
+    (repo / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n## Done\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "indexes/todos.md"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+
+    with pytest.raises(SystemExit) as exc:
+        todo.sync_todos(repo)
+    msg = str(exc.value)
+    assert "no rebase in progress" in msg
+    assert "rebase aborted" not in msg
+
+
 def test_repo_root_resolves_from_script_location_when_cwd_outside_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     resolved = todo.repo_root()

@@ -15,7 +15,7 @@ This file defines **what** Dev does and **when it's done**. Which model does eac
 ## 0. Sizing
 - **New product:** run all phases.
 - **New feature:** phases 2 (light), 4–6, 8.
-- **Bug fix / small change:** phase 5 only (fix → review → tests). Record what you skipped and why.
+- **Bug fix / small change:** follow `SKILL.md §8 'Bug triage'` (reproduce → fix → verify → review). Record what you skipped and why.
 
 ## 1. Principles
 1. Build what was approved. Product, flow, or design changes go back to their owner, never decided in code.

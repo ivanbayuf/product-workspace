@@ -1,8 +1,10 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import soulgen
@@ -83,6 +85,31 @@ class SoulgenTest(unittest.TestCase):
     def test_reordered_shared_headings_raise(self):
         with self.assertRaises(ValueError):
             soulgen._extract_shared_blocks("## Never\nx\n## Replies\ny\n")
+
+    def test_refuses_live_write_from_linked_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            main_repo = base / "main"
+            wt_repo = base / "wt"
+            subprocess.run(["git", "init", str(main_repo)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(main_repo), "config", "user.email", "t@t"], check=True)
+            subprocess.run(["git", "-C", str(main_repo), "config", "user.name", "t"], check=True)
+            (main_repo / "README").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(main_repo), "add", "README"], check=True)
+            subprocess.run(["git", "-C", str(main_repo), "commit", "-m", "init"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(main_repo), "worktree", "add", "-b", "wt", str(wt_repo)], check=True, capture_output=True)
+
+            self.assertFalse(soulgen._is_linked_worktree(main_repo))
+            self.assertTrue(soulgen._is_linked_worktree(wt_repo))
+            with mock.patch.object(soulgen, "ROOT", wt_repo), mock.patch.object(
+                soulgen, "resolve_targets", side_effect=AssertionError("must not resolve live targets")
+            ):
+                rc = soulgen.main([])
+            self.assertEqual(rc, 1)
+
+            with mock.patch("subprocess.run", side_effect=OSError("git missing")):
+                self.assertTrue(soulgen._is_linked_worktree(wt_repo))
+                self.assertFalse(soulgen._is_linked_worktree(main_repo))
 
 
 if __name__ == "__main__":

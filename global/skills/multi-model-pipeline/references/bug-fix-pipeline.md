@@ -45,9 +45,9 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
 | Tier | Reviewer |
 |---|---|
 | Minor | `ds-flash`, read-only, on the diff (`critique <diff> --only ds-flash --role dev`), chained in the same shell call as the fix |
-| Medium | `agy-sonnet`, on the diff only, when the fix touched more than one file or any shared component |
+| Medium | `agy-sonnet`, on the diff only, on every Medium fix (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run) |
 | High, UI | `agy`, on the diff, checking against the pilot or approved artifact (a first pass; the user's Design QA is the real review) |
-| High, Dev | Dev Step 3 review by `agy-neon`, security plus acceptance criteria |
+| High, Dev | Brand-new code: Dev Step 3 review by `agy-neon`, security plus acceptance criteria; existing-file fixes by `agy`: `agy-sonnet` on the diff (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run) |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
 The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`). Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` is sent to the same tier's model as a new worker run after the user's "go".
@@ -92,6 +92,6 @@ Stage 2: the workers reproduce. `glm-flash` reads the file for the font-weight b
 
 Stage 3: two `delegate` calls, sequentially, `glm-flash` first, then `agy-med --fallback "agy-sonnet"`. Never both at once on `checkout.tsx`.
 
-Stage 4: each worker reruns its repro and pastes the output. Stage 5: `ds-flash` reviews the Minor diff; `agy-sonnet` reviews the Medium diff because it touched a shared submit hook.
+Stage 4: each worker reruns its repro and pastes the output. Stage 5: `ds-flash` reviews the Minor diff; `agy-sonnet` reviews the Medium diff.
 
 Stage 6: one diff, one approval, one run line, one commit, then stop.

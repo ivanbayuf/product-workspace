@@ -188,9 +188,10 @@ def md_inline(text):
             piece, anno["italic"] = piece[1:-1], True
         elif piece.startswith("[") and "](" in piece:
             m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", piece)
-            runs.append({"type": "text",
-                         "text": {"content": m.group(1), "link": {"url": m.group(2)}}})
-            continue
+            if m:
+                runs.append({"type": "text",
+                             "text": {"content": m.group(1), "link": {"url": m.group(2)}}})
+                continue
         runs.append({"type": "text", "text": {"content": piece}, "annotations": anno})
     return runs or [{"type": "text", "text": {"content": ""}}]
 
@@ -532,20 +533,7 @@ def resolve_op(op, rendered, dr_lines, by_id, seq, token=None):
         return {"kind": "replace", "old_ids": old_ids, "new_blocks": new_blocks,
                 "draft_txt": txt, "in_place": in_place}
     if action == "insert_after":
-        after = op.get("after_block_id")
-        if after not in by_id:
-            die("insert_after references unknown block %s" % after)
-        txt = draft_text(dr_lines, rng)
-        if txt is None:
-            die("insert_after op has a bad draft_lines range: %r" % (rng,))
-        new_blocks = []
-        for line in txt:
-            blk = md_to_block(line)
-            if blk is None or "__table_row__" in blk:
-                die("insert_after draft line unsupported: %r" % line[:80])
-            new_blocks.append(blk)
-        return {"kind": "insert_after", "after_id": after, "new_blocks": new_blocks,
-                "draft_txt": txt}
+        die("insert_after is not supported yet: Notion would nest the blocks inside the target; use replace instead")
     if action == "delete":
         old_ids = op["old_block_ids"]
         for bid in old_ids:
@@ -706,7 +694,7 @@ def apply_notion(cfg, p, resolved, plan):
                            {"children": [{"object": "block", "type": "table_row",
                                           "table_row": {"cells": rt_cells}}]})
             continue
-        for bid in op["old_ids"]:
+        for bid in op.get("old_ids", []):
             notion(cfg["_token"], "DELETE", "blocks/" + bid)
         if op.get("new_blocks"):
             notion(cfg["_token"], "PATCH", "blocks/%s/children" % op["after_id"],
@@ -721,11 +709,14 @@ def apply_notion(cfg, p, resolved, plan):
 
 def rollback_notion(cfg, p, backup_path):
     """Restore the page from a backup of its top-level blocks."""
-    backup = json.load(open(backup_path))
+    with open(backup_path) as f:
+        backup = json.load(f)
     current = get_children(cfg["_token"], p["page_id"])
     for b in current:
         notion(cfg["_token"], "DELETE", "blocks/" + b["id"])
-    notion(cfg["_token"], "PATCH", "blocks/%s/children" % p["page_id"], {"children": backup})
+    for i in range(0, len(backup), 100):
+        notion(cfg["_token"], "PATCH", "blocks/%s/children" % p["page_id"],
+               {"children": backup[i:i + 100]})
     print("Notion rolled back from backup %s (block ids changed)" % backup_path)
 
 
@@ -735,16 +726,17 @@ def verify_readback(cfg, p, resolved, plan):
     by_id = {r["id"]: r for r in rendered}
     seq_mds = [r["md"] for r in ext]
     for op in resolved:
-        for txt in op.get("draft_txt", []):
-            t = txt.strip()
-            if op["kind"] == "table_row" and t.startswith("|"):
-                for cell in [c.strip() for c in t.strip("|").split("|")]:
-                    if not any(cell in m for m in seq_mds):
-                        die("read-back mismatch: table cell %r not on page" % cell[:60])
-                continue
-            plain = "".join(x.get("text", {}).get("content", "") for x in md_inline(t))
-            if not any(plain.strip() in m for m in seq_mds):
-                die("read-back mismatch: new text not found on page: %r" % plain[:80])
+        if op.get("kind") != "delete":
+            for txt in op.get("draft_txt", []):
+                t = txt.strip()
+                if op["kind"] == "table_row" and t.startswith("|"):
+                    for cell in [c.strip() for c in t.strip("|").split("|")]:
+                        if not any(cell in m for m in seq_mds):
+                            die("read-back mismatch: table cell %r not on page" % cell[:60])
+                    continue
+                plain = "".join(x.get("text", {}).get("content", "") for x in md_inline(t))
+                if not any(plain.strip() in m for m in seq_mds):
+                    die("read-back mismatch: new text not found on page: %r" % plain[:80])
         if op.get("in_place"):
             continue  # children patched in place; old parent id legitimately remains
         for bid in op.get("old_ids", []):
@@ -792,6 +784,8 @@ def cmd_update(cfg, args):
     def _tip(ref):
         return git(cfg["_project"], "rev-parse", "--verify", "--quiet", ref).strip().lower() or None
     tip = _tip(args.from_draft + "^{commit}") or _tip("origin/%s" % args.from_draft)
+    if not tip:
+        die("draft branch %s not found" % args.from_draft)
     if not (tip == req_hash or tip.startswith(req_hash)):
         die("draft branch %s tip is %s but you approved %s — refusing (branch moved after review?)"
             % (args.from_draft, tip[:12], req_hash[:12]))
@@ -818,11 +812,15 @@ def cmd_update(cfg, args):
         print("note: applying despite large/unclear flag (--yes):", plan.get("notes", ""))
     backup_path = backup_blocks(cfg, p, rendered)
     print("backup saved:", backup_path)
-    apply_notion(cfg, p, resolved, plan)
     try:
+        apply_notion(cfg, p, resolved, plan)
         verify_readback(cfg, p, resolved, plan)
-    except SystemExit:
-        rollback_notion(cfg, p, backup_path)
+    except BaseException:
+        try:
+            rollback_notion(cfg, p, backup_path)
+        except BaseException as rb_err:
+            print("WARNING: Notion rollback failed (%s); backup at %s"
+                  % (rb_err, backup_path), file=sys.stderr)
         raise
     print("Notion write verified.")
     md_path = os.path.join(cfg["_project"], p["md_path"])
@@ -1072,6 +1070,8 @@ def cmd_create(cfg, args):
     def _tip(ref):
         return git(cfg["_project"], "rev-parse", "--verify", "--quiet", ref).strip().lower() or None
     tip = _tip(args.from_draft + "^{commit}") or _tip("origin/%s" % args.from_draft)
+    if not tip:
+        die("draft branch %s not found" % args.from_draft)
     if not (tip == req_hash or tip.startswith(req_hash)):
         die("draft branch %s tip is %s but you approved %s — refusing (branch moved after review?)"
             % (args.from_draft, tip[:12], req_hash[:12]))

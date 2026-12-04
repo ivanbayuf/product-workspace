@@ -678,3 +678,116 @@ def test_opencode_key_env_then_file(mod, scratch, monkeypatch):
     with pytest.raises(SystemExit):
         mod.opencode_key()
 
+
+# ------------------------------------------------------------------ 10. narrow batch-2 fixes
+def test_md_inline_unclosed_link_does_not_crash(mod):
+    runs = mod.md_inline("see [broken](https://example.com")
+    assert "".join(r["text"]["content"] for r in runs) == "see [broken](https://example.com"
+
+
+def test_missing_draft_branch_dies_cleanly(mod, scratch):
+    env = build_env(mod, scratch / "missing-draft-upd", simple=True)
+    code, _, err = run(mod, ["--project", str(env["proj"]), "--from-draft", "no-such-branch",
+                             "--page", env["key"], "--yes", "publish", "deadbeef", "apply"])
+    assert code == 1
+    assert "draft branch no-such-branch not found" in err
+
+    env2 = build_env(mod, scratch / "missing-draft-crt", mode="create")
+    code2, _, err2 = run(mod, ["--project", str(env2["proj"]), "--from-draft", "no-such-branch",
+                               "--page", env2["key"], "--yes", "create", "deadbeef", "build"])
+    assert code2 == 1
+    assert "draft branch no-such-branch not found" in err2
+
+
+def test_verify_readback_delete_skips_presence_keeps_absence(mod, monkeypatch):
+    fake = FakeNotion()
+    monkeypatch.setattr(mod, "http", fake.http)
+    pid = fake.add_page("pg1", copy.deepcopy(SIMPLE_BLOCKS))
+    para_id = fake.page_children[pid][1]
+    cfg, p = {"_token": "tok"}, {"page_id": pid}
+    resolved = [{"kind": "delete", "old_ids": [para_id], "draft_txt": ["Old paragraph text."]}]
+
+    with pytest.raises(SystemExit):
+        mod.verify_readback(cfg, p, resolved, {})
+
+    fake.handle("DELETE", "blocks/" + para_id, None)
+    mod.verify_readback(cfg, p, resolved, {})
+
+
+def test_rollback_notion_chunks_by_100(mod, scratch, monkeypatch):
+    fake = FakeNotion()
+    pid = fake.add_page("pg1", copy.deepcopy(SIMPLE_BLOCKS))
+    chunk_sizes = []
+
+    def spy_http(method, url, token=None, payload=None, headers=None):
+        if method == "PATCH" and url.endswith("/blocks/%s/children" % pid):
+            chunk_sizes.append(len(payload["children"]))
+        return fake.http(method, url, token, payload, headers)
+
+    monkeypatch.setattr(mod, "http", spy_http)
+    backup_dir = scratch / "rb-chunks"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = backup_dir / "backup.json"
+    backup = [mod.md_to_block("Line %d" % i) for i in range(205)]
+    backup_path.write_text(json.dumps(backup))
+
+    mod.rollback_notion({"_token": "tok"}, {"page_id": pid}, str(backup_path))
+    assert chunk_sizes == [100, 100, 5]
+    assert len(fake.page_children[pid]) == 205
+
+
+def test_apply_insert_after_and_cmd_update_rollback(mod, scratch, monkeypatch):
+    env1 = build_env(mod, scratch / "apply-insert", simple=True)
+    _, rendered = mod.fetch_page("tok", "pg1")
+    para_id = rendered[1]["id"]
+    plan = {"page": "2.3",
+            "ops": [{"action": "insert_after", "after_block_id": para_id, "draft_lines": [3, 3]}],
+            "changelog_entry": "2026-11-27 — Draft applied",
+            "confidence": "clear", "notes": ""}
+    calls = []
+    monkeypatch.setattr(mod, "http", lambda *a, **k: calls.append(a))
+    err_buf = io.StringIO()
+    with pytest.raises(SystemExit) as exc, redirect_stderr(err_buf):
+        mod.validate_and_resolve(plan, rendered, ["", "", "Inserted line"], token="tok")
+    assert exc.value.code == 1
+    assert "insert_after is not supported yet: Notion would nest the blocks inside the target; use replace instead" in err_buf.getvalue()
+    assert calls == []
+
+    monkeypatch.setattr(mod, "http", env1["fake"].http)
+    monkeypatch.setattr(mod, "call_writer", lambda model, prompt: copy.deepcopy(plan))
+    writes = env1["fake"].writes
+    code, _, err = run(mod, common_args(env1, "--yes", "publish", draft_hash(env1["proj"]), "apply"))
+    assert code == 1
+    assert "insert_after is not supported yet: Notion would nest the blocks inside the target; use replace instead" in err
+    assert env1["fake"].writes == writes
+
+    env2 = build_env(mod, scratch / "apply-crash", simple=True)
+    crash_plan = copy.deepcopy(update_plan(env2["fake"]))
+    crash_plan["ops"].append({"action": "delete",
+                              "old_block_ids": [env2["fake"].page_children["pg1"][2]]})
+    monkeypatch.setattr(mod, "call_writer", lambda model, prompt: copy.deepcopy(crash_plan))
+    before_sig = page_signature(mod, env2)
+    env2["fake"].fail_at_write = env2["fake"].writes + 1
+    with pytest.raises(RuntimeError, match="forced Notion write failure"):
+        run(mod, common_args(env2, "--yes", "publish", draft_hash(env2["proj"]), "apply"))
+    assert page_signature(mod, env2) == before_sig
+
+    env3 = build_env(mod, scratch / "apply-rb-fail", simple=True)
+    monkeypatch.setattr(mod, "call_writer",
+                        lambda model, prompt: copy.deepcopy(update_plan(env3["fake"])))
+    monkeypatch.setattr(mod, "apply_notion",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("apply boom")))
+    monkeypatch.setattr(mod, "rollback_notion",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("rollback boom")))
+    old_argv, old_cwd = sys.argv, os.getcwd()
+    err_buf = io.StringIO()
+    sys.argv = ["notion-update-page"] + common_args(
+        env3, "--yes", "publish", draft_hash(env3["proj"]), "apply")
+    try:
+        with pytest.raises(RuntimeError, match="apply boom"):
+            with redirect_stdout(io.StringIO()), redirect_stderr(err_buf):
+                mod.main()
+    finally:
+        sys.argv, _ = old_argv, os.chdir(old_cwd)
+    assert "WARNING: Notion rollback failed" in err_buf.getvalue()
+

@@ -49,19 +49,19 @@ instr="$1"; shift || usage
 out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out)       out="$2"; shift 2 ;;
-    --task)      id="$2"; shift 2 ;;
-    --role)      r="$2"; shift 2 ;;
-    --in)        ins="$ins $2"; shift 2 ;;
+    --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
+    --task)      [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+    --role)      [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
+    --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; shift 2 ;;
     --edit)      mode=edit; shift ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
-    --timeout)   tmo="$2"; shift 2 ;;
+    --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; tmo="$2"; shift 2 ;;
     --no-marker) marker_check=0; shift ;;
-    --fallback)  fbl="$2"; shift 2 ;;
+    --fallback)  [ $# -ge 2 ] || die "$1 requires a value"; fbl="$2"; shift 2 ;;
     --star)      star=1; shift ;;
-    --project)   proj="$2"; shift 2 ;;
-    --profile)   profile_opt="$2"; shift 2 ;;
+    --project)   [ $# -ge 2 ] || die "$1 requires a value"; proj="$2"; shift 2 ;;
+    --profile)   [ $# -ge 2 ] || die "$1 requires a value"; profile_opt="$2"; shift 2 ;;
     --no-guard)  no_guard=1; shift ;;
     --allow-existing) allow_existing=1; shift ;;
     *) die "unknown option $1" ;;
@@ -380,57 +380,77 @@ attempt_run() {
       A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
     fi
   fi
-  # Policy post-check: only for ds-flash builds without --allow-existing, only when
-  # the model itself returned cleanly. A violation is a change to an already tracked
-  # file (status has M/D/R/C and is not a new A file); one that was already dirty
-  # in the pre snapshot is not the model's doing. Revert best effort and fail the
-  # attempt; the retry exists for temporary failures, not for breaking this rule.
-  if [ "$nf_guard" -eq 1 ] && [ "$A_ST" -eq 0 ]; then
-    nf_revert() { git -C "$root" checkout -- "$1" 2>/dev/null || git -C "$root" restore --staged --worktree -- "$1" 2>/dev/null || true; }
+  # Policy post-check: only for ds-flash builds without --allow-existing, regardless
+  # of exit status. A violation is a change to an already tracked file (status has
+  # M/D/R/C and is not a new A file); one that was already dirty in the pre
+  # snapshot is not the model's doing. Revert best effort and fail the attempt;
+  # the retry exists for temporary failures, not for breaking this rule.
+  if [ "$nf_guard" -eq 1 ]; then
+    nf_revert() { git -C "$root" restore --source=HEAD --staged --worktree -- "$1" 2>/dev/null || git -C "$root" checkout HEAD -- "$1" 2>/dev/null; }
     nf_post="$(git -C "$root" status --porcelain -uall 2>/dev/null || true)"
-    nf_pre_paths=""
-    [ -n "$nf_pre" ] && nf_pre_paths="$(printf '%s\n' "$nf_pre" | sed -e 's/^...//' -e 's/.* -> //')"
-    nf_all=0; nf_shown=0; nf_bad=""
+    nf_has_rc=0
     while IFS= read -r nf_line; do
       [ -n "$nf_line" ] || continue
       nf_code="${nf_line%"${nf_line#??}"}"
-      nf_path="${nf_line#???}"
-      case "$nf_code" in '??'|'A '|'A?'|'AM') continue ;; esac
-      case "$nf_code" in *M*|*D*|*R*|*C*) ;; *) continue ;; esac
-      nf_old=""
-      case "$nf_path" in
-        *' -> '*) nf_old="${nf_path%% -> *}"; nf_path="${nf_path##* -> }" ;;
-      esac
-      if [ -n "$nf_pre_paths" ] && printf '%s\n' "$nf_pre_paths" | grep -Fxq -- "$nf_path"; then continue; fi
-      nf_all=$((nf_all + 1))
-      if [ -z "$nf_bad" ]; then nf_bad="$nf_path"
-      elif [ "$nf_shown" -lt 3 ]; then nf_bad="$nf_bad, $nf_path"
-      fi
-      nf_shown=$((nf_shown + 1))
-      nf_revert "$nf_path"
-      [ -n "$nf_old" ] && nf_revert "$nf_old"
+      case "$nf_code" in *R*|*C*) nf_has_rc=1; break ;; esac
     done <<EOF
 $nf_post
 EOF
-    if [ "$nf_all" -gt 0 ]; then
-      nf_first="${nf_bad%%, *}"
-      if [ "$nf_all" -gt 1 ]; then
-        echo "✗ policy: $ar_alias may only create new files; it modified $nf_first (+$((nf_all - 1)) more). Reverted. Re-run the step with glm-flash, or pass --allow-existing."
-      else
-        echo "✗ policy: $ar_alias may only create new files; it modified $nf_first. Reverted. Re-run the step with glm-flash, or pass --allow-existing."
-      fi
-      nf_more=$((nf_all - 3))
-      [ "$nf_more" -gt 0 ] && nf_bad="$nf_bad +$nf_more more"
-      A_FAIL="policy: $ar_alias modified existing files ($nf_bad); changes reverted"
+    if [ "$nf_has_rc" -eq 1 ]; then
+      echo "✗ policy: ds-flash renamed or copied tracked files; nothing reverted, check git status"
+      A_FAIL="policy: ds-flash renamed or copied tracked files; nothing reverted, check git status"
       A_CLASS=policy; A_PARTIAL=0
+    else
+      nf_pre_paths=""
+      [ -n "$nf_pre" ] && nf_pre_paths="$(printf '%s\n' "$nf_pre" | sed -e 's/^...//' -e 's/.* -> //')"
+      nf_all=0; nf_shown=0; nf_bad=""; nf_revert_err=0
+      while IFS= read -r nf_line; do
+        [ -n "$nf_line" ] || continue
+        nf_code="${nf_line%"${nf_line#??}"}"
+        nf_path="${nf_line#???}"
+        case "$nf_code" in '??'|'A '|'A?'|'AM') continue ;; esac
+        case "$nf_code" in *M*|*D*) ;; *) continue ;; esac
+        if [ -n "$nf_pre_paths" ] && printf '%s\n' "$nf_pre_paths" | grep -Fxq -- "$nf_path"; then continue; fi
+        nf_all=$((nf_all + 1))
+        if [ -z "$nf_bad" ]; then nf_bad="$nf_path"
+        elif [ "$nf_shown" -lt 3 ]; then nf_bad="$nf_bad, $nf_path"
+        fi
+        nf_shown=$((nf_shown + 1))
+        if git -C "$root" cat-file -e "HEAD:$nf_path" 2>/dev/null; then
+          nf_revert "$nf_path" || nf_revert_err=1
+        else
+          git -C "$root" rm -f -- "$nf_path" 2>/dev/null || rm -f -- "$root/$nf_path" || nf_revert_err=1
+        fi
+      done <<EOF
+$nf_post
+EOF
+      if [ "$nf_all" -gt 0 ]; then
+        if [ "$nf_revert_err" -ne 0 ]; then
+          nf_rev_msg="Revert failed (check git status)"
+          nf_rev_log="revert failed; check git status"
+        else
+          nf_rev_msg="Reverted"
+          nf_rev_log="changes reverted"
+        fi
+        nf_first="${nf_bad%%, *}"
+        if [ "$nf_all" -gt 1 ]; then
+          echo "✗ policy: $ar_alias may only create new files; it modified $nf_first (+$((nf_all - 1)) more). $nf_rev_msg. Re-run the step with glm-flash, or pass --allow-existing."
+        else
+          echo "✗ policy: $ar_alias may only create new files; it modified $nf_first. $nf_rev_msg. Re-run the step with glm-flash, or pass --allow-existing."
+        fi
+        nf_more=$((nf_all - 3))
+        [ "$nf_more" -gt 0 ] && nf_bad="$nf_bad +$nf_more more"
+        A_FAIL="policy: $ar_alias modified existing files ($nf_bad); $nf_rev_log"
+        A_CLASS=policy; A_PARTIAL=0
+      fi
     fi
   fi
 }
 
-# Keep a failed attempt: marker failures as <out>.partial, real text at <out>, empty dropped.
+# Keep a failed attempt: marker failures as <out>.partial, policy/empty dropped, real text at <out>.
 dispose_failed() {
   if [ "$A_PARTIAL" -eq 1 ]; then mv "$tmp" "$outabs.partial"
-  elif [ ! -s "$tmp" ]; then rm -f "$tmp"
+  elif [ "$A_CLASS" = policy ] || [ ! -s "$tmp" ]; then rm -f "$tmp"
   else mv "$tmp" "$outabs"; fi
 }
 
@@ -456,7 +476,7 @@ if [ -z "$fbl" ]; then
       "$r owner reviews $rel and continues the pipeline" "done"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
-    elif [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
+    elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
     echo "  Try: delegate with another alias."
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \

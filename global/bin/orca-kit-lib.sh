@@ -202,8 +202,12 @@ alias_model() {
 # $4 = "edit" lets the model change files in the repo; otherwise read-only (where the tool supports it).
 # $5 = optional run-log file: codex's banner (which names the model it really used) is saved there.
 # DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch (desk research).
+sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
+
 headless_cmd() {
-  a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; p="\"\$(cat '$pf')\""
+  a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"
+  q_pf="$(sq "$pf")"; q_out="$(sq "$out")"; q_rl="$(sq "$rl")"
+  p="\"\$(cat -- '$q_pf')\""
   if [ "$mode" = edit ]; then
     cx="--sandbox workspace-write"; cl="--permission-mode acceptEdits"
     ag="--mode accept-edits --dangerously-skip-permissions"
@@ -231,20 +235,20 @@ headless_cmd() {
   # Opt-in only (never PATH detection): the Hermes VPS sets DELEGATE_CODEX_EXEC=pipeline-codex.
   cxe="${DELEGATE_CODEX_EXEC:-codex exec}"
   case "$a" in
-    codex)       echo "${sc}$cxe $cx --output-last-message '$out' $p >'$rl' 2>&1" ;;
-    codex-ds)    echo "${sc}$cxe $cx --profile ds-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
-    codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$out' $p >'$rl' 2>&1" ;;
-    claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl -p $p > '$out'" ;;
-    claude-opus) echo "${ce}claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$out'" ;;
-    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag --print $p > '$out'" ;;
-    agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$out'" ;;
-    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$out'" ;;
-    agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag --print $p > '$out'" ;;
-    agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag --print $p > '$out'" ;;
-    luna-oc)     echo "opencode run --model $M_LUNA $p > '$out'" ;;
-    ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$out'" ;;
-    glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$out'" ;;
-    glm)         echo "opencode run --model $M_GLM $p > '$out'" ;;
+    codex)       echo "${sc}$cxe $cx --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex-ds)    echo "${sc}$cxe $cx --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl -p $p > '$q_out'" ;;
+    claude-opus) echo "${ce}claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$q_out'" ;;
+    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag --print $p > '$q_out'" ;;
+    agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$q_out'" ;;
+    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$q_out'" ;;
+    agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag --print $p > '$q_out'" ;;
+    agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag --print $p > '$q_out'" ;;
+    luna-oc)     echo "opencode run --model $M_LUNA $p > '$q_out'" ;;
+    ds-flash)    echo "opencode run --model $M_DS_FLASH $p > '$q_out'" ;;
+    glm-flash)   echo "opencode run --model $M_GLM_FLASH $p > '$q_out'" ;;
+    glm)         echo "opencode run --model $M_GLM $p > '$q_out'" ;;
     *)           return 1 ;;
   esac
 }

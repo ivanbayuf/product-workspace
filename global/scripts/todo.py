@@ -892,6 +892,15 @@ def pull_if_clean(root):
         _run_git(root, ["pull", "--ff-only", "origin", "main"], check=False)
 
 
+def _rebase_in_progress(root):
+    for d in ("rebase-merge", "rebase-apply"):
+        res = _run_git(root, ["rev-parse", "--git-path", d], check=False)
+        path = res.stdout.strip()
+        if res.returncode == 0 and path and (root / path).exists():
+            return True
+    return False
+
+
 def sync_todos(root):
     """Commit and push indexes/todos.md to origin/main (rebase-retry once on race)."""
     branch = _run_git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
@@ -903,7 +912,15 @@ def sync_todos(root):
         _run_git(root, ["commit", "--only", "indexes/todos.md", "-m", "todo: update indexes/todos.md"])
     push = _run_git(root, ["push", "origin", "main"], check=False)
     if push.returncode != 0:
-        _run_git(root, ["pull", "--rebase", "origin", "main"])
+        pull = _run_git(root, ["pull", "--rebase", "origin", "main"], check=False)
+        if pull.returncode != 0:
+            if _rebase_in_progress(root):
+                abort = _run_git(root, ["rebase", "--abort"], check=False)
+                note = "rebase aborted" if abort.returncode == 0 else "rebase abort failed — resolve manually"
+            else:
+                note = "no rebase in progress"
+            detail = (pull.stderr or pull.stdout or "").strip()
+            sys.exit(f"error: sync failed during pull --rebase ({note}){': ' + detail if detail else ''}")
         _run_git(root, ["push", "origin", "main"])
     print("Synced indexes/todos.md to origin/main.")
 

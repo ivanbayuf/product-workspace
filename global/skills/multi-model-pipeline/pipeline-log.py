@@ -133,24 +133,50 @@ def append_runs_line(line):
         f.write(json.dumps(line, ensure_ascii=False) + "\n")
 
 
-def next_run_id():
-    ids = []
-    if os.path.exists(RUNS):
-        with open(RUNS, encoding="utf-8") as f:
-            for ln in f:
+def _iter_runs_ids():
+    if not os.path.exists(RUNS):
+        return
+    try:
+        with open(RUNS, encoding="utf-8", errors="replace") as f:
+            for lineno, ln in enumerate(f, 1):
                 ln = ln.strip()
-                if ln:
-                    ids.append(json.loads(ln).get("run_id", ""))
-    # also scan state.json: run IDs are unique across runs.jsonl AND state.json,
-    # so a missing/young runs.jsonl must not cause ID reuse
+                if not ln:
+                    continue
+                if "\ufffd" in ln:
+                    print(f"warning: {RUNS}:{lineno}: invalid UTF-8 bytes", file=sys.stderr)
+                try:
+                    obj = json.loads(ln)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    print(f"warning: {RUNS}:{lineno}: corrupt JSONL line skipped ({exc})", file=sys.stderr)
+                    continue
+                if isinstance(obj, dict) and isinstance(obj.get("run_id"), str):
+                    yield obj["run_id"]
+    except OSError as exc:
+        print(f"warning: could not read {RUNS}: {exc}", file=sys.stderr)
+
+
+def _existing_run_ids():
+    ids = set(_iter_runs_ids())
+    # also scan state.json and parked/: run IDs are unique across all three,
+    # so a missing/young/corrupt runs.jsonl must not cause ID reuse or overwrite
     state = load_json(STATE, {})
-    if not isinstance(state, dict):
-        state = {}  # corrupted state.json: treat as empty rather than crash
-    for e in state.values():
-        if isinstance(e, dict) and e.get("run_id"):
-            ids.append(e["run_id"])
+    if isinstance(state, dict):
+        for e in state.values():
+            if isinstance(e, dict) and isinstance(e.get("run_id"), str):
+                ids.add(e["run_id"])
+    if os.path.isdir(PARKED):
+        try:
+            for name in os.listdir(PARKED):
+                if name.endswith(".json") and os.path.isfile(os.path.join(PARKED, name)):
+                    ids.add(name[:-5])
+        except OSError:
+            pass
+    return ids
+
+
+def next_run_id():
     n = 1
-    for rid in ids:
+    for rid in _existing_run_ids():
         if rid.startswith("r-"):
             try:
                 n = max(n, int(rid[2:]) + 1)
@@ -173,15 +199,37 @@ def array_arg(s, field):
         return [t.strip() for t in s.split(",") if t.strip()]
 
 
+def parse_json_arg(raw, flag, expected_type):
+    if not raw:
+        return expected_type()
+    try:
+        val = json.loads(raw)
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(f"invalid {flag} JSON: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if not isinstance(val, expected_type):
+        print(f"invalid {flag}: expected JSON {expected_type.__name__}", file=sys.stderr)
+        sys.exit(2)
+    return val
+
+
 def parse_inputs(json_str):
     """--inputs '[{"file":"tokens.json","refs":["color.primary"]}]' — refs optional."""
-    items = json.loads(json_str) if json_str else []
+    items = parse_json_arg(json_str, "--inputs", list)
     out = []
     for it in items:
+        if not isinstance(it, dict) or not isinstance(it.get("file"), str):
+            print("invalid --inputs: each item must be an object with a 'file' string", file=sys.stderr)
+            sys.exit(2)
         path = it["file"]
         entry = {"file": path, "hash": file_hash(path)}
-        if it.get("refs"):
-            entry["refs"] = capture_refs(path, list(it["refs"]))
+        if "refs" in it and it["refs"] is not None:
+            refs = it["refs"]
+            if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+                print("invalid --inputs: 'refs' must be a list of strings", file=sys.stderr)
+                sys.exit(2)
+            if refs:
+                entry["refs"] = capture_refs(path, refs)
         out.append(entry)
     return out
 
@@ -205,25 +253,38 @@ def canonical_key_ok(key):
 
 
 def cmd_append_run(a):
+    if a.run_id and a.run_id in _existing_run_ids():
+        print(f"duplicate run_id {a.run_id!r}: already exists", file=sys.stderr)
+        sys.exit(2)
     run_id = a.run_id or next_run_id()
-    set_state_items = list(json.loads(a.set_state).items()) if a.set_state else []
-    for key, _ in set_state_items:
+    if not RUN_ID_RE.fullmatch(run_id):
+        print(f"invalid run id {run_id!r}: expected r-\\d{{4,}}", file=sys.stderr)
+        sys.exit(2)
+    set_state_items = list(parse_json_arg(a.set_state, "--set-state", dict).items())
+    for key, upd in set_state_items:
         if not canonical_key_ok(key):
             print(f"invalid state key {key!r}: expected <phase>.<step>/<item> "
                   f"or <phase>.<step>", file=sys.stderr)
             sys.exit(2)
+        if not isinstance(upd, dict):
+            print(f"invalid --set-state value for {key!r}: expected JSON object", file=sys.stderr)
+            sys.exit(2)
+    outputs = parse_json_arg(a.outputs, "--outputs", list)
+    for o in outputs:
+        if not isinstance(o, dict) or not isinstance(o.get("file"), str):
+            print("invalid --outputs: each item must be an object with a 'file' string", file=sys.stderr)
+            sys.exit(2)
+        o.setdefault("hash", file_hash(o["file"]))
     line = {
         "run_id": run_id, "time": now(), "command": a.command,
         "type": a.type, "phase": a.phase, "step": a.step, "item": a.item,
         "model": a.model, "fallback": a.fallback, "reason": a.reason or "",
         "inputs": parse_inputs(a.inputs),
-        "outputs": json.loads(a.outputs) if a.outputs else [],
+        "outputs": outputs,
         "changed_refs": array_arg(a.changed_refs, "changed_refs"),
         "marked_stale": array_arg(a.marked_stale, "marked_stale"),
         "approval": a.approval,
     }
-    for o in line["outputs"]:
-        o.setdefault("hash", file_hash(o["file"]))
     append_runs_line(line)  # runs.jsonl first — always
 
     state = load_json(STATE, {})
@@ -322,6 +383,9 @@ def cmd_status(a):
 
 
 def cmd_park(a):
+    if a.run_id and a.run_id in _existing_run_ids():
+        print(f"duplicate run_id {a.run_id!r}: already exists", file=sys.stderr)
+        sys.exit(2)
     run_id = a.run_id or next_run_id()
     if not RUN_ID_RE.fullmatch(run_id):
         print(f"invalid run id {run_id!r}: expected r-\\d{{4,}}", file=sys.stderr)
@@ -331,25 +395,30 @@ def cmd_park(a):
         print(f"invalid state key {key!r}: expected <phase>.<step>/<item> "
               f"or <phase>.<step>", file=sys.stderr)
         sys.exit(2)
-    os.makedirs(PARKED, exist_ok=True)
+    partial_outputs = parse_json_arg(a.partial_outputs, "--partial-outputs", list)
+    for po in partial_outputs:
+        if not isinstance(po, dict) or not isinstance(po.get("file"), str):
+            print("invalid --partial-outputs: each item must be an object with a 'file' string", file=sys.stderr)
+            sys.exit(2)
     data = {
         "run_id": run_id, "time": now(),
         "phase": a.phase, "step": a.step, "item": a.item,
         "reason": a.reason, "model": a.model,
         "inputs": parse_inputs(a.inputs),
-        "partial_outputs": json.loads(a.partial_outputs) if a.partial_outputs else [],
+        "partial_outputs": partial_outputs,
         "prompt": a.prompt,
-        "decisions": json.loads(a.decisions) if a.decisions else {},
+        "decisions": parse_json_arg(a.decisions, "--decisions", dict),
         "state_key": f"{a.phase}.{a.step}/{a.item}" if a.item else f"{a.phase}.{a.step}",
     }
-    write_json(os.path.join(PARKED, f"{run_id}.json"), data)
-    # runs.jsonl first, then state.json
+    # runs.jsonl first, then parked file, then state.json
     append_runs_line({
         "run_id": run_id, "time": data["time"], "command": "park",
         "type": "park", "phase": a.phase, "step": a.step, "item": a.item,
         "model": a.model, "fallback": None, "reason": a.reason,
         "inputs": data["inputs"], "outputs": [], "changed_refs": [],
         "marked_stale": [], "approval": "none"})
+    os.makedirs(PARKED, exist_ok=True)
+    write_json(os.path.join(PARKED, f"{run_id}.json"), data)
     state = load_json(STATE, {})
     if not isinstance(state, dict):
         state = {}
@@ -378,7 +447,8 @@ def cmd_resume(a):
     print("inputs: " + (f"CHANGED: {', '.join(changed)}" if changed else "unchanged"))
     if p.get("partial_outputs"):
         print("partial outputs: " + ", ".join(
-            po.get("file", str(po)) for po in p["partial_outputs"]))
+            po.get("file", str(po)) if isinstance(po, dict) else str(po)
+            for po in p["partial_outputs"]))
     if changed:
         print("Option 1: rerun from start")
     # canonical derivation first; fallback scan only for legacy parked entries

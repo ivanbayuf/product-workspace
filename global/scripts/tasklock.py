@@ -107,6 +107,12 @@ def load(path):
         if not isinstance(lock, dict) or any(k not in lock for k in LOCK_FIELDS):
             sys.exit(f"ERROR: invalid registry {path}: each lock needs "
                      f"{', '.join(LOCK_FIELDS)}")
+        try:
+            exp = dt.datetime.fromisoformat(lock["expires"])
+        except (TypeError, ValueError):
+            sys.exit(f"ERROR: invalid registry {path}: invalid expires timestamp {lock['expires']!r}")
+        if exp.tzinfo is None or exp.utcoffset() is None:
+            sys.exit(f"ERROR: invalid registry {path}: expires must include timezone: {lock['expires']!r}")
     _SNAPSHOT[path] = copy.deepcopy(data)
     return data
 
@@ -124,6 +130,8 @@ def write_lock(path):
     """Inter-process exclusion: serializes load -> check -> save across
     claim/release/set-status, so two simultaneous claims cannot both pass
     the conflict check. flock is released by the OS if the process dies."""
+    if not os.path.isfile(path):
+        sys.exit(f"ERROR: registry not found: {path}")
     try:
         f = open(path + ".lock", "w")
     except FileNotFoundError:

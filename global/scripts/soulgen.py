@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -85,12 +86,37 @@ def resolve_targets(manifest: dict, platform: str, out_dir: Path | None) -> list
     return pairs
 
 
+def _is_linked_worktree(root: Path = ROOT) -> bool:
+    """Return True if root is a linked git worktree (git-dir != git-common-dir)."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--git-dir", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return (root / ".git").is_file()
+    lines = res.stdout.strip().splitlines()
+    if len(lines) != 2:
+        return False
+    return (root / lines[0]).resolve() != (root / lines[1]).resolve()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate or check bot SOUL.md files.")
     parser.add_argument("--platform", choices=["all", "orca", "hermes"], default="all")
     parser.add_argument("--check", action="store_true", help="Exit non-zero if live files drift.")
     parser.add_argument("--out-dir", type=Path, default=None, help="Override output root dir.")
     args = parser.parse_args(argv)
+
+    if not args.check and args.out_dir is None and _is_linked_worktree(ROOT):
+        print(
+            "Refusing to write live SOUL.md files from a linked git worktree; "
+            "use --out-dir or run from the main checkout.",
+            file=sys.stderr,
+        )
+        return 1
 
     template_text = TEMPLATE_PATH.read_text(encoding="utf-8")
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))

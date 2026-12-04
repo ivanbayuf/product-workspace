@@ -9,7 +9,7 @@ Moved verbatim from SKILL.md §8. Read when the user describes a problem without
 #### Product
 | You found                                | Re-enter at              | Then propose |
 |------------------------------------------|--------------------------|--------------|
-| Wording / copy in PRD                    | fix PRD.md (codex)       | nothing |
+| Wording / copy in PRD                    | fix PRD.md (codex; see SKILL.md §3 override) | nothing |
 | Scope change (add / remove / change)     | Step 4 merge             | 5 review; affected UX/UI/Dev items become stale |
 | Missing user segment, risk or assumption | Step 1 swarm (with note) | 2 → 5 |
 | Direction / problem is wrong             | Step 2 draft (with note) | 3 → 6 ★ |
@@ -17,7 +17,7 @@ Moved verbatim from SKILL.md §8. Read when the user describes a problem without
 #### UX
 | You found                                | Re-enter at              | Then propose |
 |------------------------------------------|--------------------------|--------------|
-| Wording in ux-synthesis.md               | fix (codex)              | nothing |
+| Wording in ux-synthesis.md               | fix (codex; see SKILL.md §3 override)        | nothing |
 | A flow or IA is wrong, findings are fine | Step 5 merge (with note) | 6 if Big; affected screens become stale |
 | One finding / persona is wrong           | Step 3, that item only   | 4 critique on changed items, then 5 |
 | Missing evidence or research gap         | Step 1 research          | 2 → 5 |

@@ -757,6 +757,78 @@ ck "2h -> now+7200" "1000007200" "$r3"
 ck "absolute codex form still non-empty" "nonempty" "$( [ -n "$r4" ] && echo nonempty || echo empty )"
 end_case
 
+# 41 AUDIT-001-FIX: critique validates --role instead of passing it to eval.
+out_41="$("$WT/global/bin/critique" "$WT/global/bin/critique" --role 'dev}$((1+1))' 2>&1)"
+st_41=$?
+begin_case 41 "critique rejects unknown --role without eval injection"
+ck "exit non-zero" "nonzero" "$( [ "$st_41" -ne 0 ] && echo nonzero || echo zero )"
+ck_has "reports unknown role" "unknown role" "$out_41"
+ck_no "did not evaluate parameter/arithmetic expansion" "dev}2" "$out_41"
+end_case
+
+# 42 AUDIT-001-FIX: critique stores outs in a bash array so paths with spaces work.
+d="$(new_case 42)"
+mkdir -p "$d/repo with spaces/docs/logs" "$d/bin"
+( cd "$d/repo with spaces" && git init -q && git config user.email t@t.test && git config user.name t && echo "# log" > docs/logs/T42.md && echo "hi" > target.md && git add -A && git commit -qm init )
+cat > "$d/bin/codex" <<'EOS'
+#!/usr/bin/env bash
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-last-message) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '# Critique\n\n===END===\n' > "$out"
+EOS
+chmod +x "$d/bin/codex"
+out_42="$(cd "$d/repo with spaces" && env -u ORCA_KIT_HOME -u DELEGATE_CODEX_EXEC KIT_HOME="$d/kit" PATH="$d/bin:$PATH" "$WT/global/bin/critique" target.md --role dev --only codex --task T42 2>&1)"
+st_42=$?
+begin_case 42 "critique handles repo paths with spaces via outs array"
+ck "critique exit 0" 0 "$st_42"
+ck_has "critic succeeded" "✓ codex" "$out_42"
+end_case
+
+# 43 AUDIT-001-FIX: headless_cmd escapes single quotes in pf, out, rl.
+cmd_43="$(bash -c '. "'"$LIB"'"; headless_cmd codex "/tmp/p'\''1.txt" "/tmp/out'\''2.md" read "/tmp/r'\''3.log"')"
+bash -n -c "$cmd_43" 2>/dev/null
+st_43=$?
+begin_case 43 "headless_cmd escapes single quotes in pf, out, rl"
+ck "generated command is valid bash" 0 "$st_43"
+ck_has "escaped pf" "/tmp/p'\\''1.txt" "$cmd_43"
+ck_has "escaped out" "/tmp/out'\\''2.md" "$cmd_43"
+ck_has "escaped rl" "/tmp/r'\\''3.log" "$cmd_43"
+end_case
+
+# 44 AUDIT-001-FIX: delegate dies cleanly on trailing value-taking option.
+out_44="$("$DELEGATE" codex "hi" --out 2>&1)"
+st_44=$?
+begin_case 44 "delegate dies on trailing --out without value"
+ck "exit non-zero" "nonzero" "$( [ "$st_44" -ne 0 ] && echo nonzero || echo zero )"
+ck_has "requires a value message" "--out requires a value" "$out_44"
+end_case
+
+# 45 AUDIT-001-FIX: orca-kit-doctor reads $KIT_HOME/models.env instead of hardcoded $HOME path.
+d="$(new_case 45)"
+mkdir -p "$d/kit" "$d/home/.config/orca-kit"
+: > "$d/kit/models.env"
+printf 'SWARM_MAX_WORKERS=2\n' > "$d/home/.config/orca-kit/models.env"
+out_45a="$(env -u OPENCODE_API_KEY -u ORCA_KIT_HOME HOME="$d/home" ORCA_CLI_COMMAND=false KIT_HOME="$d/kit" "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+printf 'SWARM_MAX_WORKERS=2\n' > "$d/kit/models.env"
+out_45b="$(env -u OPENCODE_API_KEY -u ORCA_KIT_HOME HOME="$d/home" ORCA_CLI_COMMAND=false KIT_HOME="$d/kit" "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+begin_case 45 "orca-kit-doctor checks \$KIT_HOME/models.env"
+ck_has "warns when KIT_HOME/models.env lacks SWARM_MAX_WORKERS" "SWARM_MAX_WORKERS unset in models.env" "$out_45a"
+ck_has "reports set when KIT_HOME/models.env sets SWARM_MAX_WORKERS" "SWARM_MAX_WORKERS set" "$out_45b"
+end_case
+
+# 46 AUDIT-001-FIX: critique dies cleanly on trailing value-taking option.
+out_46="$("$WT/global/bin/critique" "$WT/global/bin/critique" --role 2>&1)"
+st_46=$?
+begin_case 46 "critique dies on trailing --role without value"
+ck "exit non-zero" "nonzero" "$( [ "$st_46" -ne 0 ] && echo nonzero || echo zero )"
+ck_has "requires a value message" "--role requires a value" "$out_46"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
