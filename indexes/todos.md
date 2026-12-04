@@ -3,6 +3,9 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
+- [ ] #5 [NOTION-002] Render nested non-toggle children into committed markdown · added:2026-12-04 · via:orca
+- [ ] #6 [NOTION-002] Smoke-test position:{type:start} and after on scratch Notion page (NV=2022-06-28) · added:2026-12-04 · via:orca
+- [ ] #7 [NOTION-002] Update preview label when non-in-place replace changes block type · added:2026-12-04 · via:orca
 
 ## Done
 - [x] #4 ROUNDLIMIT-001 follow-up: delegate fallback-skip note should print the model's real failed-round count, not ROUND_LIMIT · added:2026-12-04 · via:cli · done:2026-12-04 · auto
