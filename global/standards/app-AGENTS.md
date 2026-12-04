@@ -18,7 +18,7 @@ Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<mode
 1. **Session start sync & log:**
    - **Product / UX:** When `git status --short` is clean, check out the project's `docs/ux-product` branch (`docs/`-only, never app code) and run `git fetch origin && git pull --ff-only`; if dirty or conflicting, stop and report in one line. For `~/code/product-workspace`, stay on `main` and run `git pull --ff-only origin main` only if clean (skip silently if dirty).
    - **Dev / UI:** **No auto-pull and no auto-push** (never move branches while the user is reviewing; only pull, commit, or push when explicitly asked).
-   - **Precedence:** **`Git → live Notion → bot memory`** (pulled git `docs/logs/` and `docs/decisions/log.md` win on conflict; live Notion overrides stale bot memory).
+   - **Precedence:** Git is the full project record. Product / UX content is edited in Notion first and mirrored to git `docs/` on push (never hand-edit the git copy). On conflict, live Notion wins for Product / UX content; git wins for everything else (process docs, `docs/logs/`, `docs/decisions/log.md`). Both beat bot memory.
    - Read the latest entry of `docs/logs/<task-id>.md` first (create the file if the task is new).
 2. Do the step. Save output to a file, not only in chat.
 3. Append a log entry (format in `task-logs.md`). Always fill "Next".
