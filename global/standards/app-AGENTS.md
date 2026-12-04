@@ -14,6 +14,19 @@ Who does each step: `product-workspace/global/skills/multi-model-pipeline/SKILL.
 - Dev → app code + `docs/dev/` · `dev.md` + `prd.md` Part B
 Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<model>.md`. Decisions → `docs/decisions/log.md`.
 
+## Notion structure (every project)
+Every project's Notion space uses the same tree, mirroring `ux.md` / `prd.md`. Reuse existing pages; create a slot's page only when its work exists (until then mark it "not created yet").
+```
+Project home — Decision Log; note: Notion = product thinking + UX logic, Figma = visual design, Code = implementation
+1. Discover — User Research, Research Synthesis (current alternatives come from interviews)
+2. Define   — Users & Journeys, Problem Statements + HMW, Competitive Analysis + Market Gaps, Opportunity Prioritization, Positioning
+3. Develop  — Solution Exploration, Intervention Concepts, Product Logic, Information Architecture, User Flows, Validation Findings
+4. Deliver  — Solution Prioritization, PRD
+Post-launch findings → Discover / User Research
+```
+Traceability: each Feature in the PRD links (direct Notion page link) to its HMW → Problem → Research insight; features without that chain stay Parked. Each phase page states what it owns.
+New projects start with this tree; existing projects move to it only when the user asks.
+
 ## Every step
 1. **Session start sync & log:**
    - **Product / UX:** When `git status --short` is clean, check out the project's `docs/ux-product` branch (`docs/`-only, never app code) and run `git fetch origin && git pull --ff-only`; if dirty or conflicting, stop and report in one line. For `~/code/product-workspace`, stay on `main` and run `git pull --ff-only origin main` only if clean (skip silently if dirty).
