@@ -37,3 +37,10 @@ Restatement: the digest said "Synced indexes/todos.md to origin/main" while no c
 - Decided: reviewer's FOLLOW-UPs are not fixed in this batch: the original incident's real cause is still unknown (this change only makes a no-op sync honest); sync_todos() can still push unrelated unpushed commits; no test covers the unpushed-todo-commit path.
 - Next: user reviews, then ship/merge on approval; investigate the incident cause separately.
 - Status: in_review
+
+## 2026-12-04 23:32 · opencode · merged to main
+- Read: main @ c901053, branch claude/todo-sync-honesty @ d97d5fa
+- Did: Ivan said "push merge"; pushed the branch, merged --no-ff into main (4372519) and pushed origin/main
+- Decided: Ivan approved the merge; no follow-up fixes folded in
+- Next: Hermes pull main. Open to-dos #5–#7 remain; original incident cause and push-scope follow-ups not fixed
+- Status: done
