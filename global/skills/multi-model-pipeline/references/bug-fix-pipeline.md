@@ -50,7 +50,7 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
 | High, Dev | Brand-new code: Dev Step 3 review by `agy-neon`, security plus acceptance criteria; existing-file fixes by `agy`: `agy-sonnet` on the diff (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run) |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`). Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` is sent to the same tier's model as a new worker run after the user's "go".
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`): missing verification is `[BLOCKING]`. Rounds follow `SKILL.md` Standing Rule #12: only `[BLOCKING]` issues fail a review; a failed round 1 goes back to the same model once without asking (blocking issues only, re-reviewed with `critique --prev`); after 2 failed rounds `delegate` stops (exit 10) and the user picks `1) escalate (recommended)  2) merge the last round whose tests passed  3) cut scope`. `[FOLLOW-UP]` issues go to the to-do list, never into another round.
 
 ## Stage 6: Log, then stop
 

@@ -779,7 +779,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-printf '# Critique\n\n===END===\n' > "$out"
+printf '# Critique\n\nVERDICT: pass\n===END===\n' > "$out"
 EOS
 chmod +x "$d/bin/codex"
 out_42="$(cd "$d/repo with spaces" && env -u ORCA_KIT_HOME -u DELEGATE_CODEX_EXEC KIT_HOME="$d/kit" PATH="$d/bin:$PATH" "$WT/global/bin/critique" target.md --role dev --only codex --task T42 2>&1)"
