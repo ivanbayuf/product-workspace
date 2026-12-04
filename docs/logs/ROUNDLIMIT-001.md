@@ -30,3 +30,26 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-04-*
 - Status: done
+
+## 2026-12-04 23:09 · dev critique · antigravity (gemini-4-neon-high) · critique
+- Read: .pipeline/pending/roundlimit-001-full.diff
+- Did: critique → docs/dev/critiques/2026-12-04-agy-neon-21.md (267s)
+- Found: verdict: fail (2 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-04-*
+- Status: done
+
+## 2026-12-04 23:09 · dev critique · opencode-go/gpt-6-luna · critique
+- Read: .pipeline/pending/roundlimit-001-full.diff
+- Did: critique → docs/dev/critiques/2026-12-04-luna-oc.md (267s)
+- Found: verdict: fail (1 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-04-*
+- Status: done
+
+## 2026-12-04 23:55 · claude code (independent) · claude-opus-5-5 · full re-review fixes
+- Read: docs/dev/critiques/2026-12-04-agy-neon-21.md, docs/dev/critiques/2026-12-04-luna-oc.md (user asked for a fresh full review)
+- Did: round mark uses the model that actually ran on --fallback; round-limited fallbacks skipped; app-AGENTS.md UX critics via `critique`; test_soulgen.py phrase updated; test case 13 → round-limit 33/33, fallback 188, newfile 28, repo-guard ok, 4 python suites ok
+- Decided: all 3 findings fixed (app-AGENTS follow-up needed for "all roles")
+- Next: re-review with --prev, then user approval
+- Status: in progress

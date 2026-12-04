@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 WT="$(cd "$HERE/../../.." && pwd)"
 BIN="$WT/global/bin"
 SB="$WT/.scratch/roundlimit-tests"
-trap 'rm -rf "$SB"' EXIT
+trap '[ -n "${KEEP:-}" ] || rm -rf "$SB"' EXIT
 PASS=0; FAIL=0
 ck() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "  ok   $1"; else FAIL=$((FAIL+1)); echo "  FAIL $1: expected [$2] got [$3]"; fi; }
 has() { case "$3" in *"$2"*) PASS=$((PASS+1)); echo "  ok   $1";; *) FAIL=$((FAIL+1)); echo "  FAIL $1: missing [$2]";; esac; }
@@ -25,6 +25,7 @@ case "$mode" in
   pass)      printf '## Issues\n- [FOLLOW-UP] nit\n## Confidence\nhigh\nVERDICT: pass\n===END===\n' > "$out" ;;
   fail)      printf '## Issues\n- [BLOCKING] broken\n- [BLOCKING] also broken\n## Confidence\nhigh\n**VERDICT: fail**\n===END===\n' > "$out" ;;
   noverdict) printf '## Issues\n- something\n===END===\n' > "$out" ;;
+  quota:*)   printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
   password)  printf '## Issues\nnone\nVERDICT: pass (no failures; previous failure fixed)\n===END===\n' > "$out" ;;
   boldfail)  printf '## Issues\n1. **[BLOCKING]** x\n**VERDICT:** FAIL\n===END===\n' > "$out" ;;
   *)         printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
@@ -105,6 +106,20 @@ plan ds-flash fail; plan glm-flash fail
 work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null; work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null
 work agy T12 >/dev/null; plan ds-flash pass; crit ds-flash T12 >/dev/null
 ck "agy-med allowed again" 0 "$(work agy-med T12)"
+
+echo "case 13: --fallback marks the model that ran and skips round-limited fallbacks"
+# glm-flash (OpenCode pool) falls back to claude (Claude pool): separate quota pools.
+fb() { ( cd "$SB/repo" && envs "$BIN/delegate" "$1" "fix it" --out "docs/dev/out-$RANDOM.md" --task "$2" --edit --fallback "$3" ) >"$SB/o" 2>&1; echo $?; }
+Q="quota:You have exhausted your capacity on this model. Your quota will reset after 1h0m0s."
+plan glm-flash "$Q"; plan claude work; plan ds-flash fail
+ck "falls back to claude" 0 "$(fb glm-flash T13 claude)"
+has "round marked for claude" "- Round: edit claude" "$(cat "$LOG/T13.md")"
+crit ds-flash T13 >/dev/null
+work claude T13 >/dev/null; crit ds-flash T13 >/dev/null
+ck "claude limited directly" 10 "$(work claude T13)"
+rm -f "$SB/kit/model-blocks.env"
+fb glm-flash T13 claude >/dev/null
+has "limited fallback skipped" "skipping claude (round limit" "$(cat "$SB/o")"
 
 echo; echo "pass: $PASS  fail: $FAIL"
 [ "$FAIL" -eq 0 ]

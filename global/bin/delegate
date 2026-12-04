@@ -544,6 +544,10 @@ for m in $queue; do
     echo "note: skipping $m (blocked until $(iso_utc "$bu"))"
     continue
   fi
+  if [ -n "$id" ] && [ "$m" != "$a" ] && [ "$force_round" -ne 1 ] && [ "$(round_fails "$log" "$m")" -ge "$ROUND_LIMIT" ]; then
+    echo "note: skipping $m (round limit: $ROUND_LIMIT failed review rounds on $m)"
+    continue
+  fi
   allowed="$allowed $m"
 done
 [ -n "$allowed" ] || park_die "$a" "every model in the fallback list is blocked or excluded"
@@ -572,7 +576,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && round_mark "$log" "$a"
+      [ -n "$id" ] && round_mark "$log" "$m"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"
