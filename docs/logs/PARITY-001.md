@@ -151,3 +151,11 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-04-*
 - Status: done
+
+## 2026-12-04 17:17 · dev · opencode (coordinator) · merge + host activation
+- Read: docs/logs/PARITY-001.md (latest), git status on main and the worktree, ~/.hermes/config.yaml:465, ~/.local/bin/*, ~/.orca/bots/{dev,ui,ux}/MEMORY.md
+- Did: committed a6eb824 on claude/parity-001-orca-hermes (40 files: 25 source/doc changes + 15 task-log/review outputs); fast-forwarded main a3b3ab1 → a6eb824; symlinked ~/.local/bin/repo-guard and ~/.hermes/skills/multi-model-pipeline; added ORCA_AGENT_SESSION_ID to client_env_passthrough (backup config.yaml.bak-parity-001); regenerated all 13 live SOUL.md files (--check OK); removed dead ~/.local/bin/{agent,fallback,role}; cleared PIPE-022/-run2/codex memories
+- Found: post-merge checks green — delegate 173/0, repo-guard 53/0, unittest exit 0, soulgen --check 13 OK; repo-guard show still reports no binding for profile default (expected outside Orca)
+- Decided: user chose 1 (accept ★), then explicitly said "merge"; not pushed to origin
+- Next: user decides push to origin/main and VPS activation (DELEGATE_CODEX_EXEC=pipeline-codex, ~/code path layout); address ds-flash-3 residual items 1–3 and 5–7 if wanted
+- Status: done
