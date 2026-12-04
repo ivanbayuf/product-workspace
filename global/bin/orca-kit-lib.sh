@@ -274,7 +274,7 @@ headless_cmd() {
   # The rtk hook (Mac) rewrites git/ls/grep to `rtk ...` before the permission check, so both forms are listed.
   if [ "$mode" = edit ]; then
     for b in "git status:*" "git diff:*" "git branch --show-current" "ls:*" "grep:*"; do ct="$ct,Bash($b),Bash(rtk $b)"; done
-    ct="$ct,Bash(python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)"
+    ct="$ct,Bash(python3 -m pytest:*),Bash(rtk bypass python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)"
   fi
   [ "${DELEGATE_WEB:-0}" = 1 ] && ct="$ct,WebSearch,WebFetch"
   cl="$cl --allowedTools '$ct'"
