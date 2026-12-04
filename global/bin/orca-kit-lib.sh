@@ -231,7 +231,10 @@ headless_cmd() {
     cx="--sandbox read-only"; cl=""   # claude -p already refuses edits without permission
     ag="--mode plan --dangerously-skip-permissions"
   fi
-  [ "${DELEGATE_WEB:-0}" = 1 ] && cl="$cl --allowedTools WebSearch,WebFetch"
+  # Pre-approve Notion MCP for claude -p (no permission prompt in background runs); Mac server name, then VPS "Workers"
+  ct="mcp__claude_ai_Notion,mcp__Workers"
+  [ "${DELEGATE_WEB:-0}" = 1 ] && ct="$ct,WebSearch,WebFetch"
+  cl="$cl --allowedTools $ct"
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables
   # (session, thread, home...) and can behave differently from a plain Terminal run (e.g. it answers
   # without opening any file). Start the child clean. Set DELEGATE_KEEP_CODEX_ENV=1 to keep them.
