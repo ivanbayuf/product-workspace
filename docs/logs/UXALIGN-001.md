@@ -28,3 +28,10 @@
 - Decided: codex no longer used in UX steps
 - Next: user reviews branch and approves merge to main
 - Status: done
+
+## 2026-12-04 16:40 · claude code (independent) · claude-opus-5-5 · user approval
+- Read: branch claude/ux-notion-align
+- Did: user approved merge to main ("push merge")
+- Decided: merged as-is; optional 5b critic pass and separate synthesis critique not added
+- Next: none
+- Status: done
