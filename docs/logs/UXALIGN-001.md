@@ -7,3 +7,10 @@
 - Decided: Notion tree unchanged; no SKILL.md change (it routes models, not phases)
 - Next: user reviews branch claude/ux-notion-align and approves merge to main
 - Status: done
+
+## 2026-12-04 15:45 · claude code (independent) · claude-opus-5-5 · SKILL.md §3 UX update
+- Read: global/skills/multi-model-pipeline/SKILL.md §3 UX, references/re-entry-maps.md
+- Did: user asked to give every ux.md output a model; widened UX steps 1, 3, 5 roles (numbers and models unchanged so "UX #5"/"Step 5" refs stay valid); added UX rule line; added re-entry row for test results → branch claude/ux-notion-align
+- Decided: no new models or renumbering; tests stay with the user, test builds with Dev, PRD with Product
+- Next: user reviews branch and approves merge to main
+- Status: done
