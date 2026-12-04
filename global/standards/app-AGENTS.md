@@ -18,11 +18,11 @@ Write only in your area. Critiques → `docs/<role>/critiques/<YYYY-MM-DD>-<mode
 Every project's Notion space uses the same tree, mirroring `ux.md` / `prd.md`. Reuse existing pages; create a slot's page only when its work exists (until then mark it "not created yet").
 ```
 Project home — Decision Log; note: Notion = product thinking + UX logic, Figma = visual design, Code = implementation
-1. Discover — page shows the Research Synthesis (research only: no HMWs, segments or ideas); children: two findings databases, Desk Research and User Interviews (incl. expert interviews; current alternatives come from here)
+1. Discover — page shows one Research Synthesis combining both sources (research only: no HMWs, segments or ideas); children: Desk Research db (one row per source) and User Interviews db (one row per participant, incl. expert interviews; current alternatives come from here)
 2. Define   — Users & Journeys, Problem Statements + HMW, Competitive Analysis + Market Gaps, Opportunity Prioritization, Positioning
 3. Develop  — Solution Exploration, Intervention Concepts, Product Logic, Information Architecture, User Flows, Validation Findings
 4. Deliver  — Solution Prioritization, PRD
-Post-launch findings → Discover / User Research
+Post-launch findings → Discover (new rows, then update the synthesis)
 ```
 Phase pages: the top of each phase page shows a short summary of that phase's outputs and status (about 5–10 lines; Discover's is the research synthesis); detail lives in the child pages. A summary is written by a worker and updated when the phase's outputs change.
 Traceability: each Feature in the PRD links (direct Notion page link) to its HMW → Problem → Research insight; features without that chain stay Parked. Each phase page states what it owns.
