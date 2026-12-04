@@ -101,7 +101,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 #### UX rules
 - Phases and outputs follow `ux.md` (Discover → Define → Develop → Deliver); each output section in `ux-synthesis.md` names its Notion page. Concept and usability tests are run by the user with real users; test builds go through the Dev pipeline; their results re-enter at Step 5b (`references/re-entry-maps.md`). The PRD itself is the Product pipeline.
 - Propose a task size (small, normal, big research) at the start and wait for user OK.
-- Do not use the `critique` command for UX. Run the two critics §3 UX assigns as two `delegate` calls in parallel (`... & ... & wait`), then revise. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
+- Run the two critics §3 UX assigns with `critique <draft> --role ux --task <id>` (runs them in parallel and logs the verdicts Standing Rule #12 counts; add `--prev <critique>` on a re-review), then revise. Never run UX critics as plain `delegate` calls: those skip the verdict and the round limit. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
 - Desk research (the research step in §3 UX): `agy` / `agy-neon` desk research runs in the Antigravity app or Orca chat (if it fails, fall back to `delegate` `claude --web --redacted`, or ask the user to run Claude deep research and wait for the file); the bot delegates `claude --web --redacted` via `delegate` on Big tasks.
 - Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product questions under "Open decisions" with options.
 
@@ -214,7 +214,12 @@ Rules:
    - Worker note: goal, symptom, expected result, file if known, constraints, done-when. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
    - Fixes: run fix, diff and review in ONE shell call (§8 Bug triage, Review).
    - Narrow exception (Product/UX docs only): the orchestrator may fix small factual typos itself (a wrong date, name, number, link or spelling; app-repo Product/UX fixes sync to Notion on "push" per `app-AGENTS.md`). Never substance, decisions, scope or code; log the fix in the task log.
-   - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review ends with `1) back to same tier  2) escalate  3) leave it`. Then stop.
+   - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review follows Standing Rule #12. Then stop.
+12. Review rounds (every role: Product, UX, UI fixes, Dev; enforced by `critique` + `delegate`):
+   - Every critique labels each issue `[BLOCKING]` or `[FOLLOW-UP]` and ends with `VERDICT: pass|fail`; only `[BLOCKING]` issues fail it. Follow-ups never start a new round: add each to the to-do list (`todo.py`, tagged with the task id).
+   - Round 1 fails → round 2 runs on the same model WITHOUT asking (exception to "wait for go"), fixing only the `[BLOCKING]` issues; its review uses `critique <round diff or new draft> --prev <round-1 critique>` (checks only those issues plus anything the change breaks).
+   - 2 failed rounds in a row on the same model → `delegate` refuses a third (exit 10, `ROUND LIMIT`). Park & ask: `1) escalate (recommended)  2) merge/keep the last round whose tests passed  3) cut scope`. Escalating to another model starts a new count; a pass resets it. `--force-round` only when the user says so.
+   - The user alone decides merge, escalation and scope cuts.
 
 ## Data rule
 
@@ -242,8 +247,8 @@ Rules:
 - On the user's "ship": deploy if the project
   deploys, commit on the fix branch, update state. No `git apply`, no re-verify, no re-reading:
   these are plain commands, not checks (Standing Rule #11).
-- Review findings (verdict request-changes) never auto-fix: they go to the user, and a fix
-  for them is a NEW worker run after the user's "go".
+- Review findings (`VERDICT: fail`) are never applied by the orchestrator: a fix is a NEW worker run.
+  Round 2 on the same model runs without asking; after that, the user decides (Standing Rule #12).
 - A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
   until the run is finished and summarised. If something blocks the run, stop and ask me.
 - Never log an output that was not produced, even in a simulation: outputs [] and output_hash null.
@@ -318,7 +323,7 @@ Stages for every fix (route check → triage → delegate → worker reproduces,
 
 **Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call (the diff is the §7 review record: kept, never applied, no sha256 check on ship), e.g.:
 `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied; rounds follow Standing Rule #12 (round 2 automatic, then park & ask: `1) escalate  2) merge last passing round  3) cut scope`).
 
 Before delegating: post one triage line per tier, the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11); delegate in the same turn only when the message already says go. Unsure between Minor and Medium: pick Medium. Escalate only when a single item expands past its tier criteria. Fill `cause:` only when the report states it; otherwise the worker finds it:
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`

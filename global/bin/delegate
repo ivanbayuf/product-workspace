@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing]
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round]
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
 # The model's answer is saved to --out, and a task-log entry is added automatically.
@@ -22,6 +22,8 @@
 #     a real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) stops
 #       the step and passes the guard's exit code through.
 #   An Orca session sets ORCA_AGENT_SESSION_ID, so --edit steps skip the guard with a one-line note (the Orca project and worktree are the binding there).
+#   Round limit (every role): a step with --task is refused (exit 10) once ROUND_LIMIT (default 2) review rounds
+#     in a row failed after work by the same alias; escalate to another alias or pass --force-round (only when Ivan says so).
 #   Policy: ds-flash (and codex-ds) may only create new files on --edit steps; edits to existing tracked files are reverted and the step fails unless you pass --allow-existing.
 #
 # Run it in the foreground and read the output file only after the ✓/✗ line appears.
@@ -33,20 +35,21 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing]
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round]
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
 --allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
-exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch."; }
+--force-round runs a step past the review round limit (only when Ivan says so; it is logged).
+exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (park & ask)."; }
 
 a="$1"; shift || usage
 is_alias "$a" || usage
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 
-out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0
+out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -64,6 +67,7 @@ while [ $# -gt 0 ]; do
     --profile)   [ $# -ge 2 ] || die "$1 requires a value"; profile_opt="$2"; shift 2 ;;
     --no-guard)  no_guard=1; shift ;;
     --allow-existing) allow_existing=1; shift ;;
+    --force-round) force_round=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -309,6 +313,25 @@ if [ "$mode" = edit ]; then
   fi
 fi
 
+# Round limit (ROUNDLIMIT-001): stop a fix → review loop on the same model after ROUND_LIMIT failed reviews.
+if [ -n "$id" ]; then
+  rounds_failed="$(round_fails "$log" "$a")"
+  if [ "$rounds_failed" -ge "$ROUND_LIMIT" ]; then
+    if [ "$force_round" -eq 1 ]; then
+      echo "note: round limit overridden (--force-round): $rounds_failed failed review rounds on $a"
+      append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
+        "round limit overridden with --force-round ($rounds_failed failed rounds on $a)" "—" "run continues" "in progress"
+    else
+      echo "✗ ROUND LIMIT: $rounds_failed failed review rounds on $a for $id. No model ran."
+      echo "  Park & ask Ivan: 1) escalate to the next tier (recommended)  2) merge the last round whose tests passed  3) cut scope"
+      append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
+        "blocked: round limit ($rounds_failed failed review rounds on $a); no model ran" "—" \
+        "park & ask Ivan: escalate (recommended), merge last passing round, or cut scope" "blocked"
+      exit 10
+    fi
+  fi
+fi
+
 # Create the task log before the worker runs: the prompt tells it to read the log (a missing one caused false failures).
 [ -f "$log" ] || printf "# Task log: %s\n" "$(basename "$log" .md)" > "$log"
 
@@ -474,6 +497,7 @@ if [ -z "$fbl" ]; then
       "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
       "$r owner reviews $rel and continues the pipeline" "done"
+    [ -n "$id" ] && round_mark "$log" "$a"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
@@ -520,6 +544,10 @@ for m in $queue; do
     echo "note: skipping $m (blocked until $(iso_utc "$bu"))"
     continue
   fi
+  if [ -n "$id" ] && [ "$m" != "$a" ] && [ "$force_round" -ne 1 ] && [ "$(round_fails "$log" "$m")" -ge "$ROUND_LIMIT" ]; then
+    echo "note: skipping $m (round limit: $ROUND_LIMIT failed review rounds on $m)"
+    continue
+  fi
   allowed="$allowed $m"
 done
 [ -n "$allowed" ] || park_die "$a" "every model in the fallback list is blocked or excluded"
@@ -548,6 +576,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
+      [ -n "$id" ] && round_mark "$log" "$m"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"

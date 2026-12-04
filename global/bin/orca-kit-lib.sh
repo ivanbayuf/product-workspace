@@ -318,6 +318,23 @@ task_log() {
   [ -n "$latest" ] && echo "$latest"
 }
 
+# Review rounds (ROUNDLIMIT-001), every role. delegate --task marks "- Round: edit <alias>" under each
+# successful worker entry (read or --edit); critique logs "- Found: verdict: pass|fail (...)".
+# round_fails = failed review rounds IN A ROW after work by <alias>. A round is everything logged after one
+# Round mark: any fail verdict in it (e.g. 1 of 2 critics) makes it a failed round; a round with only passes
+# resets the count for every alias (the loop ended). Escalating to a new alias starts at 0.
+ROUND_LIMIT="${ROUND_LIMIT:-2}"
+round_fails() { # <logfile> <alias>
+  [ -f "$1" ] || { echo 0; return; }
+  awk -v a="$2" '
+    function flush() { if (sf) { if (cur == a) n++ } else if (sp) n = 0; sf = 0; sp = 0 }
+    /^- Round: edit / { flush(); cur = $4; next }
+    /^- Found: verdict: fail/ { sf = 1 }
+    /^- Found: verdict: pass/ { sp = 1 }
+    END { flush(); print n + 0 }' "$1"
+}
+round_mark() { printf -- "- Round: edit %s\n" "$2" >> "$1"; } # <logfile> <alias>
+
 append_log() {
   # append_log <logfile> <role> <alias> <step> <read> <did> <found> <next> <status>
   f="$1"

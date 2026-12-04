@@ -1,0 +1,421 @@
+diff --git a/global/bin/critique b/global/bin/critique
+index fe4271e..bb694f1 100755
+--- a/global/bin/critique
++++ b/global/bin/critique
+@@ -1,14 +1,17 @@
+ #!/usr/bin/env bash
+-# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias]
++# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias] [--prev <previous critique>]
+ # Max 2 critics. --swap replaces the second critic (e.g. UX Path B: --swap glm-flash).
+ # Runs the role's critics in parallel, read-only. Each writes its own file in
+ # docs/<role>/critiques/, and each gets a task-log entry automatically.
++# Every issue is labeled [BLOCKING] or [FOLLOW-UP]; each critique ends with VERDICT: pass|fail, logged as
++# "verdict: ..." (delegate's round limit counts failed verdicts). --prev narrows a re-review to the previous
++# critique's blocking issues plus anything new the reviewed change breaks.
+ . "$(dirname "$0")/orca-kit-lib.sh"
+ 
+ target="$1"; shift || true
+-[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias]"
++[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias] [--prev <critique>]"
+ 
+-id=""; r=""; swap=""; only=""
++id=""; r=""; swap=""; only=""; prev=""
+ while [ $# -gt 0 ]; do
+   case "$1" in
+     --task)  [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+@@ -16,6 +19,7 @@ while [ $# -gt 0 ]; do
+     --swap)  [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
+     --extra) die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
+     --only)  [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
++    --prev)  [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
+     *) die "unknown option $1" ;;
+   esac
+ done
+@@ -53,6 +57,22 @@ focus() {
+   esac
+ }
+ 
++if [ -n "$prev" ]; then
++  [ -f "$prev" ] || die "--prev file not found: $prev"
++  prevabs="$(cd "$(dirname "$prev")" && pwd)/$(basename "$prev")"
++fi
++
++case "$r" in
++  dev) blocking="the original problem is not fixed, the change adds a new bug or regression, a security hole, possible data loss, or a test or check that fails" ;;
++  *)   blocking="a claim is false or not supported by its cited source, a contradiction, a required section is missing, or a decision built on it would be wrong" ;;
++esac
++if [ -n "$prev" ]; then
++  scope="This is a RE-REVIEW. Previous review: $prevabs
++Check only: (a) whether each [BLOCKING] issue in the previous review is fixed by what you are reviewing, and (b) new [BLOCKING] problems that this change itself introduces. Do not raise other issues; list at most 3 [FOLLOW-UP] items, only ones this change introduces."
++else
++  scope="Report real issues only; zero issues is a fine answer. Do not pad the list."
++fi
++
+ log="$(task_log "$id")"
+ [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
+ 
+@@ -69,17 +89,22 @@ Review: $abs
+ Focus: $(focus "$c")
+ Context if needed: AGENTS.md in $root, and $(role_doc "$r") (current phase only).
+ 
++$scope
++Label every issue [BLOCKING] or [FOLLOW-UP]. [BLOCKING] only if: $blocking. Everything else is [FOLLOW-UP].
++
+ Reply in concise Markdown:
+-## Top issues (max 7)
+-For each: what's wrong · evidence (quote the line or name the section) · why it matters · suggested fix.
++## Issues
++For each: [BLOCKING] or [FOLLOW-UP] · what's wrong · evidence (quote the line or name the section) · why it matters · suggested fix.
+ ## Keep (max 3)
+ ## Confidence
+ One line: how sure you are and what you couldn't check.
++Then one line, exactly: VERDICT: pass   (no [BLOCKING] issues)   or   VERDICT: fail
+ Never invent facts, sources, or numbers. Mark unknowns as unknown.
+ Open and read the file under review before you answer. If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
+ Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
+ EOF
+-  cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }
++  if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
++  else cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
+   ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) &
+   pids="$pids $!"; outs+=("$c=$out")
+   echo "▶ $c → ${out#$root/}"
+@@ -95,7 +120,14 @@ for p in $pids; do
+   if wait "$p" && [ -s "$out" ]; then
+     info="$("$(dirname "$0")/orca-kit-clean" "$out")"
+     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+-    if [ "$mk" = ok ] && [ "$sus" != yes ]; then ok=1
++    # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
++    vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
++    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then ok=1
++      # The VERDICT line decides; the count is for the log only (re-reviews may name fixed [BLOCKING] items).
++      nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
++      if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
++    elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
++      mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial"
+     else
+       mv "$out" "$out.partial"
+       if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial"
+@@ -104,8 +136,8 @@ for p in $pids; do
+     fi
+   fi
+   if [ "$ok" -eq 1 ]; then
+-    echo "✓ $c"
+-    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "see file" \
++    echo "✓ $c   verdict: $verdict"
++    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
+       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
+   else
+     [ -s "$out" ] || rm -f "$out"
+diff --git a/global/bin/delegate b/global/bin/delegate
+index 5e1e610..ae23fb6 100755
+--- a/global/bin/delegate
++++ b/global/bin/delegate
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing]
++# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round]
+ #
+ # Hands one pipeline step to another model, in the background, and waits for it.
+ # The model's answer is saved to --out, and a task-log entry is added automatically.
+@@ -22,6 +22,8 @@
+ #     a real mismatch (exit 3 wrong origin, 4 duplicate clone, 5 wrong toplevel) stops
+ #       the step and passes the guard's exit code through.
+ #   An Orca session sets ORCA_AGENT_SESSION_ID, so --edit steps skip the guard with a one-line note (the Orca project and worktree are the binding there).
++#   Round limit (every role): a step with --task is refused (exit 10) once ROUND_LIMIT (default 2) review rounds
++#     in a row failed after work by the same alias; escalate to another alias or pass --force-round (only when Ivan says so).
+ #   Policy: ds-flash (and codex-ds) may only create new files on --edit steps; edits to existing tracked files are reverted and the step fails unless you pass --allow-existing.
+ #
+ # Run it in the foreground and read the output file only after the ✓/✗ line appears.
+@@ -33,20 +35,21 @@
+ #     --out docs/product/analysis.md --task PRD-001
+ . "$(dirname "$0")/orca-kit-lib.sh"
+ 
+-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing]
++usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round]
+ aliases: $ALIASES
+ --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
+ Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
+ --allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
+ --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
+-exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch."; }
++--force-round runs a step past the review round limit (only when Ivan says so; it is logged).
++exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (park & ask)."; }
+ 
+ a="$1"; shift || usage
+ is_alias "$a" || usage
+ instr="$1"; shift || usage
+ [ -n "$instr" ] || usage
+ 
+-out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0
++out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
+ while [ $# -gt 0 ]; do
+   case "$1" in
+     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
+@@ -64,6 +67,7 @@ while [ $# -gt 0 ]; do
+     --profile)   [ $# -ge 2 ] || die "$1 requires a value"; profile_opt="$2"; shift 2 ;;
+     --no-guard)  no_guard=1; shift ;;
+     --allow-existing) allow_existing=1; shift ;;
++    --force-round) force_round=1; shift ;;
+     *) die "unknown option $1" ;;
+   esac
+ done
+@@ -309,6 +313,25 @@ if [ "$mode" = edit ]; then
+   fi
+ fi
+ 
++# Round limit (ROUNDLIMIT-001): stop a fix → review loop on the same model after ROUND_LIMIT failed reviews.
++if [ -n "$id" ]; then
++  rounds_failed="$(round_fails "$log" "$a")"
++  if [ "$rounds_failed" -ge "$ROUND_LIMIT" ]; then
++    if [ "$force_round" -eq 1 ]; then
++      echo "note: round limit overridden (--force-round): $rounds_failed failed review rounds on $a"
++      append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
++        "round limit overridden with --force-round ($rounds_failed failed rounds on $a)" "—" "run continues" "in progress"
++    else
++      echo "✗ ROUND LIMIT: $rounds_failed failed review rounds on $a for $id. No model ran."
++      echo "  Park & ask Ivan: 1) escalate to the next tier (recommended)  2) merge the last round whose tests passed  3) cut scope"
++      append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
++        "blocked: round limit ($rounds_failed failed review rounds on $a); no model ran" "—" \
++        "park & ask Ivan: escalate (recommended), merge last passing round, or cut scope" "blocked"
++      exit 10
++    fi
++  fi
++fi
++
+ # Create the task log before the worker runs: the prompt tells it to read the log (a missing one caused false failures).
+ [ -f "$log" ] || printf "# Task log: %s\n" "$(basename "$log" .md)" > "$log"
+ 
+@@ -474,6 +497,7 @@ if [ -z "$fbl" ]; then
+       "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
+       "${A_HEADING:-no heading}" \
+       "$r owner reviews $rel and continues the pipeline" "done"
++    [ -n "$id" ] && round_mark "$log" "$a"
+   else
+     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
+     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
+@@ -548,6 +572,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
+         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
+         "${A_HEADING:-no heading}" \
+         "$r owner reviews $rel and continues the pipeline" "done"
++      [ -n "$id" ] && round_mark "$log" "$a"
+       note_m="$(block_get "$m")"
+       if [ -n "$note_m" ]; then
+         taken="$(block_taken_by "$m")"; block_clear "$m"
+diff --git a/global/bin/orca-kit-lib.sh b/global/bin/orca-kit-lib.sh
+index 2fb39a7..9909a02 100755
+--- a/global/bin/orca-kit-lib.sh
++++ b/global/bin/orca-kit-lib.sh
+@@ -318,6 +318,23 @@ task_log() {
+   [ -n "$latest" ] && echo "$latest"
+ }
+ 
++# Review rounds (ROUNDLIMIT-001), every role. delegate --task marks "- Round: edit <alias>" under each
++# successful worker entry (read or --edit); critique logs "- Found: verdict: pass|fail (...)".
++# round_fails = failed review rounds IN A ROW after work by <alias>. A round is everything logged after one
++# Round mark: any fail verdict in it (e.g. 1 of 2 critics) makes it a failed round; a round with only passes
++# resets the count for every alias (the loop ended). Escalating to a new alias starts at 0.
++ROUND_LIMIT="${ROUND_LIMIT:-2}"
++round_fails() { # <logfile> <alias>
++  [ -f "$1" ] || { echo 0; return; }
++  awk -v a="$2" '
++    function flush() { if (sf) { if (cur == a) n++ } else if (sp) n = 0; sf = 0; sp = 0 }
++    /^- Round: edit / { flush(); cur = $4; next }
++    /^- Found: verdict: fail/ { sf = 1 }
++    /^- Found: verdict: pass/ { sp = 1 }
++    END { flush(); print n + 0 }' "$1"
++}
++round_mark() { printf -- "- Round: edit %s\n" "$2" >> "$1"; } # <logfile> <alias>
++
+ append_log() {
+   # append_log <logfile> <role> <alias> <step> <read> <did> <found> <next> <status>
+   f="$1"
+diff --git a/global/bin/tests/test-delegate-fallback.sh b/global/bin/tests/test-delegate-fallback.sh
+index e19c54a..cc9fa7e 100755
+--- a/global/bin/tests/test-delegate-fallback.sh
++++ b/global/bin/tests/test-delegate-fallback.sh
+@@ -779,7 +779,7 @@ while [ $# -gt 0 ]; do
+     *) shift ;;
+   esac
+ done
+-printf '# Critique\n\n===END===\n' > "$out"
++printf '# Critique\n\nVERDICT: pass\n===END===\n' > "$out"
+ EOS
+ chmod +x "$d/bin/codex"
+ out_42="$(cd "$d/repo with spaces" && env -u ORCA_KIT_HOME -u DELEGATE_CODEX_EXEC KIT_HOME="$d/kit" PATH="$d/bin:$PATH" "$WT/global/bin/critique" target.md --role dev --only codex --task T42 2>&1)"
+diff --git a/global/bin/tests/test-round-limit.sh b/global/bin/tests/test-round-limit.sh
+new file mode 100644
+index 0000000..b15245e
+--- /dev/null
++++ b/global/bin/tests/test-round-limit.sh
+@@ -0,0 +1,110 @@
++#!/usr/bin/env bash
++# Offline tests for review rounds (ROUNDLIMIT-001): critique verdicts and delegate's round limit.
++# No model calls: DELEGATE_TEST_RUN points both tools at a stub. Everything lives in .scratch/ inside the worktree.
++# Run: bash global/bin/tests/test-round-limit.sh
++set -u
++HERE="$(cd "$(dirname "$0")" && pwd)"
++WT="$(cd "$HERE/../../.." && pwd)"
++BIN="$WT/global/bin"
++SB="$WT/.scratch/roundlimit-tests"
++trap 'rm -rf "$SB"' EXIT
++PASS=0; FAIL=0
++ck() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "  ok   $1"; else FAIL=$((FAIL+1)); echo "  FAIL $1: expected [$2] got [$3]"; fi; }
++has() { case "$3" in *"$2"*) PASS=$((PASS+1)); echo "  ok   $1";; *) FAIL=$((FAIL+1)); echo "  FAIL $1: missing [$2]";; esac; }
++
++rm -rf "$SB"; mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/dev" "$SB/plan" "$SB/kit"
++( cd "$SB/repo" && git init -q ) || exit 2
++echo "diff" > "$SB/repo/change.diff"
++
++# Stub: worker runs write a done answer; critics answer per $SB/plan/<alias> (pass | fail | noverdict).
++cat > "$SB/stub.sh" <<'EOS'
++#!/usr/bin/env bash
++a="$1"; out="$2"; mode=pass
++[ -f "$STUB_PLAN/$a" ] && IFS= read -r mode < "$STUB_PLAN/$a"
++case "$mode" in
++  pass)      printf '## Issues\n- [FOLLOW-UP] nit\n## Confidence\nhigh\nVERDICT: pass\n===END===\n' > "$out" ;;
++  fail)      printf '## Issues\n- [BLOCKING] broken\n- [BLOCKING] also broken\n## Confidence\nhigh\n**VERDICT: fail**\n===END===\n' > "$out" ;;
++  noverdict) printf '## Issues\n- something\n===END===\n' > "$out" ;;
++  password)  printf '## Issues\nnone\nVERDICT: pass (no failures; previous failure fixed)\n===END===\n' > "$out" ;;
++  boldfail)  printf '## Issues\n1. **[BLOCKING]** x\n**VERDICT:** FAIL\n===END===\n' > "$out" ;;
++  *)         printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
++esac
++EOS
++plan() { printf '%s\n' "$2" > "$SB/plan/$1"; }
++envs() { env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
++  ORCA_AGENT_SESSION_ID=test KIT_HOME="$SB/kit" DELEGATE_TEST_RUN="$SB/stub.sh" STUB_PLAN="$SB/plan" DELEGATE_TIMEOUT=10 "$@"; }
++work() { ( cd "$SB/repo" && envs "$BIN/delegate" "$1" "fix it" --out "docs/dev/out-$RANDOM.md" --task "$2" --edit ${3:-} ) >"$SB/o" 2>&1; echo $?; }
++crit() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "$1" --task "$2" ${3:-} ) >"$SB/o" 2>&1; echo $?; }
++LOG="$SB/repo/docs/logs"
++
++echo "case 1: verdicts are parsed and logged"
++plan ds-flash pass; ck "pass exit" 0 "$(crit ds-flash T1)"
++has "pass logged" "verdict: pass" "$(cat "$LOG/T1.md")"
++plan ds-flash fail; crit ds-flash T1 >/dev/null
++has "fail logged with count" "verdict: fail (2 blocking)" "$(cat "$LOG/T1.md")"
++
++echo "case 2: missing VERDICT line = failed critique"
++plan ds-flash noverdict; ck "noverdict exit" 1 "$(crit ds-flash T2)"
++has "kept as partial" "gave no VERDICT line" "$(cat "$SB/o")"
++
++echo "case 3: --prev switches to the narrow re-review prompt"
++plan ds-flash pass; printf 'x\n' > "$SB/repo/prev.md"
++ck "prev exit" 0 "$(crit ds-flash T3 '--prev prev.md')"
++has "prompt is a re-review" "This is a RE-REVIEW" "$(cat "$(ls -t "$SB"/kit/prompts/*critique-ds-flash.txt | head -1)")"
++ck "missing --prev file" 1 "$(crit ds-flash T3 '--prev nope.md')"
++
++echo "case 4: two failed rounds on the same model -> third run refused (exit 10)"
++plan agy-med work; plan ds-flash fail
++ck "round 1 runs" 0 "$(work agy-med T4)"; crit ds-flash T4 >/dev/null
++ck "round 2 runs" 0 "$(work agy-med T4)"; crit ds-flash T4 >/dev/null
++ck "round 3 refused" 10 "$(work agy-med T4)"
++has "says ROUND LIMIT" "ROUND LIMIT" "$(cat "$SB/o")"
++has "blocked entry logged" "blocked: round limit" "$(cat "$LOG/T4.md")"
++
++echo "case 5: escalating to another model starts a new count"
++plan agy work; ck "agy runs" 0 "$(work agy T4)"
++
++echo "case 6: --force-round overrides and is logged"
++ck "forced run" 0 "$(work agy-med T4 --force-round)"
++has "override logged" "round limit overridden" "$(cat "$LOG/T4.md")"
++
++echo "case 7: a passing review resets the count"
++ck "r1" 0 "$(work agy-med T7)"; crit ds-flash T7 >/dev/null
++plan ds-flash pass; ck "r2" 0 "$(work agy-med T7)"; crit ds-flash T7 >/dev/null
++plan ds-flash fail; ck "r3" 0 "$(work agy-med T7)"; crit ds-flash T7 >/dev/null
++ck "r4 still allowed (only 1 fail in a row)" 0 "$(work agy-med T7)"
++
++echo "case 8: read-only steps (Product/UX) are limited too"
++ck "draft 1" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d1.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
++mkdir -p "$SB/repo/docs/ux"; echo d > "$SB/repo/docs/ux/d.md"
++( cd "$SB/repo" && envs "$BIN/critique" docs/ux/d.md --only ds-flash --task T8 ) >/dev/null 2>&1
++ck "draft 2" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d2.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
++( cd "$SB/repo" && envs "$BIN/critique" docs/ux/d.md --only ds-flash --task T8 ) >/dev/null 2>&1
++ck "draft 3 refused" 10 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d3.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
++
++echo "case 9: no --task -> no limit"
++ck "no task" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-med "x" --out docs/dev/n.md --edit ) >"$SB/o" 2>&1; echo $?)"
++
++echo "case 10: verdict token parsing"
++plan ds-flash password; crit ds-flash T10 >/dev/null
++has "'pass (no failures)' is a pass" "verdict: pass" "$(tail -5 "$LOG/T10.md")"
++plan ds-flash boldfail; crit ds-flash T10 >/dev/null
++has "'**VERDICT:** FAIL' is a fail" "verdict: fail (1 blocking)" "$(tail -5 "$LOG/T10.md")"
++
++echo "case 11: 2 critics, mixed verdicts = failed round (both orders)"
++two() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "ds-flash glm-flash" --task "$1" ) >/dev/null 2>&1; }
++plan ds-flash fail; plan glm-flash pass
++work agy-med T11 >/dev/null; two T11; work agy-med T11 >/dev/null; two T11
++ck "fail+pass twice -> refused" 10 "$(work agy-med T11)"
++plan ds-flash pass; plan glm-flash fail
++work agy-med T11b >/dev/null; two T11b; work agy-med T11b >/dev/null; two T11b
++ck "pass+fail twice -> refused" 10 "$(work agy-med T11b)"
++
++echo "case 12: a pass after escalation ends the loop for the old model too"
++plan ds-flash fail; plan glm-flash fail
++work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null; work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null
++work agy T12 >/dev/null; plan ds-flash pass; crit ds-flash T12 >/dev/null
++ck "agy-med allowed again" 0 "$(work agy-med T12)"
++
++echo; echo "pass: $PASS  fail: $FAIL"
++[ "$FAIL" -eq 0 ]
+diff --git a/global/skills/multi-model-pipeline/SKILL.md b/global/skills/multi-model-pipeline/SKILL.md
+index 7e6cbda..e96cc9c 100644
+--- a/global/skills/multi-model-pipeline/SKILL.md
++++ b/global/skills/multi-model-pipeline/SKILL.md
+@@ -101,7 +101,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
+ #### UX rules
+ - Phases and outputs follow `ux.md` (Discover → Define → Develop → Deliver); each output section in `ux-synthesis.md` names its Notion page. Concept and usability tests are run by the user with real users; test builds go through the Dev pipeline; their results re-enter at Step 5b (`references/re-entry-maps.md`). The PRD itself is the Product pipeline.
+ - Propose a task size (small, normal, big research) at the start and wait for user OK.
+-- Do not use the `critique` command for UX. Run the two critics §3 UX assigns as two `delegate` calls in parallel (`... & ... & wait`), then revise. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
++- Run the two critics §3 UX assigns with `critique <draft> --role ux --task <id>` (runs them in parallel and logs the verdicts Standing Rule #12 counts; add `--prev <critique>` on a re-review), then revise. Never run UX critics as plain `delegate` calls: those skip the verdict and the round limit. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
+ - Desk research (the research step in §3 UX): `agy` / `agy-neon` desk research runs in the Antigravity app or Orca chat (if it fails, fall back to `delegate` `claude --web --redacted`, or ask the user to run Claude deep research and wait for the file); the bot delegates `claude --web --redacted` via `delegate` on Big tasks.
+ - Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product questions under "Open decisions" with options.
+ 
+@@ -214,7 +214,12 @@ Rules:
+    - Worker note: goal, symptom, expected result, file if known, constraints, done-when. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
+    - Fixes: run fix, diff and review in ONE shell call (§8 Bug triage, Review).
+    - Narrow exception (Product/UX docs only): the orchestrator may fix small factual typos itself (a wrong date, name, number, link or spelling; app-repo Product/UX fixes sync to Notion on "push" per `app-AGENTS.md`). Never substance, decisions, scope or code; log the fix in the task log.
+-   - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review ends with `1) back to same tier  2) escalate  3) leave it`. Then stop.
++   - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review follows Standing Rule #12. Then stop.
++12. Review rounds (every role: Product, UX, UI fixes, Dev; enforced by `critique` + `delegate`):
++   - Every critique labels each issue `[BLOCKING]` or `[FOLLOW-UP]` and ends with `VERDICT: pass|fail`; only `[BLOCKING]` issues fail it. Follow-ups never start a new round: add each to the to-do list (`todo.py`, tagged with the task id).
++   - Round 1 fails → round 2 runs on the same model WITHOUT asking (exception to "wait for go"), fixing only the `[BLOCKING]` issues; its review uses `critique <round diff or new draft> --prev <round-1 critique>` (checks only those issues plus anything the change breaks).
++   - 2 failed rounds in a row on the same model → `delegate` refuses a third (exit 10, `ROUND LIMIT`). Park & ask: `1) escalate (recommended)  2) merge/keep the last round whose tests passed  3) cut scope`. Escalating to another model starts a new count; a pass resets it. `--force-round` only when the user says so.
++   - The user alone decides merge, escalation and scope cuts.
+ 
+ ## Data rule
+ 
+@@ -242,8 +247,8 @@ Rules:
+ - On the user's "ship": deploy if the project
+   deploys, commit on the fix branch, update state. No `git apply`, no re-verify, no re-reading:
+   these are plain commands, not checks (Standing Rule #11).
+-- Review findings (verdict request-changes) never auto-fix: they go to the user, and a fix
+-  for them is a NEW worker run after the user's "go".
++- Review findings (`VERDICT: fail`) are never applied by the orchestrator: a fix is a NEW worker run.
++  Round 2 on the same model runs without asking; after that, the user decides (Standing Rule #12).
+ - A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
+   until the run is finished and summarised. If something blocks the run, stop and ask me.
+ - Never log an output that was not produced, even in a simulation: outputs [] and output_hash null.
+@@ -318,7 +323,7 @@ Stages for every fix (route check → triage → delegate → worker reproduces,
+ 
+ **Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call (the diff is the §7 review record: kept, never applied, no sha256 check on ship), e.g.:
+ `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
+-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied: a fail goes back to the user as `1) back to same tier  2) escalate  3) leave it`.
++The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied; rounds follow Standing Rule #12 (round 2 automatic, then park & ask: `1) escalate  2) merge last passing round  3) cut scope`).
+ 
+ Before delegating: post one triage line per tier, the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11); delegate in the same turn only when the message already says go. Unsure between Minor and Medium: pick Medium. Escalate only when a single item expands past its tier criteria. Fill `cause:` only when the report states it; otherwise the worker finds it:
+ - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
+diff --git a/global/skills/multi-model-pipeline/references/bug-fix-pipeline.md b/global/skills/multi-model-pipeline/references/bug-fix-pipeline.md
+index 1d73ec3..b5c13d3 100644
+--- a/global/skills/multi-model-pipeline/references/bug-fix-pipeline.md
++++ b/global/skills/multi-model-pipeline/references/bug-fix-pipeline.md
+@@ -50,7 +50,7 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
+ | High, Dev | Brand-new code: Dev Step 3 review by `agy-neon`, security plus acceptance criteria; existing-file fixes by `agy`: `agy-sonnet` on the diff (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run) |
+ | Critical ★ | `agy-neon` on the diff, then the user's approval |
+ 
+-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`). Review findings are never auto-applied; a fail goes to the user as `1) back to same tier  2) escalate  3) leave it`. A verdict of `request-changes` is sent to the same tier's model as a new worker run after the user's "go".
++The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`): missing verification is `[BLOCKING]`. Rounds follow `SKILL.md` Standing Rule #12: only `[BLOCKING]` issues fail a review; a failed round 1 goes back to the same model once without asking (blocking issues only, re-reviewed with `critique --prev`); after 2 failed rounds `delegate` stops (exit 10) and the user picks `1) escalate (recommended)  2) merge the last round whose tests passed  3) cut scope`. `[FOLLOW-UP]` issues go to the to-do list, never into another round.
+ 
+ ## Stage 6: Log, then stop
+ 

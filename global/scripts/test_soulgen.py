@@ -60,7 +60,7 @@ class SoulgenTest(unittest.TestCase):
         )
         phrases = {
             "Product": ("critique <file>", "Open decisions"),
-            "UX": ("Propose a task size", "Do not use the `critique` command"),
+            "UX": ("Propose a task size", "critique <draft> --role ux"),
             "UI": ("Never state a contrast ratio", "No model critique for UI"),
             "Dev": ("build and tests until green", "never auto-fallback into `claude`"),
         }

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias]
+# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias] [--prev <previous critique>]
 # Max 2 critics. --swap replaces the second critic (e.g. UX Path B: --swap glm-flash).
 # Runs the role's critics in parallel, read-only. Each writes its own file in
 # docs/<role>/critiques/, and each gets a task-log entry automatically.
+# Every issue is labeled [BLOCKING] or [FOLLOW-UP]; each critique ends with VERDICT: pass|fail, logged as
+# "verdict: ..." (delegate's round limit counts failed verdicts). --prev narrows a re-review to the previous
+# critique's blocking issues plus anything new the reviewed change breaks.
 . "$(dirname "$0")/orca-kit-lib.sh"
 
 target="$1"; shift || true
-[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias]"
+[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias] [--prev <critique>]"
 
-id=""; r=""; swap=""; only=""
+id=""; r=""; swap=""; only=""; prev=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --task)  [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
@@ -16,6 +19,7 @@ while [ $# -gt 0 ]; do
     --swap)  [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
     --extra) die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
     --only)  [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
+    --prev)  [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -53,6 +57,22 @@ focus() {
   esac
 }
 
+if [ -n "$prev" ]; then
+  [ -f "$prev" ] || die "--prev file not found: $prev"
+  prevabs="$(cd "$(dirname "$prev")" && pwd)/$(basename "$prev")"
+fi
+
+case "$r" in
+  dev) blocking="the original problem is not fixed, the change adds a new bug or regression, a security hole, possible data loss, or a test or check that fails" ;;
+  *)   blocking="a claim is false or not supported by its cited source, a contradiction, a required section is missing, or a decision built on it would be wrong" ;;
+esac
+if [ -n "$prev" ]; then
+  scope="This is a RE-REVIEW. Previous review: $prevabs
+Check only: (a) whether each [BLOCKING] issue in the previous review is fixed by what you are reviewing, and (b) new [BLOCKING] problems that this change itself introduces. Do not raise other issues; list at most 3 [FOLLOW-UP] items, only ones this change introduces."
+else
+  scope="Report real issues only; zero issues is a fine answer. Do not pad the list."
+fi
+
 log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
 
@@ -69,17 +89,22 @@ Review: $abs
 Focus: $(focus "$c")
 Context if needed: AGENTS.md in $root, and $(role_doc "$r") (current phase only).
 
+$scope
+Label every issue [BLOCKING] or [FOLLOW-UP]. [BLOCKING] only if: $blocking. Everything else is [FOLLOW-UP].
+
 Reply in concise Markdown:
-## Top issues (max 7)
-For each: what's wrong · evidence (quote the line or name the section) · why it matters · suggested fix.
+## Issues
+For each: [BLOCKING] or [FOLLOW-UP] · what's wrong · evidence (quote the line or name the section) · why it matters · suggested fix.
 ## Keep (max 3)
 ## Confidence
 One line: how sure you are and what you couldn't check.
+Then one line, exactly: VERDICT: pass   (no [BLOCKING] issues)   or   VERDICT: fail
 Never invent facts, sources, or numbers. Mark unknowns as unknown.
 Open and read the file under review before you answer. If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
 EOF
-  cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }
+  if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
+  else cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
   ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) &
   pids="$pids $!"; outs+=("$c=$out")
   echo "▶ $c → ${out#$root/}"
@@ -95,7 +120,14 @@ for p in $pids; do
   if wait "$p" && [ -s "$out" ]; then
     info="$("$(dirname "$0")/orca-kit-clean" "$out")"
     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
-    if [ "$mk" = ok ] && [ "$sus" != yes ]; then ok=1
+    # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
+    vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
+    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then ok=1
+      # The VERDICT line decides; the count is for the log only (re-reviews may name fixed [BLOCKING] items).
+      nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
+      if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
+    elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
+      mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial"
     else
       mv "$out" "$out.partial"
       if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial"
@@ -104,8 +136,8 @@ for p in $pids; do
     fi
   fi
   if [ "$ok" -eq 1 ]; then
-    echo "✓ $c"
-    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "see file" \
+    echo "✓ $c   verdict: $verdict"
+    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
   else
     [ -s "$out" ] || rm -f "$out"

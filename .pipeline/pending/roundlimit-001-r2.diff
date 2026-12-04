@@ -1,0 +1,102 @@
+diff --git a/global/bin/critique b/global/bin/critique
+index 815ea6a..bb694f1 100755
+--- a/global/bin/critique
++++ b/global/bin/critique
+@@ -120,11 +120,12 @@ for p in $pids; do
+   if wait "$p" && [ -s "$out" ]; then
+     info="$("$(dirname "$0")/orca-kit-clean" "$out")"
+     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+-    vline="$(grep -E '^[[:space:]*]*VERDICT:[[:space:]]*(pass|fail)' "$out" | tail -n 1)"
+-    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vline" ]; then ok=1
++    # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
++    vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
++    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then ok=1
+       # The VERDICT line decides; the count is for the log only (re-reviews may name fixed [BLOCKING] items).
+       nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
+-      case "$vline" in *fail*) verdict="fail ($nblock blocking)" ;; *) verdict="pass" ;; esac
++      if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
+     elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
+       mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial"
+     else
+diff --git a/global/bin/orca-kit-lib.sh b/global/bin/orca-kit-lib.sh
+index 49d1adb..9909a02 100755
+--- a/global/bin/orca-kit-lib.sh
++++ b/global/bin/orca-kit-lib.sh
+@@ -320,16 +320,18 @@ task_log() {
+ 
+ # Review rounds (ROUNDLIMIT-001), every role. delegate --task marks "- Round: edit <alias>" under each
+ # successful worker entry (read or --edit); critique logs "- Found: verdict: pass|fail (...)".
+-# round_fails = failed review rounds IN A ROW after work by <alias> (one per round, however many critics);
+-# a passing review resets it, and escalating to a new alias starts at 0.
++# round_fails = failed review rounds IN A ROW after work by <alias>. A round is everything logged after one
++# Round mark: any fail verdict in it (e.g. 1 of 2 critics) makes it a failed round; a round with only passes
++# resets the count for every alias (the loop ended). Escalating to a new alias starts at 0.
+ ROUND_LIMIT="${ROUND_LIMIT:-2}"
+ round_fails() { # <logfile> <alias>
+   [ -f "$1" ] || { echo 0; return; }
+   awk -v a="$2" '
+-    /^- Round: edit / { cur = $4; counted = 0; next }
+-    /^- Found: verdict: fail/ { if (cur == a && !counted) { n++; counted = 1 } }
+-    /^- Found: verdict: pass/ { if (cur == a) n = 0 }
+-    END { print n + 0 }' "$1"
++    function flush() { if (sf) { if (cur == a) n++ } else if (sp) n = 0; sf = 0; sp = 0 }
++    /^- Round: edit / { flush(); cur = $4; next }
++    /^- Found: verdict: fail/ { sf = 1 }
++    /^- Found: verdict: pass/ { sp = 1 }
++    END { flush(); print n + 0 }' "$1"
+ }
+ round_mark() { printf -- "- Round: edit %s\n" "$2" >> "$1"; } # <logfile> <alias>
+ 
+diff --git a/global/bin/tests/test-round-limit.sh b/global/bin/tests/test-round-limit.sh
+index e0546f0..b15245e 100644
+--- a/global/bin/tests/test-round-limit.sh
++++ b/global/bin/tests/test-round-limit.sh
+@@ -25,6 +25,8 @@ case "$mode" in
+   pass)      printf '## Issues\n- [FOLLOW-UP] nit\n## Confidence\nhigh\nVERDICT: pass\n===END===\n' > "$out" ;;
+   fail)      printf '## Issues\n- [BLOCKING] broken\n- [BLOCKING] also broken\n## Confidence\nhigh\n**VERDICT: fail**\n===END===\n' > "$out" ;;
+   noverdict) printf '## Issues\n- something\n===END===\n' > "$out" ;;
++  password)  printf '## Issues\nnone\nVERDICT: pass (no failures; previous failure fixed)\n===END===\n' > "$out" ;;
++  boldfail)  printf '## Issues\n1. **[BLOCKING]** x\n**VERDICT:** FAIL\n===END===\n' > "$out" ;;
+   *)         printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
+ esac
+ EOS
+@@ -83,5 +85,26 @@ ck "draft 3 refused" 10 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "
+ echo "case 9: no --task -> no limit"
+ ck "no task" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-med "x" --out docs/dev/n.md --edit ) >"$SB/o" 2>&1; echo $?)"
+ 
++echo "case 10: verdict token parsing"
++plan ds-flash password; crit ds-flash T10 >/dev/null
++has "'pass (no failures)' is a pass" "verdict: pass" "$(tail -5 "$LOG/T10.md")"
++plan ds-flash boldfail; crit ds-flash T10 >/dev/null
++has "'**VERDICT:** FAIL' is a fail" "verdict: fail (1 blocking)" "$(tail -5 "$LOG/T10.md")"
++
++echo "case 11: 2 critics, mixed verdicts = failed round (both orders)"
++two() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "ds-flash glm-flash" --task "$1" ) >/dev/null 2>&1; }
++plan ds-flash fail; plan glm-flash pass
++work agy-med T11 >/dev/null; two T11; work agy-med T11 >/dev/null; two T11
++ck "fail+pass twice -> refused" 10 "$(work agy-med T11)"
++plan ds-flash pass; plan glm-flash fail
++work agy-med T11b >/dev/null; two T11b; work agy-med T11b >/dev/null; two T11b
++ck "pass+fail twice -> refused" 10 "$(work agy-med T11b)"
++
++echo "case 12: a pass after escalation ends the loop for the old model too"
++plan ds-flash fail; plan glm-flash fail
++work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null; work agy-med T12 >/dev/null; crit ds-flash T12 >/dev/null
++work agy T12 >/dev/null; plan ds-flash pass; crit ds-flash T12 >/dev/null
++ck "agy-med allowed again" 0 "$(work agy-med T12)"
++
+ echo; echo "pass: $PASS  fail: $FAIL"
+ [ "$FAIL" -eq 0 ]
+diff --git a/global/skills/multi-model-pipeline/SKILL.md b/global/skills/multi-model-pipeline/SKILL.md
+index 53c6291..e96cc9c 100644
+--- a/global/skills/multi-model-pipeline/SKILL.md
++++ b/global/skills/multi-model-pipeline/SKILL.md
+@@ -101,7 +101,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
+ #### UX rules
+ - Phases and outputs follow `ux.md` (Discover → Define → Develop → Deliver); each output section in `ux-synthesis.md` names its Notion page. Concept and usability tests are run by the user with real users; test builds go through the Dev pipeline; their results re-enter at Step 5b (`references/re-entry-maps.md`). The PRD itself is the Product pipeline.
+ - Propose a task size (small, normal, big research) at the start and wait for user OK.
+-- Do not use the `critique` command for UX. Run the two critics §3 UX assigns as two `delegate` calls in parallel (`... & ... & wait`), then revise. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
++- Run the two critics §3 UX assigns with `critique <draft> --role ux --task <id>` (runs them in parallel and logs the verdicts Standing Rule #12 counts; add `--prev <critique>` on a re-review), then revise. Never run UX critics as plain `delegate` calls: those skip the verdict and the round limit. Send disputed claims to a worker to verify (Standing Rule #11: never verify yourself).
+ - Desk research (the research step in §3 UX): `agy` / `agy-neon` desk research runs in the Antigravity app or Orca chat (if it fails, fall back to `delegate` `claude --web --redacted`, or ask the user to run Claude deep research and wait for the file); the bot delegates `claude --web --redacted` via `delegate` on Big tasks.
+ - Fix small factual typos in docs yourself (a wrong date, name, number, link or spelling; Standing Rule #11 exception); put product questions under "Open decisions" with options.
+ 
