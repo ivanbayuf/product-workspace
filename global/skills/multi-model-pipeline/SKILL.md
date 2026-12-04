@@ -67,8 +67,8 @@ Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + 
 
 **Standing override (Ivan, updated 2026-11-29), read before the tables below:**
 - Until `codex` resets (~2026-12-15 15:24):
-  - Non-PII / redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review, `UX #5` Big `--redacted`) use `agy-neon` (`gemini-4-neon-high`), and standard `--redacted` `UX #5` uses `agy` (`gemini-4-hydrogen-high`).
-  - Raw-PII `UX #5` merges and `Path B` / `fix` on unredacted PRD/UX docs use `luna-oc`. Log: `fallback: <alias> (standing, codex quota)`. No park, no ask. After the reset, try `codex` first again (and split Product #4 / Dev #3 with `agy-neon`) and tell Ivan it is back.
+  - Non-PII / redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review) use `agy-neon` (`gemini-4-neon-high`).
+  - `Path B` / `fix` on unredacted PRD/UX docs use `luna-oc`. Log: `fallback: <alias> (standing, codex quota)`. No park, no ask. After the reset, try `codex` first again (and split Product #4 / Dev #3 with `agy-neon`) and tell Ivan it is back.
 
 ### Product (critical) → PRD.md
 | # | Role                                           | Primary                                    | Fallback list               |
@@ -93,7 +93,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | 2 | Swarm ∥: extract candidate insights, split by source            | ds-flash + luna-oc, third glm-flash                                     | agy-sonnet → claude                                        |
 | 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (with IDs; read originals) | agy-sonnet                                                              | claude                                                      |
 | 4 | Critique ∥                                                      | ds-flash + glm-flash                                                    | luna-oc                                                    |
-| 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | codex (while out: agy std; agy-neon Big)                                | Std: agy-sonnet → claude · Big: agy-sonnet → claude |
+| 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | agy | agy-sonnet → claude |
 | 5b | Develop + Deliver: solution exploration, intervention concepts, product logic + assumption register, IA + screen list, user flows with real copy, validation findings, solution prioritization (cite finding/HMW IDs) | agy-neon | agy-sonnet → claude |
 | 6 | Polish ★ (Big only)                                             | agy-opus                                                                | claude-opus → ask user                                     |
 | 7 | Approve                                                         | user                                                                    |                                                            |

@@ -21,3 +21,10 @@
 - Decided: kept "Step 5" name for the Define merge so codex quota override lines stay valid
 - Next: user reviews branch and approves merge to main
 - Status: done
+
+## 2026-12-04 16:15 · claude code (independent) · claude-opus-5-5 · UX Step 5 model
+- Read: SKILL.md §3 UX + standing codex override
+- Did: user set UX Step 5 primary = agy (gemini-4-hydrogen-high), fallback agy-sonnet → claude; removed UX #5 from the codex quota override (no longer a codex step); 5b stays agy-neon → branch claude/ux-notion-align
+- Decided: codex no longer used in UX steps
+- Next: user reviews branch and approves merge to main
+- Status: done
