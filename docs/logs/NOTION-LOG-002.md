@@ -22,3 +22,11 @@
 - Next: dev owner reviews docs/logs/NOTION-LOG-002-summary.md and continues the pipeline
 - Status: done
 - Round: edit agy-med
+
+## 2026-12-05 01:11 · Orchestration · opencode (hy4-flash) · NOTION-LOG-002 · close task after merge
+- Read: docs/logs/NOTION-LOG-002.md, docs/logs/NOTION-LOG-002-summary.md, main 683e6fd
+- Did: appended the closing entry after the user confirmed the change is related → docs/logs/NOTION-LOG-002.md
+- Found: dev/notion-push-template was fast-forward merged into main as 683e6fd; one rule line in global/standards/app-AGENTS.md
+- Decided: task closed, no further work
+- Next: none
+- Status: done
