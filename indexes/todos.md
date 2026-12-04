@@ -9,6 +9,7 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 - [ ] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca
 - [ ] #9 [NOTION-002] Validate Notion 1-100 table_row limit and reject read-only plain_text/href in FakeNotion · added:2026-12-05 · via:orca
 - [ ] #10 [NOTION-002] Apply the 1-100 table_row bound only to append mode; keep the >=1 check for edit mode · added:2026-12-05 · via:hermes
+- [ ] #11 [NOTION-002] Remove or move the mid-loop append row-count guard in apply_notion to avoid half-applied plans · added:2026-12-05 · via:hermes
 
 ## Done
 - [x] #4 ROUNDLIMIT-001 follow-up: delegate fallback-skip note should print the model's real failed-round count, not ROUND_LIMIT · added:2026-12-04 · via:cli · done:2026-12-04 · auto
