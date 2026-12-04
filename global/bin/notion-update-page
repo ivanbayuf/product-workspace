@@ -122,36 +122,44 @@ def table_md(token, b):
     return "\n".join(out)
 
 
-def block_md(token, b):
-    """Markdown for ONE top-level block (children included where cheap)."""
+def block_md(token, b, include_children=True):
+    """Markdown for ONE top-level block (one-level children included)."""
     t = b["type"]
-    if t == "paragraph":
-        return rt_md(b["paragraph"]["rich_text"])
-    if t.startswith("heading_"):
-        return "#" * int(t[-1]) + " " + rt_md(b[t]["rich_text"])
-    if t == "bulleted_list_item":
-        return "- " + rt_md(b[t]["rich_text"])
-    if t == "numbered_list_item":
-        return "1. " + rt_md(b[t]["rich_text"])
-    if t == "to_do":
-        return "- [%s] %s" % ("x" if b["to_do"]["checked"] else " ",
-                              rt_md(b["to_do"]["rich_text"]))
-    if t == "quote":
-        return "> " + rt_md(b["quote"]["rich_text"])
-    if t == "callout":
-        icon = b["callout"].get("icon", {}).get("emoji", "")
-        return "> " + (icon + " " if icon else "") + rt_md(b["callout"]["rich_text"])
-    if t == "divider":
-        return "---"
     if t == "toggle":
         summary = rt_md(b["toggle"]["rich_text"])
         inner = "\n".join(block_md(token, c) for c in get_children(token, b["id"]))
         return "<details>\n<summary>%s</summary>\n\n%s\n</details>" % (summary, inner)
     if t == "table":
         return table_md(token, b)
-    if t == "image":
-        return "[image block %s]" % b["id"]
-    return "[%s block %s]" % (t, b["id"])
+    if t == "paragraph":
+        own = rt_md(b["paragraph"]["rich_text"])
+    elif t.startswith("heading_"):
+        own = "#" * int(t[-1]) + " " + rt_md(b[t]["rich_text"])
+    elif t == "bulleted_list_item":
+        own = "- " + rt_md(b[t]["rich_text"])
+    elif t == "numbered_list_item":
+        own = "1. " + rt_md(b[t]["rich_text"])
+    elif t == "to_do":
+        own = "- [%s] %s" % ("x" if b["to_do"]["checked"] else " ",
+                             rt_md(b["to_do"]["rich_text"]))
+    elif t == "quote":
+        own = "> " + rt_md(b["quote"]["rich_text"])
+    elif t == "callout":
+        icon = b["callout"].get("icon", {}).get("emoji", "")
+        own = "> " + (icon + " " if icon else "") + rt_md(b["callout"]["rich_text"])
+    elif t == "divider":
+        own = "---"
+    elif t == "image":
+        own = "[image block %s]" % b["id"]
+    else:
+        own = "[%s block %s]" % (t, b["id"])
+    if include_children and b.get("has_children"):
+        kids = get_children(token, b["id"])
+        child_lines = ["  " + line for k in kids
+                       for line in block_md(token, k, include_children=False).splitlines()]
+        if child_lines:
+            return own + "\n" + "\n".join(child_lines)
+    return own
 
 
 def fetch_page(token, page_id):
@@ -484,7 +492,8 @@ def child_entries(token, r):
         return []
     out = []
     for k in get_children(token, b["id"]):
-        out.append({"id": k["id"], "type": k["type"], "md": block_md(token, k),
+        out.append({"id": k["id"], "type": k["type"],
+                    "md": block_md(token, k, include_children=False),
                     "block": k, "parent": r["id"]})
     return out
 
@@ -493,8 +502,12 @@ def fetch_page_ext(token, rendered):
     """Rendered top-level entries plus their child entries, in order."""
     ext = []
     for r in rendered:
-        ext.append(r)
-        ext.extend(child_entries(token, r))
+        kids = child_entries(token, r)
+        if kids:
+            ext.append({**r, "md": block_md(token, r["block"], include_children=False)})
+            ext.extend(kids)
+        else:
+            ext.append(r)
     return ext
 
 
@@ -554,6 +567,8 @@ def resolve_op(op, rendered, dr_lines, by_id, seq, token=None):
             if "__table_row__" not in blk:
                 die("bad table row line: %r" % l[:80])
             rows.append(blk["__table_row__"])
+        if not (1 <= len(rows) <= 100):
+            die("table_row op has %d rows (Notion allows 1-100 per request)" % len(rows))
         return {"kind": "table_row", "table_id": tbid, "mode": op.get("mode", "edit"),
                 "row_index": int(op.get("row_index") or 0), "rows": rows, "draft_txt": txt}
     die("unknown op action %r" % action)
@@ -579,7 +594,14 @@ def size_check(plan, resolved):
 def op_human(op, by_id):
     """Plain-language description of one op."""
     if op["kind"] == "replace":
-        name = by_id[op["old_ids"][0]]["type"] if op["old_ids"] else "block"
+        old_types = [by_id[bid]["type"] for bid in op["old_ids"] if bid in by_id]
+        new_types = [nb["type"] for nb in op.get("new_blocks", [])]
+        name = old_types[0] if old_types else "block"
+        if not op.get("in_place") and old_types and new_types and set(old_types) != set(new_types):
+            old_t = ", ".join(dict.fromkeys(old_types))
+            new_t = ", ".join(dict.fromkeys(new_types))
+            return "Replace the %s block(s) (block type changes from %s to %s): text becomes what the approved draft says." % (
+                old_t, old_t, new_t)
         return "Update the %s block: its text becomes what the approved draft says (formatting preserved)." % name
     if op["kind"] == "insert_after":
         return "Insert %d new block(s) after block %s, text taken from the approved draft." % (
@@ -680,6 +702,9 @@ def apply_notion(cfg, p, resolved, plan):
                 continue
         if op["kind"] == "table_row":
             tbl_rows = get_children(cfg["_token"], op["table_id"])
+            if op["mode"] != "edit":
+                if not (1 <= len(op["rows"]) <= 100):
+                    die("table_row append batch has %d rows (Notion allows 1-100 per request)" % len(op["rows"]))
             for cells in op["rows"]:
                 rt_cells = [md_inline(c) for c in cells]
                 if op["mode"] == "edit":
@@ -707,10 +732,26 @@ def apply_notion(cfg, p, resolved, plan):
                               "bulleted_list_item": {"rich_text": md_inline(plan["changelog_entry"])}}]})
 
 
+def _strip_readonly_rt(block):
+    """Remove read-only rich_text fields (plain_text, href) from a backed-up block."""
+    b = json.loads(json.dumps(block))
+    t = b.get("type")
+    if t == "table_row":
+        for cell in b.get("table_row", {}).get("cells", []):
+            for rt in cell:
+                rt.pop("plain_text", None)
+                rt.pop("href", None)
+    elif isinstance(b.get(t), dict) and "rich_text" in b[t]:
+        for rt in b[t]["rich_text"]:
+            rt.pop("plain_text", None)
+            rt.pop("href", None)
+    return b
+
+
 def rollback_notion(cfg, p, backup_path):
     """Restore the page from a backup of its top-level blocks."""
     with open(backup_path) as f:
-        backup = json.load(f)
+        backup = [_strip_readonly_rt(b) for b in json.load(f)]
     current = get_children(cfg["_token"], p["page_id"])
     for b in current:
         notion(cfg["_token"], "DELETE", "blocks/" + b["id"])

@@ -24,3 +24,12 @@
 - Decided: user approved ("okay merge and push"); follow-up comment update tracked as todo #8
 - Next: resume NOTION-002 round 4 on claude-opus
 - Status: done
+
+## 2026-12-05 01:27 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Fix to-do #8 (RTK-PYTEST-001 follow-up) in this worktree. File allowed: global/bin/orca-kit-lib.sh ONLY. No other file m...
+- Read: see task log
+- Did: edited files; summary → docs/dev/RTK-PYTEST-001-comment-summary.md (2188 bytes, 27s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/RTK-PYTEST-001-comment-summary.md and continues the pipeline
+- Status: done
+- Round: edit agy-med
