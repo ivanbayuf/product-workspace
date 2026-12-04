@@ -86,6 +86,56 @@ class SoulgenTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             soulgen._extract_shared_blocks("## Never\nx\n## Replies\ny\n")
 
+    def test_canon_scope_line_in_pipeline_souls_and_extras_appended(self):
+        canon = soulgen.extract_canon_scope_line()
+        self.assertTrue(canon.startswith("Orchestrator scope:"))
+        for phrase in (
+            "orchestrators only",
+            "never re-delegates",
+            'wait for "go"',
+            "Never research, write substance",
+            "verify or review yourself",
+            "Questions, quick lookups (a chat answer producing no file, decision or deliverable) and chat",
+        ):
+            self.assertIn(phrase, canon)
+        template = soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
+        manifest = json.loads(soulgen.MANIFEST_PATH.read_text(encoding="utf-8"))
+        for entry, _ in soulgen.resolve_targets(manifest, "all", None):
+            text = soulgen.render_soul(entry, template, canon)
+            if entry.get("pipeline", True):
+                self.assertEqual(text.count(canon), 1, entry["name"])
+                extra = entry.get("scope_line", "").strip()
+                if extra:
+                    self.assertIn(f"{canon} {extra}", text, entry["name"])
+            else:
+                self.assertNotIn(canon, text, entry["name"])
+
+    def test_missing_or_duplicate_canon_scope_line_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "app-AGENTS.md"
+            p.write_text("# No scope line here\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                soulgen.extract_canon_scope_line(p)
+
+            p.write_text("Orchestrator scope: one\nOrchestrator scope: two\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                soulgen.extract_canon_scope_line(p)
+
+            # Non-leading mentions of the marker must not be counted.
+            p.write_text('Follow the "Orchestrator scope:" line above.\n', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                soulgen.extract_canon_scope_line(p)
+
+            p.write_text(
+                '  - Orchestrator scope: real\nFollow the "Orchestrator scope:" line above.\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(soulgen.extract_canon_scope_line(p), "Orchestrator scope: real")
+
+            with mock.patch.object(soulgen, "ROOT", Path(tmp)):
+                # Missing global/standards/app-AGENTS.md causes main() to return non-zero.
+                self.assertEqual(soulgen.main(["--out-dir", str(Path(tmp) / "out")]), 1)
+
     def test_refuses_live_write_from_linked_worktree(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

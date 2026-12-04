@@ -667,6 +667,25 @@
       "status": "done",
       "created": "2026-12-03T11:28:34+00:00",
       "updated": "2026-12-03T11:29:40+00:00"
+    },
+    {
+      "id": "SCOPE-001",
+      "project": null,
+      "role": null,
+      "owner": "orca",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/standards/app-AGENTS.md",
+        "global/scripts/soulgen.py",
+        "global/scripts/test_soulgen.py",
+        "global/bots/souls.json",
+        "global/bots/soul-template.md",
+        "global/skills/multi-model-pipeline/SKILL.md"
+      ],
+      "status": "done",
+      "created": "2026-12-04T12:53:53+00:00",
+      "updated": "2026-12-04T13:23:53+00:00"
     }
   ],
   "locks": []
