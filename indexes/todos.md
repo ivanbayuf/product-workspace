@@ -3,6 +3,8 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
+- [ ] #3 ROUNDLIMIT-001 follow-up: test case 13 should also check the exit code when a round-limited fallback is skipped · added:2026-12-04 · via:cli
+- [ ] #4 ROUNDLIMIT-001 follow-up: delegate fallback-skip note should print the model's real failed-round count, not ROUND_LIMIT · added:2026-12-04 · via:cli
 
 ## Done
 - [x] #2 Create character animation in React · added:2026-11-29 · via:hermes · done:2026-11-30
