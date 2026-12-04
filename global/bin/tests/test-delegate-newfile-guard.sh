@@ -11,6 +11,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 WT="$(cd "$HERE/../../.." && pwd)"
 DELEGATE="$WT/global/bin/delegate"
 SB="$(mktemp -d "${TMPDIR:-/tmp}/nfg001-tests.XXXXXX")"
+# TMPDIR may sit inside a git repo (e.g. ~/.hermes); keep git from discovering it above the fixtures.
+export GIT_CEILING_DIRECTORIES="$SB"
 cleanup() { rm -rf "$SB"; }
 trap cleanup EXIT
 trap 'exit 130' INT

@@ -6,6 +6,8 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 GUARD="$ROOT/global/bin/repo-guard"
 
 BASE="$(mktemp -d)"
+# TMPDIR may sit inside a git repo (e.g. ~/.hermes); keep git from discovering it above the fixtures.
+export GIT_CEILING_DIRECTORIES="$BASE"
 cleanup() { rm -rf "$BASE"; }
 trap cleanup EXIT
 trap 'exit 130' INT

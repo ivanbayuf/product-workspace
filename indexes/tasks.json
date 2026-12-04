@@ -667,6 +667,22 @@
       "status": "done",
       "created": "2026-12-03T11:28:34+00:00",
       "updated": "2026-12-03T11:29:40+00:00"
+    },
+    {
+      "id": "AUDIT-001-FIX-PORT",
+      "project": null,
+      "role": null,
+      "owner": "glm-flash",
+      "contributors": [],
+      "scope": "",
+      "files": [
+        "global/bin/tests/test-repo-guard.sh",
+        "global/bin/tests/test-delegate-fallback.sh",
+        "global/bin/tests/test-delegate-newfile-guard.sh"
+      ],
+      "status": "done",
+      "created": "2026-12-04T12:49:47+00:00",
+      "updated": "2026-12-04T13:10:45+00:00"
     }
   ],
   "locks": []
