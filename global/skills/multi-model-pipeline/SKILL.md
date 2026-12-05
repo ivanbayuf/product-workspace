@@ -217,7 +217,7 @@ Rules:
    - Narrow exception (Product/UX docs only): the orchestrator may fix small factual typos itself (a wrong date, name, number, link or spelling; app-repo Product/UX fixes sync to Notion on "push" per `app-AGENTS.md`). Never substance, decisions, scope or code; log the fix in the task log.
    - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review follows Standing Rule #12. Then stop.
 12. Review rounds (every role: Product, UX, UI fixes, Dev; enforced by `critique` + `delegate`):
-   - Every critique labels each issue `[BLOCKING]` or `[FOLLOW-UP]` and ends with `VERDICT: pass|fail`; only `[BLOCKING]` issues fail it. Follow-ups never start a new round: add each to the to-do list (`todo.py`, tagged with the task id).
+   - Every critique labels each issue `[BLOCKING]` or `[FOLLOW-UP]` and ends with `VERDICT: pass|fail`; only `[BLOCKING]` issues fail it. Follow-ups never start a new round: add each to the to-do list (`todo.py`, tagged `[<task-id>] follow-up:`).
    - Round 1 fails → round 2 runs on the same model WITHOUT asking (exception to "wait for go"), fixing only the `[BLOCKING]` issues; its review uses `critique <round diff or new draft> --prev <round-1 critique>` (checks only those issues plus anything the change breaks).
    - 2 failed rounds in a row on the same model → `delegate` refuses a third (exit 10, `ROUND LIMIT`). Escalate one tier automatically and say so in one line (Standing Rule #11); ask only for Critical ★. Escalating to another model starts a new count; a pass resets it. `--force-round` only when the user says so.
    - The user alone decides merges, Notion/publication and scope cuts; escalation follows Standing Rule #11.

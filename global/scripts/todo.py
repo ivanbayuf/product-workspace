@@ -14,7 +14,7 @@ Usage:
   todo.py done <id> [--sync]
   todo.py rm <id> [--sync]
   todo.py list
-  todo.py digest [--mode morning|evening] [--pull] [--sync]
+  todo.py digest [--mode morning|evening] [--no-pull] [--sync]
   todo.py sync
 """
 import argparse
@@ -285,22 +285,31 @@ def cmd_list(root):
 
 
 def parse_latest_log_info(text):
-    """Return (next_line, normalized_status) from the most recent entry in log text."""
-    next_line, status_line = None, None
+    """Return (next_line, normalized_status, latest_date) from the most recent entry in log text."""
+    next_line, status_line, latest_date = None, None, None
     for line in text.splitlines():
         if line.startswith("## "):
             next_line, status_line = None, None
+            cand = line[3:13]
+            if len(cand) == 10 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cand):
+                try:
+                    dt.date.fromisoformat(cand)
+                    latest_date = cand
+                except ValueError:
+                    latest_date = None
+            else:
+                latest_date = None
         elif line.startswith("- Next:"):
             next_line = line[len("- Next:"):].strip()
         elif line.startswith("- Status:"):
             status_line = _normalize_status(line[len("- Status:"):])
-    return next_line, status_line
+    return next_line, status_line, latest_date
 
 
 def latest_log_info(log_path):
-    """Return (next_line, status_line) from the most recent entry in a task log."""
+    """Return (next_line, status_line, latest_date) from the most recent entry in a task log."""
     if not log_path.exists():
-        return None, None
+        return None, None, None
     return parse_latest_log_info(log_path.read_text(encoding="utf-8", errors="replace"))
 
 
@@ -350,7 +359,7 @@ def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, p
             seen_task_ids.add(tid)
             proj = t.get("project") or name
             status = _normalize_status(t.get("status")) or "open"
-            nxt, log_status = log_info.get(tid, (None, None))
+            nxt, log_status, log_date = log_info.get(tid, (None, None, None))
             if status in DONE_STATUSES or log_status in DONE_STATUSES:
                 done_ids.add(tid)
                 continue
@@ -362,6 +371,7 @@ def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, p
                 "status": effective,
                 "owner": t.get("owner", "?"),
                 "next": nxt,
+                "log_date": log_date,
             }
             if effective in IN_REVIEW_STATUSES:
                 in_review.append(entry)
@@ -372,7 +382,7 @@ def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, p
     for tid in sorted(log_info):
         if tid in seen_task_ids:
             continue
-        nxt, log_status = log_info[tid]
+        nxt, log_status, log_date = log_info[tid]
         if log_status in DONE_STATUSES:
             done_ids.add(tid)
             continue
@@ -386,6 +396,7 @@ def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, p
             "status": effective,
             "owner": "?",
             "next": nxt,
+            "log_date": log_date,
         }
         if effective in IN_REVIEW_STATUSES:
             in_review.append(entry)
@@ -659,6 +670,10 @@ def reconcile_completed(root, today=None, repo_states=None):
         t_match = TASK_ID_RE.search(it["text"])
         b_match = BACKLOG_REF_RE.search(it["text"])
 
+        if "follow-up" in it["text"].lower():
+            kept.append(it)
+            continue
+
         if mentioned:
             scoped = [s for s in repo_states if s["name"] in mentioned]
             done_tasks = set().union(*(s["done_ids"] for s in scoped))
@@ -852,13 +867,26 @@ def _format_digest(
 
     if active_tasks:
         has_items = True
-        out.append("🚧 *In Progress*")
+        today_dt = dt.date.fromisoformat(today_iso)
+        fresh, stale = [], []
         for t in active_tasks:
+            log_date = t.get("log_date")
+            is_stale = False
+            if log_date:
+                try:
+                    is_stale = (today_dt - dt.date.fromisoformat(log_date)).days >= 7
+                except ValueError:
+                    is_stale = False
+            (stale if is_stale else fresh).append(t)
+        out.append("🚧 *In Progress*")
+        for t in fresh:
             nxt = _short_next(t["next"])
             st_tag = ACTIVE_STATUS_TAGS.get(t["status"])
             st_str = f" ({st_tag})" if st_tag else ""
             tail = f" — {nxt}" if nxt else ""
             out.append(f"• [{t['project']}] {t['id']}{st_str}{tail}")
+        if stale:
+            out.append(f"{len(stale)} stale tasks")
         out.append("")
 
     if github_items:
@@ -954,6 +982,7 @@ def main(argv=None):
     p_dig = sp.add_parser("digest", help="Print daily digest")
     p_dig.add_argument("--mode", default="morning", choices=["morning", "evening"])
     p_dig.add_argument("--pull", action="store_true")
+    p_dig.add_argument("--no-pull", action="store_true")
     p_dig.add_argument("--sync", action="store_true")
 
     sp.add_parser("sync", help="Commit and push indexes/todos.md to origin/main")
@@ -982,7 +1011,7 @@ def main(argv=None):
     elif args.cmd == "list":
         cmd_list(root)
     elif args.cmd == "digest":
-        if args.pull or args.sync:
+        if not args.no_pull or args.sync:
             pull_if_clean(root)
         text, changed = cmd_digest(root, mode=args.mode)
         print(text)
