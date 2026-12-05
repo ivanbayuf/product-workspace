@@ -177,3 +177,7 @@ Status: done; same PR #47, not merged.
 - Review round 1 (`claude-13`) found 2 `[BLOCKING]` issues: the shorter line did not lift the no-direct-edit/delegate rules, and "no go" could waive destructive-action approval. Round 2 kept the user sentence verbatim at the end of the canonical line and added one shared line to `soul-template.md` giving the override precedence and keeping deleting/uninstalling/restarting/pushing/releasing/merging behind Ivan OK. `claude` round 2 (`claude-14`) verdict `pass`; follow-ups filed as to-dos #37 and #38.
 - Checks: 9 tests passed; `--platform orca` and `--platform hermes` write + `--check` on temp `--out-dir` targets exit 0; 12 of 14 rendered SOULs contain `User override` (all pipeline entries). The 2 exceptions are the non-pipeline To-Do SOULs (`orca/to-do`, `hermes/todo`), which do not carry the canonical scope line.
 - Live `~/.orca/bots`, `~/.hermes` and `~/.config/opencode/AGENTS.md` were not written; regenerate from `main` after merge.
+
+## 2026-12-05 17:15 · Claude Code · close
+- PR #47 merged to main with user approval; soulgen orca wrote 5 role SOULs + ~/.config/opencode/AGENTS.md; check 6/6 OK.
+- Status: done
