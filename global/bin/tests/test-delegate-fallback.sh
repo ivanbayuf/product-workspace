@@ -54,6 +54,14 @@ case "$mode" in
   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
   needlog:*) [ -f "${mode#needlog:}" ] || { echo "stub: task log missing at run time" >&2; exit 2; }
            printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
+  sleep:*) sleep "${mode#sleep:}" ;;
+  perm_nopath)
+           printf 'Error: The user rejected permission to use this specific tool call.\n' >&2
+           exit 1 ;;
+  perm:*)  p_rest="${mode#perm:}"
+           p_tool="${p_rest%%|*}"; p_path="${p_rest#*|}"
+           printf 'permission requested: %s (%s); auto-rejecting\nError: The user rejected permission to use this specific tool call.\n' "$p_tool" "$p_path" >&2
+           exit 1 ;;
   *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
 esac
 EOS
@@ -933,6 +941,251 @@ begin_case 49 "OPENCODE-PERMS-001: symlinked non-git dir and .git dir edit mode"
 ck_has "symlinked non-git edit allows canonical path" "\"${link_real_49#/}/*\":\"allow\"" "$perm_49sym"
 ck_has "symlinked non-git edit allows logical path" "\"${link_log_49#/}/*\":\"allow\"" "$perm_49sym"
 ck_has ".git dir edit mode denies edits" '"edit":"deny"' "$perm_49git"
+end_case
+
+# 50 DEEPSEEK-002: --in paths outside the repo (file, folder, relative, symlink) are allowed in external_directory.
+d="$(new_case 50)"
+mkdir -p "$d/bin" "$d/kit" "$d/outside-real/sub" "$d/outside-folder"
+printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
+printf 'secret-free input\n' > "$d/outside-real/sub/spec.md"
+ln -s "$d/outside-real" "$d/outside-link"
+ln -s "$d/outside-folder" "$d/outside-folder-link"
+cat > "$d/bin/opencode" <<'EOS'
+#!/bin/sh
+printf '%s\n' "$OPENCODE_PERMISSION" > "$MOCK_OC_PERM_OUT"
+printf '# done\n\nRead inputs.\n\n===END===\n'
+EOS
+chmod +x "$d/bin/opencode"
+out_f_dir_real_50="$(cd -P "$d/outside-real/sub" && pwd -P)"
+out_f_dir_log_50="$(cd -L "$d/outside-link/sub" && pwd)"
+out_d_real_50="$(cd -P "$d/outside-folder" && pwd -P)"
+rel_in_50="../c50/outside-link/sub/spec.md"
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d/kit" PATH="$d/bin:$PATH" MOCK_OC_PERM_OUT="$d/perm50.json" \
+      "$DELEGATE" ds-flash "read external" --in "$rel_in_50" --in "$d/outside-folder-link" --in "$d/outside-folder-link" --out out/c50.md --task C50 ) >"$d/stdout" 2>"$d/stderr"
+st_50=$?
+py_50="$(python3 -c 'import json,sys
+raw=open(sys.argv[1]).read()
+d=json.loads(raw)
+ext=d["external_directory"]
+assert ext.get(sys.argv[2]+"/*")=="allow", ("missing resolved file parent/*", sys.argv[2]+"/*", ext)
+assert ext.get(sys.argv[3]+"/*")=="allow", ("missing logical file parent/*", sys.argv[3]+"/*", ext)
+assert ext.get(sys.argv[4]+"/*")=="allow", ("missing dir/*", sys.argv[4]+"/*", ext)
+assert ext.get(sys.argv[4]) is None, ("dir without /* should not be added", ext)
+assert raw.count(sys.argv[4]+"/*")==1, ("duplicate dir/* entry", raw)
+print("ok")' "$d/perm50.json" "$out_f_dir_real_50" "$out_f_dir_log_50" "$out_d_real_50" 2>&1 || true)"
+begin_case 50 "DEEPSEEK-002: --in outside file and folder (relative + symlink) added to external_directory"
+ck "delegate with --in exits 0" 0 "$st_50"
+ck "OPENCODE_PERMISSION has file parent/* (logical+resolved), resolved dir/*, and no duplicates" "ok" "$py_50"
+end_case
+
+# 51 DEEPSEEK-002: non---in outside paths are still rejected; critique adds no external_directory entries.
+d="$(new_case 51)"
+mkdir -p "$d/kit" "$d/allowed-in" "$d/not-allowed-out"
+printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
+printf 'x\n' > "$d/allowed-in/a.md"
+printf 'y\n' > "$d/not-allowed-out/b.md"
+cmd_51d="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null "'"$d"'/allowed-in/a.md"')"
+cmd_51c="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
+begin_case 51 "DEEPSEEK-002: non---in outside path stays absent and critique gains no external_directory"
+ck_has "allowed --in file parent/* is present" "\"$d/allowed-in/*\":\"allow\"" "$cmd_51d"
+ck_no "non---in outside dir is absent" "not-allowed-out" "$cmd_51d"
+ck_no "critique (no --in) omits allowed-in" "allowed-in" "$cmd_51c"
+end_case
+
+# 52 DEEPSEEK-002: edits outside the repo are still denied even with --in outside paths.
+d="$(new_case 52)"
+mkdir -p "$d/kit" "$d/outside-edit-check"
+printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
+printf 'x\n' > "$d/outside-edit-check/f.md"
+perm_52r="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json read "'"$d"'/outside-edit-check/f.md"')"
+perm_52e="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit "'"$d"'/outside-edit-check/f.md"')"
+begin_case 52 "DEEPSEEK-002: edit rules stay unchanged with --in outside paths"
+ck_has "read mode still denies all edits" '"edit":"deny"' "$perm_52r"
+ck_has "edit mode keeps exact repo-only edit rule" '"edit":{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}' "$perm_52e"
+end_case
+
+# 53 DEEPSEEK-002: permission-rejected message in delegate and critique.
+d53="$(new_case 53)"
+mkdir -p "$d53/kit" "$SB/repo/docs/dev"
+printf 'diff\n' > "$SB/repo/docs/dev/c53.diff"
+plan "$d53" "perm:external_directory|/tmp/*" ds-flash
+run_d "$d53" "$NOW" ds-flash "do step" --out out/c53.md --task C53
+st_53d=$?
+d53b="$(new_case 53b)"; plan "$d53b" "perm_nopath" ds-flash
+run_d "$d53b" "$NOW" ds-flash "do step" --out out/c53b.md --task C53B
+st_53b=$?
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d53/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 STUB_CALLS="$d53/calls-crit" STUB_PLAN="$d53/plan" \
+      "$WT/global/bin/critique" docs/dev/c53.diff --role dev --only ds-flash --task C53C ) >"$d53/c_stdout" 2>"$d53/c_stderr"
+st_53c=$?
+begin_case 53 "DEEPSEEK-002: permission-rejected reports tool and path in delegate and critique"
+ck "delegate exits non-zero" 1 "$st_53d"
+ck_has "delegate stdout shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$d53/stdout")"
+ck_has "delegate log Found shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$SB/repo/docs/logs/C53.md")"
+ck "delegate no-path exits non-zero" 1 "$st_53b"
+ck_has "delegate no-path reports permission rejected" "permission rejected" "$(cat "$d53b/stdout")"
+ck "critique exits non-zero" 1 "$st_53c"
+ck_has "critique stdout shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$d53/c_stdout")"
+ck_has "critique log Found shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$SB/repo/docs/logs/C53C.md")"
+end_case
+
+# 54 DEEPSEEK-002: timeout reports 'timed out after <N>s' in delegate and critique.
+d="$(new_case 54)"
+mkdir -p "$d/kit" "$SB/repo/docs/dev"
+printf 'diff\n' > "$SB/repo/docs/dev/c54.diff"
+plan "$d" "sleep:5" ds-flash
+run_d "$d" "$NOW" ds-flash "do step" --out out/c54.md --task C54 --timeout 1
+st_54d=$?
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=1 STUB_CALLS="$d/calls-crit" STUB_PLAN="$d/plan" \
+      "$WT/global/bin/critique" docs/dev/c54.diff --role dev --only ds-flash --task C54C ) >"$d/c_stdout" 2>"$d/c_stderr"
+st_54c=$?
+begin_case 54 "DEEPSEEK-002: timeout reports 'timed out after <N>s' in delegate and critique"
+ck "delegate timeout exits non-zero" 1 "$st_54d"
+ck_has "delegate stdout shows timed out after 1s" "timed out after 1s" "$(cat "$d/stdout")"
+ck_no "delegate stdout drops 'and was stopped'" "and was stopped" "$(cat "$d/stdout")"
+ck_has "delegate log Found shows timed out after 1s" "timed out after 1s" "$(cat "$SB/repo/docs/logs/C54.md")"
+ck "critique timeout exits non-zero" 1 "$st_54c"
+ck_has "critique stdout shows timed out after 1s" "timed out after 1s" "$(cat "$d/c_stdout")"
+ck_has "critique log Found shows timed out after 1s" "timed out after 1s" "$(cat "$SB/repo/docs/logs/C54C.md")"
+end_case
+
+# 55 DEEPSEEK-002: non-OpenCode alias with permission phrase + 429 is classified quota/blocked, not permission rejected; quota also wins for OpenCode aliases.
+d55="$(new_case 55)"
+mkdir -p "$d55/kit" "$SB/repo/docs/dev"
+printf 'diff\n' > "$SB/repo/docs/dev/c55.diff"
+plan "$d55" "quota:permission requested: external_directory (/tmp/*); auto-rejecting | Error: The user rejected permission to use this specific tool call. | 429 Too Many Requests" codex
+plan "$d55" "ok" luna-oc
+run_d "$d55" "$NOW" codex "do step" --fallback "luna-oc" --out out/c55.md --task C55
+st_55d=$?
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d55/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 STUB_CALLS="$d55/calls-crit" STUB_PLAN="$d55/plan" \
+      "$WT/global/bin/critique" docs/dev/c55.diff --role dev --only codex --task C55C ) >"$d55/c_stdout" 2>"$d55/c_stderr"
+st_55c=$?
+d55b="$(new_case 55b)"
+plan "$d55b" "quota:permission requested: external_directory (/tmp/*); auto-rejecting | Error: The user rejected permission to use this specific tool call. | 429 Too Many Requests" ds-flash
+plan "$d55b" "ok" luna-oc
+run_d "$d55b" "$NOW" ds-flash "do step" --fallback "luna-oc" --out out/c55b.md --task C55B
+st_55b=$?
+begin_case 55 "DEEPSEEK-002: permission phrase + 429 on non-OpenCode (and OpenCode) reports quota/blocked, not permission rejected"
+ck "codex delegate falls back and exits 0" 0 "$st_55d"
+ck_no "codex delegate stdout omits permission rejected" "permission rejected" "$(cat "$d55/stdout")"
+ck_has "codex delegate stdout shows quota blocked" "quota, blocked until" "$(cat "$d55/stdout")"
+ck "codex is blocked as quota" 0 "$(block_has "$d55" codex; echo $?)"
+ck "codex called once without temporary retry" "codex luna-oc" "$(calls_of "$d55")"
+ck "codex critique exits non-zero" 1 "$st_55c"
+ck_no "codex critique stdout omits permission rejected" "permission rejected" "$(cat "$d55/c_stdout")"
+ck "ds-flash with permission phrase + 429 falls back and exits 0" 0 "$st_55b"
+ck_no "ds-flash with 429 omits permission rejected" "permission rejected" "$(cat "$d55b/stdout")"
+ck_has "ds-flash with 429 shows quota blocked" "quota, blocked until" "$(cat "$d55b/stdout")"
+ck "ds-flash is blocked as quota" 0 "$(block_has "$d55b" ds-flash; echo $?)"
+end_case
+
+# 56 DEEPSEEK-002: refuse --in when granted folder is /, $HOME, or contains .env, suggest safe in-repo copy, and verify suggested copy is accepted.
+d56a="$(new_case 56a)"
+plan "$d56a" "ok" ds-flash
+run_d "$d56a" "$NOW" ds-flash "read root" --in "/" --out out/c56a.md --task C56A
+st_56a=$?
+
+d56b="$(new_case 56b)"
+mkdir -p "$d56b/fake-home"
+printf 'hi\n' > "$d56b/fake-home/notes.md"
+ln -s "$d56b/fake-home" "$d56b/home-link"
+plan "$d56b" "ok" ds-flash
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+      HOME="$d56b/home-link" KIT_HOME="$d56b/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" \
+      STUB_CALLS="$d56b/calls" STUB_PLAN="$d56b/plan" \
+      HERMES_HOME="$SB/isolated-hermes" \
+      "$DELEGATE" ds-flash "read home" --in "$d56b/fake-home" --out out/c56b.md --task C56B ) >"$d56b/stdout" 2>"$d56b/stderr"
+st_56b=$?
+
+d56c="$(new_case 56c)"
+mkdir -p "$d56c/env-dir"
+printf 'SECRET_TEST_TOKEN=never_print_this\n' > "$d56c/env-dir/.env"
+printf 'spec\n' > "$d56c/env-dir/spec.md"
+plan "$d56c" "ok" ds-flash
+run_d "$d56c" "$NOW" ds-flash "read env dir" --in "$d56c/env-dir/spec.md" --out out/c56c.md --task C56C
+st_56c=$?
+
+d56d="$(new_case 56d)"
+mkdir -p "$SB/repo/.scratch/in"
+cp "$d56c/env-dir/spec.md" "$SB/repo/.scratch/in/spec.md"
+plan "$d56d" "ok" ds-flash
+run_d "$d56d" "$NOW" ds-flash "read safe copy" --in "$SB/repo/.scratch/in/spec.md" --out out/c56d.md --task C56D
+st_56d=$?
+rm -rf "$SB/repo/.scratch"
+
+begin_case 56 "DEEPSEEK-002: refuse --in for /, \$HOME, and .env folders; suggest in-repo copy and accept it"
+ck "root --in exits non-zero" 1 "$st_56a"
+ck "root --in never calls model" "" "$(calls_of "$d56a")"
+ck_has "root refusal names / and reason root" "refusing --in /: granted folder / is root; copy the needed file to $SB/repo/.scratch/in/<file-you-need> and pass $SB/repo/.scratch/in/<file-you-need> instead" "$(cat "$d56a/stderr")"
+ck "home --in exits non-zero" 1 "$st_56b"
+ck "home --in never calls model" "" "$(calls_of "$d56b")"
+ck_has "home refusal names path and reason home" "refusing --in $d56b/fake-home: granted folder " "$(cat "$d56b/stderr")"
+ck_has "home refusal suggests in-repo copy" " is home; copy the needed file to $SB/repo/.scratch/in/<file-you-need> and pass $SB/repo/.scratch/in/<file-you-need> instead" "$(cat "$d56b/stderr")"
+ck "env-dir --in exits non-zero" 1 "$st_56c"
+ck "env-dir --in never calls model" "" "$(calls_of "$d56c")"
+ck_has "env-dir refusal names path and reason contains .env" "refusing --in $d56c/env-dir/spec.md: granted folder " "$(cat "$d56c/stderr")"
+ck_has "env-dir refusal suggests concrete in-repo copy" " is contains .env; copy the needed file to $SB/repo/.scratch/in/spec.md and pass $SB/repo/.scratch/in/spec.md instead" "$(cat "$d56c/stderr")"
+ck_no "env-dir refusal never leaks .env contents" "never_print_this" "$(cat "$d56c/stdout" "$d56c/stderr")"
+ck "suggested safe path exits 0" 0 "$st_56d"
+ck "suggested safe path calls ds-flash" "ds-flash" "$(calls_of "$d56d")"
+end_case
+
+# 57 DEEPSEEK-002: guard only OpenCode aliases (including --fallback), skip in-repo paths even with root .env, and refuse $HOME ancestors.
+printf 'REPO_SECRET=dont_leak\n' > "$SB/repo/.env"
+printf '# repo agents\n' > "$SB/repo/AGENTS.md"
+
+d57a="$(new_case 57a)"
+plan "$d57a" "ok" claude
+run_d "$d57a" "$NOW" claude "read repo file" --in "$SB/repo/AGENTS.md" --out out/c57a.md --task C57A
+st_57a=$?
+
+d57b="$(new_case 57b)"
+plan "$d57b" "ok" ds-flash
+run_d "$d57b" "$NOW" ds-flash "read repo file" --in "$SB/repo/AGENTS.md" --out out/c57b.md --task C57B
+st_57b=$?
+
+rm -f "$SB/repo/.env"
+
+d57c="$(new_case 57c)"
+plan "$d57c" "ok" claude
+run_d "$d57c" "$NOW" claude "fallback to opencode" --fallback "ds-flash" --in "$d56c/env-dir/spec.md" --out out/c57c.md --task C57C
+st_57c=$?
+
+d57d="$(new_case 57d)"
+mkdir -p "$d57d/parent/fake-home"
+printf 'top\n' > "$d57d/parent/top.txt"
+plan "$d57d" "ok" ds-flash
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+      HOME="$d57d/parent/fake-home" KIT_HOME="$d57d/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" \
+      STUB_CALLS="$d57d/calls" STUB_PLAN="$d57d/plan" \
+      HERMES_HOME="$SB/isolated-hermes" \
+      "$DELEGATE" ds-flash "read home ancestor" --in "$d57d/parent/top.txt" --out out/c57d.md --task C57D ) >"$d57d/stdout" 2>"$d57d/stderr"
+st_57d=$?
+
+begin_case 57 "DEEPSEEK-002: allow in-repo --in with root .env, scope guard to OpenCode aliases/--fallback, and refuse \$HOME ancestors"
+ck "claude with in-repo --in and root .env exits 0" 0 "$st_57a"
+ck "claude with in-repo --in calls claude" "claude" "$(calls_of "$d57a")"
+ck "ds-flash with in-repo --in and root .env exits 0" 0 "$st_57b"
+ck "ds-flash with in-repo --in calls ds-flash" "ds-flash" "$(calls_of "$d57b")"
+ck "claude with --fallback ds-flash and external .env --in exits non-zero" 1 "$st_57c"
+ck "claude with --fallback ds-flash never calls model on refusal" "" "$(calls_of "$d57c")"
+ck "file under \$HOME ancestor exits non-zero" 1 "$st_57d"
+ck "file under \$HOME ancestor never calls model" "" "$(calls_of "$d57d")"
+ck_has "\$HOME ancestor refusal uses reason home and suggests safe copy" " is home; copy the needed file to $SB/repo/.scratch/in/top.txt and pass $SB/repo/.scratch/in/top.txt instead" "$(cat "$d57d/stderr")"
 end_case
 
 say ""

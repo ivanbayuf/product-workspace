@@ -1,0 +1,568 @@
+Final review record for DEEPSEEK-002 guard round. Full change vs main below.
+
+Live #25 (worktree's own `bash global/bin/delegate`): ds-flash read-only with --in /Users/ivanbayu/code/deepseek002-live-probe.txt succeeded in 9s; output file contained: deepseek002 live probe line. (A first attempt via ~/.local/bin/delegate used main's old script and was rejected; that was a wrong tool path, not a code failure.)
+
+Guard: --in refused when granted folder is /, $HOME, or directly contains .env; message names a concrete file to pass instead. Case 56 added. Tests: 272/272, 28/28, 53/53, 33/33, pytest 22 passed (rerun by orchestrator).
+
+docs/logs/DEEPSEEK-002.md                  | 117 +++++++++++++++++
+ global/bin/critique                        |  34 +++--
+ global/bin/delegate                        |  29 +++--
+ global/bin/orca-kit-lib.sh                 | 142 ++++++++++++++++++++-
+ global/bin/tests/test-delegate-fallback.sh | 198 +++++++++++++++++++++++++++++
+ 5 files changed, 496 insertions(+), 24 deletions(-)
+
+Changes:
+
+docs/logs/DEEPSEEK-002.md
+@@ -0,0 +1,117 @@
++# DEEPSEEK-002 — OpenCode worker failures: allow `--in` reads, report the real cause
++
++## 2026-12-05 05:50 · orchestrator (OpenCode) · hy4-flash · Dev triage (Medium)
++- Read: `global/bin/orca-kit-lib.sh` (`opencode_perm_json`, `headless_cmd`, `run_limited`), `global/bin/delegate` (`attempt_run`, `ins`), `global/bin/critique`, `global/bin/tests/test-delegate-fallback.sh`, `global/bin/tests/test-round-limit.sh`; evidence run logs in `~/.config/orca-kit/runs/`
++- Did: created worktree `ivanbayuf/deepseek-002` off main @ b5b4f49; claimed five files with `tasklock.py`
++- Found (evidence and causes):
++  - 2026-12-02 20:37:21 `~/.config/orca-kit/runs/20261202-203721-91253-ds-flash.err`: `permission requested: external_directory (/tmp/*); auto-rejecting`, then `Error: The user rejected permission to use this specific tool call.` The run tried to read outside the repo; `delegate` reported only a generic failure.
++  - 2026-12-04 20:20 `docs/logs/AUDIT-001-FIX-PORT.md` critique (`no output`, 302s): cause = timeout. `DELEGATE_TIMEOUT=300`; `run_limited` TERM/KILLed the run at 300s (exit 142) before it wrote its output file, so `critique` saw an empty output and reported `no output`. No run log survives: `critique` calls `headless_cmd` with runlog `/dev/null` and does not capture stderr.
++  - 2026-12-04 21:20 `docs/logs/TASKLOCK-001.md` critique (`not a real critique`, 67s): cause = the model wrote output, but it had no valid `VERDICT:` / `===END===` marker, so `orca-kit-clean` marked it unusable and `critique` reported `not a real critique`. The underlying reason (permission refusal or other) is not recoverable: critique discards stderr and the run log, and no `.partial` file remains in the repo. This task makes that reason visible.
++- Decided: Medium — `agy-med` builds with `--fallback "agy-sonnet claude"` (agy-sonnet quota-blocked until ~2026-12-07 04:31Z). Change only failure reporting and the `--in` read allowlist; no other sandbox widening, no tokens/keys in output.
++- Next: build → run all `global/bin/tests/` scripts → PR; no merge to main
++- Status: in progress
++
++## 2026-12-05 12:58 · dev · agy-med · DEEPSEEK-002
++- Read: `docs/logs/DEEPSEEK-002.md`, `global/bin/orca-kit-lib.sh`, `global/bin/delegate`, `global/bin/critique`, `global/bin/tests/test-delegate-fallback.sh`
++- Did: verified existing worktree changes on `ivanbayuf/deepseek-002` (`opencode_perm_json` `--in` read allowlist, `opencode_perm_rejected_msg` + timeout reporting in `delegate` and `critique`, cases 50–54 in `test-delegate-fallback.sh`) and ran all `global/bin/tests/test-*.sh` scripts
++- Found: all 4 shell test suites pass (`test-delegate-fallback.sh`: 248/248, `test-delegate-newfile-guard.sh`: 28/28, `test-repo-guard.sh`: 53/53, `test-round-limit.sh`: 33/33); `test-notion-update-page.py` could not run (`pytest` not installed in environment)
++- Next: review & PR (not committed/pushed/merged)
++- Status: ready for review
++
++## 2026-12-05 12:58 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Task DEEPSEEK-002 (Dev triage Medium). Work only in /Users/ivanbayu/orca/workspaces/product-workspace/deepseek-002 (bran...
++- Read: see task log
++- Did: edited files; summary → /tmp/deepseek002-build-summary.md (3178 bytes, 124s)
++- Found: Files Changed
++- Decided: —
++- Next: dev owner reviews /tmp/deepseek002-build-summary.md and continues the pipeline
++- Status: done
++- Round: edit agy-med
++
++## 2026-12-05 06:00 · orchestrator (OpenCode) · hy4-flash · verification and PR
++- Read: full diff of orca-kit-lib.sh / delegate / critique; /tmp/deepseek002-build-summary.md
++- Found: reran all `global/bin/tests/`: `test-delegate-fallback.sh` 248/248 (cases 50–54 are the five new DEEPSEEK-002 cases), `test-delegate-newfile-guard.sh` 28/28, `test-repo-guard.sh` 53/53, `test-round-limit.sh` 33/33, `test-notion-update-page.py` 22 passed. The worker's note that pytest was unavailable was wrong in this run.
++- Decided: no separate review round was requested for this Medium task; `git diff --stat` = 4 scripts, 230 insertions / 22 deletions. Permission JSON adds only `--in` paths; edit rules and all other permissions unchanged. No tokens or keys printed.
++- Next: commit, push `ivanbayuf/deepseek-002`, open PR; no merge to main
++- Status: done
++
++## 2026-12-05 06:10 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · round 2 — blocking review fixes
++- Read: docs/dev/critiques/2026-12-05-claude-4.md ([BLOCKING] 1–2)
++- Did: `opencode_perm_json` now allows `<parent>/*` (logical, resolved, symlink parent) for `--in` files; permission-message detection gated to `luna-oc|ds-flash|glm-flash|glm` in delegate + critique, with `quota` winning on non-zero exit; cases 50–51 updated and case 55 added. Follow-ups untouched.
++- Found: real read-only `opencode run` showed exact-file allow was rejected with `permission requested: external_directory (/var/folders/.../tmp.*/*); auto-rejecting` — that is why files now use the parent glob. Sibling files in the parent folder become reachable. No live run after the parent-glob change. Tests: 259/259 + 28/28 + 53/53 + 33/33 + pytest 22 passed.
++- Decided: —
++- Next: re-review with `critique --prev docs/dev/critiques/2026-12-05-claude-4.md --only claude --role dev --task DEEPSEEK-002`
++- Status: done
++
++## 2026-12-05 06:15 · orchestrator (OpenCode) · hy4-flash · review closed
++- Read: docs/dev/critiques/2026-12-05-claude-5.md (`VERDICT: pass`, both blockers fixed, no new blocking issues)
++- Found: two follow-ups (parent grant can be very wide; success path has no live proof) added as to-dos #23/#25 alongside Ivan's #21 and #22. Reran every `global/bin/tests/` script: 259/259, 28/28, 53/53, 33/33, pytest 22 passed. `git diff --stat` for the round-2 delta: 5 files, 93 insertions / 18 deletions.
++- Decided: review passed on round 2. No merge to main.
++- Next: commit the round-2 edits and review artifacts to the PR branch and push
++- Status: done
++
++## 2026-12-05 13:03 · dev critique · claude sonnet · critique
++- Read: .pipeline/pending/DEEPSEEK-002.diff
++- Did: critique → docs/dev/critiques/2026-12-05-claude-4.md (43s)
++- Found: verdict: fail (0 blocking)
++- Decided: —
++- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
++- Status: done
++
++## 2026-12-05 13:10 · dev (round 2 fix) · agy-med · DEEPSEEK-002
++- Read: `docs/dev/critiques/2026-12-05-claude-4.md`, `global/bin/orca-kit-lib.sh`, `global/bin/delegate`, `global/bin/critique`, `global/bin/tests/test-delegate-fallback.sh`
++- Did:
++  1. Verified with one real read-only `opencode run` on an external file outside the repo and `/tmp` that exact-file `external_directory` rules are rejected (`permission requested: external_directory (<parent>/*); auto-rejecting`). Updated `opencode_perm_json` in `global/bin/orca-kit-lib.sh` to allow `<parent>/*` (logical and resolved parent, plus symlink target parent) for `--in` file inputs. Note: sibling files in that parent folder become reachable via `external_directory` read/bash rules.
++  2. Gated `opencode_perm_rejected_msg` to OpenCode aliases (`luna-oc|ds-flash|glm-flash|glm`) in both `global/bin/delegate` and `global/bin/critique`, and let `classify_err` (`quota`) win over permission-rejection in `delegate`.
++  3. Updated test cases 50–51 and added case 55 in `global/bin/tests/test-delegate-fallback.sh`.
++- Status: ready for re-review
++
++## 2026-12-05 13:12 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Round 2 fix for DEEPSEEK-002     same author model (agy-med). Work in /Users/ivanbayu/orca/workspaces/product-workspace/...
++- Read: see task log
++- Did: edited files; summary → /tmp/deepseek002-round2-summary.md (4513 bytes, 129s)
++- Found: Running the shell test suites in `global/bin/tests/` and waiting for `task-15` t
++- Decided: —
++- Next: dev owner reviews /tmp/deepseek002-round2-summary.md and continues the pipeline
++- Status: done
++- Round: edit agy-med
++
++## 2026-12-05 13:12 · dev critique · claude sonnet · critique
++- Read: .pipeline/pending/DEEPSEEK-002-r2.diff
++- Did: critique → docs/dev/critiques/2026-12-05-claude-5.md (29s)
++- Found: verdict: pass
++- Decided: —
++- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
++- Status: done
++
++## 2026-12-05 13:16 · dev (delegated) · opencode-go/deepseek-v4.1-flash · Read the file /Users/ivanbayu/code/deepseek002-live-probe.txt. Reply with exactly its first line, then a final line cont...
++- Read: /Users/ivanbayu/code/deepseek002-live-probe.txt
++- Did: failed after 6s → /tmp/deepseek002-live-out.md
++- Found: no output
++- Decided: —
++- Next: retry with another alias (see the step's SKILL.md §3 fallback list)
++- Status: failed
++
++## 2026-12-05 13:19 · dev (delegated) · opencode-go/deepseek-v4.1-flash · Read the file /Users/ivanbayu/code/deepseek002-live-probe.txt. Reply with exactly its first line, then a final line cont...
++- Read: /Users/ivanbayu/code/deepseek002-live-probe.txt
++- Did: wrote → /tmp/deepseek002-live-out2.md (28 bytes, 9s)
++- Found: deepseek002 live probe line
++- Decided: —
++- Next: dev owner reviews /tmp/deepseek002-live-out2.md and continues the pipeline
++- Status: done
++- Round: edit ds-flash
+  ... (17 additions truncated)
+  +117 -0
+
+global/bin/critique
+@@ -76,8 +76,8 @@ fi
+ log="$(task_log "$id")"
+ [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
+ 
+-outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts"
+-pids=""; outs=(); t0=$(date +%s)
++outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs"
++pids=""; outs=(); runlogs=(); errlogs=(); t0=$(date +%s)
+ for c in $critics; do
+   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
+   out="$outdir/$(today)-$c.md"; n=2
+@@ -103,10 +103,13 @@ Never invent facts, sources, or numbers. Mark unknowns as unknown.
+ Open and read the file under review before you answer. If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
+ Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
+ EOF
++  cstamp="$(date +%Y%m%d-%H%M%S)-$$-$c"
++  runlog="$KIT_HOME/runs/$cstamp-critique.log"
++  errlog="$KIT_HOME/runs/$cstamp-critique.err"
+   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
+-  else cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
+-  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) &
+-  pids="$pids $!"; outs+=("$c=$out")
++  else cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
++  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) 2>"$errlog" &
++  pids="$pids $!"; outs+=("$c=$out"); runlogs+=("$runlog"); errlogs+=("$errlog")
+   echo "▶ $c → ${out#$root/}"
+ done
+ 
+@@ -115,9 +118,12 @@ echo "Running in parallel…"
+ fail=0; i=0
+ for p in $pids; do
+   pair="${outs[$i]}"; c="${pair%%=*}"; out="${pair#*=}"
++  runlog="${runlogs[$i]}"; errlog="${errlogs[$i]}"
+   i=$((i+1))
+   ok=0
+-  if wait "$p" && [ -s "$out" ]; then
++  wait "$p"; st=$?
++  cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
++  if [ "$st" -eq 0 ] && [ -s "$out" ]; then
+     info="$("$(dirname "$0")/orca-kit-clean" "$out")"
+     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+     # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
+@@ -141,8 +147,20 @@ for p in $pids; do
+       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
+   else
+     [ -s "$out" ] || rm -f "$out"
+-    echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
+-    if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
++    c_perm_msg=""
++    case "$c" in
++      luna-oc|ds-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
++    esac
++    if [ "$st" -eq 142 ]; then
++      why="timed out after ${DELEGATE_TIMEOUT}s"
++      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
++    elif [ -n "$c_perm_msg" ]; then
++      why="$c_perm_msg"
++      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
++    else
++      echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
++      if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
++    fi
+     append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed after $(( $(date +%s) - t0 ))s" "$why" \
+       "rerun with another critic" "failed"
+     fail=$((fail+1))
+  +26 -8
+
+global/bin/delegate
+@@ -49,13 +49,14 @@ is_alias "$a" || usage
+ instr="$1"; shift || usage
+ [ -n "$instr" ] || usage
+ 
+-out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
++out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
+ while [ $# -gt 0 ]; do
+   case "$1" in
+     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
+     --task)      [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+     --role)      [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
+-    --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; shift 2 ;;
++    --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; ins_nl="${ins_nl:+$ins_nl
++}$2"; shift 2 ;;
+     --edit)      mode=edit; shift ;;
+     --redacted)  redacted=1; shift ;;
+     --web)       web=1; shift ;;
+@@ -97,6 +98,7 @@ for i in $ins; do
+   case "$i" in /*) iabs="$i" ;; *) iabs="$PWD/$i" ;; esac
+   [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
+ done
++guard_in_paths "$ins_nl"
+ rel="${outabs#$root/}"
+ 
+ # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
+@@ -353,7 +355,7 @@ attempt_run() {
+   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
+     ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
+   else
+-    ar_cmd="$(headless_cmd "$ar_alias" "$pf" "$ar_out" "$mode" "$ar_runlog")" || {
++    ar_cmd="$(headless_cmd "$ar_alias" "$pf" "$ar_out" "$mode" "$ar_runlog" "$ins_nl")" || {
+       A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
+       A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }
+   fi
+@@ -378,12 +380,21 @@ attempt_run() {
+   esac
+   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
+   A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
++  ar_perm_msg=""
++  case "$ar_alias" in
++    luna-oc|ds-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
++  esac
+   if [ "$A_ST" -eq 142 ]; then
+-    A_FAIL="timed out after ${tmo}s and was stopped"; A_CLASS=temporary
++    A_FAIL="timed out after ${tmo}s"; A_CLASS=temporary
+   elif [ "$A_ST" -ne 0 ]; then
+-    A_FAIL="exit $A_ST (limit, login, or model ID)"; A_CLASS="$(classify_err "$A_ERR")"
++    A_CLASS="$(classify_err "$A_ERR")"
++    if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then
++      A_FAIL="$ar_perm_msg"
++    else
++      A_FAIL="exit $A_ST (limit, login, or model ID)"
++    fi
+   elif [ ! -s "$ar_out" ]; then
+-    A_FAIL="no output"; A_CLASS=temporary
++    A_FAIL="${ar_perm_msg:-no output}"; A_CLASS=temporary
+   else
+     info="$("$(dirname "$0")/orca-kit-clean" "$ar_out")"
+     bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
+@@ -394,13 +405,13 @@ attempt_run() {
+     [ -n "$bm" ] && A_ACTUAL="$ar_alias ($bm)"
+     if [ "$mk" = failed ]; then
+       A_PARTIAL=1; A_CLASS=temporary
+-      A_FAIL="the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial"
++      A_FAIL="${ar_perm_msg:-the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial}"
+     elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
+       A_PARTIAL=1; A_CLASS=temporary
+-      A_FAIL="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
++      A_FAIL="${ar_perm_msg:-no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)}"
+     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
+       A_PARTIAL=1; A_CLASS=temporary
+-      A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
++      A_FAIL="${ar_perm_msg:-the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)}"
+     fi
+   fi
+   # Policy post-check: only for ds-flash builds without --allow-existing, regardless
+  +20 -9
+
+global/bin/orca-kit-lib.sh
+@@ -206,8 +206,100 @@ sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
+ 
+ json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
+ 
++opencode_in_folders() {
++  oc_in="${1:-}"
++  [ -n "$oc_in" ] || return 0
++  if [ -d "$oc_in" ]; then
++    oc_in_clean="${oc_in%/}"; [ -n "$oc_in_clean" ] || oc_in_clean="/"
++    oc_in_log="$(cd -L -- "$oc_in_clean" 2>/dev/null && pwd || true)"
++    if [ -z "$oc_in_log" ]; then
++      case "$oc_in_clean" in /*) oc_in_log="$oc_in_clean" ;; *) oc_in_log="$(pwd)/$oc_in_clean" ;; esac
++    fi
++    oc_in_real="$(cd -P -- "$oc_in_clean" 2>/dev/null && pwd -P || true)"
++    for oc_cand in "$oc_in_log" "$oc_in_real"; do
++      [ -n "$oc_cand" ] || continue
++      printf '%s\n' "$oc_cand"
++    done
++  else
++    oc_dir="$(dirname -- "$oc_in")"
++    oc_dir_log="$(cd -L -- "$oc_dir" 2>/dev/null && pwd || true)"
++    if [ -z "$oc_dir_log" ]; then
++      case "$oc_dir" in
++        /*) oc_dir_log="$oc_dir" ;;
++        .)  oc_dir_log="$(pwd)" ;;
++        *)  oc_dir_log="$(pwd)/$oc_dir" ;;
++      esac
++    fi
++    oc_dir_real="$(cd -P -- "$oc_dir" 2>/dev/null && pwd -P || true)"
++    for oc_dc in "$oc_dir_log" "$oc_dir_real"; do
++      [ -n "$oc_dc" ] || continue
++      printf '%s\n' "$oc_dc"
++    done
++    if [ -L "$oc_in" ]; then
++      oc_sym_t="$(readlink -- "$oc_in" 2>/dev/null || true)"
++      if [ -n "$oc_sym_t" ] && [ ! -d "$oc_in" ]; then
++        case "$oc_sym_t" in /*) ;; *) oc_sym_t="${oc_dir_real:-$oc_dir_log}/$oc_sym_t" ;; esac
++        oc_td_real="$(cd -P -- "$(dirname -- "$oc_sym_t")" 2>/dev/null && pwd -P || true)"
++        if [ -n "$oc_td_real" ]; then
++          printf '%s\n' "$oc_td_real"
++        fi
++      fi
++    fi
++  fi
++}
++
++opencode_in_suggest() {
++  oc_prefix="${1%/}"
++  oc_sug=""
++  for oc_f in "$oc_prefix"/*; do
++    [ -f "$oc_f" ] || continue
++    oc_base="${oc_f##*/}"
++    case "$oc_base" in .*|.env) continue ;; esac
++    oc_sug="$oc_f"
++    break
++  done
++  [ -n "$oc_sug" ] || oc_sug="$oc_prefix/<file-you-need>"
++  printf '%s' "$oc_sug"
++}
++
++guard_in_paths() {
++  oc_ins_list="${1:-}"
++  [ -n "$oc_ins_list" ] || return 0
++  oc_home_clean="${HOME%/}"
++  oc_home_log=""
++  oc_home_real=""
++  if [ -n "$HOME" ]; then
++    [ -n "$oc_home_clean" ] || oc_home_clean="/"
++    oc_home_log="$(cd -L -- "$oc_home_clean" 2>/dev/null && pwd || printf '%s' "$oc_home_clean")"
++    oc_home_real="$(cd -P -- "$oc_home_clean" 2>/dev/null && pwd -P || printf '%s' "$oc_home_clean")"
++  fi
++  while IFS= read -r oc_in; do
++    [ -n "$oc_in" ] || continue
++    while IFS= read -r oc_cand; do
++      [ -n "$oc_cand" ] || continue
++      oc_reason=""
++      if [ "$oc_cand" = "/" ]; then
++        oc_reason="root"
++      elif [ -n "$HOME" ] && { [ "$oc_cand" = "$oc_home_clean" ] || [ "$oc_cand" = "$oc_home_log" ] || [ "$oc_cand" = "$oc_home_real" ]; }; then
++        oc_reason="home"
++      elif [ -f "$oc_cand/.env" ]; then
++        oc_reason="contains .env"
++      fi
++      if [ -n "$oc_reason" ]; then
++        oc_sug="$(opencode_in_suggest "$oc_cand")"
++        die "refusing --in $oc_in: granted folder $oc_cand is $oc_reason; pass $oc_sug instead"
++      fi
++    done <<EOF_DIRS
++$(opencode_in_folders "$oc_in")
++EOF_DIRS
++  done <<EOF_INS
++$oc_ins_list
++EOF_INS
++}
++
+ opencode_perm_json() {
+   oc_mode="${1:-read}"
++  oc_ins="${2:-}"
+   oc_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+   oc_root="${oc_top:-$(pwd)}"
+   oc_root_real="$(cd "$oc_root" 2>/dev/null && pwd -P || printf '%s' "$oc_root")"
+@@ -216,26 +308,42 @@ opencode_perm_json() {
+   case "$oc_global" in */global/process) oc_global="${oc_global%/process}" ;; esac
+   oc_tmp="${TMPDIR:-}"; oc_tmp="${oc_tmp%/}"
+   oc_ext=""
++  oc_add_ext() {
++    oc_entry="\"$(json_esc "$1")\":\"allow\""
++    case ",$oc_ext," in *,"$oc_entry",*) return 0 ;; esac
++    oc_ext="${oc_ext:+$oc_ext,}$oc_entry"
++  }
+   for oc_p in "$oc_global" "/tmp" "$oc_tmp"; do
+     [ -n "$oc_p" ] || continue
+     oc_pr="$(cd "$oc_p" 2>/dev/null && pwd -P || true)"
+     for oc_cand in "$oc_p" "$oc_pr"; do
+       [ -n "$oc_cand" ] || continue
+-      oc_entry="\"$(json_esc "$oc_cand")/*\":\"allow\""
+-      case ",$oc_ext," in *,"$oc_entry",*) continue ;; esac
+-      oc_ext="${oc_ext:+$oc_ext,}$oc_entry"
++      oc_add_ext "$oc_cand/*"
+     done
+   done
+-  [ -d /private/tmp ] && case ",$oc_ext," in *,'"/private/tmp/*":"allow"',*) ;; *) oc_ext="$oc_ext,\"/private/tmp/*\":\"allow\"" ;; esac
++  [ -d /private/tmp ] && oc_add_ext "/private/tmp/*"
+   oc_gcd="$(git -C "$oc_root" rev-parse --git-common-dir 2>/dev/null || true)"
+   if [ -n "$oc_gcd" ]; then
+     case "$oc_gcd" in /*) ;; *) oc_gcd="$oc_root/$oc_gcd" ;; esac
+     oc_gcd="$(cd "$oc_gcd" 2>/dev/null && pwd -P || printf '%s' "${oc_gcd%/}")"
+     case "$oc_gcd" in
+       "$oc_root_real"|"$oc_root_real"/*) ;;
+-      *) oc_ext="$oc_ext,\"$(json_esc "$oc_gcd")/*\":\"allow\"" ;;
++      *) oc_add_ext "$oc_gcd/*" ;;
+     esac
+   fi
++  if [ -n "$oc_ins" ]; then
++    while IFS= read -r oc_in; do
++      [ -n "$oc_in" ] || continue
++      while IFS= read -r oc_cand; do
++        [ -n "$oc_cand" ] || continue
++        [ "$oc_cand" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_cand/*"
++      done <<EOF_DIRS
++$(opencode_in_folders "$oc_in")
++EOF_DIRS
++    done <<EOF
++$oc_ins
++EOF
++  fi
+   if [ "$oc_mode" = edit ]; then
+     if [ -n "$oc_top" ]; then
+       oc_edit='{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}'
+@@ -257,7 +365,7 @@ opencode_perm_json() {
+ }
+ 
+ headless_cmd() {
+-  a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"
++  a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; ins_arg="${6:-}"
+   q_pf="$(sq "$pf")"; q_out="$(sq "$out")"; q_rl="$(sq "$rl")"
+   p="\"\$(cat -- '$q_pf')\""
+   if [ "$mode" = edit ]; then
+@@ -305,11 +413,31 @@ headless_cmd() {
+         glm-flash) oc_m="$M_GLM_FLASH" ;;
+         glm)       oc_m="$M_GLM" ;;
+       esac
+-      printf '%s\n' "OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode")")' opencode run --model $oc_m $p > '$q_out'" ;;
++      printf '%s\n' "OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode" "$ins_arg")")' opencode run --model $oc_m $p > '$q_out'" ;;
+     *)           return 1 ;;
+   esac
+ }
+ 
++# Extract a concise permission-rejection message from OpenCode runlog+stderr output.
++opencode_perm_rejected_msg() {
++  case "$1" in
++    *"The user rejected permission to use this specific tool call"*)
++      pr_line="$(printf '%s\n' "$1" | grep -E 'permission requested: [^[:space:]]+ \(.*\); auto-rejecting' | tail -n 1)"
++      if [ -n "$pr_line" ]; then
++        pr_tool="$(printf '%s\n' "$pr_line" | sed -nE 's/.*permission requested: ([^[:space:]]+) \((.*)\); auto-rejecting.*/\1/p')"
++        pr_path="$(printf '%s\n' "$pr_line" | sed -nE 's/.*permission requested: ([^[:space:]]+) \((.*)\); auto-rejecting.*/\2/p')"
++        if [ -n "$pr_tool" ] && [ -n "$pr_path" ]; then
++          printf 'permission rejected: %s %s\n' "$pr_tool" "$pr_path"
++          return 0
++        fi
++      fi
++      printf 'permission rejected\n'
++      return 0
++      ;;
++  esac
++  return 1
++}
++
+ # Find the task log: explicit id, else the most recently changed log in this repo.
+ task_log() {
+   root="$(repo_root)"; id="$1"
+  +135 -7
+
+global/bin/tests/test-delegate-fallback.sh
+@@ -54,6 +54,14 @@ case "$mode" in
+   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+   needlog:*) [ -f "${mode#needlog:}" ] || { echo "stub: task log missing at run time" >&2; exit 2; }
+            printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
++  sleep:*) sleep "${mode#sleep:}" ;;
++  perm_nopath)
++           printf 'Error: The user rejected permission to use this specific tool call.\n' >&2
++           exit 1 ;;
++  perm:*)  p_rest="${mode#perm:}"
++           p_tool="${p_rest%%|*}"; p_path="${p_rest#*|}"
++           printf 'permission requested: %s (%s); auto-rejecting\nError: The user rejected permission to use this specific tool call.\n' "$p_tool" "$p_path" >&2
++           exit 1 ;;
+   *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
+ esac
+ EOS
+@@ -935,6 +943,196 @@ ck_has "symlinked non-git edit allows logical path" "\"${link_log_49#/}/*\":\"al
+ ck_has ".git dir edit mode denies edits" '"edit":"deny"' "$perm_49git"
+ end_case
+ 
++# 50 DEEPSEEK-002: --in paths outside the repo (file, folder, relative, symlink) are allowed in external_directory.
++d="$(new_case 50)"
++mkdir -p "$d/bin" "$d/kit" "$d/outside-real/sub" "$d/outside-folder"
++printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
++printf 'secret-free input\n' > "$d/outside-real/sub/spec.md"
++ln -s "$d/outside-real" "$d/outside-link"
++ln -s "$d/outside-folder" "$d/outside-folder-link"
++cat > "$d/bin/opencode" <<'EOS'
++#!/bin/sh
++printf '%s\n' "$OPENCODE_PERMISSION" > "$MOCK_OC_PERM_OUT"
++printf '# done\n\nRead inputs.\n\n===END===\n'
++EOS
++chmod +x "$d/bin/opencode"
++out_f_dir_real_50="$(cd -P "$d/outside-real/sub" && pwd -P)"
++out_f_dir_log_50="$(cd -L "$d/outside-link/sub" && pwd)"
++out_d_real_50="$(cd -P "$d/outside-folder" && pwd -P)"
++rel_in_50="../c50/outside-link/sub/spec.md"
++( cd "$SB/repo" &&
++  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
++      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d/kit" PATH="$d/bin:$PATH" MOCK_OC_PERM_OUT="$d/perm50.json" \
++      "$DELEGATE" ds-flash "read external" --in "$rel_in_50" --in "$d/outside-folder-link" --in "$d/outside-folder-link" --out out/c50.md --task C50 ) >"$d/stdout" 2>"$d/stderr"
++st_50=$?
++py_50="$(python3 -c 'import json,sys
++raw=open(sys.argv[1]).read()
++d=json.loads(raw)
++ext=d["external_directory"]
++assert ext.get(sys.argv[2]+"/*")=="allow", ("missing resolved file parent/*", sys.argv[2]+"/*", ext)
++assert ext.get(sys.argv[3]+"/*")=="allow", ("missing logical file parent/*", sys.argv[3]+"/*", ext)
++assert ext.get(sys.argv[4]+"/*")=="allow", ("missing dir/*", sys.argv[4]+"/*", ext)
++assert ext.get(sys.argv[4]) is None, ("dir without /* should not be added", ext)
++assert raw.count(sys.argv[4]+"/*")==1, ("duplicate dir/* entry", raw)
++print("ok")' "$d/perm50.json" "$out_f_dir_real_50" "$out_f_dir_log_50" "$out_d_real_50" 2>&1 || true)"
++begin_case 50 "DEEPSEEK-002: --in outside file and folder (relative + symlink) added to external_directory"
++ck "delegate with --in exits 0" 0 "$st_50"
++ck "OPENCODE_PERMISSION has file parent/* (logical+resolved), resolved dir/*, and no duplicates" "ok" "$py_50"
++end_case
++
++# 51 DEEPSEEK-002: non---in outside paths are still rejected; critique adds no external_directory entries.
++d="$(new_case 51)"
++mkdir -p "$d/kit" "$d/allowed-in" "$d/not-allowed-out"
++printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
++printf 'x\n' > "$d/allowed-in/a.md"
++printf 'y\n' > "$d/not-allowed-out/b.md"
++cmd_51d="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null "'"$d"'/allowed-in/a.md"')"
++cmd_51c="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
++begin_case 51 "DEEPSEEK-002: non---in outside path stays absent and critique gains no external_directory"
++ck_has "allowed --in file parent/* is present" "\"$d/allowed-in/*\":\"allow\"" "$cmd_51d"
++ck_no "non---in outside dir is absent" "not-allowed-out" "$cmd_51d"
++ck_no "critique (no --in) omits allowed-in" "allowed-in" "$cmd_51c"
++end_case
++
++# 52 DEEPSEEK-002: edits outside the repo are still denied even with --in outside paths.
++d="$(new_case 52)"
++mkdir -p "$d/kit" "$d/outside-edit-check"
++printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
++printf 'x\n' > "$d/outside-edit-check/f.md"
++perm_52r="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json read "'"$d"'/outside-edit-check/f.md"')"
++perm_52e="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit "'"$d"'/outside-edit-check/f.md"')"
++begin_case 52 "DEEPSEEK-002: edit rules stay unchanged with --in outside paths"
++ck_has "read mode still denies all edits" '"edit":"deny"' "$perm_52r"
++ck_has "edit mode keeps exact repo-only edit rule" '"edit":{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}' "$perm_52e"
++end_case
++
++# 53 DEEPSEEK-002: permission-rejected message in delegate and critique.
++d53="$(new_case 53)"
++mkdir -p "$d53/kit" "$SB/repo/docs/dev"
++printf 'diff\n' > "$SB/repo/docs/dev/c53.diff"
++plan "$d53" "perm:external_directory|/tmp/*" ds-flash
++run_d "$d53" "$NOW" ds-flash "do step" --out out/c53.md --task C53
++st_53d=$?
++d53b="$(new_case 53b)"; plan "$d53b" "perm_nopath" ds-flash
++run_d "$d53b" "$NOW" ds-flash "do step" --out out/c53b.md --task C53B
++st_53b=$?
++( cd "$SB/repo" &&
++  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
++      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d53/kit" DELEGATE_TEST_RUN="$STUB" \
++      DELEGATE_TIMEOUT=10 STUB_CALLS="$d53/calls-crit" STUB_PLAN="$d53/plan" \
++      "$WT/global/bin/critique" docs/dev/c53.diff --role dev --only ds-flash --task C53C ) >"$d53/c_stdout" 2>"$d53/c_stderr"
++st_53c=$?
++begin_case 53 "DEEPSEEK-002: permission-rejected reports tool and path in delegate and critique"
++ck "delegate exits non-zero" 1 "$st_53d"
++ck_has "delegate stdout shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$d53/stdout")"
++ck_has "delegate log Found shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$SB/repo/docs/logs/C53.md")"
+
+... (more changes truncated)
+  +91 -0
+[full diff: rtk git diff --no-compact]

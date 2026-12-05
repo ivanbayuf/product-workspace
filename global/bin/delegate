@@ -49,13 +49,14 @@ is_alias "$a" || usage
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 
-out=""; id=""; r=""; ins=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
+out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
     --task)      [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
     --role)      [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
-    --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; shift 2 ;;
+    --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; ins_nl="${ins_nl:+$ins_nl
+}$2"; shift 2 ;;
     --edit)      mode=edit; shift ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
@@ -97,6 +98,7 @@ for i in $ins; do
   case "$i" in /*) iabs="$i" ;; *) iabs="$PWD/$i" ;; esac
   [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
 done
+guard_in_paths "$ins_nl" "$a $fbl"
 rel="${outabs#$root/}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
@@ -353,7 +355,7 @@ attempt_run() {
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
     ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
   else
-    ar_cmd="$(headless_cmd "$ar_alias" "$pf" "$ar_out" "$mode" "$ar_runlog")" || {
+    ar_cmd="$(headless_cmd "$ar_alias" "$pf" "$ar_out" "$mode" "$ar_runlog" "$ins_nl")" || {
       A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
       A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }
   fi
@@ -378,12 +380,21 @@ attempt_run() {
   esac
   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
   A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
+  ar_perm_msg=""
+  case "$ar_alias" in
+    luna-oc|ds-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
+  esac
   if [ "$A_ST" -eq 142 ]; then
-    A_FAIL="timed out after ${tmo}s and was stopped"; A_CLASS=temporary
+    A_FAIL="timed out after ${tmo}s"; A_CLASS=temporary
   elif [ "$A_ST" -ne 0 ]; then
-    A_FAIL="exit $A_ST (limit, login, or model ID)"; A_CLASS="$(classify_err "$A_ERR")"
+    A_CLASS="$(classify_err "$A_ERR")"
+    if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then
+      A_FAIL="$ar_perm_msg"
+    else
+      A_FAIL="exit $A_ST (limit, login, or model ID)"
+    fi
   elif [ ! -s "$ar_out" ]; then
-    A_FAIL="no output"; A_CLASS=temporary
+    A_FAIL="${ar_perm_msg:-no output}"; A_CLASS=temporary
   else
     info="$("$(dirname "$0")/orca-kit-clean" "$ar_out")"
     bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
@@ -394,13 +405,13 @@ attempt_run() {
     [ -n "$bm" ] && A_ACTUAL="$ar_alias ($bm)"
     if [ "$mk" = failed ]; then
       A_PARTIAL=1; A_CLASS=temporary
-      A_FAIL="the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial"
+      A_FAIL="${ar_perm_msg:-the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial}"
     elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
       A_PARTIAL=1; A_CLASS=temporary
-      A_FAIL="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
+      A_FAIL="${ar_perm_msg:-no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)}"
     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
       A_PARTIAL=1; A_CLASS=temporary
-      A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
+      A_FAIL="${ar_perm_msg:-the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)}"
     fi
   fi
   # Policy post-check: only for ds-flash builds without --allow-existing, regardless
