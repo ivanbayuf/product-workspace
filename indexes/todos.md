@@ -3,7 +3,6 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
-- [ ] #29 DEV-023 follow-up: move the product-workspace tier list into SKILL.md §8 'product-workspace routing' and make AGENTS.md point to it · added:2026-12-05 · via:cli
 
 ## Done
 - [x] #28 [DEEPSEEK-002] review follow-up: check .scratch/ is ignored before suggesting a copy there · added:2026-12-05 · via:orca · done:2026-12-05 · auto
