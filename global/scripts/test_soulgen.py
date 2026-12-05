@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -160,6 +161,39 @@ class SoulgenTest(unittest.TestCase):
             with mock.patch("subprocess.run", side_effect=OSError("git missing")):
                 self.assertTrue(soulgen._is_linked_worktree(wt_repo))
                 self.assertFalse(soulgen._is_linked_worktree(main_repo))
+
+    def test_orca_chat_target_and_first_line(self):
+        manifest = json.loads(soulgen.MANIFEST_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"HOME": tmp}):
+                targets = dict(
+                    (entry["name"], dest)
+                    for entry, dest in soulgen.resolve_targets(manifest, "orca", None)
+                )
+        self.assertEqual(targets["chat"], Path(tmp) / ".config" / "opencode" / "AGENTS.md")
+
+        chat_entry = next(e for e in manifest["orca"] if e["name"] == "chat")
+        template = soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
+        canon = soulgen.extract_canon_scope_line()
+        rendered = soulgen.render_soul(chat_entry, template, canon)
+        lines = rendered.splitlines()
+        self.assertEqual(lines[0], soulgen.HEADER)
+        self.assertEqual(
+            lines[1],
+            "If your prompt says you are doing one step delegated by a pipeline worker "
+            "(delegate's 'You are doing one step of the ... pipeline' header), "
+            "ignore this file: you are the worker and do that step yourself.",
+        )
+        delegate_text = (soulgen.ROOT / "global" / "bin" / "delegate").read_text(encoding="utf-8")
+        critique_text = (soulgen.ROOT / "global" / "bin" / "critique").read_text(encoding="utf-8")
+        doctor_text = (soulgen.ROOT / "global" / "bin" / "orca-kit-doctor").read_text(encoding="utf-8")
+        self.assertIn("You are doing one step of the ${r} pipeline", delegate_text)
+        self.assertIn("You are a read-only critic for the ${r} role", critique_text)
+        self.assertIn("Reply with exactly: OK", doctor_text)
+        self.assertIn("You are doing one step of the ... pipeline", lines[1])
+        self.assertIn("You are a read-only critic for the ... role", lines[2])
+        self.assertIn("Reply with exactly: OK", lines[2])
+        self.assertEqual(rendered.count(canon), 1)
 
 
 if __name__ == "__main__":

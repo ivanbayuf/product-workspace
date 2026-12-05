@@ -1,0 +1,65 @@
+# PIPE-046 — plain Orca chat orchestrator SOUL in souls.json
+
+Status: done — PR open, review pass (user said go; Medium tier, product-workspace routing). Final closing entry below.
+
+## 2026-12-05 — pre-flight / triage
+
+Restatement: add a generated `~/.config/opencode/AGENTS.md` "chat" SOUL for plain Orca chats so every opencode session on this Mac gets orchestrator rules at startup and stops editing files in place.
+
+Triage: `[Workspace / medium (agy-med)] — multi-file: global/bots/souls.json, global/scripts/soulgen.py, global/scripts/test_soulgen.py; route: product-workspace routing (one edit worker + one read-only review).`
+
+Worktree: `/private/tmp/pw-046`, branch `dev/pipe-046-chat-soul` off `main` (repo-guard skipped: Orca session).
+
+Done when: PR open (not merged), review pass, this log written, report has PR link + rendered file's first 10 lines.
+
+## 2026-12-05 — edit worker (agy-med) + review
+
+Round 1: `agy-med` edited the three target files. Review `claude` (`docs/dev/critiques/2026-12-05-claude-8.md`) returned fail with one `[BLOCKING]` issue: headless `critique` prompts also load `~/.config/opencode/AGENTS.md` via `opencode run` and were not exempted, so they would be told they are orchestrators who must never review.
+
+Round 2 (Standing Rule #12, same model, blocking only): `agy-med` kept the required first line verbatim and added a `second_line` exempting other headless pipeline/diagnostic prompts, with a test reading the real headers in `global/bin/delegate`, `global/bin/critique` and `global/bin/orca-kit-doctor`. First review attempt failed only on a missing finish marker (content was `VERDICT: pass`); rerun `claude` (`docs/dev/critiques/2026-12-05-claude-9.md`) returned `VERDICT: pass`, no new `[BLOCKING]` issues.
+
+Verification (worker, confirmed by orchestrator): `9 passed in 0.22s`; soulgen write + `--check --out-dir /tmp/soulgen-final` exit 0 for all six entries including `chat`; bad-input case `--check --out-dir /tmp/soulgen-final-missing` exit 1 with `DRIFT` diffs including `chat`. Live `~/.config/opencode/AGENTS.md` was not written.
+
+Follow-ups (Standing Rule #12) added to the shared to-do list: #34 (back up or merge hand-written config before the post-merge soulgen run), #35 (live smoke test of the exemption).
+
+## 2026-12-05 16:39 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Read /private/tmp/pipe-046-spec.md in full and follow it exactly as your worker spec for the PIPE-046 edit step. Reprodu...
+- Read: /private/tmp/pipe-046-spec.md
+- Did: edited files; summary → docs/dev/PIPE-046-edit.md (4578 bytes, 95s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-edit.md and continues the pipeline
+- Status: done
+- Round: edit agy-med
+
+## 2026-12-05 16:40 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-8.md (39s)
+- Found: verdict: fail (0 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 16:42 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Read /private/tmp/pipe-046-round2.md in full and follow it exactly: fix ONLY the [BLOCKING] issue from the round-1 revie...
+- Read: /private/tmp/pipe-046-round2.md
+- Did: edited files; summary → docs/dev/PIPE-046-round2.md (5941 bytes, 86s)
+- Found: Reproduction (before fix)
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-round2.md and continues the pipeline
+- Status: done
+- Round: edit agy-med
+
+## 2026-12-05 16:43 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046.diff
+- Did: critique failed after 30s
+- Found: not a real critique (kept as docs/dev/critiques/2026-12-05-claude-9.md.partial)
+- Decided: —
+- Next: rerun with another critic
+- Status: failed
+
+## 2026-12-05 16:44 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-9.md (35s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
