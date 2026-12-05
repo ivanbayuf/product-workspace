@@ -5,6 +5,10 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 ## Calling pipeline workers
 
 - All pipeline workers go through `delegate`; aliases and model IDs come from `global/config/models.env`.
+- Dev failing-test fix template: `delegate <alias> "Fix: <failure>" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback "<§3 fallback list>"`
+- Chained fix + review diff + Minor review in one shell call: `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
+- `agy-neon` read-only rejection on `--edit` prints `error: agy-neon can only run read-only steps here`.
+- `delegate --edit` enforces `repo-guard check`: exit 2 → exit 9 with bind command and no model runs; exits 3/4/5 pass through; `--no-guard` bypasses and prints bypass. `repo-guard bind` command forms: `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` (exit 2 → exit 9) and `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`.
 - If a worker's DIFF comes back truncated mid-hunk or malformed, do not ask it to 'continue the diff' — it repeats the same malformed hunk. Ask for the complete fixed FILE instead, verify it compiles/behaves, then generate the diff yourself from the two versions. The worker still authors the change; the diff is presentation.
 - NEVER send a worker only a code SLICE when asking it to output a full corrected file: it hallucinates the unseen parts and silently drops most of the file (an 8KB response vs a 17KB original). Send the COMPLETE source and require byte-for-byte fidelity elsewhere; verify with a full-file diff before accepting.
 

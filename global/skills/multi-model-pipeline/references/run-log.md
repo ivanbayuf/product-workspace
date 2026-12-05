@@ -7,7 +7,7 @@ Script & subcommands: `~/code/product-workspace/global/skills/multi-model-pipeli
 - .pipeline/state.json: latest state of every step, overwritten after each run
 - .pipeline/runs.jsonl: one line per run, append-only, never edited
 - .pipeline/parked/<run_id>.json: saved state of a parked step (see section 5)
-- .pipeline/pending/<run_id>.diff: saved review diff for `critique` (record only, never applied, not sha256-checked on ship)
+- .pipeline/pending/<run_id>.diff: saved before asking approval as review diff for `critique` (record only, never applied, not sha256-checked on ship)
 
 state.json, one entry per step, or per item where a step works per screen or per feature:
 
@@ -61,7 +61,8 @@ Rules:
   (ITEM_COMPONENT_RE = `^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`).
 - append-run OVERWRITES run_id and time on an existing state entry, so a resumed entry
   always carries the completing run's ID, not the park run's.
-- `--edit` changes are already in the working tree before `append-run` (append-run records the output file's hash, and runs.jsonl is append-only). `.pipeline/pending/<run_id>.diff` is a review record only, never applied.
+- Never log an output that was not produced, even in a simulation (`outputs: []`, `output_hash: null`).
+- `--edit` changes are already in the working tree before `append-run` (append-run records the output file's hash, and runs.jsonl is append-only). `.pipeline/pending/<run_id>.diff` is saved before asking approval as a review record only, never applied, not sha256-checked on ship.
 - Every approved artifact has its own state entry, including its own approval (full/diff) recorded at setup time.
 - Run IDs are unique across BOTH runs.jsonl and state.json; a run-id generator that reads only runs.jsonl reuses IDs whenever runs.jsonl is missing or younger than state.json.
 - status reads state.json and computes staleness on the fly.

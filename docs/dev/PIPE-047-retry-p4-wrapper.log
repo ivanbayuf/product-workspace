@@ -1,0 +1,7 @@
+WIB 2026-12-05 23:38:09 === scenario 10 new (p4, ds-flash, limit 600s) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 600s) → docs/dev/route-10-new-p4.md
+✓ ds-flash done in 141s → docs/dev/route-10-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+WIB 2026-12-05 23:40:30 RESULT scenario=10 side=new alias=ds-flash limit=600s rc=0 duration=141s bytes=453 marker=none out=docs/dev/route-10-new-p4.md
+WIB 2026-12-05 23:40:30 STOP: scenario 10 new did not produce a complete valid output; no model switch, no further scenarios.
+RETRY_RC=1
+WRAPPER_RC=1

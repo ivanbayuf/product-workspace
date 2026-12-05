@@ -13,12 +13,12 @@ Use when the user orders a full dry run to verify the pipeline tooling. The rule
 For each step in .pipeline/dry-run.md (saved there BEFORE acting):
 - Run exactly what the step says. Steps that park a model failure use the section 4 prompt format verbatim and save the prompt in the parked file (--prompt); verify the parked file's prompt contains the required phrases before judging the step.
 - A 'choose N!' step is a real resume of the parked run plus the worker's real execution (agy fix loop, real review) — simulate only the failure, never the work.
-- After each step: append one observation line to .pipeline/observations.jsonl: {expected, happened, classification} where classification is 'match', 'code bug in pipeline-log.py', or 'skill-following issue'. Say pass/fail for the step in the reply, then stop if the user ordered step-by-step stops.
+- After each step: append one observation line to .pipeline/observations.jsonl: {expected, happened, classification} where classification is 'match', 'code bug in pipeline-log.py', 'skill-following issue', or 'to classify after run'. Say pass/fail for the step in the reply, then stop if the user ordered step-by-step stops.
 
 ## After the run
 
 1. List every observations.jsonl line split into: code bugs vs skill-following issues (matches omitted or noted as clean).
-2. Never patch code or SKILL.md mid-run; fixes come only after the user approves the split.
+2. Never patch code or SKILL.md mid-run; fixes come only after the user approves the split (code via Dev pipeline, fixing `pipeline-log.py` in place rather than appending an `'UPDATE:'` note; skill issues as PROPOSED `SKILL.md` wording — never edit `SKILL.md` without approval), then rerun from scratch.
 3. End with one short summary: what was fixed this round, test counts, review verdict, and the dry run's checks as pass/fail.
 
 ## Recurrent checks worth seeding

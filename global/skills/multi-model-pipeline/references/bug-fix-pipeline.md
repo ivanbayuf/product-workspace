@@ -5,7 +5,7 @@ Applies to every bug (1-line CSS typo to cross-layer auth failure); never skip. 
 ## Stage 0: Route check
 
 1. `delegate --edit` enforces `repo-guard check` (`SKILL.md §6 #10`); non-zero exits stop repo work.
-2. Owning phase from `state.json`: `ui.*` → UI, `dev.*` → Dev; else classify from bug text.
+2. Owning phase from `state.json`: `ui.*` → UI, `dev.*` → Dev; only with no current phase classify from bug text alone.
 3. Load symptom, file/line if known, and violated pilot or approved artifact.
 
 ## Stage 1: Triage (one line per tier, before any worker runs)

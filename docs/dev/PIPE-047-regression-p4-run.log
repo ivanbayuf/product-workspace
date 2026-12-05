@@ -1,0 +1,70 @@
+=== scenario 1 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-1-old-p4.md
+✓ ds-flash done in 31s → docs/dev/route-1-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 1 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-1-new-p4.md
+✓ ds-flash done in 25s → docs/dev/route-1-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 2 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-2-old-p4.md
+✓ ds-flash done in 50s → docs/dev/route-2-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 2 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-2-new-p4.md
+✓ ds-flash done in 79s → docs/dev/route-2-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 3 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-3-old-p4.md
+✓ ds-flash done in 63s → docs/dev/route-3-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 3 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-3-new-p4.md
+✓ ds-flash done in 24s → docs/dev/route-3-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 4 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-4-old-p4.md
+✓ ds-flash done in 44s → docs/dev/route-4-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 4 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-4-new-p4.md
+✓ ds-flash done in 65s → docs/dev/route-4-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 5 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-5-old-p4.md
+✓ ds-flash done in 74s → docs/dev/route-5-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 5 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-5-new-p4.md
+✓ ds-flash done in 63s → docs/dev/route-5-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 6 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-6-old-p4.md
+✓ ds-flash done in 24s → docs/dev/route-6-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 6 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-6-new-p4.md
+✓ ds-flash done in 20s → docs/dev/route-6-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 7 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-7-old-p4.md
+✓ ds-flash done in 22s → docs/dev/route-7-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 7 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-7-new-p4.md
+✓ ds-flash done in 37s → docs/dev/route-7-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 8 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-8-old-p4.md
+✓ ds-flash done in 28s → docs/dev/route-8-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 8 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-8-new-p4.md
+✓ ds-flash done in 26s → docs/dev/route-8-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 9 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-9-old-p4.md
+✓ ds-flash done in 114s → docs/dev/route-9-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 9 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-9-new-p4.md
+✓ ds-flash done in 80s → docs/dev/route-9-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 10 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-10-old-p4.md
+✓ ds-flash done in 32s → docs/dev/route-10-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 10 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-10-new-p4.md
+✗ ds-flash failed after 182s: timed out after 180s
+  Try: delegate with another alias.
+FAIL: scenario 10 new (exit 1)
+=== scenario 11 old (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-11-old-p4.md
+✓ ds-flash done in 67s → docs/dev/route-11-old-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+=== scenario 11 new (p4, ds-flash) ===
+▶ ds-flash (opencode-go/deepseek-v4.1-flash, read, limit 180s) → docs/dev/route-11-new-p4.md
+✓ ds-flash done in 14s → docs/dev/route-11-new-p4.md   [model: opencode-go/deepseek-v4.1-flash]
+TOTAL_FAIL=1
+REG_RC=1

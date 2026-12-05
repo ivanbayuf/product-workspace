@@ -1,0 +1,4 @@
+note: skipping agy-opus (blocked until 2026-12-07T04:31:01Z)
+▶ claude-opus (claude opus, read, limit 480s) → docs/dev/PIPE-047-opus-gate-p4.md
+✓ claude-opus done in 122s → docs/dev/PIPE-047-opus-gate-p4.md   [model: claude opus]
+GATE_RC=0
