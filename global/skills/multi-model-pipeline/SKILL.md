@@ -16,14 +16,14 @@ metadata:
 
 Load whenever the user asks to run a project through the multi-model pipeline, or any Product/UX/UI/Dev phase step within it.
 
-Orchestrator runs every project through four phases in order: Product → UX → UI → Dev. The user approves the end of every phase. Model fallbacks follow §4: park and ask by default, automatic switches only with a `--fallback` list, and every switch is reported.
+Orchestrator runs every project through four phases in order: Product → UX → UI → Dev. The user approves the end of every phase. Model fallbacks follow §4: after "go" take the recommended option, report every switch in one line, and ask only for the Standing Rule #11 exceptions.
 
 ## Quick map (orchestrators read this first)
 
-- Your job: Standing Rule #11 (§6): pre-flight (≤8 lines; start Minor/lookups/safe reversible ops same turn, wait for "go" on builds/Medium+/data-delete/uninstall/gateway-restart/push/merge ops), delegate, report, stop.
+- Your job: Standing Rule #11 (§6): pre-flight (≤8 lines; every build/fix/change waits for "go"; lookups don't), delegate, report, stop.
 - Who runs each step: §3 tables. Bugs and tweaks on existing files: §8 Bug triage (the tier picks the model).
 - Until ~2026-12-15 `codex` is out of quota: see the standing override at the top of §3.
-- When a model fails: §4 (park and ask). Data rule: raw research to paid models only (all §1 models are paid).
+- When a model fails: §4 (take the recommended option; ask only per Standing Rule #11). Data rule: raw research to paid models only (all §1 models are paid).
 - `--redacted` is only needed with `--web` (desk research on Product/UX); every model is paid.
 - Read only when needed: `references/bug-fix-pipeline.md` (fix stages) · `references/invoking-workers.md` (worker CLIs) · `references/run-log.md` (`.pipeline/` formats, staleness) · `references/re-entry-maps.md` (where to re-enter) · `references/path-b.md` (contributor branches) · `references/dry-run-procedure.md` (dry runs) · `references/maintenance.md` (before editing this skill).
 
@@ -141,9 +141,9 @@ Small new features: glm-flash builds + Step 2 build/test fix loop (fallback agy-
 
 Bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) through `delegate`, passing this step's §3 fallback list verbatim as `--fallback "<space-separated aliases only>"` (no `→`, notes, or flags; never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only (do not pass non-`claude` aliases to `--fallback` on `--web` calls; `claude --web` has no non-`claude` CLI fallback — park and ask), so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
 
-## 4. Fallbacks: park and ask by default; automatic fallback only per the exception below
+## 4. Fallbacks: automatic after "go"; ask only for the Standing Rule #11 exceptions
 
-**Default:** never switch models automatically. When a model fails, PARK the step and ask.
+**Default after "go":** take the recommended model — the first in the step's fallback list that hasn't failed and didn't write the work being checked — and report the switch in one line (Standing Rule #11). Park and ask only for Critical ★, deleting data, merges, UX choices, or when no allowed model remains.
 
 **Exception: the runner was given the step's §3 `--fallback` list.** It may then switch without asking, by failure class:
 - Quota or usage limit: save a "blocked until" note per pool (parsed reset time, else 6 hours) and use the next model in the list; when that time passes, try the original again and clear the note. Antigravity has two pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`) and `agy-claude` (`agy-sonnet`, `agy-opus`).
@@ -155,12 +155,12 @@ Bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-
 
 **When you ask:**
 - Recommended option = the first model in the step's fallback list that hasn't failed and didn't write the work being checked.
-- Several models fail in the same parallel group: ask once for the whole group. Phases run sequentially, so decisions are never collected across the whole pipeline.
-- A swarm worker fails: park and ask, with "continue with fewer workers" as an option.
-- One critic of a critique pair fails: always ask. Never silently continue with a single critic.
+- Several models fail in the same parallel group: take the recommended option for the group and say so in one line. Phases run sequentially, so decisions are never collected across the whole pipeline.
+- A swarm worker fails: continue with fewer workers and say so in one line; ask only per the Standing Rule #11 exceptions.
+- One critic of a critique pair fails: rerun once with the next reviewer and say so in one line; ask only if none remains. Never silently continue with a single critic.
 - "!" after a choice (e.g. "1!") = use it for the rest of this run for that model and step. Don't ask again.
 - The user can type any model (option 5). No model is "down" by rule: the user decides.
-- Claude's limit hit: on a non-★ `claude` step, recommend Luna (`luna-oc` when `codex` is out), flag it in the log; on a ★ (`claude-opus`) step, recommend `agy-opus` or waiting for reset; the user decides.
+- Claude's limit hit: on a non-★ `claude` step use Luna (`luna-oc` when `codex` is out) and say so in one line; on a ★ (`claude-opus`) step use `agy-opus` or wait for reset; ask only for Critical ★.
 
 Prompt format (always the same):
 
@@ -207,8 +207,10 @@ Rules:
    - `delegate` enforces `repo-guard check` on every `--edit` step: exit 2 (nothing bound, pending, or ambiguous) becomes exit 9 with a one-sentence message and the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command (no model runs); exits 3/4/5 (wrong origin, duplicate clone, wrong toplevel) pass through; `--no-guard` bypasses it deliberately and prints the bypass.
    - Never edit, commit or push on a non-zero exit. If `repo-guard` reports nothing bound, ask once: "Paste the repo link, or say 'no repo'." The user creates the repo; bots never create one. On a link and the user's yes, clone it to `~/code/<repo>` if missing, then run `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`; non-repo work (reading, research, planning, Product framing) continues normally.
    - In an Orca terminal (`ORCA_AGENT_SESSION_ID` set), the Orca project and worktree are the binding, so `repo-guard` is skipped and `delegate` prints a one-line note.
+   - Outside a repo (e.g. `~/.hermes`): run `delegate` from inside that folder with `--edit --no-guard`.
 11. Orchestrator scope (Orca and Hermes orchestrators, and any bot handing a step to a worker): the single canonical "Orchestrator scope:" line in `global/standards/app-AGENTS.md` (no copy here, so it cannot drift); the bullets below add details.
-   - Pre-flight (≤8 lines total): post a one-line restatement, one triage line per item, and post the note to the user only for builds and Medium+ (goal, what differs from the user's message, and done-when); Minor workers still get the full note. Never repeat the user's message; no extra sections (gates, plans, risks); a blocker is one line. Skip "go" (post the triage line, then start in the same turn) for Minor fixes, lookups, and safe reversible ops (such as clearing caches or disabling a service), or when the message already says go ("go", "just do it"). Wait for "go" for builds, Medium+ fixes, and anything that deletes data, uninstalls, restarts gateways, or pushes or merges (merges to `main` still require the user's approval). If unclear, ask in one line instead; fold feedback into the note.
+   - Pre-flight (≤8 lines total): post a one-line restatement and one triage line per item; post the note to the user only for builds and Medium+ (goal, what differs from the user's message, and done-when); Minor workers still get the full note. Never repeat the user's message; no extra sections (gates, plans, risks); a blocker is one line. Every build, fix or change waits for "go" after the pre-flight — that is the user's feedback point. Lookups and safe reversible ops (cache clears, disabling a service) start in the same turn; a message that already says go ("go", "just do it") is approval. Also wait for "go" before deleting data, uninstalling, restarting a gateway, or pushing or merging (merges to `main` still require approval). If unclear, ask in one line; fold feedback into the note.
+   - After "go", never ask pipeline questions. Take the recommended option yourself and say so in one line: a review that did not run → rerun once with the next reviewer; Minor `glm-flash` fails twice → `agy-med`; round limit → escalate one tier. Ask only for Critical ★, deleting data, merges, or UX choices (or when no allowed model remains).
    - An explicit "go", push, merge or delegate instruction is approval for that action. Check the real capability (command, guard, connector) before saying something is impossible. The "never push unless asked" rule already carries the approval: do not answer "I cannot" when the user just asked and the path exists; report the guard's actual message instead if it blocks.
    - Framing may use at most one search to locate the file.
    - Worker note: goal, symptom, expected result, file if known, constraints, done-when. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
@@ -218,8 +220,8 @@ Rules:
 12. Review rounds (every role: Product, UX, UI fixes, Dev; enforced by `critique` + `delegate`):
    - Every critique labels each issue `[BLOCKING]` or `[FOLLOW-UP]` and ends with `VERDICT: pass|fail`; only `[BLOCKING]` issues fail it. Follow-ups never start a new round: add each to the to-do list (`todo.py`, tagged with the task id).
    - Round 1 fails → round 2 runs on the same model WITHOUT asking (exception to "wait for go"), fixing only the `[BLOCKING]` issues; its review uses `critique <round diff or new draft> --prev <round-1 critique>` (checks only those issues plus anything the change breaks).
-   - 2 failed rounds in a row on the same model → `delegate` refuses a third (exit 10, `ROUND LIMIT`). Park & ask: `1) escalate (recommended)  2) merge/keep the last round whose tests passed  3) cut scope`. Escalating to another model starts a new count; a pass resets it. `--force-round` only when the user says so.
-   - The user alone decides merge, escalation and scope cuts.
+   - 2 failed rounds in a row on the same model → `delegate` refuses a third (exit 10, `ROUND LIMIT`). Escalate one tier automatically and say so in one line (Standing Rule #11); ask only for Critical ★. Escalating to another model starts a new count; a pass resets it. `--force-round` only when the user says so.
+   - The user alone decides merges, Notion/publication and scope cuts; escalation follows Standing Rule #11.
 
 ## Data rule
 
@@ -302,9 +304,9 @@ Standing Rule #9 applies to every bug: the orchestrator never edits source files
 
 | Tier | Objective Scope & Examples | Model & Escalation |
 |---|---|---|
-| **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) **or** 1-spot plain JS bug · exact line/cause known · repro `<1 min` · uses existing tokens/pattern · no animations, no audio/3D/auth/data, no UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`, no auto-fallback). If it fails 2 passes or hits quota → **park & ask** before moving to `agy-med`. |
-| **Medium** | **Any of (and nothing from High/★):** UI animations/transitions/timing curves · visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile) · 2–3 UI components/files or 1 shared component · deterministic repro matching the pilot | **`agy-med` (`gemini-4-hydrogen-medium`)** with `--fallback "agy-sonnet"` (`agy-sonnet` with `--fallback "claude"` directly only for `tokens.json` value edits). If `agy-med` completes and still misses → ask to escalate to **High (`agy`)**; park & ask before `claude`. |
-| **High** | **UI High:** single item `>3` UI components/files, pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, or device-only bug (e.g. iOS Safari) | **UI High:** **`agy`** (`gemini-4-hydrogen-high`; fallback **`agy-sonnet`**, park & ask before **`claude`** Sonnet).<br>**Dev Major:** brand-new scripts/tools → **Full Dev pipeline** (`Step 1→3`, review `agy-neon`); existing files → **`agy`** (fallback **`agy-sonnet`**, park & ask before **`claude`**; review **`agy-sonnet`** — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).<br>*(UX choice → UX Step 5b; `tokens.json` values → `agy-sonnet` → `claude`.)* |
+| **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) **or** 1-spot plain JS bug · exact line/cause known · repro `<1 min` · uses existing tokens/pattern · no animations, no audio/3D/auth/data, no UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`, no auto-fallback). If it fails 2 passes or hits quota → move to `agy-med` and say so in one line (Standing Rule #11). |
+| **Medium** | **Any of (and nothing from High/★):** UI animations/transitions/timing curves · visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile) · 2–3 UI components/files or 1 shared component · deterministic repro matching the pilot | **`agy-med` (`gemini-4-hydrogen-medium`)** with `--fallback "agy-sonnet"` (`agy-sonnet` with `--fallback "claude"` directly only for `tokens.json` value edits). If `agy-med` completes and still misses → escalate to **High (`agy`)** and say so in one line; before `claude` follow Standing Rule #11. |
+| **High** | **UI High:** single item `>3` UI components/files, pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, or device-only bug (e.g. iOS Safari) | **UI High:** **`agy`** (`gemini-4-hydrogen-high`; fallback **`agy-sonnet`**, then **`claude`** (say so in one line) Sonnet).<br>**Dev Major:** brand-new scripts/tools → **Full Dev pipeline** (`Step 1→3`, review `agy-neon`); existing files → **`agy`** (fallback **`agy-sonnet`**, then **`claude`** (say so in one line); review **`agy-sonnet`** — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).<br>*(UX choice → UX Step 5b; `tokens.json` values → `agy-sonnet` → `claude`.)* |
 | **Critical ★** | `tokens.json` structure (`UI #4 ★`) **or** hard bugs still failing after High / 3 Dev rounds (`Dev #4 ★`) | **`agy-opus` ★** (fallback **`claude-opus`**) — always ask first; never auto-triggered or auto-dropped below Opus. |
 
 UI bug fixes use the fallback rules in this table, **never** UI Step 6's `agy → claude` auto-fallback.
@@ -323,9 +325,9 @@ Stages for every fix (route check → triage → delegate → worker reproduces,
 
 **Review — a separate read-only worker on every fix, Minor included.** Minor: `ds-flash` (fastest; different family from `glm-flash`; read-only, so it never fixes). Medium and above: the reviewers in `references/bug-fix-pipeline.md` Stage 5. The orchestrator runs fix, diff and review in one shell call (the diff is the §7 review record: kept, never applied, no sha256 check on ship), e.g.:
 `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied; rounds follow Standing Rule #12 (round 2 automatic, then park & ask: `1) escalate  2) merge last passing round  3) cut scope`).
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit `git diff --stat` + `grep` check per §8 Verification). Findings are never auto-applied; rounds follow Standing Rule #12 (round 2 automatic; then escalate one tier and say so in one line).
 
-Before delegating (Standing Rule #11 pre-flight, ≤8 lines): post the one-line restatement and one triage line per item; post the note to the user only for builds and Medium+ (goal, what differs from the user's message, and done-when); Minor workers still get the full note, then start Minor fixes in the same turn (skip "go") and wait for "go" on Medium+ fixes (or anything that deletes data, uninstalls, restarts gateways, or pushes or merges) unless the message already says go. Unsure between Minor and Medium: pick Medium. Escalate only when a single item expands past its tier criteria. Fill `cause:` only when the report states it; otherwise the worker finds it:
+Before delegating (Standing Rule #11): post the one-line restatement and one triage line per item; every build/fix/change waits for "go" (lookups don't); Minor workers still get the full note. Unsure between Minor and Medium: pick Medium. Escalate only when a single item expands past its tier criteria. Fill `cause:` only when the report states it; otherwise the worker finds it:
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
 - `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state or "worker finds">`
 - `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`

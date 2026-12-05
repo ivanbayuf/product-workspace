@@ -11,7 +11,7 @@
       "role_bullets": [
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/product/<file>.md --task <task-id> --fallback \"<§3 fallback list>\" (plus --star on ★ steps, --redacted only with --web). Then read the output and continue.",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -26,8 +26,8 @@
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/ux/<file>.md --task <task-id> --fallback \"<§3 fallback list>\". Then read the output and continue.",
         "- If you hit a limit, tell me; I'll switch the bot.",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops.",
-        "- Fallbacks: park and ask by default (SKILL.md §4); pass your step's §3 --fallback list in order; bug fixes follow §8.",
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't).",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Data rule: raw research (interviews, participant details) goes only to paid models."
       ]
     },
@@ -44,8 +44,8 @@
         "- Use my design skills in ~/.claude/skills when relevant.",
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out <file> --task <task-id> (add --edit when it builds code, plus --fallback \"<§3 fallback list>\", and --star on ★ steps). Use one --in per file. If `delegate` is not found, use ~/.local/bin/delegate. Run it in the foreground and read the output only after it finishes.",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops.",
-        "- Fallbacks: park and ask by default (SKILL.md §4); pass your step's §3 --fallback list in order; bug fixes follow §8.",
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't).",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Data rule: interview-derived material goes only to paid models."
       ]
     },
@@ -61,7 +61,7 @@
       "role_bullets": [
         "- Every step runs through delegate, including your own model's: delegate <alias> \"<step>\" --in <inputs> --out docs/dev/<file>.md --task <task-id> --fallback \"<§3 fallback list>\" (add --edit when it edits code, plus --star on ★ steps).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -87,11 +87,11 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- To-do requests: `~/code/product-workspace/global/bots/todo.md` is the authoritative spec. Any view request (\"what's my to-do\", \"todos\", \"what's on my list\"): run `cd ~/code/product-workspace && python3 global/scripts/todo.py digest --sync` and send stdout verbatim. Add/done/remove go through `todo.py ... --sync`; never hand-edit `indexes/todos.md`.",
         "- weixinpay payment approval: NEVER call `weixinpay_pay` unless Ivan has explicitly said yes in chat for THAT specific payment. Show the amount and payee first and wait for his yes.",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -106,9 +106,9 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -124,9 +124,9 @@
         "- Work in `~/code/portfolio-rebuild`; shared header/footer live in `partials/` and are stamped in with `node tools/partials.mjs`. Deployment is a push to `main`, so never push without my OK.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -141,9 +141,9 @@
         "- Task Router: applies to requests to build, change, design, research or fix something in this project. Simple questions and status checks get a normal answer.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -158,9 +158,9 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -175,9 +175,9 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
@@ -192,9 +192,9 @@
         "- Task Router: applies only to requests to build, change, design, research or fix something. Anything else (questions, status, chat) gets a normal answer, no pipeline.",
         "- Decide the role (Product, UX, UI, or Dev), say your choice in one line, then load skills/multi-model-pipeline/SKILL.md and run that section (small-task path for small tasks). If it could be two roles, ask one question first.",
         "- Every step runs through `delegate`: `delegate <alias> \"<step>\" --in <inputs> --out docs/<role>/<file>.md --task <task-id> --fallback \"<§3 fallback list>\"`, plus `--star` on ★ steps and `--redacted` only with `--web`.",
-        "- Fallbacks: park and ask by default (SKILL.md §4) when no `--fallback` list is passed; with it, the runner handles fallback and return. Bug fixes follow SKILL.md §8 Bug triage, never auto-fall back into `claude`.",
+        "- Fallbacks after go: take the recommended option and say so in one line; ask only for Critical ★, deleting data, merges, or UX choices (`SKILL.md` §4).",
         "- Stop at every gate for my approval.",
-        "- Pre-flight Check always applies (≤8 lines, SKILL.md Standing Rule #11): restate, triage (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor/lookups/safe reversible ops same turn, wait for \"go\" on builds, Medium+, and data-delete/uninstall/gateway-restart/push/merge ops."
+        "- Pre-flight and go: `SKILL.md` Standing Rule #11 (pre-flight ≤8 lines; every build/fix/change waits for \"go\"; lookups don't)."
       ]
     },
     {
