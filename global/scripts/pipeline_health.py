@@ -114,8 +114,36 @@ def _load_tasks(repos):
 
 
 def _duration_hours(entries):
-    timestamps = [e["dt"] for e in entries]
-    return (max(timestamps) - min(timestamps)).total_seconds() / 3600.0
+    timestamps = sorted(e["dt"] for e in entries)
+    total = 0.0
+    for prev, curr in zip(timestamps, timestamps[1:]):
+        gap = (curr - prev).total_seconds() / 3600.0
+        if 0 <= gap < 0.5:
+            total += gap
+    return total
+
+
+_SHORT_MODELS = {
+    "opencode-go/deepseek-v4.1-flash": "ds-flash",
+    "opencode-go/glm-5.3-flash": "glm-flash",
+    "opencode-go/glm-5.3": "glm",
+    "opencode-go/gpt-6-luna": "luna-oc",
+    "opencode-go/kimi-k2.7-code": "kimi-code",
+    "antigravity (gemini-4-hydrogen-medium)": "agy-med",
+    "antigravity (gemini-4-hydrogen-high)": "agy",
+    "antigravity (gemini-4-neon-high)": "agy-neon",
+    "antigravity (claude-sonnet-5-5-medium)": "agy-sonnet",
+    "antigravity (claude-opus-5-5-medium)": "agy-opus",
+    "claude sonnet": "claude",
+    "claude opus": "claude-opus",
+}
+
+
+def _short_model(model):
+    stripped = model.strip()
+    if not stripped:
+        return "unknown"
+    return _SHORT_MODELS.get(stripped.lower(), stripped)
 
 
 def _tier(entries):
@@ -224,7 +252,7 @@ def build_report(repos, days=3, today=None, last_report_path=None, save=True):
         body_reason = _body_reason(entry["body"])
         if entry["status"] == "failed" or body_reason is not None:
             reason = body_reason if body_reason is not None else "failed"
-            model = entry["model"] or "unknown"
+            model = _short_model(entry["model"])
             reason_counts[(model, reason)] = reason_counts.get((model, reason), 0) + 1
 
     timeouts = sum(c for (_, r), c in reason_counts.items() if r == "timed out")
@@ -262,7 +290,8 @@ def build_report(repos, days=3, today=None, last_report_path=None, save=True):
         f"worker runs: {runs} (avg {avg_runs:.1f} per task)",
     ]
     if reason_counts:
-        for (model, reason), count in reason_counts.items():
+        ranked = sorted(reason_counts.items(), key=lambda item: item[1], reverse=True)
+        for (model, reason), count in ranked[:5]:
             out.append(f"- {model} — {reason} ×{count}")
     else:
         out.append("- none")
