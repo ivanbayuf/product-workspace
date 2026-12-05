@@ -134,3 +134,46 @@ Status: done; same PR #47, not merged.
 - Final wording names the superseded sources (this file, `SKILL.md` #9/#11 and §8, `app-AGENTS.md`, repo `AGENTS.md`) and keeps deleting data, uninstalling, restarting a gateway, pushing, releasing and merging behind Ivan OK. The bullet itself is unchanged.
 - Checks: `rtk bypass python3 -m pytest global/scripts/test_soulgen.py -q` → 9 passed in 0.21s; soulgen write + `--check --out-dir /tmp/soulgen-final2` exit 0 for all six entries; `grep User override` confirms the bullet at line 11 of the rendered chat SOUL.
 - Follow-up: to-do #36 (readability of the approval limit). Live `~/.config/opencode/AGENTS.md` still untouched.
+
+## 2026-12-05 17:01 · dev (delegated) · antigravity (gemini-4-hydrogen-high) · Read /private/tmp/pipe-046-canon.md in full and follow it exactly for the PIPE-046 scope change: move the user override ...
+- Read: /private/tmp/pipe-046-canon.md
+- Did: edited files; summary → docs/dev/PIPE-046-canon.md (12826 bytes, 95s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-canon.md and continues the pipeline
+- Status: done
+- Round: edit agy
+
+## 2026-12-05 17:02 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046-canon.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-13.md (25s)
+- Found: verdict: fail (2 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 17:04 · dev (delegated) · antigravity (gemini-4-hydrogen-high) · Read /private/tmp/pipe-046-canon-r2.md in full and follow it exactly: fix ONLY the two [BLOCKING] issues from the round-...
+- Read: /private/tmp/pipe-046-canon-r2.md
+- Did: edited files; summary → docs/dev/PIPE-046-canon-r2.md (5730 bytes, 89s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-canon-r2.md and continues the pipeline
+- Status: done
+- Round: edit agy
+
+## 2026-12-05 17:05 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046-canon.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-14.md (26s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 — scope change: override in the canonical scope line (closing)
+
+Status: done; same PR #47, not merged.
+
+- Moved the user override from the chat-only role bullet to the END of the canonical `Orchestrator scope:` line in `global/standards/app-AGENTS.md`, verbatim: "User override: if Ivan says ... merges still need his OK." Removed the chat-only bullet and its orphaned clarifying sentence from `orca` `chat`.
+- Review round 1 (`claude-13`) found 2 `[BLOCKING]` issues: the shorter line did not lift the no-direct-edit/delegate rules, and "no go" could waive destructive-action approval. Round 2 kept the user sentence verbatim at the end of the canonical line and added one shared line to `soul-template.md` giving the override precedence and keeping deleting/uninstalling/restarting/pushing/releasing/merging behind Ivan OK. `claude` round 2 (`claude-14`) verdict `pass`; follow-ups filed as to-dos #37 and #38.
+- Checks: 9 tests passed; `--platform orca` and `--platform hermes` write + `--check` on temp `--out-dir` targets exit 0; 12 of 14 rendered SOULs contain `User override` (all pipeline entries). The 2 exceptions are the non-pipeline To-Do SOULs (`orca/to-do`, `hermes/todo`), which do not carry the canonical scope line.
+- Live `~/.orca/bots`, `~/.hermes` and `~/.config/opencode/AGENTS.md` were not written; regenerate from `main` after merge.
