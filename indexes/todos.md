@@ -3,6 +3,10 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
+- [ ] #14 [PIPE-042] SKILL.md: posted note vs delegate worker note have two definitions (lines 211, 214) — clarify naming · added:2026-12-05 · via:orca
+- [ ] #15 [PIPE-042] bug-fix-pipeline.md:15 restates only part of the gate — keep pointer, drop restated gate · added:2026-12-05 · via:orca
+- [ ] #18 [PIPE-042] souls.json pre-flight bullet should just point to Standing Rule [#11](https://github.com/ivanbayuf/product-workspace/issues/11) · added:2026-12-05 · via:orca
+- [ ] #20 [PIPE-042] batch Minor fixes into one delegate call · added:2026-12-05 · via:orca
 
 ## Done
 - [x] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca · done:2026-12-05
