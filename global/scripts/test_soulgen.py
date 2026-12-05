@@ -62,7 +62,7 @@ class SoulgenTest(unittest.TestCase):
             "Product": ("critique <file>", "Open decisions"),
             "UX": ("Propose a task size", "critique <draft> --role ux"),
             "UI": ("Never state a contrast ratio", "No model critique for UI"),
-            "Dev": ("build and tests until green", "never auto-fallback into `claude`"),
+            "Dev": ("build and tests until green", "`claude` is the last fallback"),
         }
         for role, expected in phrases.items():
             section = skill_text.split(f"#### {role} rules\n", 1)[1].split("\n###", 1)[0]
