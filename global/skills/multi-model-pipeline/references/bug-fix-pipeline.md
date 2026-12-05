@@ -12,7 +12,7 @@ Applies to every bug, from a 1-line CSS typo to a cross-layer auth failure. Neve
 
 ## Stage 1: Triage (one line per tier, before any worker runs)
 
-Follow `SKILL.md §8 'Bug triage'`: split per item, post one triage line per tier in its exact templates, plus the one-line restatement and the draft worker note, then wait for "go" (Standing Rule #11). The §8 table is the only tier-to-model mapping; do not invent one. `ds-flash` never fixes.
+Follow `SKILL.md §8 'Bug triage'` and Standing Rule #11 for the ≤8-line pre-flight: split per item, post the one-line restatement and one triage line per tier in its exact templates (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor fixes in the same turn and wait for "go" on Medium+ fixes. The §8 table is the only tier-to-model mapping; do not invent one. `ds-flash` never fixes.
 
 ## Stage 2: Reproduce (the worker, never the orchestrator)
 
