@@ -36,7 +36,7 @@ Multi-tier batches: per `SKILL.md §8 'Bug triage'` (same tier on one file = one
 
 The worker reruns the Stage 2 repro after its fix and pastes the output (or the doc/script/bot verification required by `SKILL.md §8 'Verification'`). The bug is fixed only when that exact repro or check now passes; a green suite that never covered the bug proves nothing. No repro command: `not verified: <why>`, never a bare pass. Rules: `SKILL.md §8 'Verification'`.
 
-If verification fails, escalate per the `SKILL.md §8` table (Minor: max 2 `glm-flash` passes, then `agy-med`; Medium: escalate to High; High still failing: Dev Step 4 ★; only Critical ★ asks first, per Standing Rule #11).
+If verification fails, escalate per `SKILL.md §8` table.
 
 ## Stage 5: Review (every fix, Minor included)
 

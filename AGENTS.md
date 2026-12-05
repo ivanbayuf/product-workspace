@@ -38,7 +38,7 @@ Apps live in their own repos (`~/code/<app>`), with docs under `<app>/docs/` per
 Moved from SKILL.md §8 (PIPE-040).
 
 - Any change to `product-workspace` (pipeline rules, skills, `global/bots/`, `global/scripts/`, `global/bin/`, `AGENTS.md`) routes through Dev triage and runs `--edit` in a separate git worktree off `main` (verify `git branch --show-current` is not `main` and `git rev-parse --git-dir` != `git rev-parse --git-common-dir`, per `AGENTS.md` "Checkout and worktrees").
-- Routing: `global/skills/multi-model-pipeline/SKILL.md §8 product-workspace routing` — the tier picks the model and the stages in `references/bug-fix-pipeline.md` (triage → one worker run fixes and verifies, including tests it breaks → one read-only review → report).
+- Routing: `global/skills/multi-model-pipeline/SKILL.md §8 product-workspace routing`.
 - Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), and `.pipeline/` generated outputs via `pipeline-log.py` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
 
 ## Rules

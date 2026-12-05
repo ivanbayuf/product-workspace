@@ -335,6 +335,11 @@ Before delegating (Standing Rule #11): post the one-line restatement and one tri
 ### product-workspace routing
 
 Changes to product-workspace (rules, `global/bin/`, `global/scripts/`, `global/bots/`) follow the full §8 Bug triage, not ad-hoc Dev phase steps: the tier picks the model AND the stages in `references/bug-fix-pipeline.md` (triage → one worker run that fixes and verifies, including tests it breaks → one read-only review → report).
+- Tier mapping for `product-workspace`:
+  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
+  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
+  - `High`: brand-new scripts/tools → `Dev Step 1→3` (review `agy-neon`); cross-file behavior changes or `Medium` still failing on existing files → `agy` (fallback `agy-sonnet`, review `agy-sonnet` — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored it, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).
+  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
 
 ### Re-entry maps
 
