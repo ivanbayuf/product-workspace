@@ -9,7 +9,7 @@
 #   agy-neon stays read-only.
 #   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
 #   because search queries leave your machine.
-#   Safety: a step is stopped after 300s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
+#   Safety: a step is stopped after 600s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
 #   end with a finish marker, otherwise the step counts as failed and the text is kept as <file>.partial
 #   (--no-marker turns that check off). A short answer saying it could not read or access its inputs also counts as failed; terminal junk, the opencode banner and a wrapping ```fence are
 #   removed; an existing --out is never overwritten (a -v2 file is written).
