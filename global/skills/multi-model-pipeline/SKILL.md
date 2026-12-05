@@ -212,7 +212,7 @@ Rules:
    - After "go", never ask pipeline questions. Take the recommended option yourself and say so in one line: a review that did not run → rerun once with the next reviewer; Minor `glm-flash` fails twice → `agy-med`; round limit → escalate one tier. Ask only for Critical ★, deleting data, merges, or UX choices (or when no allowed model remains).
    - An explicit "go", push, merge or delegate instruction is approval for that action. Check the real capability (command, guard, connector) before saying something is impossible. The "never push unless asked" rule already carries the approval: do not answer "I cannot" when the user just asked and the path exists; report the guard's actual message instead if it blocks.
    - Framing may use at most one search to locate the file.
-   - Worker note: goal, symptom, expected result, file if known, constraints, done-when. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
+   - Worker note: goal, symptom, expected behavior, file and line, the exact change and the check command — each only if the user or a worker report already gives it; constraints; done-when. For research: the question and scope, never the expected answer. Always add: "Reproduce first. After the fix, rerun the same repro and paste its output. With no repro command, write `not verified: <why>`."
    - Fixes: run fix, diff and review in ONE shell call (§8 Bug triage, Review).
    - Narrow exception (Product/UX docs only): the orchestrator may fix small factual typos itself (a wrong date, name, number, link or spelling; app-repo Product/UX fixes sync to Notion on "push" per `app-AGENTS.md`). Never substance, decisions, scope or code; log the fix in the task log.
    - Report: the `Step · Model` line plus at most 5 lines: what ran, model, files changed, repro result, review verdict. A failed review follows Standing Rule #12. Then stop.
@@ -291,7 +291,13 @@ Proposed: <phase> step <#> (<model>) → then <steps / items>
 
 **Bug routing — one rule.** The phase in state.json decides only WHO owns a defect (UI phase → UI bot, coding phase → Dev bot; no phase → UI for visual, Dev for behaviour). The `Bug triage` tier below ALWAYS decides the model, for every defect or tweak on an existing file, in every phase. §3 tables (Dev Step 2 fix loop, UI Step 6, "Small tasks") never pick a bug's model, and user or profile preferences (e.g. "uses Codex") never pick a tier.
 
-**`product-workspace` routing:** changes to `product-workspace` itself follow `product-workspace/AGENTS.md` → "Changing product-workspace" (Dev triage in a separate worktree).
+**`product-workspace` routing:** changes to `product-workspace` itself follow the tiers and stages below.
+- Tier mapping for `product-workspace`:
+  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
+  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
+  - `High`: brand-new scripts/tools → `Dev Step 1→3` (review `agy-neon`); cross-file behavior changes or `Medium` still failing on existing files → `agy` (fallback `agy-sonnet`, review `agy-sonnet` — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored it, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).
+  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
+Product-workspace changes follow the same stages as bug fixes (`references/bug-fix-pipeline.md`): triage → one worker run that edits and verifies (including tests it breaks) → one read-only review → report. Every tier gets a review.
 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
 Standing Rule #9 applies to every bug: the orchestrator never edits source files itself, even for a 1-line fix. Every fix routes through `delegate`. **`ds-flash` is ONLY for building brand-new features or screens (Step 1 / initial Step 6): never delegate fixes or tweaks on existing files to `ds-flash`, and never route UI fixes through §3 Step 6.**

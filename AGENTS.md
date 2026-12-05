@@ -38,11 +38,7 @@ Apps live in their own repos (`~/code/<app>`), with docs under `<app>/docs/` per
 Moved from SKILL.md §8 (PIPE-040).
 
 - Any change to `product-workspace` (pipeline rules, skills, `global/bots/`, `global/scripts/`, `global/bin/`, `AGENTS.md`) routes through Dev triage and runs `--edit` in a separate git worktree off `main` (verify `git branch --show-current` is not `main` and `git rev-parse --git-dir` != `git rev-parse --git-common-dir`, per `AGENTS.md` "Checkout and worktrees").
-- Tier mapping for `product-workspace`:
-  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
-  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
-  - `High`: brand-new scripts/tools → `Dev Step 1→3` (review `agy-neon`); cross-file behavior changes or `Medium` still failing on existing files → `agy` (fallback `agy-sonnet`, review `agy-sonnet` — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored it, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).
-  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
+- Tier mapping, steps and reviewers: SKILL.md §8 'product-workspace routing'.
 - Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), and `.pipeline/` generated outputs via `pipeline-log.py` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
 
 ## Rules
