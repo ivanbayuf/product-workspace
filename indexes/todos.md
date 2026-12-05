@@ -7,6 +7,7 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 - [ ] #22 [DEEPSEEK-002] raise DELEGATE_TIMEOUT 300 → 600 for delegate and critique · added:2026-12-05 · via:orca
 - [ ] #23 [DEEPSEEK-002] review follow-up: folder --in grants bash writes to siblings; refuse / and $HOME and document reachability · added:2026-12-05 · via:orca
 - [ ] #24 [DEEPSEEK-002] review follow-up: keep the .partial hint when reporting permission rejection (append, do not replace) · added:2026-12-05 · via:orca
+- [ ] #25 [DEEPSEEK-002] review follow-up: run one real read-only opencode step with --in on an outside-repo file after the <parent>/* change (success path unproven) · added:2026-12-05 · via:orca
 
 ## Done
 - [x] #20 [PIPE-042] batch Minor fixes into one delegate call · added:2026-12-05 · via:orca · done:2026-12-05 · auto
