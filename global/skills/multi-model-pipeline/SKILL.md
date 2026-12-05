@@ -332,6 +332,10 @@ Before delegating (Standing Rule #11): post the one-line restatement and one tri
 - `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state or "worker finds">`
 - `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`
 
+### product-workspace routing
+
+Changes to product-workspace (rules, `global/bin/`, `global/scripts/`, `global/bots/`) follow the full §8 Bug triage, not ad-hoc Dev phase steps: the tier picks the model AND the stages in `references/bug-fix-pipeline.md` (triage → one worker run that fixes and verifies, including tests it breaks → one read-only review → report).
+
 ### Re-entry maps
 
 Moved verbatim to `references/re-entry-maps.md` (Product, UX, UI, Dev tables). Read it to pick the entry step.
