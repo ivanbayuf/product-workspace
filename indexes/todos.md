@@ -6,6 +6,7 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 - [ ] #33 [DEV-029] follow-up: digest should treat 'Status: done (note…)' as done (PARITY-002 and PIPE-033 stayed listed). Friction batch. · added:2026-12-05 · via:cli
 - [ ] #34 [PIPE-046] follow-up: after merge, back up or merge any hand-written ~/.config/opencode/AGENTS.md before soulgen overwrites it · added:2026-12-05 · via:orca
 - [ ] #35 [PIPE-046] follow-up: smoke-test the exemption live via delegate ds-flash, a ds-flash critique and orca-kit-doctor --live · added:2026-12-05 · via:orca
+- [ ] #36 [PIPE-046] follow-up: split the chat SOOL override sentence so the still-needs-OK list reads cleanly (review 2026-12-05-claude-12) · added:2026-12-05 · via:orca
 
 ## Done
 - [x] #32 Pipeline health report every 3 days (send to Orca after #29 merges): new no-AI script that reads docs/logs across repos and reports speed (go→PR time by tier, slowest 3), accuracy (review blockers, extra rounds, failed tasks), efficiency (worker runs per task, failures by model + cause), and top 3 problems ranked by time lost. Hermes runs it every 3 days as a no_agent cron and sends it on Telegram; skip sending if fewer than 3 tasks ran. Ivan + Claude review and pick fixes. New tool → Dev Step 1→3. · added:2026-12-05 · via:cli · done:2026-12-05
