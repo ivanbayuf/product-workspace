@@ -130,6 +130,6 @@
 - Did: 3 trim loops (agy). Blockers fixed: ux-25 (scoring/override separation), dev-21 (bugs earlier steps couldn't solve), prd-4 and ui-4 (completion-until-logged rule). Final review: 201/201 checklist items present with same meaning, 0 [BLOCKING], VERDICT: pass. Behavior test: 13/13 identical, VERDICT: pass. Word counts prd 2498 -> 2343, ux 1452 -> 1216, dev 1269 -> 1059, ui 1141 -> 1001; total 6360 -> 5619 (-11.7%). Pipeline picked this as the shortest version passing the checklist and behavior test after 3 loops; deeper cuts hit quoted rules whose meaning could change.
 - Checks: `python3 -m pytest global/scripts -q` 61 passed / 1 failed (test_tasklock.py::TasklockDefaultStoreTest::test_nongit_fallback_creates_tasklocks_json), identical on untouched HEAD in a clean detached worktree, so pre-existing VPS difference, not caused by this change. `python3 global/scripts/soulgen.py --platform orca --check` OK (6/6). Hermes SOUL check OK (8/8).
 - Decided: no further trim beyond loop 3; no merge.
-- Next: user reviews PR; merge only on explicit approval.
+- Next: user reviews PR https://github.com/ivanbayuf/product-workspace/pull/50 (branch dev/pipe-049-process-trim, commit 2d52943); merge only on explicit approval.
 - Status: done
 - Round: edit orchestrator
