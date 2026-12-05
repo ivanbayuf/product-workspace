@@ -983,6 +983,7 @@ def main(argv=None):
     p_dig.add_argument("--mode", default="morning", choices=["morning", "evening"])
     p_dig.add_argument("--pull", action="store_true")
     p_dig.add_argument("--no-pull", action="store_true")
+    p_dig.add_argument("--pull", action="store_true", help=argparse.SUPPRESS)  # old flag, now the default; kept so existing cron jobs keep working
     p_dig.add_argument("--sync", action="store_true")
 
     sp.add_parser("sync", help="Commit and push indexes/todos.md to origin/main")
