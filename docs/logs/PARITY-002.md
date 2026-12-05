@@ -11,3 +11,8 @@
 - Not done (needs the VPS or user): live SOUL redeploy, binding the 5 repo bots, wrong-repo canary on the VPS, VPS checkout cleanup, `~/code` layout on the VPS, no-stop-after-every-step change (waits on the 3-phase test), newbot2 → portfolio rename (later).
 - Next: user reviews the diff; commit, merge and redeploy only on the user's OK.
 - Status: done (committed and merged to main on user OK; not pushed)
+
+## 2026-12-05 15:05 · dev · Claude Code (claude-opus-5-5) · close
+- Did: confirmed finished (merged to main earlier; Next step already in place); closing so the digest stops listing it
+- Next: none
+- Status: done

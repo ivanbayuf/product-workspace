@@ -7,3 +7,8 @@
 - Decided: —
 - Next: rerun with another critic
 - Status: failed
+
+## 2026-12-05 15:05 · dev · Claude Code (claude-opus-5-5) · close
+- Did: review timed out on 2026-12-04 under the old 300s limit and was never rerun; superseded
+- Next: none
+- Status: closed

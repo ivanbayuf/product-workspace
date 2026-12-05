@@ -11,3 +11,8 @@
   - Built `global/bots/soul-template.md`, `global/bots/souls.json`, `global/scripts/soulgen.py` (`--check`, `--platform`, `--out-dir`), and `global/scripts/test_soulgen.py`; generated `~/.orca/bots/{product,ux,ui,dev,to-do}/SOUL.md`.
 - Next: add Hermes VPS rows to `global/bots/souls.json["hermes"]` and run `python3 global/scripts/soulgen.py --platform hermes` on the VPS.
 - Status: done (Ivan approved, 2026-12-02)
+
+## 2026-12-05 15:05 · dev · Claude Code (claude-opus-5-5) · close
+- Did: confirmed finished (merged to main earlier; Next step already in place); closing so the digest stops listing it
+- Next: none
+- Status: done
