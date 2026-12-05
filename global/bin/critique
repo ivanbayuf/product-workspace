@@ -76,8 +76,8 @@ fi
 log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
 
-outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts"
-pids=""; outs=(); t0=$(date +%s)
+outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs"
+pids=""; outs=(); runlogs=(); errlogs=(); t0=$(date +%s)
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
   out="$outdir/$(today)-$c.md"; n=2
@@ -103,10 +103,13 @@ Never invent facts, sources, or numbers. Mark unknowns as unknown.
 Open and read the file under review before you answer. If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
 EOF
+  cstamp="$(date +%Y%m%d-%H%M%S)-$$-$c"
+  runlog="$KIT_HOME/runs/$cstamp-critique.log"
+  errlog="$KIT_HOME/runs/$cstamp-critique.err"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
-  else cmd="$(headless_cmd "$c" "$pf" "$out")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
-  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) &
-  pids="$pids $!"; outs+=("$c=$out")
+  else cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
+  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) 2>"$errlog" &
+  pids="$pids $!"; outs+=("$c=$out"); runlogs+=("$runlog"); errlogs+=("$errlog")
   echo "▶ $c → ${out#$root/}"
 done
 
@@ -115,9 +118,12 @@ echo "Running in parallel…"
 fail=0; i=0
 for p in $pids; do
   pair="${outs[$i]}"; c="${pair%%=*}"; out="${pair#*=}"
+  runlog="${runlogs[$i]}"; errlog="${errlogs[$i]}"
   i=$((i+1))
   ok=0
-  if wait "$p" && [ -s "$out" ]; then
+  wait "$p"; st=$?
+  cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
+  if [ "$st" -eq 0 ] && [ -s "$out" ]; then
     info="$("$(dirname "$0")/orca-kit-clean" "$out")"
     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
     # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
@@ -141,8 +147,17 @@ for p in $pids; do
       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
   else
     [ -s "$out" ] || rm -f "$out"
-    echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
-    if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
+    c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)"
+    if [ "$st" -eq 142 ]; then
+      why="timed out after ${DELEGATE_TIMEOUT}s"
+      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
+    elif [ -n "$c_perm_msg" ]; then
+      why="$c_perm_msg"
+      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
+    else
+      echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
+      if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
+    fi
     append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed after $(( $(date +%s) - t0 ))s" "$why" \
       "rerun with another critic" "failed"
     fail=$((fail+1))

@@ -208,6 +208,7 @@ json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/
 
 opencode_perm_json() {
   oc_mode="${1:-read}"
+  oc_ins="${2:-}"
   oc_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
   oc_root="${oc_top:-$(pwd)}"
   oc_root_real="$(cd "$oc_root" 2>/dev/null && pwd -P || printf '%s' "$oc_root")"
@@ -216,25 +217,74 @@ opencode_perm_json() {
   case "$oc_global" in */global/process) oc_global="${oc_global%/process}" ;; esac
   oc_tmp="${TMPDIR:-}"; oc_tmp="${oc_tmp%/}"
   oc_ext=""
+  oc_add_ext() {
+    oc_entry="\"$(json_esc "$1")\":\"allow\""
+    case ",$oc_ext," in *,"$oc_entry",*) return 0 ;; esac
+    oc_ext="${oc_ext:+$oc_ext,}$oc_entry"
+  }
   for oc_p in "$oc_global" "/tmp" "$oc_tmp"; do
     [ -n "$oc_p" ] || continue
     oc_pr="$(cd "$oc_p" 2>/dev/null && pwd -P || true)"
     for oc_cand in "$oc_p" "$oc_pr"; do
       [ -n "$oc_cand" ] || continue
-      oc_entry="\"$(json_esc "$oc_cand")/*\":\"allow\""
-      case ",$oc_ext," in *,"$oc_entry",*) continue ;; esac
-      oc_ext="${oc_ext:+$oc_ext,}$oc_entry"
+      oc_add_ext "$oc_cand/*"
     done
   done
-  [ -d /private/tmp ] && case ",$oc_ext," in *,'"/private/tmp/*":"allow"',*) ;; *) oc_ext="$oc_ext,\"/private/tmp/*\":\"allow\"" ;; esac
+  [ -d /private/tmp ] && oc_add_ext "/private/tmp/*"
   oc_gcd="$(git -C "$oc_root" rev-parse --git-common-dir 2>/dev/null || true)"
   if [ -n "$oc_gcd" ]; then
     case "$oc_gcd" in /*) ;; *) oc_gcd="$oc_root/$oc_gcd" ;; esac
     oc_gcd="$(cd "$oc_gcd" 2>/dev/null && pwd -P || printf '%s' "${oc_gcd%/}")"
     case "$oc_gcd" in
       "$oc_root_real"|"$oc_root_real"/*) ;;
-      *) oc_ext="$oc_ext,\"$(json_esc "$oc_gcd")/*\":\"allow\"" ;;
+      *) oc_add_ext "$oc_gcd/*" ;;
     esac
+  fi
+  if [ -n "$oc_ins" ]; then
+    while IFS= read -r oc_in; do
+      [ -n "$oc_in" ] || continue
+      if [ -d "$oc_in" ]; then
+        oc_in_clean="${oc_in%/}"; [ -n "$oc_in_clean" ] || oc_in_clean="/"
+        oc_in_log="$(cd -L -- "$oc_in_clean" 2>/dev/null && pwd || true)"
+        if [ -z "$oc_in_log" ]; then
+          case "$oc_in_clean" in /*) oc_in_log="$oc_in_clean" ;; *) oc_in_log="$(pwd)/$oc_in_clean" ;; esac
+        fi
+        oc_in_real="$(cd -P -- "$oc_in_clean" 2>/dev/null && pwd -P || true)"
+        for oc_cand in "$oc_in_log" "$oc_in_real"; do
+          [ -n "$oc_cand" ] || continue
+          [ "$oc_cand" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_cand/*"
+        done
+      else
+        oc_dir="$(dirname -- "$oc_in")"
+        oc_base="$(basename -- "$oc_in")"
+        oc_dir_log="$(cd -L -- "$oc_dir" 2>/dev/null && pwd || true)"
+        if [ -z "$oc_dir_log" ]; then
+          case "$oc_dir" in
+            /*) oc_dir_log="$oc_dir" ;;
+            .)  oc_dir_log="$(pwd)" ;;
+            *)  oc_dir_log="$(pwd)/$oc_dir" ;;
+          esac
+        fi
+        oc_dir_real="$(cd -P -- "$oc_dir" 2>/dev/null && pwd -P || true)"
+        for oc_dc in "$oc_dir_log" "$oc_dir_real"; do
+          [ -n "$oc_dc" ] || continue
+          [ "$oc_dc" = "/" ] && oc_add_ext "/$oc_base" || oc_add_ext "$oc_dc/$oc_base"
+        done
+        if [ -L "$oc_in" ]; then
+          oc_sym_t="$(readlink -- "$oc_in" 2>/dev/null || true)"
+          if [ -n "$oc_sym_t" ] && [ ! -d "$oc_in" ]; then
+            case "$oc_sym_t" in /*) ;; *) oc_sym_t="${oc_dir_real:-$oc_dir_log}/$oc_sym_t" ;; esac
+            oc_td_real="$(cd -P -- "$(dirname -- "$oc_sym_t")" 2>/dev/null && pwd -P || true)"
+            if [ -n "$oc_td_real" ]; then
+              oc_tb="$(basename -- "$oc_sym_t")"
+              [ "$oc_td_real" = "/" ] && oc_add_ext "/$oc_tb" || oc_add_ext "$oc_td_real/$oc_tb"
+            fi
+          fi
+        fi
+      fi
+    done <<EOF
+$oc_ins
+EOF
   fi
   if [ "$oc_mode" = edit ]; then
     if [ -n "$oc_top" ]; then
@@ -257,7 +307,7 @@ opencode_perm_json() {
 }
 
 headless_cmd() {
-  a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"
+  a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; ins_arg="${6:-}"
   q_pf="$(sq "$pf")"; q_out="$(sq "$out")"; q_rl="$(sq "$rl")"
   p="\"\$(cat -- '$q_pf')\""
   if [ "$mode" = edit ]; then
@@ -305,9 +355,29 @@ headless_cmd() {
         glm-flash) oc_m="$M_GLM_FLASH" ;;
         glm)       oc_m="$M_GLM" ;;
       esac
-      printf '%s\n' "OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode")")' opencode run --model $oc_m $p > '$q_out'" ;;
+      printf '%s\n' "OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode" "$ins_arg")")' opencode run --model $oc_m $p > '$q_out'" ;;
     *)           return 1 ;;
   esac
+}
+
+# Extract a concise permission-rejection message from OpenCode runlog+stderr output.
+opencode_perm_rejected_msg() {
+  case "$1" in
+    *"The user rejected permission to use this specific tool call"*)
+      pr_line="$(printf '%s\n' "$1" | grep -E 'permission requested: [^[:space:]]+ \(.*\); auto-rejecting' | tail -n 1)"
+      if [ -n "$pr_line" ]; then
+        pr_tool="$(printf '%s\n' "$pr_line" | sed -nE 's/.*permission requested: ([^[:space:]]+) \((.*)\); auto-rejecting.*/\1/p')"
+        pr_path="$(printf '%s\n' "$pr_line" | sed -nE 's/.*permission requested: ([^[:space:]]+) \((.*)\); auto-rejecting.*/\2/p')"
+        if [ -n "$pr_tool" ] && [ -n "$pr_path" ]; then
+          printf 'permission rejected: %s %s\n' "$pr_tool" "$pr_path"
+          return 0
+        fi
+      fi
+      printf 'permission rejected\n'
+      return 0
+      ;;
+  esac
+  return 1
 }
 
 # Find the task log: explicit id, else the most recently changed log in this repo.
