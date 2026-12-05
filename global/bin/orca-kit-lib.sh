@@ -256,7 +256,6 @@ opencode_perm_json() {
         done
       else
         oc_dir="$(dirname -- "$oc_in")"
-        oc_base="$(basename -- "$oc_in")"
         oc_dir_log="$(cd -L -- "$oc_dir" 2>/dev/null && pwd || true)"
         if [ -z "$oc_dir_log" ]; then
           case "$oc_dir" in
@@ -268,7 +267,7 @@ opencode_perm_json() {
         oc_dir_real="$(cd -P -- "$oc_dir" 2>/dev/null && pwd -P || true)"
         for oc_dc in "$oc_dir_log" "$oc_dir_real"; do
           [ -n "$oc_dc" ] || continue
-          [ "$oc_dc" = "/" ] && oc_add_ext "/$oc_base" || oc_add_ext "$oc_dc/$oc_base"
+          [ "$oc_dc" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_dc/*"
         done
         if [ -L "$oc_in" ]; then
           oc_sym_t="$(readlink -- "$oc_in" 2>/dev/null || true)"
@@ -276,8 +275,7 @@ opencode_perm_json() {
             case "$oc_sym_t" in /*) ;; *) oc_sym_t="${oc_dir_real:-$oc_dir_log}/$oc_sym_t" ;; esac
             oc_td_real="$(cd -P -- "$(dirname -- "$oc_sym_t")" 2>/dev/null && pwd -P || true)"
             if [ -n "$oc_td_real" ]; then
-              oc_tb="$(basename -- "$oc_sym_t")"
-              [ "$oc_td_real" = "/" ] && oc_add_ext "/$oc_tb" || oc_add_ext "$oc_td_real/$oc_tb"
+              [ "$oc_td_real" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_td_real/*"
             fi
           fi
         fi

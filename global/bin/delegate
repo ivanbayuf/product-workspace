@@ -379,15 +379,21 @@ attempt_run() {
   esac
   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
   A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
-  ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)"
+  ar_perm_msg=""
+  case "$ar_alias" in
+    luna-oc|ds-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
+  esac
   if [ "$A_ST" -eq 142 ]; then
     A_FAIL="timed out after ${tmo}s"; A_CLASS=temporary
-  elif [ -n "$ar_perm_msg" ] && { [ "$A_ST" -ne 0 ] || [ ! -s "$ar_out" ]; }; then
-    A_FAIL="$ar_perm_msg"; A_CLASS=temporary
   elif [ "$A_ST" -ne 0 ]; then
-    A_FAIL="exit $A_ST (limit, login, or model ID)"; A_CLASS="$(classify_err "$A_ERR")"
+    A_CLASS="$(classify_err "$A_ERR")"
+    if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then
+      A_FAIL="$ar_perm_msg"
+    else
+      A_FAIL="exit $A_ST (limit, login, or model ID)"
+    fi
   elif [ ! -s "$ar_out" ]; then
-    A_FAIL="no output"; A_CLASS=temporary
+    A_FAIL="${ar_perm_msg:-no output}"; A_CLASS=temporary
   else
     info="$("$(dirname "$0")/orca-kit-clean" "$ar_out")"
     bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"

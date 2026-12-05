@@ -956,7 +956,8 @@ printf '%s\n' "$OPENCODE_PERMISSION" > "$MOCK_OC_PERM_OUT"
 printf '# done\n\nRead inputs.\n\n===END===\n'
 EOS
 chmod +x "$d/bin/opencode"
-out_f_real_50="$(cd -P "$d/outside-real/sub" && pwd -P)/spec.md"
+out_f_dir_real_50="$(cd -P "$d/outside-real/sub" && pwd -P)"
+out_f_dir_log_50="$(cd -L "$d/outside-link/sub" && pwd)"
 out_d_real_50="$(cd -P "$d/outside-folder" && pwd -P)"
 rel_in_50="../c50/outside-link/sub/spec.md"
 ( cd "$SB/repo" &&
@@ -968,14 +969,15 @@ py_50="$(python3 -c 'import json,sys
 raw=open(sys.argv[1]).read()
 d=json.loads(raw)
 ext=d["external_directory"]
-assert ext.get(sys.argv[2])=="allow", ("missing file", sys.argv[2], ext)
-assert ext.get(sys.argv[3]+"/*")=="allow", ("missing dir/*", sys.argv[3]+"/*", ext)
-assert ext.get(sys.argv[3]) is None, ("dir without /* should not be added", ext)
-assert raw.count(sys.argv[3]+"/*")==1, ("duplicate dir/* entry", raw)
-print("ok")' "$d/perm50.json" "$out_f_real_50" "$out_d_real_50" 2>&1 || true)"
+assert ext.get(sys.argv[2]+"/*")=="allow", ("missing resolved file parent/*", sys.argv[2]+"/*", ext)
+assert ext.get(sys.argv[3]+"/*")=="allow", ("missing logical file parent/*", sys.argv[3]+"/*", ext)
+assert ext.get(sys.argv[4]+"/*")=="allow", ("missing dir/*", sys.argv[4]+"/*", ext)
+assert ext.get(sys.argv[4]) is None, ("dir without /* should not be added", ext)
+assert raw.count(sys.argv[4]+"/*")==1, ("duplicate dir/* entry", raw)
+print("ok")' "$d/perm50.json" "$out_f_dir_real_50" "$out_f_dir_log_50" "$out_d_real_50" 2>&1 || true)"
 begin_case 50 "DEEPSEEK-002: --in outside file and folder (relative + symlink) added to external_directory"
 ck "delegate with --in exits 0" 0 "$st_50"
-ck "OPENCODE_PERMISSION has exact file, resolved dir/*, and no duplicates" "ok" "$py_50"
+ck "OPENCODE_PERMISSION has file parent/* (logical+resolved), resolved dir/*, and no duplicates" "ok" "$py_50"
 end_case
 
 # 51 DEEPSEEK-002: non---in outside paths are still rejected; critique adds no external_directory entries.
@@ -987,7 +989,7 @@ printf 'y\n' > "$d/not-allowed-out/b.md"
 cmd_51d="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null "'"$d"'/allowed-in/a.md"')"
 cmd_51c="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
 begin_case 51 "DEEPSEEK-002: non---in outside path stays absent and critique gains no external_directory"
-ck_has "allowed --in file is present" "\"$d/allowed-in/a.md\":\"allow\"" "$cmd_51d"
+ck_has "allowed --in file parent/* is present" "\"$d/allowed-in/*\":\"allow\"" "$cmd_51d"
 ck_no "non---in outside dir is absent" "not-allowed-out" "$cmd_51d"
 ck_no "critique (no --in) omits allowed-in" "allowed-in" "$cmd_51c"
 end_case
@@ -1052,6 +1054,39 @@ ck_has "delegate log Found shows timed out after 1s" "timed out after 1s" "$(cat
 ck "critique timeout exits non-zero" 1 "$st_54c"
 ck_has "critique stdout shows timed out after 1s" "timed out after 1s" "$(cat "$d/c_stdout")"
 ck_has "critique log Found shows timed out after 1s" "timed out after 1s" "$(cat "$SB/repo/docs/logs/C54C.md")"
+end_case
+
+# 55 DEEPSEEK-002: non-OpenCode alias with permission phrase + 429 is classified quota/blocked, not permission rejected; quota also wins for OpenCode aliases.
+d55="$(new_case 55)"
+mkdir -p "$d55/kit" "$SB/repo/docs/dev"
+printf 'diff\n' > "$SB/repo/docs/dev/c55.diff"
+plan "$d55" "quota:permission requested: external_directory (/tmp/*); auto-rejecting | Error: The user rejected permission to use this specific tool call. | 429 Too Many Requests" codex
+plan "$d55" "ok" luna-oc
+run_d "$d55" "$NOW" codex "do step" --fallback "luna-oc" --out out/c55.md --task C55
+st_55d=$?
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d55/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 STUB_CALLS="$d55/calls-crit" STUB_PLAN="$d55/plan" \
+      "$WT/global/bin/critique" docs/dev/c55.diff --role dev --only codex --task C55C ) >"$d55/c_stdout" 2>"$d55/c_stderr"
+st_55c=$?
+d55b="$(new_case 55b)"
+plan "$d55b" "quota:permission requested: external_directory (/tmp/*); auto-rejecting | Error: The user rejected permission to use this specific tool call. | 429 Too Many Requests" ds-flash
+plan "$d55b" "ok" luna-oc
+run_d "$d55b" "$NOW" ds-flash "do step" --fallback "luna-oc" --out out/c55b.md --task C55B
+st_55b=$?
+begin_case 55 "DEEPSEEK-002: permission phrase + 429 on non-OpenCode (and OpenCode) reports quota/blocked, not permission rejected"
+ck "codex delegate falls back and exits 0" 0 "$st_55d"
+ck_no "codex delegate stdout omits permission rejected" "permission rejected" "$(cat "$d55/stdout")"
+ck_has "codex delegate stdout shows quota blocked" "quota, blocked until" "$(cat "$d55/stdout")"
+ck "codex is blocked as quota" 0 "$(block_has "$d55" codex; echo $?)"
+ck "codex called once without temporary retry" "codex luna-oc" "$(calls_of "$d55")"
+ck "codex critique exits non-zero" 1 "$st_55c"
+ck_no "codex critique stdout omits permission rejected" "permission rejected" "$(cat "$d55/c_stdout")"
+ck "ds-flash with permission phrase + 429 falls back and exits 0" 0 "$st_55b"
+ck_no "ds-flash with 429 omits permission rejected" "permission rejected" "$(cat "$d55b/stdout")"
+ck_has "ds-flash with 429 shows quota blocked" "quota, blocked until" "$(cat "$d55b/stdout")"
+ck "ds-flash is blocked as quota" 0 "$(block_has "$d55b" ds-flash; echo $?)"
 end_case
 
 say ""

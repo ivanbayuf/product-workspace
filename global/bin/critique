@@ -147,7 +147,10 @@ for p in $pids; do
       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
   else
     [ -s "$out" ] || rm -f "$out"
-    c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)"
+    c_perm_msg=""
+    case "$c" in
+      luna-oc|ds-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
+    esac
     if [ "$st" -eq 142 ]; then
       why="timed out after ${DELEGATE_TIMEOUT}s"
       echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
