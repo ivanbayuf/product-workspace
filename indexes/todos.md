@@ -4,7 +4,7 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
 - [ ] #29 Digest shows only live tasks: logs push after each entry (like todo --sync); merge step writes Status: done; digest always pulls first; hide tasks with no log change in 7+ days (show 'N stale'). Send to Orca after faster-delegation PR. · added:2026-12-05 · via:cli
-- [ ] #32 Weekly pipeline health report (send to Orca after #29 merges): new no-AI script that reads docs/logs across repos and reports speed (go→PR time by tier, slowest 3), accuracy (review blockers, extra rounds, failed tasks), efficiency (worker runs per task, failures by model + cause), and top 3 problems ranked by time lost. Hermes runs it every 7 days as a no_agent cron and sends it on Telegram; Ivan + Claude review and pick fixes. New tool → Dev Step 1→3. · added:2026-12-05 · via:cli
+- [ ] #32 Pipeline health report every 3 days (send to Orca after #29 merges): new no-AI script that reads docs/logs across repos and reports speed (go→PR time by tier, slowest 3), accuracy (review blockers, extra rounds, failed tasks), efficiency (worker runs per task, failures by model + cause), and top 3 problems ranked by time lost. Hermes runs it every 3 days as a no_agent cron and sends it on Telegram; skip sending if fewer than 3 tasks ran. Ivan + Claude review and pick fixes. New tool → Dev Step 1→3. · added:2026-12-05 · via:cli
 
 ## Done
 - [x] #31 Triage in one place: move the product-workspace tier list from AGENTS.md into SKILL.md §8 (one pointer left), route workspace changes through §8 bug-fix stages (one worker run + one review), and add 'worker notes include file, line, change and check when known'. Follow-up of DEV-023. · added:2026-12-05 · via:cli · done:2026-12-05 · auto
