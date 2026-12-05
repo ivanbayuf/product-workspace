@@ -89,6 +89,13 @@ def render_soul(entry: dict, template_text: str, canon_scope: str | None = None)
     rendered = template_text
     for key, value in replacements.items():
         rendered = rendered.replace(key, value)
+    preamble = "\n".join(
+        line
+        for line in (entry.get("first_line", "").strip(), entry.get("second_line", "").strip())
+        if line
+    )
+    if preamble:
+        rendered = rendered.replace(f"{HEADER}\n", f"{HEADER}\n{preamble}\n", 1)
     return rendered
 
 

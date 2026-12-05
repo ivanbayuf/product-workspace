@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,12 @@ class SoulgenTest(unittest.TestCase):
     def test_canon_scope_line_in_pipeline_souls_and_extras_appended(self):
         canon = soulgen.extract_canon_scope_line()
         self.assertTrue(canon.startswith("Orchestrator scope:"))
+        override = (
+            'User override: if Ivan says "don\'t delegate" or "fix it yourself", '
+            "do that one task yourself with no pre-flight, go or delegate; "
+            "still log it; merges still need his OK."
+        )
+        self.assertTrue(canon.endswith(override))
         for phrase in (
             "orchestrators only",
             "never re-delegates",
@@ -98,17 +105,30 @@ class SoulgenTest(unittest.TestCase):
             "Questions, quick lookups (a chat answer producing no file, decision or deliverable) and chat",
         ):
             self.assertIn(phrase, canon)
+        precedence_line = (
+            "- The User override in the scope line above takes precedence over the "
+            "no-direct-edit, delegate-only and pre-flight rules in this file, in "
+            "`SKILL.md` (Standing Rules #9 and #11, §8), in `app-AGENTS.md`, and in "
+            "any repo `AGENTS.md`, for that one task only; deleting data, "
+            "uninstalling, restarting a gateway, pushing, releasing and merging "
+            "still need Ivan's OK."
+        )
         template = soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
         manifest = json.loads(soulgen.MANIFEST_PATH.read_text(encoding="utf-8"))
         for entry, _ in soulgen.resolve_targets(manifest, "all", None):
             text = soulgen.render_soul(entry, template, canon)
             if entry.get("pipeline", True):
                 self.assertEqual(text.count(canon), 1, entry["name"])
+                self.assertEqual(text.count(override), 1, entry["name"])
+                self.assertEqual(text.count(precedence_line), 1, entry["name"])
+                self.assertIn("User override", text, entry["name"])
                 extra = entry.get("scope_line", "").strip()
                 if extra:
                     self.assertIn(f"{canon} {extra}", text, entry["name"])
             else:
                 self.assertNotIn(canon, text, entry["name"])
+                self.assertNotIn("User override", text, entry["name"])
+                self.assertNotIn("takes precedence", text, entry["name"])
 
     def test_missing_or_duplicate_canon_scope_line_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -160,6 +180,42 @@ class SoulgenTest(unittest.TestCase):
             with mock.patch("subprocess.run", side_effect=OSError("git missing")):
                 self.assertTrue(soulgen._is_linked_worktree(wt_repo))
                 self.assertFalse(soulgen._is_linked_worktree(main_repo))
+
+    def test_orca_chat_target_and_first_line(self):
+        manifest = json.loads(soulgen.MANIFEST_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"HOME": tmp}):
+                targets = dict(
+                    (entry["name"], dest)
+                    for entry, dest in soulgen.resolve_targets(manifest, "orca", None)
+                )
+        self.assertEqual(targets["chat"], Path(tmp) / ".config" / "opencode" / "AGENTS.md")
+
+        chat_entry = next(e for e in manifest["orca"] if e["name"] == "chat")
+        template = soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
+        canon = soulgen.extract_canon_scope_line()
+        rendered = soulgen.render_soul(chat_entry, template, canon)
+        lines = rendered.splitlines()
+        self.assertEqual(lines[0], soulgen.HEADER)
+        self.assertEqual(
+            lines[1],
+            "If your prompt says you are doing one step delegated by a pipeline worker "
+            "(delegate's 'You are doing one step of the ... pipeline' header), "
+            "ignore this file: you are the worker and do that step yourself.",
+        )
+        delegate_text = (soulgen.ROOT / "global" / "bin" / "delegate").read_text(encoding="utf-8")
+        critique_text = (soulgen.ROOT / "global" / "bin" / "critique").read_text(encoding="utf-8")
+        doctor_text = (soulgen.ROOT / "global" / "bin" / "orca-kit-doctor").read_text(encoding="utf-8")
+        self.assertIn("You are doing one step of the ${r} pipeline", delegate_text)
+        self.assertIn("You are a read-only critic for the ${r} role", critique_text)
+        self.assertIn("Reply with exactly: OK", doctor_text)
+        self.assertIn("You are doing one step of the ... pipeline", lines[1])
+        self.assertIn("You are a read-only critic for the ... role", lines[2])
+        self.assertIn("Reply with exactly: OK", lines[2])
+        self.assertIn("User override", rendered)
+        self.assertNotIn("- User override:", rendered)
+        self.assertNotIn("The User override below supersedes", rendered)
+        self.assertEqual(rendered.count(canon), 1)
 
 
 if __name__ == "__main__":
