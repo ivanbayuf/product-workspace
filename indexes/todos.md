@@ -4,9 +4,9 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
 - [ ] #29 Digest shows only live tasks: logs push after each entry (like todo --sync); merge step writes Status: done; digest always pulls first; hide tasks with no log change in 7+ days (show 'N stale'). Send to Orca after faster-delegation PR. · added:2026-12-05 · via:cli
-- [ ] #30 [DEV-023] follow-up: move the product-workspace tier list from AGENTS.md into SKILL.md §8 and leave one pointer, so triage lives in one place (own task, careful pass) · added:2026-12-05 · via:cli
 
 ## Done
+- [x] #30 [DEV-023] follow-up: move the product-workspace tier list from AGENTS.md into SKILL.md §8 and leave one pointer, so triage lives in one place (own task, careful pass) · added:2026-12-05 · via:cli · done:2026-12-05 · auto
 - [x] #28 [DEEPSEEK-002] review follow-up: check .scratch/ is ignored before suggesting a copy there · added:2026-12-05 · via:orca · done:2026-12-05 · auto
 - [x] #27 [DEEPSEEK-002] review follow-up: give no copy suggestion for .env* inputs (would expose the secret) · added:2026-12-05 · via:orca · done:2026-12-05 · auto
 - [x] #26 [DEEPSEEK-002] review follow-up: only skip in-repo --in folders when repo root is not $HOME or its ancestor · added:2026-12-05 · via:orca · done:2026-12-05 · auto
