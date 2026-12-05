@@ -2,9 +2,12 @@
 
 Moved verbatim from SKILL.md §7. Read before running `pipeline-log.py` by hand, changing it, or reasoning about `.pipeline/` state or staleness.
 
+Script & subcommands: `~/code/product-workspace/global/skills/multi-model-pipeline/pipeline-log.py` (`global/skills/multi-model-pipeline/pipeline-log.py` inside `product-workspace`; subcommands: `append-run`, `set-state`, `park`, `resume`, `status`). See `references/invoking-workers.md` for calling worker CLIs and passing JSON args.
+
 - .pipeline/state.json: latest state of every step, overwritten after each run
 - .pipeline/runs.jsonl: one line per run, append-only, never edited
 - .pipeline/parked/<run_id>.json: saved state of a parked step (see section 5)
+- .pipeline/pending/<run_id>.diff: saved review diff for `critique` (record only, never applied, not sha256-checked on ship)
 
 state.json, one entry per step, or per item where a step works per screen or per feature:
 
