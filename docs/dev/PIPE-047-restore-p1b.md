@@ -1,0 +1,19 @@
+**Files changed**
+- [SKILL.md](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L89) ([line 89](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L89) and [line 125](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L125)) — Restored the original UX desk-research wording and the `Bots:` App/Orca clarification from [.orig-SKILL.md](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/.orig-SKILL.md#L105) because trimming `"runs in the Antigravity app or Orca chat"` to `"in App/Orca"` and changing `"; the bot delegates ... on Big tasks"` to `"; Big tasks also delegate ..."` implied Small desk-research tasks also delegate via `delegate` and caused [PIPE-047-compare-p1.md](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/docs/dev/PIPE-047-compare-p1.md#L16) scenario 5 to route as `tier: High` with `delegates: y`.
+
+**Exact before / after text**
+
+1. `#### UX rules` ([line 89](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L89)):
+- Before: `- Desk research: \`agy\`/\`agy-neon\` in App/Orca (fallback: \`delegate claude --web --redacted\`, or ask user for Claude deep research + file); Big tasks also delegate \`claude --web --redacted\`.`
+- After: `- Desk research (the research step in §3 UX): \`agy\` / \`agy-neon\` desk research runs in the Antigravity app or Orca chat (if it fails, fall back to \`delegate\` \`claude --web --redacted\`, or ask the user to run Claude deep research and wait for the file); the bot delegates \`claude --web --redacted\` via \`delegate\` on Big tasks.`
+
+2. `§3` `Bots:` rule ([line 125](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L125)):
+- Before: `Bots: CLI workers (\`codex\`, \`claude\`, \`agy\`, \`agy-neon\`, \`agy-sonnet\`, \`agy-opus\`) via \`delegate\` pass §3 fallback list verbatim as \`--fallback "<space-separated aliases>"\` (no \`→\`/notes/flags; never reordered/invented), + \`--star\` on ★. \`delegate --web\` supports \`claude\`/\`claude-opus\` only (no non-\`claude\` \`--fallback\`; ask if fails), so UX #1 \`agy\`/\`agy-neon\` runs in App/Orca.`
+- After: `Bots: CLI workers (\`codex\`, \`claude\`, \`agy\`, \`agy-neon\`, \`agy-sonnet\`, \`agy-opus\`) via \`delegate\` pass §3 fallback list verbatim as \`--fallback "<space-separated aliases>"\` (no \`→\`/notes/flags; never reordered/invented), + \`--star\` on ★. \`delegate --web\` supports \`claude\`/\`claude-opus\` only (no non-\`claude\` \`--fallback\`; ask if fails), so UX Step 1 \`agy\` / \`agy-neon\` desk research runs in the Antigravity app / Orca chat.`
+
+**Verification**
+- Read back [lines 85–93](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L85-L93) and [lines 122–128](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md#L122-L128) of [SKILL.md](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md) to confirm only those two lines changed and no other rule, heading, table, `docs/` file, or `references/` file was modified by this edit.
+- Ran `wc -w global/skills/multi-model-pipeline/SKILL.md && git status --short`: new `wc -w` count is `3840` (up from `3800`), and pre-existing uncommitted worktree files remain untouched as found.
+
+**Open**
+- Re-run the scenario 5 / behavior equivalence check with `claude` on the updated [SKILL.md](file:///home/ubuntu/code/worktrees/pipe-047-slim-skill/global/skills/multi-model-pipeline/SKILL.md) to verify `tier: Medium` and `delegates: n` directly (not run in this edit-only step; risk: `### UX (high; Big tasks = critical)` still labels the UX phase `high`, so behavior retest is needed to confirm the model maps small `agy-med` desk research to `tier: Medium`).
