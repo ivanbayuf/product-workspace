@@ -73,3 +73,64 @@ Status: done.
 - Review: `claude` round 2 verdict `pass` (round 1 blocking issue fixed). Two follow-ups filed as to-dos #34 and #35.
 - Checks: 9 tests passed; soulgen write + check exit 0; bad-input case exit 1 with DRIFT.
 - Live `~/.config/opencode/AGENTS.md` untouched; regenerate from `main` after merge.
+
+## 2026-12-05 16:48 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Read /private/tmp/pipe-046-addition.md in full and follow it exactly for the PIPE-046 addition step: add the User overri...
+- Read: /private/tmp/pipe-046-addition.md
+- Did: edited files; summary → docs/dev/PIPE-046-addition.md (6357 bytes, 70s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-addition.md and continues the pipeline
+- Status: done
+- Round: edit agy-med
+
+## 2026-12-05 16:49 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046-addition.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-10.md (28s)
+- Found: verdict: fail (0 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 16:51 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Read /private/tmp/pipe-046-addition-r2.md in full and follow it exactly: fix ONLY the two [BLOCKING] issues from the rou...
+- Read: /private/tmp/pipe-046-addition-r2.md
+- Did: edited files; summary → docs/dev/PIPE-046-addition-r2.md (3714 bytes, 63s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-addition-r2.md and continues the pipeline
+- Status: done
+- Round: edit agy-med
+
+## 2026-12-05 16:51 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046-addition.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-11.md (36s)
+- Found: verdict: fail (0 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 16:53 · dev (delegated) · antigravity (gemini-4-hydrogen-high) · Read /private/tmp/pipe-046-addition-r3.md in full and follow it exactly: fix ONLY the remaining [BLOCKING] issue from th...
+- Read: /private/tmp/pipe-046-addition-r3.md
+- Did: edited files; summary → docs/dev/PIPE-046-addition-r3.md (3679 bytes, 79s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews docs/dev/PIPE-046-addition-r3.md and continues the pipeline
+- Status: done
+- Round: edit agy
+
+## 2026-12-05 16:54 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/PIPE-046-addition.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-12.md (17s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 — addition: user override bullet (closing)
+
+Status: done; same PR #47, not merged.
+
+- Added the user-dictated `User override` bullet verbatim as a role bullet in the `orca` `chat` entry, covered by the rendered-file test.
+- Review round 1 (`claude-10`) and round 2 (`claude-11`) each found a `[BLOCKING]` issue: the override did not lift the no-direct-edit bans outside the generated file, and "no go" could waive destructive-action approval. Round 2 also fixed the approval list. Two failed rounds on `agy-med` hit the round limit, so the step escalated one tier to `agy` (Standing Rule #12); `claude` review `claude-12` returned `VERDICT: pass`.
+- Final wording names the superseded sources (this file, `SKILL.md` #9/#11 and §8, `app-AGENTS.md`, repo `AGENTS.md`) and keeps deleting data, uninstalling, restarting a gateway, pushing, releasing and merging behind Ivan OK. The bullet itself is unchanged.
+- Checks: `rtk bypass python3 -m pytest global/scripts/test_soulgen.py -q` → 9 passed in 0.21s; soulgen write + `--check --out-dir /tmp/soulgen-final2` exit 0 for all six entries; `grep User override` confirms the bullet at line 11 of the rendered chat SOUL.
+- Follow-up: to-do #36 (readability of the approval limit). Live `~/.config/opencode/AGENTS.md` still untouched.

@@ -193,6 +193,23 @@ class SoulgenTest(unittest.TestCase):
         self.assertIn("You are doing one step of the ... pipeline", lines[1])
         self.assertIn("You are a read-only critic for the ... role", lines[2])
         self.assertIn("Reply with exactly: OK", lines[2])
+        self.assertIn("User override", rendered)
+        self.assertIn(
+            "- User override: if Ivan says \"don't delegate\", \"fix it yourself\" or similar, "
+            "do that task yourself with no pre-flight, go or delegate (useful when this chat runs "
+            "a strong model like Claude or agy). It applies to that task only; still write the "
+            "task log entry, and merges still need his OK.",
+            rendered,
+        )
+        self.assertIn(
+            "The User override below supersedes the no-direct-edit, delegate-only, and "
+            "pre-flight-and-go rules here (including the Orchestrator scope line and "
+            "Never rules), in `SKILL.md` (Standing Rules #9 and #11, §8), in "
+            "`app-AGENTS.md`, and in any repo `AGENTS.md` for that task only so you "
+            "can do it yourself, except deleting data, uninstalling, restarting a "
+            "gateway, pushing, releasing, and merging still need Ivan's OK.",
+            rendered,
+        )
         self.assertEqual(rendered.count(canon), 1)
 
 
