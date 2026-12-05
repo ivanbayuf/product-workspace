@@ -3,9 +3,9 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
-- [ ] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca
 
 ## Done
+- [x] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca · done:2026-12-05
 - [x] #13 [NOTION-002] Mark deeper nested children with a placeholder when rendering one level only · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
 - [x] #12 [NOTION-002] Add a fetch_page_ext test for toggles and decide whether include_children must suppress inline children · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
 - [x] #11 [NOTION-002] Remove or move the mid-loop append row-count guard in apply_notion to avoid half-applied plans · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
