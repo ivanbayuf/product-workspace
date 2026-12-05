@@ -63,3 +63,13 @@ Follow-ups (Standing Rule #12) added to the shared to-do list: #34 (back up or m
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-05-*
 - Status: done
+
+## 2026-12-05 — closing
+
+Status: done.
+
+- PR: https://github.com/ivanbayuf/product-workspace/pull/47 (base `main`, branch `dev/pipe-046-chat-soul`). Not merged.
+- Commit: `fdd955c`.
+- Review: `claude` round 2 verdict `pass` (round 1 blocking issue fixed). Two follow-ups filed as to-dos #34 and #35.
+- Checks: 9 tests passed; soulgen write + check exit 0; bad-input case exit 1 with DRIFT.
+- Live `~/.config/opencode/AGENTS.md` untouched; regenerate from `main` after merge.
