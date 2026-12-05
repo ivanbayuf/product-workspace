@@ -3127,3 +3127,19 @@ Goal: shorten `global/skills/multi-model-pipeline/SKILL.md` (~6,100 → ~2,000 w
 - Decided: per Ivan's explicit override, treat both check failures as VPS environment differences and do not modify the frozen checkpoint to make them pass. Stage only PIPE-047 files. Keep the proposal for a separate branch. Do not merge PR #48.
 - Next: save docs/dev/PIPE-047-next-phase-proposal.md on a separate branch off the new commit. Future tasks PIPE-048/049/050 to be supplied after PR #48 merges.
 - Status: done
+
+<!-- Folded from duplicate lowercase docs/logs/pipe-047.md to resolve macOS APFS case collision -->
+# Task log: pipe-047
+
+## 2026-12-05 22:56 · dev (delegated) · claude opus · PIPE-047 round 3 Opus independent quality gate. READ-ONLY: do not edit any file, do not run a regression, do not commit....
+- Read: .p3-review/opus-gate-spec.md, .p3-review/original-6111w-SKILL.md, .p3-review/candidate-3766w-SKILL.md, global/skills/multi-model-pipeline/SKILL.md, global/skills/multi-model-pipeline/references/bug-fix-pipeline.md, global/skills/multi-model-pipeline/references/dry-run-procedure.md, docs/dev/PIPE-047-rules.md, /home/ubuntu/.hermes/cache/scratch/pipe047-phase1/loader-audit-glmflash.md, docs/dev/PIPE-047-restore-p3-report.md
+- Did: parked after 5s → docs/dev/PIPE-047-opus-gate-p3.md
+- Found: exit 1 (limit, login, or model ID)
+- Decided: —
+- Next: ask Ivan which model to run next (no allowed model left)
+- Status: failed
+
+## 2026-12-06 01:08 · Antigravity · close
+- PR #48 merged to main with user approval (`SKILL.md` at 3,860 words, SHA256 `ac3d4315651fdca289eb9f9c0ee0f7c68ab822429f2547a7c202d23ce36babec`); folded duplicate `docs/logs/pipe-047.md` into `PIPE-047.md` to fix macOS case collision.
+- Checks on Mac main: `soulgen.py --platform orca --check` 6/6 OK; `python3 -m unittest discover -s global/scripts -q` 40/40 OK.
+- Status: done
