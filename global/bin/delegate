@@ -42,7 +42,7 @@ Without it, a failure still stops the step. --star marks a ★ step (claude-opus
 --allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
-exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (park & ask)."; }
+exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
 a="$1"; shift || usage
 is_alias "$a" || usage
@@ -325,10 +325,10 @@ if [ -n "$id" ]; then
         "round limit overridden with --force-round ($rounds_failed failed rounds on $a)" "—" "run continues" "in progress"
     else
       echo "✗ ROUND LIMIT: $rounds_failed failed review rounds on $a for $id. No model ran."
-      echo "  Park & ask Ivan: 1) escalate to the next tier (recommended)  2) merge the last round whose tests passed  3) cut scope"
+      echo "  Escalate one tier and say so in one line (SKILL.md Standing Rule #12); ask only for Critical ★."
       append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
         "blocked: round limit ($rounds_failed failed review rounds on $a); no model ran" "—" \
-        "park & ask Ivan: escalate (recommended), merge last passing round, or cut scope" "blocked"
+        "escalate one tier and report one line (SKILL.md Standing Rule #12); only Critical ★ asks" "blocked"
       exit 10
     fi
   fi

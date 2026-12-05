@@ -89,7 +89,7 @@ Artifacts: Product → PRD.md · UX → ux-synthesis.md · UI → tokens.json + 
 Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 | # | Role                                                            | Primary                                                                 | Fallback list                                              |
 |---|-----------------------------------------------------------------|-------------------------------------------------------------------------|------------------------------------------------------------|
-| 1 | Discover + Define research: desk research and competitors, public sources, every claim has a URL (only if gaps) | Small: agy-med / agy (App/Orca) · Big: agy-neon (App/Orca) + claude --web --redacted ∥ | claude --web --redacted (Sonnet); if claude --web --redacted fails: park & ask |
+| 1 | Discover + Define research: desk research and competitors, public sources, every claim has a URL (only if gaps) | Small: agy-med / agy (App/Orca) · Big: agy-neon (App/Orca) + claude --web --redacted ∥ | claude --web --redacted (Sonnet); if claude --web --redacted fails: ask |
 | 2 | Swarm ∥: extract candidate insights, split by source            | ds-flash + luna-oc, third glm-flash                                     | agy-sonnet → claude                                        |
 | 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (with IDs; read originals) | agy-sonnet                                                              | claude                                                      |
 | 4 | Critique ∥                                                      | ds-flash + glm-flash                                                    | luna-oc                                                    |
@@ -120,7 +120,7 @@ Small tasks: agy-sonnet (fallback claude) does it in one pass → user approves.
 - The tokens must include the font source (provider and link), so every screen loads the same fonts.
 - Never state a contrast ratio without computing it. Estimates are not allowed; run a script and record the number.
 - The screens step gets only: tokens, spec, the approved pilot screen, and the screen brief. Build one screen at a time until the user has checked the first one against the pilot.
-- If a screen drifts from the pilot, the user will name the difference; fix it. If a screen keeps failing, park it and ask the user. Do not rebuild it yourself or switch models on your own.
+- If a screen drifts from the pilot, the user will name the difference; fix it. If a screen keeps failing, escalate per Standing Rule #11; ask only if it is a UX choice or no allowed model remains. Do not rebuild it yourself.
 - No model critique for UI. Do not use the `critique` command. The user reviews the design and does Design QA. Talking a design through is not a review step; do not log it as one.
 
 ### Dev → code + review.md
@@ -139,16 +139,16 @@ Small new features: glm-flash builds + Step 2 build/test fix loop (fallback agy-
 - Failing tests: delegate to the model §3 Dev assigns for the fix loop (`delegate <alias> "Fix: <failure>" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback "<§3 fallback list>"`; for UI bug fixes, use §8 UI bug triage rules instead — never auto-fallback into `claude`).
 - Final polish and hard bugs (★ step): `delegate <alias per §3 Dev> "<polish/bug>" --out docs/dev/<task-id>-polish.md --task <task-id> --edit --star`, then run build and tests again. Log build/test commands and results.
 
-Bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) through `delegate`, passing this step's §3 fallback list verbatim as `--fallback "<space-separated aliases only>"` (no `→`, notes, or flags; never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only (do not pass non-`claude` aliases to `--fallback` on `--web` calls; `claude --web` has no non-`claude` CLI fallback — park and ask), so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
+Bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) through `delegate`, passing this step's §3 fallback list verbatim as `--fallback "<space-separated aliases only>"` (no `→`, notes, or flags; never reordered or invented); `--star` for ★ steps. Note: `delegate --web` supports `claude` / `claude-opus` only (do not pass non-`claude` aliases to `--fallback` on `--web` calls; `claude --web` has no non-`claude` CLI fallback — ask), so UX Step 1 `agy` / `agy-neon` desk research runs in the Antigravity app / Orca chat.
 
 ## 4. Fallbacks: automatic after "go"; ask only for the Standing Rule #11 exceptions
 
-**Default after "go":** take the recommended model — the first in the step's fallback list that hasn't failed and didn't write the work being checked — and report the switch in one line (Standing Rule #11). Park and ask only for Critical ★, deleting data, merges, UX choices, or when no allowed model remains.
+**Default after "go":** take the recommended model — the first in the step's fallback list that hasn't failed and didn't write the work being checked — and report the switch in one line (Standing Rule #11). Ask only for Critical ★, deleting data, merges, UX choices, or when no allowed model remains.
 
 **Exception: the runner was given the step's §3 `--fallback` list.** It may then switch without asking, by failure class:
 - Quota or usage limit: save a "blocked until" note per pool (parsed reset time, else 6 hours) and use the next model in the list; when that time passes, try the original again and clear the note. Antigravity has two pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`) and `agy-claude` (`agy-sonnet`, `agy-opus`).
 - Temporary error (timeout, overload, 5xx): retry once, then use the next model for that call only.
-- Guards, never violated: ★ steps never drop below Opus (`agy-opus`, `claude-opus`); if no allowed model remains in the list, park and ask.
+- Guards, never violated: ★ steps never drop below Opus (`agy-opus`, `claude-opus`); if no allowed model remains in the list, ask.
 - Every switch, in either direction, is logged in the task log and reported; no asking.
 
 **`--fallback` validation:** `agy-neon` is **read-only**; the runner rejects it on any `--edit` step (`error: agy-neon can only run read-only steps here`). Never put `agy-neon` in the fallback list of a fix/build call; use `agy-med → agy-sonnet` (or `agy-sonnet` alone). Piped through `tail`, a rejected-fallback line still exits 0: never read the exit code as proof the step ran; check the task log.
@@ -160,7 +160,7 @@ Bots: run CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-
 - One critic of a critique pair fails: rerun once with the next reviewer and say so in one line; ask only if none remains. Never silently continue with a single critic.
 - "!" after a choice (e.g. "1!") = use it for the rest of this run for that model and step. Don't ask again.
 - The user can type any model (option 5). No model is "down" by rule: the user decides.
-- Claude's limit hit: on a non-★ `claude` step use Luna (`luna-oc` when `codex` is out) and say so in one line; on a ★ (`claude-opus`) step use `agy-opus` or wait for reset; ask only for Critical ★.
+- Claude's limit hit: on a non-★ `claude` step use the next allowed model in the fallback list and say so in one line; on a ★ (`claude-opus`) step use `agy-opus` or wait for reset. If no allowed model remains, ask.
 
 Prompt format (always the same):
 
@@ -207,7 +207,6 @@ Rules:
    - `delegate` enforces `repo-guard check` on every `--edit` step: exit 2 (nothing bound, pending, or ambiguous) becomes exit 9 with a one-sentence message and the exact `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` command (no model runs); exits 3/4/5 (wrong origin, duplicate clone, wrong toplevel) pass through; `--no-guard` bypasses it deliberately and prints the bypass.
    - Never edit, commit or push on a non-zero exit. If `repo-guard` reports nothing bound, ask once: "Paste the repo link, or say 'no repo'." The user creates the repo; bots never create one. On a link and the user's yes, clone it to `~/code/<repo>` if missing, then run `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`; non-repo work (reading, research, planning, Product framing) continues normally.
    - In an Orca terminal (`ORCA_AGENT_SESSION_ID` set), the Orca project and worktree are the binding, so `repo-guard` is skipped and `delegate` prints a one-line note.
-   - Outside a repo (e.g. `~/.hermes`): run `delegate` from inside that folder with `--edit --no-guard`.
 11. Orchestrator scope (Orca and Hermes orchestrators, and any bot handing a step to a worker): the single canonical "Orchestrator scope:" line in `global/standards/app-AGENTS.md` (no copy here, so it cannot drift); the bullets below add details.
    - Pre-flight (≤8 lines total): post a one-line restatement and one triage line per item; post the note to the user only for builds and Medium+ (goal, what differs from the user's message, and done-when); Minor workers still get the full note. Never repeat the user's message; no extra sections (gates, plans, risks); a blocker is one line. Every build, fix or change waits for "go" after the pre-flight — that is the user's feedback point. Lookups start in the same turn; a message that already says go ("go", "just do it") is approval. Also wait for "go" before deleting data, uninstalling, restarting a gateway, or pushing or merging (merges to `main` still require approval). If unclear, ask in one line; fold feedback into the note.
    - After "go", never ask pipeline questions. Take the recommended option yourself and say so in one line: a review that did not run → rerun once with the next reviewer; Minor `glm-flash` fails twice → `agy-med`; round limit → escalate one tier. Ask only for Critical ★, deleting data, merges, or UX choices (or when no allowed model remains).
@@ -250,7 +249,7 @@ Rules:
   deploys, commit on the fix branch, update state. No `git apply`, no re-verify, no re-reading:
   these are plain commands, not checks (Standing Rule #11).
 - Review findings (`VERDICT: fail`) are never applied by the orchestrator: a fix is a NEW worker run.
-  Round 2 on the same model runs without asking; after that, the user decides (Standing Rule #12).
+  Round 2 on the same model runs without asking; after that, escalate one tier per Standing Rule #12.
 - A dry run is observation only: change no file (including pipeline-log.py and SKILL.md)
   until the run is finished and summarised. If something blocks the run, stop and ask me.
 - Never log an output that was not produced, even in a simulation: outputs [] and output_hash null.
@@ -306,7 +305,7 @@ Standing Rule #9 applies to every bug: the orchestrator never edits source files
 |---|---|---|
 | **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) **or** 1-spot plain JS bug · exact line/cause known · repro `<1 min` · uses existing tokens/pattern · no animations, no audio/3D/auth/data, no UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`, no auto-fallback). If it fails 2 passes or hits quota → move to `agy-med` and say so in one line (Standing Rule #11). |
 | **Medium** | **Any of (and nothing from High/★):** UI animations/transitions/timing curves · visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile) · 2–3 UI components/files or 1 shared component · deterministic repro matching the pilot | **`agy-med` (`gemini-4-hydrogen-medium`)** with `--fallback "agy-sonnet"` (`agy-sonnet` with `--fallback "claude"` directly only for `tokens.json` value edits). If `agy-med` completes and still misses → escalate to **High (`agy`)** and say so in one line; before `claude` follow Standing Rule #11. |
-| **High** | **UI High:** single item `>3` UI components/files, pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, or device-only bug (e.g. iOS Safari) | **UI High:** **`agy`** (`gemini-4-hydrogen-high`; fallback **`agy-sonnet`**, then **`claude`** (say so in one line) Sonnet).<br>**Dev Major:** brand-new scripts/tools → **Full Dev pipeline** (`Step 1→3`, review `agy-neon`); existing files → **`agy`** (fallback **`agy-sonnet`**, then **`claude`** (say so in one line); review **`agy-sonnet`** — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).<br>*(UX choice → UX Step 5b; `tokens.json` values → `agy-sonnet` → `claude`.)* |
+| **High** | **UI High:** single item `>3` UI components/files, pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, or device-only bug (e.g. iOS Safari) | **UI High:** **`agy`** (`gemini-4-hydrogen-high`; fallback **`agy-sonnet`**, then **`claude`** (say so in one line) Sonnet).<br>**Dev Major:** brand-new scripts/tools → **Full Dev pipeline** (`Step 1→3`, review `agy-neon`); existing files → **`agy`** (fallback **`agy-sonnet`**, then **`claude`** (say so in one line); review **`agy-sonnet`** — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; ask only when none can run; never `Dev Step 1` / `ds-flash`).<br>*(UX choice → UX Step 5b; `tokens.json` values → `agy-sonnet` → `claude`.)* |
 | **Critical ★** | `tokens.json` structure (`UI #4 ★`) **or** hard bugs still failing after High / 3 Dev rounds (`Dev #4 ★`) | **`agy-opus` ★** (fallback **`claude-opus`**) — always ask first; never auto-triggered or auto-dropped below Opus. |
 
 UI bug fixes use the fallback rules in this table, **never** UI Step 6's `agy → claude` auto-fallback.
@@ -331,15 +330,6 @@ Before delegating (Standing Rule #11): post the one-line restatement and one tri
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
 - `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state or "worker finds">`
 - `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`
-
-### product-workspace routing
-
-Changes to product-workspace (rules, `global/bin/`, `global/scripts/`, `global/bots/`) follow the full §8 Bug triage, not ad-hoc Dev phase steps: the tier picks the model AND the stages in `references/bug-fix-pipeline.md` (triage → one worker run that fixes and verifies, including tests it breaks → one read-only review → report).
-- Tier mapping for `product-workspace`:
-  - `Minor (glm-flash)`: 1–2 isolated wording/config spots with no behavior change.
-  - `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any change to `global/bots/`, `global/bin/`, or `global/scripts/`.
-  - `High`: brand-new scripts/tools → `Dev Step 1→3` (review `agy-neon`); cross-file behavior changes or `Medium` still failing on existing files → `agy` (fallback `agy-sonnet`, review `agy-sonnet` — if blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored it, `agy-neon` reviews instead; park & ask only when none can run; never `Dev Step 1` / `ds-flash`).
-  - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
 
 ### Re-entry maps
 
