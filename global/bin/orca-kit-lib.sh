@@ -206,6 +206,127 @@ sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
 
+opencode_in_folders() {
+  oc_in="${1:-}"
+  [ -n "$oc_in" ] || return 0
+  if [ -d "$oc_in" ]; then
+    oc_in_clean="${oc_in%/}"; [ -n "$oc_in_clean" ] || oc_in_clean="/"
+    oc_in_log="$(cd -L -- "$oc_in_clean" 2>/dev/null && pwd || true)"
+    if [ -z "$oc_in_log" ]; then
+      case "$oc_in_clean" in /*) oc_in_log="$oc_in_clean" ;; *) oc_in_log="$(pwd)/$oc_in_clean" ;; esac
+    fi
+    oc_in_real="$(cd -P -- "$oc_in_clean" 2>/dev/null && pwd -P || true)"
+    for oc_cand in "$oc_in_log" "$oc_in_real"; do
+      [ -n "$oc_cand" ] || continue
+      printf '%s\n' "$oc_cand"
+    done
+  else
+    oc_dir="$(dirname -- "$oc_in")"
+    oc_dir_log="$(cd -L -- "$oc_dir" 2>/dev/null && pwd || true)"
+    if [ -z "$oc_dir_log" ]; then
+      case "$oc_dir" in
+        /*) oc_dir_log="$oc_dir" ;;
+        .)  oc_dir_log="$(pwd)" ;;
+        *)  oc_dir_log="$(pwd)/$oc_dir" ;;
+      esac
+    fi
+    oc_dir_real="$(cd -P -- "$oc_dir" 2>/dev/null && pwd -P || true)"
+    for oc_dc in "$oc_dir_log" "$oc_dir_real"; do
+      [ -n "$oc_dc" ] || continue
+      printf '%s\n' "$oc_dc"
+    done
+    if [ -L "$oc_in" ]; then
+      oc_sym_t="$(readlink -- "$oc_in" 2>/dev/null || true)"
+      if [ -n "$oc_sym_t" ] && [ ! -d "$oc_in" ]; then
+        case "$oc_sym_t" in /*) ;; *) oc_sym_t="${oc_dir_real:-$oc_dir_log}/$oc_sym_t" ;; esac
+        oc_td_real="$(cd -P -- "$(dirname -- "$oc_sym_t")" 2>/dev/null && pwd -P || true)"
+        if [ -n "$oc_td_real" ]; then
+          printf '%s\n' "$oc_td_real"
+        fi
+      fi
+    fi
+  fi
+}
+
+opencode_in_suggest() {
+  oc_in_path="${1:-}"
+  oc_repo_dir="${2:-}"
+  oc_repo_dir="${oc_repo_dir%/}"
+  [ -n "$oc_repo_dir" ] || oc_repo_dir="$(repo_root)"
+  oc_repo_dir="${oc_repo_dir%/}"
+  oc_base="<file-you-need>"
+  if [ -n "$oc_in_path" ] && [ ! -d "$oc_in_path" ]; then
+    oc_cand_base="${oc_in_path##*/}"
+    case "$oc_cand_base" in
+      ''|.|..) ;;
+      *) oc_base="$oc_cand_base" ;;
+    esac
+  fi
+  printf '%s/.scratch/in/%s' "$oc_repo_dir" "$oc_base"
+}
+
+guard_in_paths() {
+  oc_ins_list="${1:-}"
+  oc_aliases="${2:-}"
+  [ -n "$oc_ins_list" ] || return 0
+  oc_needs_guard=0
+  for oc_al in $oc_aliases; do
+    case "$oc_al" in
+      luna-oc|ds-flash|glm-flash|glm) oc_needs_guard=1; break ;;
+    esac
+  done
+  [ "$oc_needs_guard" -eq 1 ] || return 0
+
+  oc_repo_root="$(repo_root)"
+  oc_repo_log="$(cd -L -- "$oc_repo_root" 2>/dev/null && pwd || printf '%s' "${oc_repo_root%/}")"
+  oc_repo_real="$(cd -P -- "$oc_repo_root" 2>/dev/null && pwd -P || printf '%s' "${oc_repo_root%/}")"
+  oc_repo_log="${oc_repo_log%/}"; [ -n "$oc_repo_log" ] || oc_repo_log="/"
+  oc_repo_real="${oc_repo_real%/}"; [ -n "$oc_repo_real" ] || oc_repo_real="/"
+
+  oc_home_clean="${HOME%/}"
+  oc_home_log=""
+  oc_home_real=""
+  if [ -n "$HOME" ]; then
+    [ -n "$oc_home_clean" ] || oc_home_clean="/"
+    oc_home_log="$(cd -L -- "$oc_home_clean" 2>/dev/null && pwd || printf '%s' "$oc_home_clean")"
+    oc_home_real="$(cd -P -- "$oc_home_clean" 2>/dev/null && pwd -P || printf '%s' "$oc_home_clean")"
+  fi
+  while IFS= read -r oc_in; do
+    [ -n "$oc_in" ] || continue
+    while IFS= read -r oc_cand; do
+      [ -n "$oc_cand" ] || continue
+      if [ "$oc_repo_log" != "/" ]; then
+        case "$oc_cand" in "$oc_repo_log"|"$oc_repo_log"/*) continue ;; esac
+      fi
+      if [ "$oc_repo_real" != "/" ]; then
+        case "$oc_cand" in "$oc_repo_real"|"$oc_repo_real"/*) continue ;; esac
+      fi
+      oc_reason=""
+      if [ "$oc_cand" = "/" ]; then
+        oc_reason="root"
+      elif [ -n "$HOME" ]; then
+        for oc_h in "$oc_home_clean" "$oc_home_log" "$oc_home_real"; do
+          [ -n "$oc_h" ] || continue
+          case "$oc_h" in
+            "$oc_cand"|"$oc_cand"/*) oc_reason="home"; break ;;
+          esac
+        done
+      fi
+      if [ -z "$oc_reason" ] && [ -f "$oc_cand/.env" ]; then
+        oc_reason="contains .env"
+      fi
+      if [ -n "$oc_reason" ]; then
+        oc_sug="$(opencode_in_suggest "$oc_in" "$oc_repo_root")"
+        die "refusing --in $oc_in: granted folder $oc_cand is $oc_reason; copy the needed file to $oc_sug and pass $oc_sug instead"
+      fi
+    done <<EOF_DIRS
+$(opencode_in_folders "$oc_in")
+EOF_DIRS
+  done <<EOF_INS
+$oc_ins_list
+EOF_INS
+}
+
 opencode_perm_json() {
   oc_mode="${1:-read}"
   oc_ins="${2:-}"
@@ -243,43 +364,12 @@ opencode_perm_json() {
   if [ -n "$oc_ins" ]; then
     while IFS= read -r oc_in; do
       [ -n "$oc_in" ] || continue
-      if [ -d "$oc_in" ]; then
-        oc_in_clean="${oc_in%/}"; [ -n "$oc_in_clean" ] || oc_in_clean="/"
-        oc_in_log="$(cd -L -- "$oc_in_clean" 2>/dev/null && pwd || true)"
-        if [ -z "$oc_in_log" ]; then
-          case "$oc_in_clean" in /*) oc_in_log="$oc_in_clean" ;; *) oc_in_log="$(pwd)/$oc_in_clean" ;; esac
-        fi
-        oc_in_real="$(cd -P -- "$oc_in_clean" 2>/dev/null && pwd -P || true)"
-        for oc_cand in "$oc_in_log" "$oc_in_real"; do
-          [ -n "$oc_cand" ] || continue
-          [ "$oc_cand" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_cand/*"
-        done
-      else
-        oc_dir="$(dirname -- "$oc_in")"
-        oc_dir_log="$(cd -L -- "$oc_dir" 2>/dev/null && pwd || true)"
-        if [ -z "$oc_dir_log" ]; then
-          case "$oc_dir" in
-            /*) oc_dir_log="$oc_dir" ;;
-            .)  oc_dir_log="$(pwd)" ;;
-            *)  oc_dir_log="$(pwd)/$oc_dir" ;;
-          esac
-        fi
-        oc_dir_real="$(cd -P -- "$oc_dir" 2>/dev/null && pwd -P || true)"
-        for oc_dc in "$oc_dir_log" "$oc_dir_real"; do
-          [ -n "$oc_dc" ] || continue
-          [ "$oc_dc" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_dc/*"
-        done
-        if [ -L "$oc_in" ]; then
-          oc_sym_t="$(readlink -- "$oc_in" 2>/dev/null || true)"
-          if [ -n "$oc_sym_t" ] && [ ! -d "$oc_in" ]; then
-            case "$oc_sym_t" in /*) ;; *) oc_sym_t="${oc_dir_real:-$oc_dir_log}/$oc_sym_t" ;; esac
-            oc_td_real="$(cd -P -- "$(dirname -- "$oc_sym_t")" 2>/dev/null && pwd -P || true)"
-            if [ -n "$oc_td_real" ]; then
-              [ "$oc_td_real" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_td_real/*"
-            fi
-          fi
-        fi
-      fi
+      while IFS= read -r oc_cand; do
+        [ -n "$oc_cand" ] || continue
+        [ "$oc_cand" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_cand/*"
+      done <<EOF_DIRS
+$(opencode_in_folders "$oc_in")
+EOF_DIRS
     done <<EOF
 $oc_ins
 EOF

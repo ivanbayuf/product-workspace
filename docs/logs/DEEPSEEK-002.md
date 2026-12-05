@@ -81,3 +81,80 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-05-*
 - Status: done
+
+## 2026-12-05 13:16 · dev (delegated) · opencode-go/deepseek-v4.1-flash · Read the file /Users/ivanbayu/code/deepseek002-live-probe.txt. Reply with exactly its first line, then a final line cont...
+- Read: /Users/ivanbayu/code/deepseek002-live-probe.txt
+- Did: failed after 6s → /tmp/deepseek002-live-out.md
+- Found: no output
+- Decided: —
+- Next: retry with another alias (see the step's SKILL.md §3 fallback list)
+- Status: failed
+
+## 2026-12-05 13:19 · dev (delegated) · opencode-go/deepseek-v4.1-flash · Read the file /Users/ivanbayu/code/deepseek002-live-probe.txt. Reply with exactly its first line, then a final line cont...
+- Read: /Users/ivanbayu/code/deepseek002-live-probe.txt
+- Did: wrote → /tmp/deepseek002-live-out2.md (28 bytes, 9s)
+- Found: deepseek002 live probe line
+- Decided: —
+- Next: dev owner reviews /tmp/deepseek002-live-out2.md and continues the pipeline
+- Status: done
+- Round: edit ds-flash
+
+## 2026-12-05 13:22 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · DEEPSEEK-002 follow-up guard (#23) and live #25 record
+- Read: `docs/logs/DEEPSEEK-002.md`, `global/bin/orca-kit-lib.sh`, `global/bin/delegate`, `global/bin/tests/test-delegate-fallback.sh`
+- Did:
+  1. Recorded Live #25 result: real read-only `delegate ds-flash ... --in /Users/ivanbayu/code/deepseek002-live-probe.txt` using the worktree's `bash global/bin/delegate` succeeded in 9s and the output file contained `deepseek002 live probe line`.
+  2. Extracted shared `opencode_in_folders` helper in `global/bin/orca-kit-lib.sh` (reused by `opencode_perm_json` and `guard_in_paths`), added `opencode_in_suggest` and `guard_in_paths`, and called `guard_in_paths "$ins_nl"` in `global/bin/delegate` before any model runs to refuse `--in` when the granted folder is `/`, `$HOME` (logical/resolved), or directly contains `.env`, with `refusing --in <path>: granted folder <folder> is <reason>; pass <suggestion> instead`.
+  3. Added case 56 to `global/bin/tests/test-delegate-fallback.sh` covering `/`, `$HOME`, and a folder with `.env` + `spec.md`.
+- Status: done
+
+## 2026-12-05 13:23 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Small follow-up round for DEEPSEEK-002 (Ivan's guard part of to-do #23). Work in /Users/ivanbayu/orca/workspaces/product...
+- Read: see task log
+- Did: edited files; summary → /tmp/deepseek002-guard-summary.md (2908 bytes, 201s)
+- Found: Implemented the `--in` guard in `global/bin/orca-kit-lib.sh` and `global/bin/del
+- Decided: —
+- Next: dev owner reviews /tmp/deepseek002-guard-summary.md and continues the pipeline
+- Status: done
+
+## 2026-12-05 13:28 · dev (delegated) · agy-med · DEEPSEEK-002 guard round 2
+- Read: `docs/dev/critiques/2026-12-05-claude-6.md`, `docs/logs/DEEPSEEK-002.md`, `global/bin/orca-kit-lib.sh`, `global/bin/delegate`, `global/bin/tests/test-delegate-fallback.sh`
+- Did:
+  1. Updated `opencode_in_suggest` and `guard_in_paths` in `global/bin/orca-kit-lib.sh` to suggest copying the needed file to `<repo>/.scratch/in/<basename>` (or `<file-you-need>` for directory inputs) and passing that copy instead.
+  2. Scoped `guard_in_paths` to steps where the primary alias or any `--fallback` alias is an OpenCode alias (`luna-oc|ds-flash|glm-flash|glm`) by passing `"$a $fbl"` from `global/bin/delegate`, and skipped candidate folders that are the repo root or inside it.
+  3. Extended `guard_in_paths` `$HOME` check to refuse `$HOME` and any ancestor of `$HOME` (excluding `/`) with reason `home`.
+  4. Updated case 56 and added case 57 in `global/bin/tests/test-delegate-fallback.sh` (verifying the suggested safe path is accepted, `claude` and `ds-flash` accept in-repo `--in` when repo root has `.env`, `--fallback ds-flash` enforces the guard, and a file under a `$HOME` ancestor is refused with `home`).
+- Found: all 5 test suites in `global/bin/tests/` pass (`282/282`, `28/28`, `53/53`, `33/33`, `22 passed`).
+- Status: done
+- Round: edit agy-med
+
+## 2026-12-05 13:25 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/DEEPSEEK-002-guard.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-6.md (30s)
+- Found: verdict: fail (3 blocking)
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 13:28 · dev (delegated) · antigravity (gemini-4-hydrogen-medium) · Round 2 of the small guard round for DEEPSEEK-002. Same author model (agy-med). Work in /Users/ivanbayu/orca/workspaces/...
+- Read: see task log
+- Did: edited files; summary → /tmp/deepseek002-guard-r2-summary.md (3009 bytes, 170s)
+- Found: Files Changed
+- Decided: —
+- Next: dev owner reviews /tmp/deepseek002-guard-r2-summary.md and continues the pipeline
+- Status: done
+- Round: edit agy-med
+
+## 2026-12-05 13:29 · dev critique · claude sonnet · critique
+- Read: .pipeline/pending/DEEPSEEK-002-guard-r2.diff
+- Did: critique → docs/dev/critiques/2026-12-05-claude-7.md (26s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-05-*
+- Status: done
+
+## 2026-12-05 13:35 · orchestrator (OpenCode) · hy4-flash · guard round closed
+- Found: Live #25 done with the WORKTREE's `bash global/bin/delegate ds-flash ... --in /Users/ivanbayu/code/deepseek002-live-probe.txt`: succeeded in 9s, output file = `deepseek002 live probe line`. (First attempt via `~/.local/bin/delegate` used main's old script and was rejected; wrong tool path, not a code failure — recorded so nobody repeats it.)
+- Found: guard refusal message = `refusing --in <path>: granted folder <folder> is <reason>; copy the needed file to <repo>/.scratch/in/<basename> and pass <repo>/.scratch/in/<basename> instead`; reasons `root`, `home`, `contains .env`. Review round 1 found 3 blockers, round 2 fixed all, re-review `VERDICT: pass`.
+- Found: all tests rerun by orchestrator — `282/282`, `28/28`, `53/53`, `33/33`, pytest 22 passed. `git diff --stat`: 4 files, 296 insertions / 37 deletions.
+- Decided: to-do #25 marked done; review follow-ups added as #26–#28. Ivan said "small round, then I'll merge" — no merge by me.
+- Next: commit and push review artifacts + guard changes to PR #36; stop
+- Status: done

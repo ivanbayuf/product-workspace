@@ -98,6 +98,7 @@ for i in $ins; do
   case "$i" in /*) iabs="$i" ;; *) iabs="$PWD/$i" ;; esac
   [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
 done
+guard_in_paths "$ins_nl" "$a $fbl"
 rel="${outabs#$root/}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.

@@ -1089,6 +1089,105 @@ ck_has "ds-flash with 429 shows quota blocked" "quota, blocked until" "$(cat "$d
 ck "ds-flash is blocked as quota" 0 "$(block_has "$d55b" ds-flash; echo $?)"
 end_case
 
+# 56 DEEPSEEK-002: refuse --in when granted folder is /, $HOME, or contains .env, suggest safe in-repo copy, and verify suggested copy is accepted.
+d56a="$(new_case 56a)"
+plan "$d56a" "ok" ds-flash
+run_d "$d56a" "$NOW" ds-flash "read root" --in "/" --out out/c56a.md --task C56A
+st_56a=$?
+
+d56b="$(new_case 56b)"
+mkdir -p "$d56b/fake-home"
+printf 'hi\n' > "$d56b/fake-home/notes.md"
+ln -s "$d56b/fake-home" "$d56b/home-link"
+plan "$d56b" "ok" ds-flash
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+      HOME="$d56b/home-link" KIT_HOME="$d56b/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" \
+      STUB_CALLS="$d56b/calls" STUB_PLAN="$d56b/plan" \
+      HERMES_HOME="$SB/isolated-hermes" \
+      "$DELEGATE" ds-flash "read home" --in "$d56b/fake-home" --out out/c56b.md --task C56B ) >"$d56b/stdout" 2>"$d56b/stderr"
+st_56b=$?
+
+d56c="$(new_case 56c)"
+mkdir -p "$d56c/env-dir"
+printf 'SECRET_TEST_TOKEN=never_print_this\n' > "$d56c/env-dir/.env"
+printf 'spec\n' > "$d56c/env-dir/spec.md"
+plan "$d56c" "ok" ds-flash
+run_d "$d56c" "$NOW" ds-flash "read env dir" --in "$d56c/env-dir/spec.md" --out out/c56c.md --task C56C
+st_56c=$?
+
+d56d="$(new_case 56d)"
+mkdir -p "$SB/repo/.scratch/in"
+cp "$d56c/env-dir/spec.md" "$SB/repo/.scratch/in/spec.md"
+plan "$d56d" "ok" ds-flash
+run_d "$d56d" "$NOW" ds-flash "read safe copy" --in "$SB/repo/.scratch/in/spec.md" --out out/c56d.md --task C56D
+st_56d=$?
+rm -rf "$SB/repo/.scratch"
+
+begin_case 56 "DEEPSEEK-002: refuse --in for /, \$HOME, and .env folders; suggest in-repo copy and accept it"
+ck "root --in exits non-zero" 1 "$st_56a"
+ck "root --in never calls model" "" "$(calls_of "$d56a")"
+ck_has "root refusal names / and reason root" "refusing --in /: granted folder / is root; copy the needed file to $SB/repo/.scratch/in/<file-you-need> and pass $SB/repo/.scratch/in/<file-you-need> instead" "$(cat "$d56a/stderr")"
+ck "home --in exits non-zero" 1 "$st_56b"
+ck "home --in never calls model" "" "$(calls_of "$d56b")"
+ck_has "home refusal names path and reason home" "refusing --in $d56b/fake-home: granted folder " "$(cat "$d56b/stderr")"
+ck_has "home refusal suggests in-repo copy" " is home; copy the needed file to $SB/repo/.scratch/in/<file-you-need> and pass $SB/repo/.scratch/in/<file-you-need> instead" "$(cat "$d56b/stderr")"
+ck "env-dir --in exits non-zero" 1 "$st_56c"
+ck "env-dir --in never calls model" "" "$(calls_of "$d56c")"
+ck_has "env-dir refusal names path and reason contains .env" "refusing --in $d56c/env-dir/spec.md: granted folder " "$(cat "$d56c/stderr")"
+ck_has "env-dir refusal suggests concrete in-repo copy" " is contains .env; copy the needed file to $SB/repo/.scratch/in/spec.md and pass $SB/repo/.scratch/in/spec.md instead" "$(cat "$d56c/stderr")"
+ck_no "env-dir refusal never leaks .env contents" "never_print_this" "$(cat "$d56c/stdout" "$d56c/stderr")"
+ck "suggested safe path exits 0" 0 "$st_56d"
+ck "suggested safe path calls ds-flash" "ds-flash" "$(calls_of "$d56d")"
+end_case
+
+# 57 DEEPSEEK-002: guard only OpenCode aliases (including --fallback), skip in-repo paths even with root .env, and refuse $HOME ancestors.
+printf 'REPO_SECRET=dont_leak\n' > "$SB/repo/.env"
+printf '# repo agents\n' > "$SB/repo/AGENTS.md"
+
+d57a="$(new_case 57a)"
+plan "$d57a" "ok" claude
+run_d "$d57a" "$NOW" claude "read repo file" --in "$SB/repo/AGENTS.md" --out out/c57a.md --task C57A
+st_57a=$?
+
+d57b="$(new_case 57b)"
+plan "$d57b" "ok" ds-flash
+run_d "$d57b" "$NOW" ds-flash "read repo file" --in "$SB/repo/AGENTS.md" --out out/c57b.md --task C57B
+st_57b=$?
+
+rm -f "$SB/repo/.env"
+
+d57c="$(new_case 57c)"
+plan "$d57c" "ok" claude
+run_d "$d57c" "$NOW" claude "fallback to opencode" --fallback "ds-flash" --in "$d56c/env-dir/spec.md" --out out/c57c.md --task C57C
+st_57c=$?
+
+d57d="$(new_case 57d)"
+mkdir -p "$d57d/parent/fake-home"
+printf 'top\n' > "$d57d/parent/top.txt"
+plan "$d57d" "ok" ds-flash
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+      HOME="$d57d/parent/fake-home" KIT_HOME="$d57d/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" \
+      STUB_CALLS="$d57d/calls" STUB_PLAN="$d57d/plan" \
+      HERMES_HOME="$SB/isolated-hermes" \
+      "$DELEGATE" ds-flash "read home ancestor" --in "$d57d/parent/top.txt" --out out/c57d.md --task C57D ) >"$d57d/stdout" 2>"$d57d/stderr"
+st_57d=$?
+
+begin_case 57 "DEEPSEEK-002: allow in-repo --in with root .env, scope guard to OpenCode aliases/--fallback, and refuse \$HOME ancestors"
+ck "claude with in-repo --in and root .env exits 0" 0 "$st_57a"
+ck "claude with in-repo --in calls claude" "claude" "$(calls_of "$d57a")"
+ck "ds-flash with in-repo --in and root .env exits 0" 0 "$st_57b"
+ck "ds-flash with in-repo --in calls ds-flash" "ds-flash" "$(calls_of "$d57b")"
+ck "claude with --fallback ds-flash and external .env --in exits non-zero" 1 "$st_57c"
+ck "claude with --fallback ds-flash never calls model on refusal" "" "$(calls_of "$d57c")"
+ck "file under \$HOME ancestor exits non-zero" 1 "$st_57d"
+ck "file under \$HOME ancestor never calls model" "" "$(calls_of "$d57d")"
+ck_has "\$HOME ancestor refusal uses reason home and suggests safe copy" " is home; copy the needed file to $SB/repo/.scratch/in/top.txt and pass $SB/repo/.scratch/in/top.txt instead" "$(cat "$d57d/stderr")"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
