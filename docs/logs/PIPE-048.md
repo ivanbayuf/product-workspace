@@ -72,3 +72,7 @@
 - Next: user reviews PR #49; merge only on explicit approval.
 - Status: done
 - Round: edit orchestrator
+
+## 2026-12-06 01:27 · Antigravity · close
+- PR #49 merged to main with user approval (`app-AGENTS.md` 1,410 -> 1,238 words; `AGENTS.md` 816 -> 705 words); `soulgen.py --platform orca` regenerated 5 role SOULs + `~/.config/opencode/AGENTS.md`; `--check` 6/6 OK; `global/scripts` unit tests 40/40 OK.
+- Status: done
