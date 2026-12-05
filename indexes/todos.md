@@ -3,13 +3,6 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
-- [ ] #14 [PIPE-042] SKILL.md: posted note vs delegate worker note have two definitions (lines 211, 214) — clarify naming · added:2026-12-05 · via:cli
-- [ ] #15 [PIPE-042] bug-fix-pipeline.md:15 restates only part of the gate — keep pointer, drop restated gate · added:2026-12-05 · via:cli
-- [ ] #16 [PIPE-042] Ask Ivan which gate applies to design/research/non-fix change tasks (not in original request) · added:2026-12-05 · via:cli
-- [ ] #17 [PIPE-042] Mixed-tier batch stop point: report Minor items then wait for go on the rest? · added:2026-12-05 · via:cli
-- [ ] #18 [PIPE-042] souls.json pre-flight bullet should just point to Standing Rule [#11](https://github.com/ivanbayuf/product-workspace/issues/11) · added:2026-12-05 · via:cli
-- [ ] #19 [PIPE-042] delegate/critique should skip aliases with a known 429 until reset · added:2026-12-05 · via:cli
-- [ ] #20 [PIPE-042] batch Minor fixes into one delegate call · added:2026-12-05 · via:cli
 
 ## Done
 - [x] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca · done:2026-12-05
