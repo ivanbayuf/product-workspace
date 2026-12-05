@@ -12,6 +12,14 @@
 - Next: add Hermes VPS rows to `global/bots/souls.json["hermes"]` and run `python3 global/scripts/soulgen.py --platform hermes` on the VPS.
 - Status: done (Ivan approved, 2026-12-02)
 
+## 2026-12-05 01:21 · docs · hermes (orchestrator) · closeout
+- Read: docs/logs/PIPE-033.md, global/bots/souls.json, git log main
+- Did: appended closeout entry; verified souls.json["hermes"] holds 8 rows (default, general, portfolio, dadjoke, heartbreak, ielts, meeting-transcriber, todo)
+- Found: Ivan approved on 2026-12-02; the Hermes VPS rows are already present, so the earlier Next is superseded
+- Decided: task closed, no further work
+- Next: none (closed)
+- Status: done
+
 ## 2026-12-05 15:05 · dev · Claude Code (claude-opus-5-5) · close
 - Did: confirmed finished (merged to main earlier; Next step already in place); closing so the digest stops listing it
 - Next: none

@@ -12,6 +12,14 @@
 - Next: user reviews the diff; commit, merge and redeploy only on the user's OK.
 - Status: done (committed and merged to main on user OK; not pushed)
 
+## 2026-12-05 01:21 · dev · hermes (orchestrator) · closeout
+- Read: docs/logs/PARITY-002.md, git log main, global/scripts/todo.py
+- Did: appended closeout entry; verified c9ef2a2 is on main and origin/main
+- Found: commit is merged and pushed; the earlier "not pushed" note is superseded
+- Decided: task closed, no further work
+- Next: none (closed)
+- Status: done
+
 ## 2026-12-05 15:05 · dev · Claude Code (claude-opus-5-5) · close
 - Did: confirmed finished (merged to main earlier; Next step already in place); closing so the digest stops listing it
 - Next: none
