@@ -593,3 +593,34 @@ def test_duplicate_local_clones_of_same_github_repo_are_deduplicated(tmp_path, m
     assert out.count("[product-workspace] PIPE-002") == 1
     assert "• [product-workspace] PR #4: Fix webhook" in out
     assert "📦 *Backlog:* 2 parked item(s) (product-workspace: 2)" in out
+
+
+def test_follow_up_todos_never_auto_close(tmp_path):
+    _seed_workspace(tmp_path)
+    today = dt.date(2026, 11, 29)
+    (tmp_path / "docs" / "logs" / "PIPE-002.md").write_text(
+        "## 2026-11-29 11:00 · dev · ds-flash · close\n- Next: —\n- Status: done\n",
+        encoding="utf-8",
+    )
+    todo.cmd_add(tmp_path, "Finish PIPE-001", today=today)
+    todo.cmd_add(tmp_path, "[PIPE-001] follow-up: check docs", today=today)
+
+    todo.cmd_digest(tmp_path, mode="evening", today=today)
+    open_items, done_items = todo.parse_todos(tmp_path / "indexes" / "todos.md")
+    open_texts = [it["text"] for it in open_items]
+    done_texts = [it["text"] for it in done_items]
+    assert "[PIPE-001] follow-up: check docs" in open_texts
+    assert "Finish PIPE-001" not in open_texts
+    assert "Finish PIPE-001" in done_texts
+
+
+def test_digest_hides_8_day_old_tasks_as_stale(tmp_path):
+    _seed_workspace(tmp_path)
+    (tmp_path / "docs" / "logs" / "OLD-001.md").write_text(
+        "## 2026-11-21 09:00 · dev · x · step\n- Next: old work\n- Status: in_progress\n",
+        encoding="utf-8",
+    )
+
+    out, _ = todo.cmd_digest(tmp_path, mode="morning", today=dt.date(2026, 11, 29))
+    assert "OLD-001" not in out
+    assert "1 stale tasks" in out
