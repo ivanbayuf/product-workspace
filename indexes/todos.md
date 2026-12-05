@@ -3,17 +3,17 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
-- [ ] #5 [NOTION-002] Render nested non-toggle children into committed markdown · added:2026-12-04 · via:orca
-- [ ] #6 [NOTION-002] Smoke-test position:{type:start} and after on scratch Notion page (NV=2022-06-28) · added:2026-12-04 · via:orca
-- [ ] #7 [NOTION-002] Update preview label when non-in-place replace changes block type · added:2026-12-04 · via:orca
 - [ ] #8 [RTK-PYTEST-001] Update comment at global/bin/orca-kit-lib.sh:274 to note rtk rewrites python3 -m pytest and pytest to rtk pytest · added:2026-12-04 · via:orca
-- [ ] #9 [NOTION-002] Validate Notion 1-100 table_row limit and reject read-only plain_text/href in FakeNotion · added:2026-12-05 · via:orca
-- [ ] #10 [NOTION-002] Apply the 1-100 table_row bound only to append mode; keep the >=1 check for edit mode · added:2026-12-05 · via:hermes
-- [ ] #11 [NOTION-002] Remove or move the mid-loop append row-count guard in apply_notion to avoid half-applied plans · added:2026-12-05 · via:hermes
-- [ ] #12 [NOTION-002] Add a fetch_page_ext test for toggles and decide whether include_children must suppress inline children · added:2026-12-05 · via:hermes
-- [ ] #13 [NOTION-002] Mark deeper nested children with a placeholder when rendering one level only · added:2026-12-05 · via:hermes
 
 ## Done
+- [x] #13 [NOTION-002] Mark deeper nested children with a placeholder when rendering one level only · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
+- [x] #12 [NOTION-002] Add a fetch_page_ext test for toggles and decide whether include_children must suppress inline children · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
+- [x] #11 [NOTION-002] Remove or move the mid-loop append row-count guard in apply_notion to avoid half-applied plans · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
+- [x] #10 [NOTION-002] Apply the 1-100 table_row bound only to append mode; keep the >=1 check for edit mode · added:2026-12-05 · via:hermes · done:2026-12-05 · auto
+- [x] #9 [NOTION-002] Validate Notion 1-100 table_row limit and reject read-only plain_text/href in FakeNotion · added:2026-12-05 · via:orca · done:2026-12-05 · auto
+- [x] #7 [NOTION-002] Update preview label when non-in-place replace changes block type · added:2026-12-04 · via:orca · done:2026-12-05 · auto
+- [x] #6 [NOTION-002] Smoke-test position:{type:start} and after on scratch Notion page (NV=2022-06-28) · added:2026-12-04 · via:orca · done:2026-12-05 · auto
+- [x] #5 [NOTION-002] Render nested non-toggle children into committed markdown · added:2026-12-04 · via:orca · done:2026-12-05 · auto
 - [x] #4 ROUNDLIMIT-001 follow-up: delegate fallback-skip note should print the model's real failed-round count, not ROUND_LIMIT · added:2026-12-04 · via:cli · done:2026-12-04 · auto
 - [x] #3 ROUNDLIMIT-001 follow-up: test case 13 should also check the exit code when a round-limited fallback is skipped · added:2026-12-04 · via:cli · done:2026-12-04 · auto
 - [x] #2 Create character animation in React · added:2026-11-29 · via:hermes · done:2026-11-30
