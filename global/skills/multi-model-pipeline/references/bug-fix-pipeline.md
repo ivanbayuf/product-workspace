@@ -12,7 +12,7 @@ Applies to every bug, from a 1-line CSS typo to a cross-layer auth failure. Neve
 
 ## Stage 1: Triage (one line per tier, before any worker runs)
 
-Follow `SKILL.md §8 'Bug triage'` and Standing Rule #11 for the ≤8-line pre-flight: split per item, post the one-line restatement and one triage line per tier in its exact templates (post the note to the user only for builds and Medium+; Minor workers still get the full note); start Minor fixes in the same turn and wait for "go" on Medium+ fixes. The §8 table is the only tier-to-model mapping; do not invent one. `ds-flash` never fixes.
+Pre-flight and "go" follow `SKILL.md` Standing Rule #11: split per item, post the one-line restatement and one triage line per tier in its exact templates; every build/fix/change waits for "go" (lookups don't); Minor workers still get the full note. The §8 table is the only tier-to-model mapping; do not invent one. `ds-flash` never fixes.
 
 ## Stage 2: Reproduce (the worker, never the orchestrator)
 
@@ -36,7 +36,7 @@ Multi-tier batches: per `SKILL.md §8 'Bug triage'` (same tier on one file = one
 
 The worker reruns the Stage 2 repro after its fix and pastes the output (or the doc/script/bot verification required by `SKILL.md §8 'Verification'`). The bug is fixed only when that exact repro or check now passes; a green suite that never covered the bug proves nothing. No repro command: `not verified: <why>`, never a bare pass. Rules: `SKILL.md §8 'Verification'`.
 
-If verification fails, escalate per the `SKILL.md §8` table (Minor: max 2 `glm-flash` passes, then park and ask; Medium: ask to escalate to High; High still failing: Dev Step 4 ★, always asking first).
+If verification fails, escalate per `SKILL.md §8` table.
 
 ## Stage 5: Review (every fix, Minor included)
 
@@ -45,12 +45,12 @@ The author never checks its own work. Compare model families, so `agy-sonnet` an
 | Tier | Reviewer |
 |---|---|
 | Minor | `ds-flash`, read-only, on the diff (`critique <diff> --only ds-flash --role dev`), chained in the same shell call as the fix |
-| Medium | `agy-sonnet`, on the diff only, on every Medium fix (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run) |
+| Medium | `agy-sonnet`, on the diff only, on every Medium fix (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; ask only when none can run) |
 | High, UI | `agy`, on the diff, checking against the pilot or approved artifact (a first pass; the user's Design QA is the real review) |
-| High, Dev | Brand-new code: Dev Step 3 review by `agy-neon`, security plus acceptance criteria; existing-file fixes by `agy`: `agy-sonnet` on the diff (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; park & ask only when none can run) |
+| High, Dev | Brand-new code: Dev Step 3 review by `agy-neon`, security plus acceptance criteria; existing-file fixes by `agy`: `agy-sonnet` on the diff (if `agy-sonnet` is blocked, `claude` reviews; if a Claude model (`agy-sonnet` or `claude`) authored the fix, `agy-neon` reviews instead; ask only when none can run) |
 | Critical ★ | `agy-neon` on the diff, then the user's approval |
 
-The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`): missing verification is `[BLOCKING]`. Rounds follow `SKILL.md` Standing Rule #12: only `[BLOCKING]` issues fail a review; a failed round 1 goes back to the same model once without asking (blocking issues only, re-reviewed with `critique --prev`); after 2 failed rounds `delegate` stops (exit 10) and the user picks `1) escalate (recommended)  2) merge the last round whose tests passed  3) cut scope`. `[FOLLOW-UP]` issues go to the to-do list, never into another round.
+The reviewer fails any pass without pasted verification output (runtime repro, test output, or the doc-edit check required by `SKILL.md §8 'Verification'`): missing verification is `[BLOCKING]`. Rounds follow `SKILL.md` Standing Rule #12: only `[BLOCKING]` issues fail a review; a failed round 1 goes back to the same model once without asking (blocking issues only, re-reviewed with `critique --prev`); after 2 failed rounds `delegate` stops (exit 10): escalate one tier and say so in one line (Standing Rule #11/#12); only Critical ★ asks. `[FOLLOW-UP]` issues go to the to-do list, never into another round.
 
 ## Stage 6: Log, then stop
 
@@ -74,7 +74,7 @@ These end the run immediately, with a question instead of a fix:
 2. Fixing the item forces a choice between two valid behaviors: escalate to UX or the user instead of guessing.
 3. The fix would change `tokens.json` structure, the PRD's scope, or an approved UX flow: that is not a fix, it is a rework, and it re-enters at the owning step.
 4. The fix needs tests changed: tests change only with reviewer approval, in Dev Step 3.
-5. A worker fails twice on Minor, or the tier's fallback list is exhausted.
+5. No allowed model remains.
 6. Any `repo-guard` non-zero exit.
 
 ## Worked example

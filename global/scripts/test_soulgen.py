@@ -62,7 +62,7 @@ class SoulgenTest(unittest.TestCase):
             "Product": ("critique <file>", "Open decisions"),
             "UX": ("Propose a task size", "critique <draft> --role ux"),
             "UI": ("Never state a contrast ratio", "No model critique for UI"),
-            "Dev": ("build and tests until green", "never auto-fallback into `claude`"),
+            "Dev": ("build and tests until green", "`claude` is the last fallback"),
         }
         for role, expected in phrases.items():
             section = skill_text.split(f"#### {role} rules\n", 1)[1].split("\n###", 1)[0]
@@ -77,7 +77,7 @@ class SoulgenTest(unittest.TestCase):
         for entry, _ in soulgen.resolve_targets(manifest, "all", None):
             text = soulgen.render_soul(entry, template)
             if entry.get("pipeline", True):
-                for phrase in ("Stop at every gate", "Pre-flight Check always applies", "run `repo-guard check`"):
+                for phrase in ("Stop at every gate", "Pre-flight and go", "run `repo-guard check`"):
                     self.assertIn(phrase, text, entry["name"])
             else:
                 self.assertIn("never create another digest job", text, entry["name"])
@@ -92,7 +92,7 @@ class SoulgenTest(unittest.TestCase):
         for phrase in (
             "orchestrators only",
             "never re-delegates",
-            'wait for "go"',
+            'waits for "go"',
             "Never research, write substance",
             "verify or review yourself",
             "Questions, quick lookups (a chat answer producing no file, decision or deliverable) and chat",
