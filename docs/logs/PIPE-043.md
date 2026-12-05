@@ -33,3 +33,7 @@
 - Decided: no other wording changes
 - Next: Ivan merges the PR
 - Status: done
+
+## 2026-12-05 15:55 · Claude Code · close
+- PR #44 merged to main with user approval; soulgen orca check passes.
+- Status: done
