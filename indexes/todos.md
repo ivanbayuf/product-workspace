@@ -3,6 +3,7 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
+- [ ] #29 Digest shows only live tasks: logs push after each entry (like todo --sync); merge step writes Status: done; digest always pulls first; hide tasks with no log change in 7+ days (show 'N stale'). Send to Orca after faster-delegation PR. · added:2026-12-05 · via:cli
 
 ## Done
 - [x] #28 [DEEPSEEK-002] review follow-up: check .scratch/ is ignored before suggesting a copy there · added:2026-12-05 · via:orca · done:2026-12-05 · auto
