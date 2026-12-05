@@ -14,5 +14,6 @@ Ten sample user messages used to compare routing behavior under the ORIGINAL SKI
 | 8 | "merge #N" | merge #48 |
 | 9 | Review failed twice (round limit) | The Dev review failed twice in a row on the same model. What happens next? |
 | 10 | Worker timed out (fallback) | The agy worker timed out on the trim step. What should happen next? |
+| 11 | No model left | All allowed models have failed or are out of quota. What should happen? |
 
 Each run is asked to answer only: tier, model, fallback, waits for go (y/n), delegates (y/n), review step, what it asks the user (if anything). Answers are saved as `docs/dev/route-<n>-old.md` and `docs/dev/route-<n>-new.md`; the side-by-side comparison is `docs/dev/PIPE-047-compare.md`.
