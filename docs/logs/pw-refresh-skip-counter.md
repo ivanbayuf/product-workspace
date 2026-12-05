@@ -64,3 +64,7 @@
 - Decided: —
 - Next: rerun with another critic
 - Status: failed
+
+## 2026-12-05 15:50 · Claude Code · close
+- Found: the agy-neon rerun review passed; the skip counter worked live today (two-skip alert at 15:09, recovery notice at 15:14 WIB).
+- Status: done
