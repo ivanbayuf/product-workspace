@@ -16,7 +16,7 @@ ORCA_BIN="${ORCA_CLI_COMMAND:-orca}"
 die() { echo "error: $*" >&2; exit 1; }
 
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
-DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-300}"
+DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 
 # run_limited <seconds> "<command string>"
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
