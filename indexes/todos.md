@@ -7,12 +7,12 @@ Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 - [ ] #22 [DEEPSEEK-002] raise DELEGATE_TIMEOUT 300 → 600 for delegate and critique · added:2026-12-05 · via:orca
 - [ ] #23 [DEEPSEEK-002] review follow-up: folder --in grants bash writes to siblings; refuse / and $HOME and document reachability · added:2026-12-05 · via:orca
 - [ ] #24 [DEEPSEEK-002] review follow-up: keep the .partial hint when reporting permission rejection (append, do not replace) · added:2026-12-05 · via:orca
-- [ ] #25 [DEEPSEEK-002] review follow-up: run one real read-only opencode step with --in on an outside-repo file after the <parent>/* change (success path unproven) · added:2026-12-05 · via:orca
 - [ ] #26 [DEEPSEEK-002] review follow-up: only skip in-repo --in folders when repo root is not $HOME or its ancestor · added:2026-12-05 · via:orca
 - [ ] #27 [DEEPSEEK-002] review follow-up: give no copy suggestion for .env* inputs (would expose the secret) · added:2026-12-05 · via:orca
 - [ ] #28 [DEEPSEEK-002] review follow-up: check .scratch/ is ignored before suggesting a copy there · added:2026-12-05 · via:orca
 
 ## Done
+- [x] #25 [DEEPSEEK-002] review follow-up: run one real read-only opencode step with --in on an outside-repo file after the <parent>/* change (success path unproven) · added:2026-12-05 · via:orca · done:2026-12-05
 - [x] #20 [PIPE-042] batch Minor fixes into one delegate call · added:2026-12-05 · via:orca · done:2026-12-05 · auto
 - [x] #18 [PIPE-042] souls.json pre-flight bullet should just point to Standing Rule [#11](https://github.com/ivanbayuf/product-workspace/issues/11) · added:2026-12-05 · via:orca · done:2026-12-05 · auto
 - [x] #15 [PIPE-042] bug-fix-pipeline.md:15 restates only part of the gate — keep pointer, drop restated gate · added:2026-12-05 · via:orca · done:2026-12-05 · auto
