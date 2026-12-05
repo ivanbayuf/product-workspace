@@ -33,3 +33,11 @@
 - Next: dev owner reviews docs/dev/RTK-PYTEST-001-comment-summary.md and continues the pipeline
 - Status: done
 - Round: edit agy-med
+
+## 2026-12-05 09:23 · dev · opencode (hy4-flash) · Close out to-do #8 (rtk pytest comment)
+- Read: global/bin/orca-kit-lib.sh lines 272-277, git log (7748324, PR #34), latest task-log entry
+- Did: verified the requested comment is already on main at lines 274-275 (git/ls/grep plus python3 -m pytest and pytest → rtk pytest); no new edit; closing the open to-do
+- Found: comment shipped in 7748324 and logged at 01:27; delegated recheck produced no source diff; worktree removed
+- Decided: no code change needed; to-do #8 done
+- Next: none — task closed
+- Status: done
