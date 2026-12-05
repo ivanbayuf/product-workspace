@@ -21,6 +21,7 @@ Apps live in their own repos (`~/code/<app>`), with docs under `<app>/docs/` per
 ## Branches
 
 - `main` — canonical approved state. Merged only with explicit user approval.
+  - **After an approved merge:** do it in one step: `gh pr merge`, then `git pull --ff-only` in the main checkout (`~/code/product-workspace`), then `python3 global/scripts/soulgen.py --platform orca` + `--check` if `global/bots/souls.json` or `global/standards/app-AGENTS.md` changed. Hermes pulls and regenerates on its own.
   - **To-Do Bot exception:** `indexes/todos.md` may be committed and pushed directly to `main` via `python3 global/scripts/todo.py ... --sync` so Orca (laptop) and Hermes (mobile) stay in sync without approval prompts.
 - `hermes/work` — shared working branch for Hermes workers. Task-scoped commits only; never force-pushed.
 - `muse/<topic>` — independent Muse proposals; user review before integration.
