@@ -56,5 +56,5 @@
 - Worker: docs/dev/PIPE-050-worker.md. Reviewer: docs/dev/PIPE-050-review.md (`VERDICT: pass`, 0 [BLOCKING], follow-ups only: vacuous no---in assertion, no symlink dedup case, guard tested directly, early mkdir -p, live CLI behavior).
 - Real read-only check: `delegate claude ... --in /tmp/PIPE-050-readcheck.txt` returned `PIPE-050-7f3a9c2` on the second attempt; the first attempt was a transient model refusal to use its Read tool, and the identical command run directly succeeded. Output: docs/dev/PIPE-050-readcheck.md.
 - Checks rerun by orchestrator: `bash -n` OK; test-delegate-fallback.sh 324 pass / 0 fail (cases 58-61 new); test-delegate-newfile-guard.sh 28/0; test-repo-guard.sh 53 cases / 0 fail; test-round-limit.sh 33/0. `graphify update .` OK.
-- Decided: no merge. Pending PR link to be recorded after push.
+- Decided: no merge. PR: https://github.com/ivanbayuf/product-workspace/pull/51 (branch dev/pipe-050-external-in, commit f051c46).
 - Status: done
