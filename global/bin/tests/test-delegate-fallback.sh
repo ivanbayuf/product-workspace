@@ -1324,6 +1324,25 @@ ck "no model ran without --redacted" "" "$(calls_of "$d63b")"
 ck "ds-flash --web rejected" 1 "$( [ "$st_63c" -ne 0 ] && echo 1 || echo 0 )"
 end_case
 
+# 64 PIPE-063: finish marker followed by a short note still counts; Product/UX workers run without ponytail.
+CLEAN_64="$(dirname "$LIB")/orca-kit-clean"
+f64="$SB/c64.md"
+printf 'answer\n===END===\nSkipped: did not check X.\n' > "$f64"; mk64a="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"; body64a="$(cat "$f64")"
+printf 'answer cut off mid\n' > "$f64"; mk64b="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
+printf 'answer\n===END===\n%s\n' "$(printf 'x%.0s' $(seq 1 700))" > "$f64"; mk64c="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
+cmd64_on="$(KIT_HOME="$SB/k64" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+cmd64_off="$(KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+begin_case 64 "PIPE-063: marker + short note ok; cut-off still missing; Product/UX no-ponytail flags"
+ck "marker then short note -> ok" "ok" "$mk64a"
+ck "note kept, marker removed" "answer
+Skipped: did not check X." "$body64a"
+ck "cut-off answer -> missing" "missing" "$mk64b"
+ck "long text after marker -> missing" "missing" "$mk64c"
+ck_has "claude gets ponytail off" "\"ponytail@ponytail\":false" "$cmd64_on"
+ck_has "opencode gets clean config home" "XDG_CONFIG_HOME=" "$cmd64_on"
+ck "no flags without DELEGATE_NO_PONYTAIL" "0" "$(printf '%s' "$cmd64_off" | grep -c -E 'ponytail|XDG_CONFIG_HOME')"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

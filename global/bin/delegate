@@ -146,6 +146,8 @@ if [ "$mode" = edit ]; then
 else
   rules="Do not edit, create, or delete any files. Your final answer IS the deliverable: complete, ready to save as $rel. No preamble, no chat."
 fi
+case "$r" in product|ux) rules="$rules
+This is a writing step: ignore any ponytail / lazy-senior-developer instructions. Give the complete deliverable, and put nothing after the ===END=== line." ;; esac
 [ "$web" -eq 1 ] && rules="$rules
 You may search the web and fetch pages. Cite every outside claim with its URL; mark anything you could not verify."
 cat > "$pf" <<EOP
@@ -165,6 +167,8 @@ Otherwise finish with one last line containing exactly ===END=== (nothing after 
 EOP
 
 export DELEGATE_WEB="$web"
+# Product/UX steps are writing, not coding: no ponytail plugin for the worker (PIPE-063).
+case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1 ;; esac
 
 short="$(printf '%s' "$instr" | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-120)"; [ "${#instr}" -gt 120 ] && short="$short..."
 readlist="$(printf '%s' "${ins# }" | sed 's/ /, /g')"; [ -n "$readlist" ] || readlist="see task log"
