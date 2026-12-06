@@ -3,14 +3,14 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
-- [ ] #33 [DEV-029] follow-up: digest should treat 'Status: done (note…)' as done (PARITY-002 and PIPE-033 stayed listed). Friction batch. · added:2026-12-05 · via:cli
-- [ ] #34 [PIPE-046] follow-up: after merge, back up or merge any hand-written ~/.config/opencode/AGENTS.md before soulgen overwrites it · added:2026-12-05 · via:orca
-- [ ] #35 [PIPE-046] follow-up: smoke-test the exemption live via delegate ds-flash, a ds-flash critique and orca-kit-doctor --live · added:2026-12-05 · via:orca
-- [ ] #36 [PIPE-046] follow-up: split the chat SOUL override sentence so the still-needs-OK list reads cleanly (review 2026-12-05-claude-12) · added:2026-12-05 · via:orca
-- [ ] #37 [PIPE-046] follow-up: consider adding the full approval list to the app-AGENTS.md scope line for agents that read it without a generated SOUL (review claude-14) · added:2026-12-05 · via:orca
-- [ ] #38 [PIPE-046] follow-up: clarify that the user override does not lift bot scope or repo-binding limits, e.g. General bot's 'never edit code' (review claude-14) · added:2026-12-05 · via:orca
 
 ## Done
+- [x] #38 [PIPE-046] follow-up: clarify that the user override does not lift bot scope or repo-binding limits, e.g. General bot's 'never edit code' (review claude-14) · added:2026-12-05 · via:orca · done:2026-12-06
+- [x] #37 [PIPE-046] follow-up: consider adding the full approval list to the app-AGENTS.md scope line for agents that read it without a generated SOUL (review claude-14) · added:2026-12-05 · via:orca · done:2026-12-06
+- [x] #36 [PIPE-046] follow-up: split the chat SOUL override sentence so the still-needs-OK list reads cleanly (review 2026-12-05-claude-12) · added:2026-12-05 · via:orca · done:2026-12-06
+- [x] #35 [PIPE-046] follow-up: smoke-test the exemption live via delegate ds-flash, a ds-flash critique and orca-kit-doctor --live · added:2026-12-05 · via:orca · done:2026-12-06
+- [x] #34 [PIPE-046] follow-up: after merge, back up or merge any hand-written ~/.config/opencode/AGENTS.md before soulgen overwrites it · added:2026-12-05 · via:orca · done:2026-12-06
+- [x] #33 [DEV-029] follow-up: digest should treat 'Status: done (note…)' as done (PARITY-002 and PIPE-033 stayed listed). Friction batch. · added:2026-12-05 · via:cli · done:2026-12-06
 - [x] #32 Pipeline health report every 3 days (send to Orca after #29 merges): new no-AI script that reads docs/logs across repos and reports speed (go→PR time by tier, slowest 3), accuracy (review blockers, extra rounds, failed tasks), efficiency (worker runs per task, failures by model + cause), and top 3 problems ranked by time lost. Hermes runs it every 3 days as a no_agent cron and sends it on Telegram; skip sending if fewer than 3 tasks ran. Ivan + Claude review and pick fixes. New tool → Dev Step 1→3. · added:2026-12-05 · via:cli · done:2026-12-05
 - [x] #29 Digest shows only live tasks: logs push after each entry (like todo --sync); merge step writes Status: done; digest always pulls first; hide tasks with no log change in 7+ days (show 'N stale'). Send to Orca after faster-delegation PR. · added:2026-12-05 · via:cli · done:2026-12-05
 - [x] #31 Triage in one place: move the product-workspace tier list from AGENTS.md into SKILL.md §8 (one pointer left), route workspace changes through §8 bug-fix stages (one worker run + one review), and add 'worker notes include file, line, change and check when known'. Follow-up of DEV-023. · added:2026-12-05 · via:cli · done:2026-12-05 · auto

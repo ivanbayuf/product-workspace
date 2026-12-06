@@ -19,3 +19,8 @@
 - Decided: open PR for user merge approval (no self-merge; will close `#33–#38` via `todo.py done` after merge).
 - Next: user reviews PR and says `merge` to merge to `main`.
 - Status: ready for merge
+
+## 2026-12-06 08:27 · Antigravity · close
+- PR #53 merged to main with user approval (`todo.py`, `test_todo.py`, `SKILL.md:184`, `PIPE-047-PROBE.md`); marked to-dos #33–#38 done.
+- Checks on Mac main: `soulgen.py --platform orca --check` 6/6 OK; `pytest global/scripts -q` 63 passed in 7.69s.
+- Status: done
