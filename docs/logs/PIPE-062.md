@@ -48,3 +48,7 @@
 - Checks: `test-delegate-fallback.sh` 342 passed (hy4-flash added to case 58); newfile-guard pass; round-limit 33 pass; pytest 86 passed; soulgen `--check` OK. Live: `delegate hy4-flash` ✓ 27s; `critique --role ux --only "hy4-flash glm-flash"` both ✓ pass in 70s.
 - Next: user merges; Hermes pulls (models.env is shared through the repo).
 - Status: ready for merge
+
+## 2026-12-06 16:18 · Claude Code · close
+- PR #64 merged to main with user approval; Mac main pulled (live `models.env` now has `M_HY4_FLASH`, critics hy4-flash + glm-flash). No soulgen needed (souls.json and app-AGENTS.md unchanged).
+- Status: done
