@@ -46,3 +46,8 @@
 - Decided: PR stays open until explicit user approval; no merge.
 - Next: User reviews PR #54, then approves or requests changes.
 - Status: done (awaiting merge)
+
+## 2026-12-06 08:58 · Antigravity · close
+- PR #54 merged to main with user approval (`delegate` `quota_block_reset` 30m cap, `test-delegate-fallback.sh`, `SKILL.md:132`).
+- Checks on Mac main: 4 shell suites passed (`336/0`, `28/0`, `53/0`, `33/0`); `soulgen --check` 6/6 OK; `pytest global/scripts -q` OK.
+- Status: done
