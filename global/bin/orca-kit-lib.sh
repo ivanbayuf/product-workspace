@@ -267,15 +267,7 @@ opencode_in_suggest() {
 
 guard_in_paths() {
   oc_ins_list="${1:-}"
-  oc_aliases="${2:-}"
   [ -n "$oc_ins_list" ] || return 0
-  oc_needs_guard=0
-  for oc_al in $oc_aliases; do
-    case "$oc_al" in
-      luna-oc|ds-flash|glm-flash|glm) oc_needs_guard=1; break ;;
-    esac
-  done
-  [ "$oc_needs_guard" -eq 1 ] || return 0
 
   oc_repo_root="$(repo_root)"
   oc_repo_log="$(cd -L -- "$oc_repo_root" 2>/dev/null && pwd || printf '%s' "${oc_repo_root%/}")"
@@ -402,8 +394,29 @@ headless_cmd() {
     cx="--sandbox workspace-write"; cl="--permission-mode acceptEdits"
     ag="--mode accept-edits --dangerously-skip-permissions"
   else
-    cx="--sandbox read-only"; cl=""   # claude -p already refuses edits without permission
+    cx="--sandbox read-only"; cl="--permission-mode plan"
     ag="--mode plan --dangerously-skip-permissions"
+  fi
+  add_dirs=""
+  if [ -n "$ins_arg" ]; then
+    seen_dirs=""
+    nl='
+'
+    while IFS= read -r oc_in; do
+      [ -n "$oc_in" ] || continue
+      while IFS= read -r oc_cand; do
+        [ -n "$oc_cand" ] || continue
+        case "$nl$seen_dirs$nl" in
+          *"$nl$oc_cand$nl"*) continue ;;
+        esac
+        seen_dirs="${seen_dirs:+$seen_dirs$nl}$oc_cand"
+        add_dirs="$add_dirs --add-dir '$(sq "$oc_cand")'"
+      done <<EOF_DIRS
+$(opencode_in_folders "$oc_in")
+EOF_DIRS
+    done <<EOF_INS
+$ins_arg
+EOF_INS
   fi
   # Pre-approve Notion MCP for claude -p (no permission prompt in background runs); Mac server name, then VPS "Workers"
   ct="mcp__claude_ai_Notion,mcp__Workers"
@@ -425,17 +438,18 @@ headless_cmd() {
   [ "${DELEGATE_KEEP_CODEX_ENV:-0}" = 1 ] && sc=""
   # Opt-in only (never PATH detection): the Hermes VPS sets DELEGATE_CODEX_EXEC=pipeline-codex.
   cxe="${DELEGATE_CODEX_EXEC:-codex exec}"
+  # codex: --sandbox read-only (not --add-dir) enforces read-only for read steps.
   case "$a" in
-    codex)       echo "${sc}$cxe $cx --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
-    codex-ds)    echo "${sc}$cxe $cx --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
-    codex-glm)   echo "${sc}$cxe $cx --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
-    claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl -p $p > '$q_out'" ;;
-    claude-opus) echo "${ce}claude --model $CLAUDE_OPUS_MODEL $cl -p $p > '$q_out'" ;;
-    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag --print $p > '$q_out'" ;;
-    agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag --print $p > '$q_out'" ;;
-    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag --print $p > '$q_out'" ;;
-    agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag --print $p > '$q_out'" ;;
-    agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag --print $p > '$q_out'" ;;
+    codex)       echo "${sc}$cxe $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex-ds)    echo "${sc}$cxe $cx$add_dirs --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex-glm)   echo "${sc}$cxe $cx$add_dirs --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl$add_dirs -p $p > '$q_out'" ;;
+    claude-opus) echo "${ce}claude --model $CLAUDE_OPUS_MODEL $cl$add_dirs -p $p > '$q_out'" ;;
+    agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag$add_dirs --print $p > '$q_out'" ;;
+    agy)         echo "agy --model ${M_AGY:-gemini-4-hydrogen-high} $ag$add_dirs --print $p > '$q_out'" ;;
+    agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag$add_dirs --print $p > '$q_out'" ;;
+    agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
+    agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     luna-oc|ds-flash|glm-flash|glm)
       case "$a" in
         luna-oc)   oc_m="$M_LUNA" ;;

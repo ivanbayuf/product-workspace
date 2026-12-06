@@ -1188,6 +1188,96 @@ ck "file under \$HOME ancestor never calls model" "" "$(calls_of "$d57d")"
 ck_has "\$HOME ancestor refusal uses reason home and suggests safe copy" " is home; copy the needed file to $SB/repo/.scratch/in/top.txt and pass $SB/repo/.scratch/in/top.txt instead" "$(cat "$d57d/stderr")"
 end_case
 
+# 58 PIPE-050: every alias (OpenCode and non-OpenCode) receives external --in parent dir; read and edit modes for claude, codex, agy; no --add-dir without --in.
+d58="$(new_case 58)"
+mkdir -p "$d58/kit" "$d58/ext"
+cat > "$d58/kit/models.env" <<'EOF'
+M_DS_FLASH=opencode-go/deepseek-v4.1-flash
+M_GLM_FLASH=opencode-go/glm-4.5-flash
+M_GLM=opencode-go/glm-4.5
+M_LUNA=opencode-go/luna-oc-1
+EOF
+printf 'spec\n' > "$d58/ext/spec.md"
+ext_dir_58="$(cd -P "$d58/ext" && pwd -P)"
+begin_case 58 "PIPE-050: all aliases get external --in parent dir; read/edit modes and empty --in"
+for al_58 in luna-oc ds-flash glm-flash glm; do
+  cmd_58="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
+  ck_has "$al_58 OPENCODE_PERMISSION allows ext parent/*" "\"$ext_dir_58/*\":\"allow\"" "$cmd_58"
+done
+for al_58 in codex codex-ds codex-glm claude claude-opus agy-med agy agy-neon agy-sonnet agy-opus; do
+  cmd_58="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
+  ck_has "$al_58 read has --add-dir" "--add-dir '$ext_dir_58'" "$cmd_58"
+done
+cmd_58_cl_r="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
+cmd_58_cl_e="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md edit /dev/null "'"$d58"'/ext/spec.md"')"
+cmd_58_cx_r="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
+cmd_58_cx_e="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md edit /dev/null "'"$d58"'/ext/spec.md"')"
+cmd_58_ag_r="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd agy /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
+cmd_58_ag_e="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd agy /tmp/pf.txt /tmp/out.md edit /dev/null "'"$d58"'/ext/spec.md"')"
+ck_has "claude read uses --permission-mode plan" "--permission-mode plan" "$cmd_58_cl_r"
+ck_has "claude edit uses --permission-mode acceptEdits" "--permission-mode acceptEdits" "$cmd_58_cl_e"
+ck_has "claude edit has --add-dir" "--add-dir '$ext_dir_58'" "$cmd_58_cl_e"
+ck_has "codex read keeps --sandbox read-only before --add-dir" "--sandbox read-only --add-dir '$ext_dir_58'" "$cmd_58_cx_r"
+ck_has "codex edit keeps --sandbox workspace-write before --add-dir" "--sandbox workspace-write --add-dir '$ext_dir_58'" "$cmd_58_cx_e"
+ck_has "agy read uses --mode plan" "--mode plan --dangerously-skip-permissions --add-dir '$ext_dir_58'" "$cmd_58_ag_r"
+ck_has "agy edit uses --mode accept-edits" "--mode accept-edits --dangerously-skip-permissions --add-dir '$ext_dir_58'" "$cmd_58_ag_e"
+for al_58 in claude codex agy; do
+  cmd_58_noin="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null')"
+  ck_no "$al_58 without --in omits --add-dir" "--add-dir" "$cmd_58_noin"
+done
+end_case
+
+# 59 PIPE-050: duplicate dirs appear once in --add-dir; quote/space paths stay valid bash.
+d59="$(new_case 59)"
+mkdir -p "$d59/kit" "$d59/dup" "$d59/sp 'q' dir"
+printf 'a\n' > "$d59/dup/a.md"
+printf 'b\n' > "$d59/dup/b.md"
+printf 'q\n' > "$d59/sp 'q' dir/spec.md"
+dup_dir_59="$(cd -P "$d59/dup" && pwd -P)"
+ins_dup_59="$d59/dup/a.md
+$d59/dup/b.md
+$d59/dup/a.md"
+begin_case 59 "PIPE-050: duplicate --add-dir deduplicated; quote/space paths pass bash -n"
+for al_59 in claude codex agy; do
+  cmd_59_dup="$(cd "$SB/repo" && KIT_HOME="$d59/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_59"'" /tmp/pf.txt /tmp/out.md read /dev/null "$1"' _ "$ins_dup_59")"
+  cnt_59="$(printf '%s' "$cmd_59_dup" | grep -o -- "--add-dir '$dup_dir_59'" | wc -l | tr -d ' ')"
+  ck "$al_59 emits duplicate dir once" "1" "$cnt_59"
+  cmd_59_q="$(cd "$SB/repo" && KIT_HOME="$d59/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_59"'" /tmp/pf.txt /tmp/out.md read /dev/null "$1"' _ "$d59/sp 'q' dir/spec.md")"
+  bash -n -c "$cmd_59_q" 2>/dev/null; st_59q=$?
+  ck "$al_59 quote/space path passes bash -n" 0 "$st_59q"
+  ck_has "$al_59 quote/space path has --add-dir" "--add-dir " "$cmd_59_q"
+done
+end_case
+
+# 60 PIPE-050: guard_in_paths rejects / and $HOME (including symlink/logical path) for non-OpenCode alias.
+d60="$(new_case 60)"
+mkdir -p "$d60/fake-home"
+printf 'hi\n' > "$d60/fake-home/notes.md"
+ln -s "$d60/fake-home" "$d60/home-link"
+g60_root_err="$(cd "$SB/repo" && HOME="$d60/home-link" bash -c '. "'"$LIB"'"; guard_in_paths "/" "claude"' 2>&1 >/dev/null)"; st_60r=$?
+g60_home_err="$(cd "$SB/repo" && HOME="$d60/home-link" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d60"'/fake-home" "claude"' 2>&1 >/dev/null)"; st_60h=$?
+g60_link_err="$(cd "$SB/repo" && HOME="$d60/home-link" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d60"'/home-link/notes.md" "claude"' 2>&1 >/dev/null)"; st_60l=$?
+begin_case 60 "PIPE-050: guard_in_paths rejects / and \$HOME (including symlink) for non-OpenCode alias"
+ck "guard_in_paths / for claude exits non-zero" 1 "$st_60r"
+ck_has "guard_in_paths / reports root" "refusing --in /: granted folder / is root" "$g60_root_err"
+ck "guard_in_paths fake-home for claude exits non-zero" 1 "$st_60h"
+ck_has "guard_in_paths fake-home reports home" "is home" "$g60_home_err"
+ck "guard_in_paths symlinked HOME/notes.md for claude exits non-zero" 1 "$st_60l"
+ck_has "guard_in_paths symlinked HOME/notes.md reports home" "is home" "$g60_link_err"
+end_case
+
+# 61 PIPE-050: missing --in path fails before model run or task log entry.
+d61="$(new_case 61)"
+plan "$d61" "ok" claude
+run_d "$d61" "$NOW" claude "read missing" --in "$d61/no-such-file.md" --out out/c61.md --task C61
+st_61=$?
+begin_case 61 "PIPE-050: missing --in path fails with clear error before model run or log entry"
+ck "missing --in exits non-zero" 1 "$st_61"
+ck_has "missing --in names file in stderr" "$d61/no-such-file.md" "$(cat "$d61/stderr")"
+ck "missing --in never calls model" "" "$(calls_of "$d61")"
+ck "missing --in writes no task log" 0 "$([ -e "$SB/repo/docs/logs/C61.md" ] && echo 1 || echo 0)"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
