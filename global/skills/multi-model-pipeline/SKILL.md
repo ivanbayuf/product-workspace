@@ -140,30 +140,28 @@ Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus
 - 1 critic of pair fails: rerun once with next reviewer in 1 line; ask only if none left; never silently keep 1 critic.
 - Claude limit: non-★ `claude` → next allowed model in 1 line; ★ (`claude-opus`) → `agy-opus` or wait for reset; ask if none left.
 
-Prompt format (always the same):
+Ask-exception prompt format (only when §6 #11 asks — Critical ★ or no allowed model left; never on normal post-"go" fallbacks):
 
 ```
 [Parked · <Phase> · <Feature/Task> · Step <#>: <role> · <round if loop>]
 <model> failed (<reason>, resets ~<time if known>) · inputs <unchanged | CHANGED>
-Recommended: <model>
-1) <recommended>  2) <next option>  3) wait for <model> reset  4) skip  5) type a model
-Add "!" to use this for the rest of the run
+Options: <available allowed model(s), if any> · wait for <model> reset (<time or time unknown>) · skip · type a model
 ```
 
-- Inputs changed: option 1 becomes "rerun from start".
-- Option 3 shows the reset time when known; if it is more than 30 minutes away, the recommendation flips to the next fallback candidate and "wait" stays option 3. Unknown: `wait for reset (time unknown)`.
+- If inputs changed, offer "rerun from start" instead of reusing prior choices.
+- Show reset time when known (`wait for reset (time unknown)` if not); when an ask exception still has an allowed fallback (e.g., `★` `claude-opus` → `agy-opus`) and reset is >30 min away, recommend the fallback over waiting.
 - "Skip" on a worker: the swarm continues with fewer workers. On a solo step: the step waits.
 
 ## 5. Parking and resume
 
-Parked step saves: original inputs + file hashes, partial outputs (finished workers), Dev branch + commit + fix-loop round count, triggering prompt, run decisions (models run). Only parked step waits; independent work continues. Resume uses same prompt format (no separate interactive mode); compare input hashes on resume, warn and offer rerun if changed; never rerun silently from scratch.
+Parked step saves: original inputs + file hashes, partial outputs (finished workers), Dev branch + commit + fix-loop round count, triggering prompt, run decisions (models run). Only parked step waits; independent work continues. Resume uses the §4 ask-exception prompt format when asking (no separate interactive mode); compare input hashes on resume, warn and offer rerun if changed; never rerun silently from scratch.
 
 ## 6. Standing rules
 
 1. Fallbacks go same tier first, then up; never down unless user chooses.
 2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `claude` = same family; skip both if either wrote it).
 3. Model after swarm checks original evidence, not just swarm output.
-4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps; `agy-opus` `--edits` only on ★; `agy-sonnet` may `--edit`.
+4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps; `agy-opus` `--edit` only on ★; `agy-sonnet` may `--edit`. Before asking or escalating to Opus (`★`), finish non-Opus checks/rounds and batch all unresolved questions and evidence into one Opus pass.
 5. Raw interviews go to paid models only (`Data rule`; all §1 models are paid).
 6. Tests change only with reviewer approval (`codex` or `agy-neon`) in Dev #3.
 7. Claude runs at normal effort, never max; log model that actually ran.
