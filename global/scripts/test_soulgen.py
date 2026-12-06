@@ -78,7 +78,7 @@ class SoulgenTest(unittest.TestCase):
         for entry, _ in soulgen.resolve_targets(manifest, "all", None):
             text = soulgen.render_soul(entry, template)
             if entry.get("pipeline", True):
-                for phrase in ("Stop at every gate", "Pre-flight and go", "run `repo-guard check`"):
+                for phrase in ("Stop at every gate", "Pre-flight and go", "enforces `repo-guard check`"):
                     self.assertIn(phrase, text, entry["name"])
             else:
                 self.assertIn("never create another digest job", text, entry["name"])
