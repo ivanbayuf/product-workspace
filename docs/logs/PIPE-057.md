@@ -24,3 +24,8 @@
 - Not done: existing Heartbreak Notion logs not re-sorted; no Dec 4 vs Dec 6 session comparison (cause of slowdown inferred from rules).
 - Next: user reviews PR #59; on merge run `soulgen.py --platform orca` + `--check`.
 - Status: ready for merge
+
+## 2026-12-06 11:19 · Claude Code · close
+- PR #59 merged to main with user approval (`7f53be4`).
+- Checks on Mac main: `soulgen.py --platform orca` regenerated SOULs + `~/.config/opencode/AGENTS.md`; `--check` 6/6 OK.
+- Status: done
