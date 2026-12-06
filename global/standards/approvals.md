@@ -29,4 +29,4 @@
 
 ## Publication gates are separate from merge
 
-Merging to `main` (or the repo's default branch) ≠ Notion publication ≠ portfolio release. Default-branch merges and public portfolio releases always require explicit user approval; Notion + `docs/ux-product` commit/push are synced on the user's `"push"` after review per `global/standards/app-AGENTS.md` (never auto-pushed before review).
+Merging to `main` (or the repo's default branch) ≠ Notion publication ≠ portfolio release. Default-branch merges and public portfolio releases always require explicit user approval, except the docs-only Product/UX mirror (daily job or `"sync git"`). Notion is written on the user's `"push"` after review per `global/standards/app-AGENTS.md` (never before review).

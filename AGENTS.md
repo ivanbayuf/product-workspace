@@ -34,7 +34,7 @@ Moved from SKILL.md §8 (PIPE-040).
 1. Git is canonical for documentation, decisions, and change history, except app Product/UX docs: Notion is canonical, git holds a read-only mirror.
 2. Workers own execution/quality; user alone approves stages, `main` merges, and public releases (app-repo Product/UX live Notion mirror updates follow `global/standards/app-AGENTS.md`). No agent approves anything.
 3. No agent may fabricate outcomes/evidence, discard another contributor's work, or silently overwrite approved content.
-4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`; a step isn't done until logged.
+4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`; a step isn't done until logged (app Product/UX `"push"`: the Notion page `## Log` counts until the daily mirror writes `docs/logs/`).
 5. One active editor per file: claim with `python3 global/scripts/tasklock.py claim <task-id> --file <path> --owner <name>`, release when done (live locks/claims in untracked `<git-common-dir>/tasklocks.json`, same host/clone only, without modifying `indexes/tasks.json`; cross-machine conflicts caught by Git merge detection + `docs/logs/<TASK-ID>.md`; `tasklocks.json` status is clone-local while `docs/logs/<TASK-ID>.md` is synced task-status source for `todo.py`).
 6. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
 7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, GLM, and all `agy*` Google AI Pro models). Every pipeline model is paid; do not add a free model without updating this rule.
