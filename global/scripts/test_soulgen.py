@@ -39,7 +39,7 @@ class SoulgenTest(unittest.TestCase):
                 self.assertNotIn("{{", text, soul)
                 self.assertIn("## Replies", text, soul)
                 self.assertIn("## Language", text, soul)
-                if soul.parent.name != "todo":  # the To-Do bot is not a pipeline bot
+                if soul.parent.name not in ("todo", "war-room"):  # To-Do and War Room are not pipeline bots
                     self.assertIn("repo-guard check", text, soul)
 
             # Mutating one generated file causes --check to fail.
@@ -81,7 +81,8 @@ class SoulgenTest(unittest.TestCase):
                 for phrase in ("Stop at every gate", "Pre-flight and go", "enforces `repo-guard check`"):
                     self.assertIn(phrase, text, entry["name"])
             else:
-                self.assertIn("never create another digest job", text, entry["name"])
+                if entry["name"] in ("to-do", "todo"):
+                    self.assertIn("never create another digest job", text, entry["name"])
 
     def test_reordered_shared_headings_raise(self):
         with self.assertRaises(ValueError):
