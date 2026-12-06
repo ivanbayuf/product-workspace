@@ -48,3 +48,8 @@
 - Decided: PR stays open until explicit user approval; no merge.
 - Next: User reviews PR #55, then approves or requests changes.
 - Status: done (awaiting merge)
+
+## 2026-12-06 09:03 · Antigravity · close
+- PR #55 merged to main with user approval (`global/bots/soul-template.md` duplicate line removed; `global/scripts/test_soulgen.py:81` updated).
+- Checks on Mac main: `soulgen.py --platform orca` regenerated 5 role SOULs + `~/.config/opencode/AGENTS.md`; `--check` 6/6 OK; `pytest global/scripts -q` 63 passed.
+- Status: done
