@@ -71,3 +71,7 @@
 - Checks: `test-delegate-fallback.sh` 349 passed (new case 64); newfile-guard pass; round-limit 33 pass; pytest 86 passed; soulgen OK. Live: ux hy4-flash → NONE, ux claude → NONE, dev hy4-flash → ponytail present, ux agy-neon → ponytail still loaded (prompt override only); `critique --role ux` hy4-flash + glm-flash both ✓.
 - Next: user merges; Hermes pulls.
 - Status: ready for merge
+
+## 2026-12-06 17:54 · Claude Code · close
+- PR #65 merged to main with user approval; Mac main pulled (live `delegate`/`critique`/`orca-kit-clean` via ~/.local/bin symlinks). No soulgen needed.
+- Status: done
