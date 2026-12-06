@@ -74,7 +74,7 @@ Small tasks: `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user appro
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
 | 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: Opus side claude-opus → agy-opus → claude (approved drop to claude), Neon side fails → Opus side continues alone; every research model searches the web (`--web --redacted`); if none left: ask |
-| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | Small: skip · Normal: ds-flash + luna-oc · Big: ds-flash + luna-oc + glm-flash | agy-sonnet → agy-neon → claude |
+| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | ds-flash + luna-oc, third glm-flash | agy-sonnet → agy-neon → claude |
 | 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (IDs; read originals) | agy-sonnet | agy-neon → claude |
 | 4 | Critique ∥ | ds-flash + glm-flash | luna-oc |
 | 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | agy | agy-sonnet → agy-neon → claude |
