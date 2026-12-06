@@ -11,3 +11,7 @@
 - Checks: `test-delegate-fallback.sh` 354 passed (new case 65: second call refused, only one critic ran, lock released, stale lock taken over).
 - Next: user merges; Hermes pulls.
 - Status: ready for merge
+
+## 2026-12-06 18:47 · Claude Code · close
+- PR #66 merged to main with user approval; Mac main pulled (live `critique` via ~/.local/bin symlink). No soulgen needed.
+- Status: done
