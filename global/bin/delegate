@@ -98,6 +98,14 @@ for i in $ins; do
   case "$i" in /*) iabs="$i" ;; *) iabs="$PWD/$i" ;; esac
   [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
 done
+if [ -n "$ins_nl" ]; then
+  while IFS= read -r i; do
+    [ -n "$i" ] || continue
+    [ -e "$i" ] || die "--in path does not exist: $i"
+  done <<EOF_IN_EXIST
+$ins_nl
+EOF_IN_EXIST
+fi
 guard_in_paths "$ins_nl" "$a $fbl"
 rel="${outabs#$root/}"
 
