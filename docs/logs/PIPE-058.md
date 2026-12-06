@@ -8,3 +8,8 @@
 - Also: Notion primary, git secondary; a git failure never rolls back Notion.
 - Also: Notion route is MCP only (Hermes via its Nous connector); headless `notion-update-page` dropped from the push rule.
 - Status: ready for merge
+
+## 2026-12-06 11:33 · Claude Code · close
+- PR #60 merged to main with user approval.
+- Checks on Mac main: `soulgen.py --platform orca` regenerated; `--check` all OK.
+- Status: done
