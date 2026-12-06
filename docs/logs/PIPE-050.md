@@ -58,3 +58,8 @@
 - Checks rerun by orchestrator: `bash -n` OK; test-delegate-fallback.sh 324 pass / 0 fail (cases 58-61 new); test-delegate-newfile-guard.sh 28/0; test-repo-guard.sh 53 cases / 0 fail; test-round-limit.sh 33/0. `graphify update .` OK.
 - Decided: no merge. PR: https://github.com/ivanbayuf/product-workspace/pull/51 (branch dev/pipe-050-external-in, commit f051c46).
 - Status: done
+
+## 2026-12-06 07:25 · Antigravity · close
+- PR #51 merged to main with user approval (`global/bin/orca-kit-lib.sh`, `global/bin/delegate`, `test-delegate-fallback.sh`).
+- Checks on Mac main: 4 shell suites passed from `~/code/` worktree (`325/0`, `28/0`, `53/0`, `33/0`); `soulgen.py --platform orca --check` 6/6 OK; `global/scripts` unit tests 40/40 OK.
+- Status: done
