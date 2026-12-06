@@ -40,3 +40,8 @@
   - S13 (post-go >30m quota): NEW auto-switches to `agy-sonnet` and asks nothing (`none; report the switch in one line`).
 - Also verified PIPE-050 live on Mac: `delegate claude --in /tmp/pipe052-bt/...` read external `/tmp` files cleanly on first attempt.
 - Status: ready for merge
+
+## 2026-12-06 07:35 · Antigravity · close
+- PR #52 merged to main with user approval (`SKILL.md` §4/§5 ask-exception prompt + §6 #4 Opus batching and `--edit` typo fix).
+- Checks on Mac main: `soulgen.py --platform orca --check` 6/6 OK; `global/scripts` unit tests 40/40 OK.
+- Status: done
