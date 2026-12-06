@@ -49,7 +49,7 @@ focus() {
     product:agy*)  echo "other perspectives, overlooked users, feasibility and implementation constraints" ;;
     product:codex) echo "evidence gaps, scope clarity, requirements structure" ;;
     ux:agy*)       echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
-    ux:ds-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
+    ux:ds-flash|ux:hy4-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
     dev:codex|dev:agy-neon|dev:agy-sonnet) echo "security, code quality, patterns, defects" ;;
     dev:agy*)      echo "architecture and testability" ;;
@@ -149,7 +149,7 @@ for p in $pids; do
     [ -s "$out" ] || rm -f "$out"
     c_perm_msg=""
     case "$c" in
-      luna-oc|ds-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
+      luna-oc|ds-flash|hy4-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
     esac
     if [ "$st" -eq 142 ]; then
       why="timed out after ${DELEGATE_TIMEOUT}s"

@@ -173,7 +173,7 @@ block_clear() {
 }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 
@@ -187,6 +187,7 @@ alias_model() {
     codex-glm)   echo "codex + $CODEX_GLM_MODEL (OpenCode Go)" ;;
     luna-oc)     echo "$M_LUNA" ;;
     ds-flash)    echo "$M_DS_FLASH" ;;
+    hy4-flash)   echo "${M_HY4_FLASH:-opencode-go/hy4-flash}" ;;
     glm-flash)   echo "$M_GLM_FLASH" ;;
     glm)         echo "$M_GLM" ;;
     agy-med)     echo "antigravity (${M_AGY_MED:-gemini-4-hydrogen-medium})" ;;
@@ -450,10 +451,11 @@ EOF_INS
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
-    luna-oc|ds-flash|glm-flash|glm)
+    luna-oc|ds-flash|hy4-flash|glm-flash|glm)
       case "$a" in
         luna-oc)   oc_m="$M_LUNA" ;;
         ds-flash)  oc_m="$M_DS_FLASH" ;;
+        hy4-flash) oc_m="${M_HY4_FLASH:-opencode-go/hy4-flash}" ;;
         glm-flash) oc_m="$M_GLM_FLASH" ;;
         glm)       oc_m="$M_GLM" ;;
       esac

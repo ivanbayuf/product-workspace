@@ -10,7 +10,7 @@ Same rules as Path A: fallbacks follow SKILL.md §4, critics never check their o
 |---|----------------------------------------------------------|----------|----------------------|------------------------|
 | 1 | Pin commit, create integration branch                    | Medium   | glm-flash            | agy → agy-sonnet       |
 | 2 | Check against approved direction and scope; flag changes | High     | codex                | luna-oc → agy → claude |
-| 3 | Critique ∥                                               | Medium   | ds-flash + glm-flash | agy |
+| 3 | Critique ∥                                               | Medium   | hy4-flash + glm-flash | agy |
 | 4 | Revise, resolving critiques                              | High     | codex                | luna-oc → agy → claude |
 | 5 | Polish ★ (only if direction or scope changed)            | Critical | agy-opus             | claude-opus → ask user |
 | 6 | Approve                                                  |          | user                 |                        |
@@ -21,7 +21,7 @@ Same rules as Path A: fallbacks follow SKILL.md §4, critics never check their o
 | 1 | Brief: decision, questions, evidence pack. Add line: "Interview excerpts to Muse? Ivan's call." | High | codex | luna-oc → agy → claude |
 | 2 | Contributors work on own branches on Ivan's Mac, each with a log entry. Agents do NOT run this step. | | Muse, Claude Code | |
 | 3 | When user says ready: git fetch, record both commit hashes in log, create ux/<task>-integration | Medium | glm-flash | agy → agy-sonnet |
-| 4 | Critique both branches ∥ — ds-flash: traceability, contradictions with approved framing · glm-flash: interpretations, overlooked users, accessibility, edge cases | Medium | ds-flash + glm-flash | agy |
+| 4 | Critique both branches ∥ — hy4-flash: traceability, contradictions with approved framing · glm-flash: interpretations, overlooked users, accessibility, edge cases | Medium | hy4-flash + glm-flash | agy |
 | 5 | Combine both branches; list where Muse and Claude disagree (optional if user combines) | High | codex | luna-oc → agy → ask user |
 | 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | agy-sonnet (agy-opus ★ if user asks or Big) | claude (claude-opus on ★); if Claude is out: skip, send codex output to user |
 | 7 | Approve and decide disagreements | | user | |

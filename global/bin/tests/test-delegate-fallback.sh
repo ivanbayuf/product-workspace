@@ -1202,7 +1202,7 @@ EOF
 printf 'spec\n' > "$d58/ext/spec.md"
 ext_dir_58="$(cd -P "$d58/ext" && pwd -P)"
 begin_case 58 "PIPE-050: all aliases get external --in parent dir; read/edit modes and empty --in"
-for al_58 in luna-oc ds-flash glm-flash glm; do
+for al_58 in luna-oc ds-flash hy4-flash glm-flash glm; do
   cmd_58="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
   ck_has "$al_58 OPENCODE_PERMISSION allows ext parent/*" "\"$ext_dir_58/*\":\"allow\"" "$cmd_58"
 done
