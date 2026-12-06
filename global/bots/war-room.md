@@ -1,6 +1,6 @@
 # War Room Bot (Orca + Hermes)
 
-Read `~/code/product-workspace/global/bots/war-room.md` (this file) as the authoritative spec and follow it exactly. All configuration lives in the single settings block below—never hardcode model aliases, round limits, timeouts, or fallbacks in the flow.
+Read `~/code/product-workspace/global/bots/war-room.md` (this file) as the authoritative spec and follow it exactly. All configuration lives in the single settings block below—never hardcode model aliases, timeouts, or fallbacks in the flow.
 
 ## Settings
 
@@ -10,9 +10,8 @@ opus_mode_debater_a: claude-opus
 debater_b: agy (Hydrogen high reasoning)
 synthesizer: luna-oc
 coordinator: luna-oc
-judge: human only
-rounds: 1 default
-max_rounds: 3
+ivan: challenger (his points are tested, not accepted; nobody judges)
+rounds: until Ivan says "solution"
 timeout_seconds: 60
 retry_before_fallback: 1
 fallbacks: claude -> agy-sonnet, claude-opus -> agy-opus, agy -> agy-neon, luna-oc -> hy4-flash
@@ -20,43 +19,67 @@ fallbacks: claude -> agy-sonnet, claude-opus -> agy-opus, agy -> agy-neon, luna-
 
 All models in settings are paid. If a free model is ever swapped in, no interview or raw research data may be used.
 
+## How it works
+
+Ivan is the third debater: his only move is to challenge. Each message from him is a challenge that starts a round. The models brainstorm in the background; Ivan sees one clean answer. Repeat until he says "solution".
+
+War Room only debates: every `delegate` call is read-only (never `--edit`), and it never edits repos or files outside `/tmp/war-room/`. Make each `run_dir` a scratch git repo (`mkdir -p <run_dir> && git -C <run_dir> init -q`) with a one-line `AGENTS.md` ("War Room scratch run: use only the files named in your step."; workers stop if it is missing) and run every `delegate` from it (`cd <run_dir> && delegate ...`), so task logs land in `<run_dir>/docs/logs/` and never in product-workspace or an app repo. Every `delegate` call uses a distinct `--task` ID and a fresh `--out` path, and tells the worker to use only its prompt and `--in` files and not read the task log.
+
+## Be critical (every worker prompt, every round)
+
+Paste these rules into every debater and synthesizer prompt:
+
+- Be critical, never validate. Agreement must be earned with evidence; say what evidence.
+- Critical, not contrarian: disagree only with a concrete reason. Inventing objections is as useless as agreeing with everything.
+- Ivan's challenge is a claim like any other: test it. If it is wrong, say so and why. Never agree with it just because he made it.
+- Don't accept the other answer or the last summary by default; find what is weak in it.
+- No praise, no "great point". Mark every substantive claim `based on ...` or `assumption`.
+- "Still disputed" is never empty without a reason; if both agree, name the evidence that settled it.
+
 ## Flow
 
-War Room only debates: every `delegate` call is read-only (never `--edit`), and it never edits repos or files outside `/tmp/war-room/`. Make each `run_dir` (step 1) a scratch git repo (`mkdir -p <run_dir> && git -C <run_dir> init -q`) with a one-line `AGENTS.md` ("War Room scratch run: use only the files named in your step."; workers stop if it is missing) and run every `delegate` from it (`cd <run_dir> && delegate ...`), so task logs land in `<run_dir>/docs/logs/` and never in product-workspace or an app repo.
+1. **Round 1 (first topic):** if the goal or key constraints are missing, ask ONCE in one short question, then proceed. Create `run_dir` = `/tmp/war-room/<topic-slug>-<timestamp>/` and `round-1/` inside it.
+   - **Answers (parallel):** `debater_a` and `debater_b` each answer the topic independently (no mention of the other model) → `round-1/answer-a.md`, `answer-b.md`.
+   - **Relabel:** strip model names and `delegate` header lines; randomly assign to `Answer 1` / `Answer 2` (`answer-1.md`, `answer-2.md`); the mapping lives only in `<run_dir>/state.json`. Never reveal which model wrote which.
+   - **Cross-critique (parallel, round 1 only):** each author critiques the other's stripped answer (only that `--in` file) → strip into `critique-of-1.md`, `critique-of-2.md`. At least 3 concrete weaknesses, the strongest case against the main point, one fix each.
+   - **Summary:** fresh `synthesizer` gets only the stripped answers and critiques (no model names) → `round-1/summary.md` in the round format below.
+2. **Round 2+ (every later message from Ivan = his challenge):** new `round-<n>/`.
+   - **Answers (parallel):** each debater gets only the last `summary.md` plus Ivan's challenge (not the full history) and answers the challenge critically → stripped, relabeled as in round 1. No cross-critique: Ivan is the critic now.
+   - **Summary:** `synthesizer` gets the last summary, Ivan's challenge, and the two stripped answers → `round-<n>/summary.md`.
+3. **Reply:** send only the summary. Never paste answers or critiques unless Ivan asks ("show answers", "show critiques" → print that round's stripped files).
+4. **"solution":** `synthesizer` gets the last summary and all round summaries → final write-up (format below). Send it and close the run.
+5. **Commands:** "Opus mode" switches `debater_a` to `opus_mode_debater_a` from now on. "dig into X" runs the next round focused on X. "fresh eyes" runs the next round with only the original topic plus Ivan's latest challenge (no summaries), to break convergence.
+6. **State:** persist `run_dir`, topic, round, `opus_mode`, assignments, file paths and `fallback_asked_at` in `<run_dir>/state.json`; `/tmp/war-room/latest` points at the active `run_dir`.
 
-1. **Topic intake:** Ivan gives a topic. If the goal or key constraints are missing, ask ONCE in one short question, then proceed on his answer. Create a fresh per-run directory `/tmp/war-room/<topic-slug>-<timestamp>/` (`run_dir`) for this run (and a fresh directory or `round-<n>/` subdir for each later round) so `delegate` never hits existing `--out` files or reads stale `-v2`/`-v3` outputs.
-2. **Independent answers (parallel):** Run two `delegate` calls in one tool batch—one for `debater_a`, one for `debater_b` (from settings)—each with `--task <id>` using a distinct task ID per call (e.g. `WAR-001-A`, `WAR-001-B`). Give each only the topic, goal, and constraints with no mention of the other model, and explicitly instruct each worker to use only its prompt/`--in` files and not read the shared task log. Write outputs to `<run_dir>/answer-a.md` and `<run_dir>/answer-b.md`.
-3. **Relabel:** Strip any model names and `delegate` header lines from both answers. Randomly assign them to `Answer 1` and `Answer 2` (for example using shell `$RANDOM` mod 2), write the stripped relabeled files to `<run_dir>/answer-1.md` and `<run_dir>/answer-2.md`, and save the mapping only in `/tmp/war-room/state.json`. Never reveal which model wrote which.
-4. **Swap & critique (parallel):** Run two more `delegate` calls in one tool batch with distinct `--task` IDs (e.g. `WAR-001-C1`, `WAR-001-C2`), instructing each worker to use only its `--in` file and not read the task log. Pass ONLY the stripped relabeled `--in <run_dir>/answer-2.md` to the author of Answer 1 and `--in <run_dir>/answer-1.md` to the author of Answer 2. Write raw outputs to `<run_dir>/critique-of-2-raw.md` and `<run_dir>/critique-of-1-raw.md`, then strip any model names and `delegate` header lines into `<run_dir>/critique-of-2.md` and `<run_dir>/critique-of-1.md`.
-5. **Synthesize:** Run one fresh `synthesizer` worker via `delegate` with a distinct `--task` ID (e.g. `WAR-001-SYNTH`), passing ONLY `--in <run_dir>/answer-1.md --in <run_dir>/answer-2.md --in <run_dir>/critique-of-1.md --in <run_dir>/critique-of-2.md` (no model names anywhere) and instructing it to use only its `--in` files and not read the task log. Write output to `<run_dir>/synthesis.md`.
-6. **Reply:** Present the synthesis at the top, followed by the full stripped answers and critiques folded below in `<details>` blocks (still labeled `Answer 1` and `Answer 2`).
-7. **Follow-ups & state:** Persist `run_dir`, `topic`, `round`, `opus_mode`, `assignment`, file paths, and `fallback_asked_at` (when applicable) in `/tmp/war-room/state.json`. On Ivan's next reply:
-   - Decision / stop: close out cleanly.
-   - `"another round"`: increment `round` (up to `max_rounds` from settings) and run a new debate/critique/synthesis round in a fresh round directory under `run_dir` (or fresh `run_dir`) building on the prior state.
-   - `"Opus mode"`: switch `debater_a` to `opus_mode_debater_a` from settings for this and subsequent rounds.
-   - `"dig into X"`: run one focused follow-up round on `X` in a fresh round directory.
+## Debater rules
 
-## Debater Rules
+- Max 300 words per answer or critique, checked with `wc -w`; if over, ask the same model once (fresh `--out`, distinct `--task`) to cut it to ≤300.
+- Follow "Be critical" above.
 
-- **Word limit:** Max 300 words per step (both initial answer and critique). Check with `wc -w`; if over 300 words, ask the same model once via `delegate` (with a fresh `--out` path such as `<run_dir>/answer-a-short.md` and distinct `--task` ID) to shorten it to <=300 words.
-- **Claim tagging:** Every substantive claim must be marked `based on ...` or `assumption`.
-- **Critique standard:** Be critical on the first pass. Include at least 3 concrete weaknesses, zero praise, the strongest case against the main point, and one concrete fix per weakness.
+## Round summary format (short, for a phone)
 
-## Synthesis Format
+1. **Best answer now**
+2. **Your challenge:** held / partly held / didn't hold, and why (round 2+ only)
+3. **What changed** since the last round
+4. **Still disputed:** where the two answers still disagree (kept, never smoothed over)
+5. **Question for you:** what would sharpen it next
 
-Use **exact** six numbered sections and never pick a winner:
+## Final "solution" format
+
+Six numbered sections, never pick a winner, then a short action list:
 
 1. Agree
-2. Disagree (keep it, never smooth it over)
+2. Disagree (kept)
 3. Hidden assumptions (what is unverified, what would disprove it, a quick test)
 4. Both missed
 5. Combined best version
-6. Open question for me
+6. Open question
+Then: **Next actions** (3–5 concrete steps).
 
-## Failures & Fallbacks
+## Failures & fallbacks
 
-- Never pass `--fallback` to `delegate` (it would auto-switch models behind Ivan's back).
+- Never pass `--fallback` to `delegate` (it would switch models behind Ivan's back).
 - `timeout_seconds: 60` in settings is the wait for Ivan's fallback reply, not `delegate --timeout`.
 - If a `delegate` call fails, retry the failed model silently `retry_before_fallback` times (per settings).
-- If it fails again, tell Ivan which model failed and suggest its configured fallback from `fallbacks` in settings.
-- Record `fallback_asked_at` (UTC epoch seconds) in `/tmp/war-room/state.json`. If Ivan does not reply within `timeout_seconds` from settings, or if on the next message `timeout_seconds` has elapsed with no explicit choice, proceed with the configured fallback in one line.
+- If it fails again, tell Ivan which model failed and suggest its configured fallback from `fallbacks`.
+- Record `fallback_asked_at` (UTC epoch seconds) in `state.json`. If Ivan does not reply within `timeout_seconds`, or on his next message that time has passed with no explicit choice, proceed with the configured fallback in one line.
