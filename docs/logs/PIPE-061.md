@@ -12,3 +12,8 @@
 - Checks: soulgen `--check` OK; pytest 86 passed.
 - Next: user merges; then set up the Hermes daily mirror job (paste message given in chat).
 - Status: ready for merge
+
+## 2026-12-06 12:26 · Claude Code · close
+- PR #63 merged to main with user approval; Mac main pulled; `soulgen.py --platform orca` regenerated (app-AGENTS.md changed); `--check` all OK.
+- Next: user sets up the Hermes daily mirror job (paste message in chat).
+- Status: done
