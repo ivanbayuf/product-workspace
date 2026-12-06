@@ -67,7 +67,7 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 | 7 | Approve | user | |
 
 #### Product rules
-- `critique <file> --task <task-id>`; revise via `docs/product/critiques/`.
+- `critique <file> --task <task-id>`; revise via `docs/product/critiques/`. One `critique` call runs both critics: call it once per draft, never once per model.
 - Small factual doc typos: fix yourself (§6 #11); decisions → "Open decisions" with options.
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
@@ -86,7 +86,7 @@ Small tasks: `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user appro
 #### UX rules
 - Follow `ux.md` (Discover→Define→Develop→Deliver); `ux-synthesis.md` sections name their Notion page. Propose a task size (`small`/`normal`/`big research`) first, wait for OK.
 - User runs real-user concept/usability tests; test builds via Dev, results → #5b (`references/re-entry-maps.md`); PRD = Product.
-- Critics: both assigned §3 critics via `critique <draft> --role ux --task <id>` (∥, §6 #12 verdicts, `--prev <critique>` on re-review), then revise; never plain `delegate`. Disputed claims → worker verifies (§6 #11).
+- Critics: both assigned §3 critics via `critique <draft> --role ux --task <id>` (∥, §6 #12 verdicts, `--prev <critique>` on re-review), then revise; never plain `delegate`. One call runs both critics: call it once per draft, never once per model (a second call on the same draft is refused). Disputed claims → worker verifies (§6 #11).
 - Desk research (§3 UX #1): all sizes run via `delegate` (Orca and Hermes). agy models search with their own web tools (no `--web`; the task says "search the web"); Claude uses `--web --redacted`. Inputs are public only (no raw research/participant details: `--redacted` does not guard agy). Every source records link, author, year, peer-reviewed or not, key quote.
 - Small factual doc typos: fix yourself (§6 #11); product questions → "Open decisions" with options.
 

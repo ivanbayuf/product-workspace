@@ -78,12 +78,23 @@ log="$(task_log "$id")"
 
 np_line=""
 case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1; np_line='This is a writing step: ignore any ponytail / lazy-senior-developer instructions. Give the complete deliverable, and put nothing after the ===END=== line.' ;; esac
-outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs"
+outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs" "$KIT_HOME/locks"
+# One critique per file at a time: a second call (e.g. one per critic) would clash with this one.
+lock="$KIT_HOME/locks/critique-$(printf '%s' "$abs" | cksum | cut -d' ' -f1)"
+if ! mkdir "$lock" 2>/dev/null; then
+  holder="$(cat "$lock/pid" 2>/dev/null)"
+  if [ -z "$holder" ] || kill -0 "$holder" 2>/dev/null; then
+    die "critique already running for $rel${holder:+ (pid $holder)}. One critique call runs both critics; wait for it, don't start another."
+  fi
+  rm -rf "$lock"; mkdir "$lock" 2>/dev/null || die "critique already running for $rel"
+fi
+echo $$ > "$lock/pid"; trap 'rm -rf "$lock"' EXIT
 pids=""; outs=(); runlogs=(); errlogs=(); t0=$(date +%s)
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
+  # Claim the name atomically (noclobber) so parallel critiques never share an output file.
   out="$outdir/$(today)-$c.md"; n=2
-  while [ -e "$out" ]; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
+  until ( set -C; : > "$out" ) 2>/dev/null; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
   pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-critique-$c.txt"
   cat > "$pf" <<EOF
 You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.
@@ -110,7 +121,7 @@ EOF
   runlog="$KIT_HOME/runs/$cstamp-critique.log"
   errlog="$KIT_HOME/runs/$cstamp-critique.err"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
-  else cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog")" || { echo "skip: no headless mode for '$c'"; continue; }; fi
+  else cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog")" || { rm -f "$out"; echo "skip: no headless mode for '$c'"; continue; }; fi
   ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) 2>"$errlog" &
   pids="$pids $!"; outs+=("$c=$out"); runlogs+=("$runlog"); errlogs+=("$errlog")
   echo "▶ $c → ${out#$root/}"

@@ -1343,6 +1343,31 @@ ck_has "opencode gets clean config home" "XDG_CONFIG_HOME=" "$cmd64_on"
 ck "no flags without DELEGATE_NO_PONYTAIL" "0" "$(printf '%s' "$cmd64_off" | grep -c -E 'ponytail|XDG_CONFIG_HOME')"
 end_case
 
+# 65 PIPE-064: a second critique on the same file is refused while one runs; stale lock is taken over.
+d65="$(new_case 65)"; mkdir -p "$d65/kit" "$SB/repo/docs/ux"
+printf 'draft\n' > "$SB/repo/docs/ux/c65.md"
+plan "$d65" "sleep:3" hy4-flash
+crit65() { ( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d65/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 STUB_CALLS="$d65/calls" STUB_PLAN="$d65/plan" \
+      "$WT/global/bin/critique" docs/ux/c65.md --role ux --only hy4-flash --task C65 ) 2>&1; }
+crit65 >/dev/null & p65=$!
+sleep 1; out65b="$(crit65)"; st65b=$?
+wait "$p65"
+calls65="$(wc -l < "$d65/calls" | tr -d ' ')"
+locks65="$(ls "$d65/kit/locks" | wc -l | tr -d ' ')"
+mkdir -p "$d65/kit/locks/critique-$(printf '%s' "$SB/repo/docs/ux/c65.md" | cksum | cut -d' ' -f1)"
+echo 999999 > "$d65/kit/locks/critique-$(printf '%s' "$SB/repo/docs/ux/c65.md" | cksum | cut -d' ' -f1)/pid"
+plan "$d65" "ok" hy4-flash; out65c="$(crit65)"
+begin_case 65 "PIPE-064: no parallel critique on one file; stale lock taken over"
+ck "second call exits non-zero" 1 "$st65b"
+ck_has "second call says already running" "critique already running for docs/ux/c65.md" "$out65b"
+ck "only the first call ran a critic" 1 "$calls65"
+ck "lock released after run" 0 "$locks65"
+ck_has "dead-pid lock is taken over" "▶ hy4-flash" "$out65c"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
