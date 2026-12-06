@@ -181,7 +181,7 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
     - Product/UX doc typos: orchestrator may fix small factual typos (date/name/number/link/spelling; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`), never substance/decisions/scope/code; log in task log.
     - Report: `Step · Model` + ≤5 lines (ran, model, files, repro, verdict); fail → #12; stop.
 12. Review rounds (Product, UX, UI fixes, Dev; via `critique` + `delegate`):
-    - Critiques label `[BLOCKING]` / `[FOLLOW-UP]` and end `VERDICT: pass|fail`; only `[BLOCKING]` fails. Follow-ups never start a round; add to `todo.py` tagged `[<task-id>] follow-up:`.
+    - Critiques label `[BLOCKING]` / `[FOLLOW-UP]` and end `VERDICT: pass|fail`; only `[BLOCKING]` fails. Follow-ups never start a round; record them in the critique/task log instead of adding to `todo.py`.
     - Round 1 fail → round 2 runs on same model WITHOUT asking ("wait for go" exception), fixing `[BLOCKING]` only, via `critique <round diff or new draft> --prev <round-1 critique>`.
     - 2 consecutive fails on 1 model → `delegate` refuses 3rd (exit 10, `ROUND LIMIT`); auto-escalate 1 tier in 1 line (§4/#11); ask only for Critical ★. Escalating/passing resets count. `--force-round` only when user says so.
     - User alone decides merges, Notion/publication, scope cuts; escalation follows #11.

@@ -624,3 +624,31 @@ def test_digest_hides_8_day_old_tasks_as_stale(tmp_path):
     out, _ = todo.cmd_digest(tmp_path, mode="morning", today=dt.date(2026, 11, 29))
     assert "OLD-001" not in out
     assert "1 stale tasks" in out
+
+
+def test_digest_treats_done_with_notes_and_deployed_as_done(tmp_path):
+    _seed_workspace(tmp_path)
+    today = dt.date(2026, 11, 29)
+    (tmp_path / "docs" / "logs" / "PARITY-002.md").write_text(
+        "## 2026-11-29 10:00 · dev · close\n- Next: —\n- Status: done (note about merge)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "logs" / "DEPLOY-014.md").write_text(
+        "## 2026-11-29 10:00 · deploy · close\n- Next: fix em dash\n- Status: deployed, with one copy issue open\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "logs" / "DEPLOY-017.md").write_text(
+        "## 2026-11-29 10:00 · deploy · close\n- Next: —\n- Status: deployed clean\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "logs" / "OPEN-001.md").write_text(
+        "## 2026-11-29 10:00 · dev · step\n- Next: finish work\n- Status: not done\n",
+        encoding="utf-8",
+    )
+
+    out, _ = todo.cmd_digest(tmp_path, mode="morning", today=today)
+    assert "PARITY-002" not in out
+    assert "DEPLOY-014" not in out
+    assert "DEPLOY-017" not in out
+    assert "OPEN-001" in out
+    assert todo._normalize_status("done_check") == "done_check"
