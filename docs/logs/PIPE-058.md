@@ -5,4 +5,5 @@
 - Did: in worktree `claude/pipe-058-push-merge` off `main`, made Product/UX "push" do the full chain: Notion → git mirror → commit + push `docs/ux-product` → open or reuse the PR into the default branch → merge → `git pull --ff-only` the local default branch. Added a "push" exception to the default-branch rule (docs-only PR).
 - Checks: soulgen fresh out-dir `--check` all OK; `pytest global/scripts -q` 63 passed. Heartbreak `docs/ux-product` is docs-only, 5 commits ahead of `heartbreak-recovery`, and merges cleanly.
 - Next: user reviews PR; on merge run `soulgen.py --platform orca` + `--check`.
+- Also: Notion primary, git secondary; a git failure never rolls back Notion.
 - Status: ready for merge
