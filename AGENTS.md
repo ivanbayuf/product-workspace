@@ -31,7 +31,7 @@ Moved from SKILL.md §8 (PIPE-040).
 
 ## Rules
 
-1. Git is canonical for documentation, decisions, and change history.
+1. Git is canonical for documentation, decisions, and change history, except app Product/UX docs: Notion is canonical, git holds a read-only mirror.
 2. Workers own execution/quality; user alone approves stages, `main` merges, and public releases (app-repo Product/UX live Notion mirror updates follow `global/standards/app-AGENTS.md`). No agent approves anything.
 3. No agent may fabricate outcomes/evidence, discard another contributor's work, or silently overwrite approved content.
 4. Log every step in `docs/logs/<task-id>.md` per `global/process/task-logs.md`; a step isn't done until logged.
