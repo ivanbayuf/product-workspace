@@ -7,7 +7,8 @@
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
 #   agy, agy-med, and agy-sonnet are allowed on UI/Dev (--edit or read); agy-opus may --edit only on ★ steps (--star);
 #   agy-neon stays read-only.
-#   --web lets claude / claude-opus search the web (desk research). On Product/UX it needs --redacted,
+#   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds the
+#   --redacted guard and web tools for any claude fallback). On Product/UX it needs --redacted,
 #   because search queries leave your machine.
 #   Safety: a step is stopped after 600s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
 #   end with a finish marker, otherwise the step counts as failed and the text is kept as <file>.partial
@@ -86,7 +87,7 @@ if [ "$mode" = edit ]; then
   done
 fi
 if [ "$web" -eq 1 ]; then
-  case "$a" in claude|claude-opus) ;; *) die "--web works with claude or claude-opus only. For desk research use: delegate claude-opus ... --web --redacted, or run it in the Antigravity app." ;; esac
+  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus) ;; *) die "--web works with claude, claude-opus or agy models only." ;; esac
 fi
 
 root="$(repo_root)"

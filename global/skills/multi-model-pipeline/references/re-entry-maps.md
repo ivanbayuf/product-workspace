@@ -26,7 +26,7 @@ Moved verbatim from SKILL.md §8. Read when the user describes a problem without
 #### UI
 | You found                               | Re-enter at                   | Then propose |
 |-----------------------------------------|-------------------------------|--------------|
-| Token value (color, spacing, type size) | fix tokens.json (agy-sonnet → claude) | screens that use that token, then 7 |
+| Token value (color, spacing, type size) | fix tokens.json (agy-sonnet → agy → claude) | screens that use that token, then 7 |
 | Token structure is wrong                | Step 4 polish ★ (agy-opus → claude-opus) | affected screens in 6, then 7 |
 | One screen broken / off-pattern         | UI bug triage (Minor → `glm-flash`; Medium → `agy-med --fallback "agy-sonnet"`; High → `agy` / Dev; ★ → `agy-opus` → `claude-opus`) | 7 |
 | Pilot pattern is wrong                  | Step 5 pilot                  | screens using that pattern in 6, then 7 |
