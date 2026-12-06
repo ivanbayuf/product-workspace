@@ -27,6 +27,7 @@ Run a project or Product/UX/UI/Dev step. Order: Product → UX → UI → Dev (u
 | Alias | Model | Plan | Effort | Tier |
 |---|---|---|---|---|
 | ds-flash | DeepSeek V4.1 Flash (`deepseek-v4.1-flash`) | OpenCode Go | Default | Cheap |
+| hy4-flash | Hy4 Flash (`hy4-flash`) | OpenCode Go | Default | Cheap |
 | glm-flash | GLM-5.3-Flash (`glm-5.3-flash`) | OpenCode Go | Default | Cheap |
 | luna-oc | GPT-6 Luna via OpenCode (`gpt-6-luna`) | OpenCode Go | Default | Cheap / Raw |
 | agy-med | Gemini 4 Hydrogen (`gemini-4-hydrogen-medium`) | Google AI Pro | Medium | Medium UI / light research |
@@ -38,7 +39,7 @@ Run a project or Product/UX/UI/Dev step. Order: Product → UX → UI → Dev (u
 | claude | Claude Sonnet (`sonnet`) | Claude Pro | Normal | High |
 | claude-opus | Claude Opus (`opus`) | Claude Pro | Normal | Highest |
 
-Value Score (`Task Performance / Total Cost`) order: Cheap `ds-flash`, `glm-flash` (coding/tests/critiques), `luna-oc` (extraction, raw swarms/merges); Medium `agy` (exec/UX #5) → `agy-neon` (PRD merge, Dev review) → `codex` (in quota); High `agy-sonnet` (Antigravity Claude pool) → `claude`; Highest (★) `agy-opus` → `claude-opus`. Every §1 model is paid; never add free models without updating `Data rule`.
+Value Score (`Task Performance / Total Cost`) order: Cheap `ds-flash` (code), `hy4-flash` (Product/UX swarms + critiques), `glm-flash` (coding/tests/critiques), `luna-oc` (extraction, raw swarms/merges); Medium `agy` (exec/UX #5) → `agy-neon` (PRD merge, Dev review) → `codex` (in quota); High `agy-sonnet` (Antigravity Claude pool) → `claude`; Highest (★) `agy-opus` → `claude-opus`. Every §1 model is paid; never add free models without updating `Data rule`.
 
 ## 2. Case priority
 
@@ -57,9 +58,9 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 ### Product (critical) → PRD.md
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
-| 1 | Swarm ∥: problem hypotheses, users, risks | ds-flash + luna-oc, third glm-flash | agy → agy-sonnet |
+| 1 | Swarm ∥: problem hypotheses, users, risks | hy4-flash + luna-oc, third glm-flash | agy → agy-sonnet |
 | 2 | Draft framing from swarm | ds-flash (codex when reset) | agy → agy-sonnet → agy-neon → claude |
-| 3 | Critique ∥ | ds-flash + glm-flash | agy → agy-sonnet |
+| 3 | Critique ∥ | hy4-flash + glm-flash | agy → agy-sonnet |
 | 4 | Merge: brief, scope, PRD, acceptance criteria | agy-neon (codex when reset) | agy-sonnet → claude |
 | 5 | Review | agy-sonnet | agy-neon → claude (skip any that wrote #4; ask user if none left) |
 | 6 | Polish ★ | agy-opus | claude-opus → ask user |
@@ -74,9 +75,9 @@ Small tasks: `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user appro
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
 | 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: Opus side claude-opus → agy-opus → claude (approved drop to claude), Neon side fails → Opus side continues alone; every research model searches the web (`--web --redacted`); if none left: ask |
-| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | ds-flash + luna-oc, third glm-flash | agy-sonnet → agy-neon → claude |
+| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | hy4-flash + luna-oc, third glm-flash | agy-sonnet → agy-neon → claude |
 | 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (IDs; read originals) | agy-sonnet | agy-neon → claude |
-| 4 | Critique ∥ | ds-flash + glm-flash | luna-oc |
+| 4 | Critique ∥ | hy4-flash + glm-flash | luna-oc |
 | 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | agy | agy-sonnet → agy-neon → claude |
 | 5b | Develop + Deliver: solution exploration, intervention concepts, product logic + assumption register, IA + screen list, user flows w/ real copy, validation findings, solution prioritization (cite finding/HMW IDs) | agy-neon | agy-sonnet → claude |
 | 6 | Polish ★ (Big only) | agy-opus | claude-opus → ask user |
@@ -188,7 +189,7 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
 
 ## Data rule
 
-Raw research (interviews, participant details) goes only to paid models: `claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `glm-flash`, `agy*`. All §1 paid; never add free models without updating this rule.
+Raw research (interviews, participant details) goes only to paid models: `claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `hy4-flash`, `glm-flash`, `agy*`. All §1 paid; never add free models without updating this rule.
 
 ## Across roles
 

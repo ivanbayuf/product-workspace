@@ -391,7 +391,7 @@ attempt_run() {
   A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
   ar_perm_msg=""
   case "$ar_alias" in
-    luna-oc|ds-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
+    luna-oc|ds-flash|hy4-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
   esac
   if [ "$A_ST" -eq 142 ]; then
     A_FAIL="timed out after ${tmo}s"; A_CLASS=temporary
