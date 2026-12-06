@@ -506,6 +506,16 @@ park_die() {
   exit 1
 }
 
+# Cap quota blocks at 30m (1800s); unknown resets also default to 1800s.
+quota_block_reset() {
+  q_cap=$(( $(now_epoch) + 1800 ))
+  q_reset="$(parse_reset_epoch "$1")"
+  if [ -z "$q_reset" ] || [ "$q_reset" -gt "$q_cap" ]; then
+    q_reset="$q_cap"
+  fi
+  printf '%s\n' "$q_reset"
+}
+
 # No --fallback: unchanged single-model behavior, no automatic switching.
 if [ -z "$fbl" ]; then
   attempt_run "$a" "$outabs"
@@ -625,7 +635,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
     if [ "$star" -eq 1 ] && is_opus_model "$m"; then
       next="${models[$((i + 1))]:-}"
       if [ "$A_CLASS" = quota ]; then
-        reset="$(parse_reset_epoch "$A_ERR")"; [ -n "$reset" ] || reset=$(( $(now_epoch) + 21600 ))
+        reset="$(quota_block_reset "$A_ERR")"
         iso="$(iso_utc "$reset")"
         block_set "$m" "$reset" "${next:-none}"
         if [ -z "$next" ]; then
@@ -652,7 +662,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
 
     if [ "$A_CLASS" = quota ]; then
-      reset="$(parse_reset_epoch "$A_ERR")"; [ -n "$reset" ] || reset=$(( $(now_epoch) + 21600 ))
+      reset="$(quota_block_reset "$A_ERR")"
       iso="$(iso_utc "$reset")"
       next="${models[$((i + 1))]:-}"
       block_set "$m" "$reset" "${next:-none}"
