@@ -25,3 +25,7 @@
 - Checks: \`test-delegate-fallback.sh\` 341 passed, 0 failed (new case 63: agy --web, redacted guard, claude fallback, ds-flash rejected); newfile-guard pass; soulgen \`--check\` OK; pytest 86 passed.
 - Next: user reviews PR #61; on merge pull main.
 - Status: ready for merge
+
+## 2026-12-06 12:16 · Claude Code · close
+- PR #61 merged to main with user approval; Mac main pulled (souls.json and app-AGENTS.md unchanged, so no soulgen needed).
+- Status: done
