@@ -387,6 +387,28 @@ EOF
   printf '{"external_directory":{%s},"edit":%s%s}' "$oc_ext" "$oc_edit" "$oc_bash"
 }
 
+# Product/UX workers run without the ponytail coding plugin (PIPE-063). OpenCode has no per-run
+# plugin switch, so this builds a config home that mirrors ~/.config except opencode.json without ponytail.
+nopony_xdg() {
+  src="${XDG_CONFIG_HOME:-$HOME/.config}"; oc="$src/opencode"
+  [ -f "$oc/opencode.json" ] || return 1
+  d="$KIT_HOME/nopony-xdg"; rm -rf "$d"; mkdir -p "$d/opencode" || return 1
+  for e in "$src"/* "$src"/.[!.]*; do
+    [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode ] && continue; ln -s "$e" "$d/$b"
+  done
+  for e in "$oc"/* "$oc"/.[!.]*; do
+    [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode.json ] && continue; ln -s "$e" "$d/opencode/$b"
+  done
+  python3 - "$oc/opencode.json" "$d/opencode/opencode.json" <<'EOPY' || return 1
+import json, sys
+c = json.load(open(sys.argv[1]))
+if isinstance(c.get("plugin"), list):
+    c["plugin"] = [p for p in c["plugin"] if "ponytail" not in str(p)]
+json.dump(c, open(sys.argv[2], "w"), indent=2)
+EOPY
+  printf '%s' "$d"
+}
+
 headless_cmd() {
   a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; ins_arg="${6:-}"
   q_pf="$(sq "$pf")"; q_out="$(sq "$out")"; q_rl="$(sq "$rl")"
@@ -431,6 +453,11 @@ EOF_INS
   fi
   [ "${DELEGATE_WEB:-0}" = 1 ] && ct="$ct,WebSearch,WebFetch"
   cl="$cl --allowedTools '$ct'"
+  oxe=""
+  if [ "${DELEGATE_NO_PONYTAIL:-0}" = 1 ]; then
+    cl="$cl --settings '{\"enabledPlugins\":{\"ponytail@ponytail\":false}}'"
+    oxd="$(nopony_xdg 2>/dev/null)" && oxe="XDG_CONFIG_HOME='$(sq "$oxd")' "
+  fi
   ce=""; for v in $KIT_KEY_VARS; do ce="$ce -u $v"; done; [ -n "$ce" ] && ce="env$ce "
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables
   # (session, thread, home...) and can behave differently from a plain Terminal run (e.g. it answers
@@ -459,7 +486,7 @@ EOF_INS
         glm-flash) oc_m="$M_GLM_FLASH" ;;
         glm)       oc_m="$M_GLM" ;;
       esac
-      printf '%s\n' "OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode" "$ins_arg")")' opencode run --model $oc_m $p > '$q_out'" ;;
+      printf '%s\n' "${oxe}OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode" "$ins_arg")")' opencode run --model $oc_m $p > '$q_out'" ;;
     *)           return 1 ;;
   esac
 }

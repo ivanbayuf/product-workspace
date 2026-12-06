@@ -76,6 +76,8 @@ fi
 log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
 
+np_line=""
+case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1; np_line='This is a writing step: ignore any ponytail / lazy-senior-developer instructions. Give the complete deliverable, and put nothing after the ===END=== line.' ;; esac
 outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs"
 pids=""; outs=(); runlogs=(); errlogs=(); t0=$(date +%s)
 for c in $critics; do
@@ -99,6 +101,7 @@ For each: [BLOCKING] or [FOLLOW-UP] · what's wrong · evidence (quote the line 
 ## Confidence
 One line: how sure you are and what you couldn't check.
 Then one line, exactly: VERDICT: pass   (no [BLOCKING] issues)   or   VERDICT: fail
+$np_line
 Never invent facts, sources, or numbers. Mark unknowns as unknown.
 Open and read the file under review before you answer. If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.

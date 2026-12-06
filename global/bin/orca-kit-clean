@@ -23,6 +23,18 @@ pop @l while @l && $l[-1] =~ /^\s*$/;
 my $marker = 'missing';
 if (@l && $l[-1] =~ /^\s*===END===\s*$/) { pop @l; $marker = 'ok'; pop @l while @l && $l[-1] =~ /^\s*$/; }
 elsif (@l && $l[-1] =~ /^\s*===FAILED===\s*$/) { pop @l; $marker = 'failed'; pop @l while @l && $l[-1] =~ /^\s*$/; }
+else {
+  # A short note after the marker (e.g. a "Skipped: ..." footer from a plugin or skill) still means the answer
+  # finished; a cut-off answer never reaches the marker. Keep the note, drop the marker line (PIPE-063).
+  for my $i (reverse 0 .. $#l) {
+    last if $#l - $i > 8;
+    if ($l[$i] =~ /^\s*===(END|FAILED)===\s*$/) {
+      my $tail = join("\n", @l[$i + 1 .. $#l]);
+      if (length($tail) <= 600) { $marker = $1 eq 'END' ? 'ok' : 'failed'; splice(@l, $i, 1); }
+      last;
+    }
+  }
+}
 if (@l >= 2 && $l[0] =~ /^```[A-Za-z0-9_-]*\s*$/ && $l[-1] =~ /^```\s*$/) { shift @l; pop @l; }
 my $out = join("\n", @l); $out .= "\n" if length $out;
 open(my $o, '>', $f) or die "cannot write $f\n"; print $o $out; close $o;
