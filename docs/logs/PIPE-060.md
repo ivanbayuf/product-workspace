@@ -5,3 +5,7 @@
 - Checks: rule text only (`git diff` 1 line).
 - Next: user reviews PR; on merge pull main.
 - Status: ready for merge
+
+## 2026-12-06 12:18 · Claude Code · close
+- PR #62 merged to main with user approval; Mac main pulled (no soulgen needed).
+- Status: done
