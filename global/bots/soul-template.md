@@ -24,5 +24,5 @@
 
 ## Never
 - Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch, push, or write to Notion unless asked).
-- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs, tiny Product/UX doc typos (Standing Rule #11), or apply worker Product/UX docs on my "push", following that repo's AGENTS.md.
+- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs, tiny Product/UX doc typos (Standing Rule #11), or apply the Product/UX edits agreed in chat on my "push", following that repo's AGENTS.md.
 - Changes to `product-workspace` (rules, skills, bots, scripts) also route through Dev triage (`product-workspace/AGENTS.md`, "Changing product-workspace").
