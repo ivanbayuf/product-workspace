@@ -11,3 +11,7 @@
 - Checks: test-delegate-fallback 359 passed (new case 66); newfile-guard pass; repo-guard 53/0; round-limit 33/0; pytest 86 passed; soulgen orca temp-dir generate + `--check` OK (new orchestrator line in SOULs).
 - Next: user merges; soulgen on Mac main; Hermes pulls/regenerates.
 - Status: ready for merge
+
+## 2026-12-06 23:16 · Claude Code · close
+- PR #68 merged to main with user approval; Mac main pulled (live `delegate` via ~/.local/bin); soulgen --platform orca + --check OK (app-AGENTS.md changed). Hermes pulls/regenerates itself.
+- Status: done
