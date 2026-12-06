@@ -129,7 +129,7 @@ Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus
 **Default after "go" (§6 #11):** pick recommended model (first in step's fallback list not failed and not author), report switch in 1 line.
 
 **With `--fallback`:**
-- Quota/limit: save per-pool "blocked until" note (parsed reset time, else 6h), use next model; retry original & clear note once time passes. Pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`), `agy-claude` (`agy-sonnet`, `agy-opus`).
+- Quota/limit: save per-pool "blocked until" note (parsed reset time, cap 30m), use next model; retry original & clear note once time passes. Pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`), `agy-claude` (`agy-sonnet`, `agy-opus`).
 - Temporary error (timeout/overload/5xx): retry once, then next model for that call.
 - Guards: ★ never drops below Opus (`agy-opus`, `claude-opus`); ask if none left. Log and report every switch (either direction); never ask.
 - `--fallback` validation: `agy-neon` is **read-only** (rejected on `--edit`); never put `agy-neon` in fix/build `--fallback` (use `agy-med → agy-sonnet`, or `agy-sonnet`). Piped via `tail`, rejected-fallback exits 0: check task log, never exit code alone.

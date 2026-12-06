@@ -88,6 +88,8 @@ run_d() { # <dir> <fake-now> <delegate args...>
 }
 
 NOW=1800000000                                                   # 2027-01-15T08:00:00Z
+CAP_EPOCH=$((NOW + 1800))
+CAP_ISO="$(date -u -d "@$CAP_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$CAP_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
 FUTURE_ISO="2027-01-20T09:30:00Z"
 FUTURE_EPOCH="$(date -u -d "2027-01-20 09:30:00" "+%s" 2>/dev/null || date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 09:30:00" "+%s")"
 
@@ -104,12 +106,12 @@ end_case
 d="$(new_case 1)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00Z" codex; plan "$d" ok luna-oc
 run_d "$d" "$NOW" codex "do the step" --out out/c1.md --task C1 --fallback "luna-oc"
 st=$?
-begin_case 1 "quota, parseable reset -> note saved, next model, switch logged"
+begin_case 1 "quota, parseable far reset -> capped at 30m, next model, switch logged"
 ck "exit 0" 0 "$st"
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
-ck "note saved with parsed reset" "$FUTURE_EPOCH" "$(block_epoch "$d" codex)"
+ck "note capped at now+30m" "$CAP_EPOCH" "$(block_epoch "$d" codex)"
 ck "note remembers who took over" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
-ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $FUTURE_ISO)" "$(cat "$d/stdout")"
+ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $CAP_ISO)" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c1.md" ] && echo ok || echo missing )"
 end_case
 
@@ -124,15 +126,14 @@ ck "note cleared" "no" "$( block_has "$d" codex && echo yes || echo no )"
 ck_has "return line" "return: luna-oc -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
 end_case
 
-# 3 quota error with no parseable reset -> 6 hours.
+# 3 quota error with no parseable reset -> 30 minutes.
 d="$(new_case 3)"; plan "$d" "quota:quota exceeded for codex, please wait" codex; plan "$d" ok luna-oc
 run_d "$d" "$NOW" codex "do the step" --out out/c3.md --task C3 --fallback "luna-oc"
 st=$?
-SIXH="$(date -u -d "@$((NOW + 21600))" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$((NOW + 21600))" "+%Y-%m-%dT%H:%M:%SZ")"
-begin_case 3 "quota, unparseable reset -> note expires in 6h"
+begin_case 3 "quota, unparseable reset -> note expires in 30m"
 ck "exit 0" 0 "$st"
-ck "note is now+6h" "$((NOW + 21600))" "$(block_epoch "$d" codex)"
-ck_has "switch line shows the 6h deadline" "blocked until $SIXH" "$(cat "$d/stdout")"
+ck "note is now+30m" "$CAP_EPOCH" "$(block_epoch "$d" codex)"
+ck_has "switch line shows the 30m deadline" "blocked until $CAP_ISO" "$(cat "$d/stdout")"
 end_case
 
 # 4 temporary 5xx -> retry same once, then next for this call only, no note.
@@ -203,31 +204,32 @@ ck_has "skip line" "skipping codex (blocked until" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c10.md" ] && echo ok || echo missing )"
 end_case
 
-# 11 reset time with a numeric offset -> stored as the correct UTC instant.
+# 11 reset time with a numeric offset (>30m away) -> capped at 30m in delegate block.
 d="$(new_case 11)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00+02:00" codex; plan "$d" ok luna-oc
 run_d "$d" "$NOW" codex "do the step" --out out/c11.md --task C11 --fallback "luna-oc"
 st=$?
 OFFSET_EPOCH="$(date -u -d "2027-01-20 07:30:00" "+%s" 2>/dev/null || date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 07:30:00" "+%s")"
-begin_case 11 "quota, numeric offset -> UTC deadline shifted by the offset"
+begin_case 11 "quota, far numeric offset -> capped at 30m in delegate block"
 ck "exit 0" 0 "$st"
-ck "note stored as 07:30Z epoch" "$OFFSET_EPOCH" "$(block_epoch "$d" codex)"
-ck_has "switch line shows 07:30Z" "blocked until 2027-01-20T07:30:00Z" "$(cat "$d/stdout")"
+ck "note capped at now+30m" "$CAP_EPOCH" "$(block_epoch "$d" codex)"
+ck_has "switch line shows 30m cap" "blocked until $CAP_ISO" "$(cat "$d/stdout")"
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
 end_case
 
-# 12 codex's real usage-limit wording (month name + 12h clock) -> quota, parsed reset,
-#    switch to luna-oc; rerun after the reset (faked clock) -> return to codex, note cleared.
+# 12 codex's real usage-limit wording (month name + 12h clock, >30m away) -> quota, capped at 30m,
+#    switch to luna-oc.
 EXACT_ERR="You've hit your usage limit ... or try again at Dec 15th, 2026 3:24 PM."
 RESET_EPOCH="$(date -d "2026-12-15 15:24:00" "+%s" 2>/dev/null || date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-15 15:24:00" "+%s")"
-RESET_UTC="$(date -u -d "@$RESET_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$RESET_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
+CAP12_EPOCH=$((1765000000 + 1800))
+CAP12_UTC="$(date -u -d "@$CAP12_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$CAP12_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
 d="$(new_case 12)"; plan "$d" "quota:$EXACT_ERR" codex; plan "$d" ok luna-oc
 run_d "$d" 1765000000 codex "do the step" --out out/c12.md --task C12 --fallback "luna-oc"
 st=$?
-begin_case 12 "codex real usage-limit line -> quota, reset parsed, switch, return after faked clock"
+begin_case 12 "codex real usage-limit line -> quota, capped at 30m, switch"
 ck "exit 0" 0 "$st"
-ck "reset parsed as Dec 15th, 2026 3:24 PM" "$RESET_EPOCH" "$(block_epoch "$d" codex)"
+ck "note capped at now+30m" "$CAP12_EPOCH" "$(block_epoch "$d" codex)"
 ck "note remembers who took over" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
-ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $RESET_UTC)" "$(cat "$d/stdout")"
+ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $CAP12_UTC)" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c12.md" ] && echo ok || echo missing )"
 end_case
 
@@ -278,14 +280,14 @@ ck_has "plain codex exec" "codex exec --sandbox read-only" "$got"
 ck_no "no pipeline-codex" "pipeline-codex" "$got"
 end_case
 
-# 15 lowercase am/pm with an ordinal day must parse exactly like the uppercase form.
+# 15 lowercase am/pm with an ordinal day (>30m away) -> capped at 30m in delegate block.
 d="$(new_case 15)"; plan "$d" "quota:You've hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok luna-oc
 run_d "$d" 1765000000 codex "do the step" --out out/c15.md --task C15 --fallback "luna-oc"
 st=$?
 LOWER_EPOCH="$(date -d "2026-12-03 15:24:00" "+%s" 2>/dev/null || date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-03 15:24:00" "+%s")"
-begin_case 15 "codex line lowercase pm (ordinal day) -> same local epoch as PM"
+begin_case 15 "codex line lowercase pm (ordinal day) -> capped at 30m in delegate block"
 ck "exit 0" 0 "$st"
-ck "note saved with local 15:24 epoch" "$LOWER_EPOCH" "$(block_epoch "$d" codex)"
+ck "note capped at now+30m" "$CAP12_EPOCH" "$(block_epoch "$d" codex)"
 ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
 end_case
 
@@ -1276,6 +1278,32 @@ ck "missing --in exits non-zero" 1 "$st_61"
 ck_has "missing --in names file in stderr" "$d61/no-such-file.md" "$(cat "$d61/stderr")"
 ck "missing --in never calls model" "" "$(calls_of "$d61")"
 ck "missing --in writes no task log" 0 "$([ -e "$SB/repo/docs/logs/C61.md" ] && echo 1 || echo 0)"
+end_case
+
+# 62 PIPE-054: direct unit tests for parse_reset_epoch (valid + bad input) and <30m uncapped reset.
+d62="$(new_case 62)"
+p62_iso="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "resets 2027-01-20T09:30:00Z"')"
+p62_off="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "resets 2027-01-20T09:30:00+02:00"')"
+p62_pm="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "try again at Dec 15th, 2026 3:24 PM"')"
+p62_low="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "try again at Dec 3rd, 2026 3:24 pm"')"
+p62_short="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "Resets in 10m"')"
+p62_bad="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "quota exceeded, please try again later"')"; st_62_bad=$?
+p62_empty="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch ""')"; st_62_empty=$?
+plan "$d62" "quota:Resets in 10m" codex; plan "$d62" ok luna-oc
+run_d "$d62" "$NOW" codex "do the step" --out out/c62.md --task C62 --fallback "luna-oc"
+st_62_run=$?
+begin_case 62 "PIPE-054: parse_reset_epoch direct unit tests (valid + bad input) and <30m reset uncapped"
+ck "ISO UTC parses accurately" "$FUTURE_EPOCH" "$p62_iso"
+ck "numeric offset parses accurately" "$OFFSET_EPOCH" "$p62_off"
+ck "Codex PM parses accurately" "$RESET_EPOCH" "$p62_pm"
+ck "Codex lowercase pm parses accurately" "$LOWER_EPOCH" "$p62_low"
+ck "relative 10m parses to now+600" "$((NOW + 600))" "$p62_short"
+ck "bad input returns non-zero" 1 "$st_62_bad"
+ck "bad input prints nothing" "" "$p62_bad"
+ck "empty input returns non-zero" 1 "$st_62_empty"
+ck "empty input prints nothing" "" "$p62_empty"
+ck "delegate <30m reset run exit 0" 0 "$st_62_run"
+ck "delegate <30m reset stays uncapped (now+600)" "$((NOW + 600))" "$(block_epoch "$d62" codex)"
 end_case
 
 say ""
