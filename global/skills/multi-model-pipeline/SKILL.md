@@ -73,8 +73,8 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 Small tasks: `agy-sonnet` (fallback `claude`) 1 pass → user approves.
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
-| 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med / agy (App/Orca); Big: agy-neon (App/Orca) + claude --web --redacted ∥ | claude --web --redacted (Sonnet); if fails: ask |
-| 2 | Swarm ∥: extract candidate insights, split by source | ds-flash + luna-oc, third glm-flash | agy-sonnet → claude |
+| 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: claude-opus → agy-opus → claude (Claude always --web --redacted); if none left: ask |
+| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | Small: skip · Normal: ds-flash + luna-oc · Big: ds-flash + luna-oc + glm-flash | agy-sonnet → claude |
 | 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (IDs; read originals) | agy-sonnet | claude |
 | 4 | Critique ∥ | ds-flash + glm-flash | luna-oc |
 | 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | agy | agy-sonnet → claude |
@@ -86,7 +86,7 @@ Small tasks: `agy-sonnet` (fallback `claude`) 1 pass → user approves.
 - Follow `ux.md` (Discover→Define→Develop→Deliver); `ux-synthesis.md` sections name their Notion page. Propose a task size (`small`/`normal`/`big research`) first, wait for OK.
 - User runs real-user concept/usability tests; test builds via Dev, results → #5b (`references/re-entry-maps.md`); PRD = Product.
 - Critics: both assigned §3 critics via `critique <draft> --role ux --task <id>` (∥, §6 #12 verdicts, `--prev <critique>` on re-review), then revise; never plain `delegate`. Disputed claims → worker verifies (§6 #11).
-- Desk research (§3 UX #1): `agy` / `agy-neon` desk research runs in the Antigravity app or Orca chat (if it fails, fall back to `delegate` `claude --web --redacted`, or ask the user to run Claude deep research and wait for the file); the bot delegates `claude --web --redacted` via `delegate` on Big tasks.
+- Desk research (§3 UX #1): all sizes run via `delegate` (Orca and Hermes). agy models search with their own web tools (no `--web`; the task says "search the web"); Claude uses `--web --redacted`. Inputs are public only (no raw research/participant details: `--redacted` does not guard agy). Every source records link, author, year, peer-reviewed or not, key quote.
 - Small factual doc typos: fix yourself (§6 #11); product questions → "Open decisions" with options.
 
 ### UI → tokens.json + screens
@@ -161,7 +161,7 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
 1. Fallbacks go same tier first, then up; never down unless user chooses.
 2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `claude` = same family; skip both if either wrote it).
 3. Model after swarm checks original evidence, not just swarm output.
-4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps; `agy-opus` `--edit` only on ★; `agy-sonnet` may `--edit`. Before asking or escalating to Opus (`★`), finish non-Opus checks/rounds and batch all unresolved questions and evidence into one Opus pass.
+4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps and Big UX #1 research; `agy-opus` `--edit` only on ★; `agy-sonnet` may `--edit`. Before asking or escalating to Opus (`★`), finish non-Opus checks/rounds and batch all unresolved questions and evidence into one Opus pass.
 5. Raw interviews go to paid models only (`Data rule`; all §1 models are paid).
 6. Tests change only with reviewer approval (`codex` or `agy-neon`) in Dev #3.
 7. Claude runs at normal effort, never max; log model that actually ran.

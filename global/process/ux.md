@@ -29,7 +29,7 @@ Goal: decide what to build and prove core flow works for real users. In: `prd.md
 **Activities**
 - **Research plan:** questions, methods, participants, recruiting criteria, consent.
 - **Interviews:** one fixed script; probe broadly; reframe later; record participant consent.
-- **Secondary research:** label each source verified/unverified, rate strength (e.g., peer-reviewed/indexed = strong; blogs = weak).
+- **Secondary research:** open and check every source (link, author, year, peer-reviewed or not, key quote); label each verified/unverified, rate strength (e.g., peer-reviewed/indexed = strong; blogs = weak). Never claim indexing/peer review without checking.
 - **Expert interviews:** domain experts confirm/challenge patterns.
 - **Current alternatives:** what users use today and why (from interviews); full competitor analysis waits for Define once problem is known.
 - **Synthesis:** code data (affinity mapping/tagging); score patterns by frequency × severity; second person checks coding.
