@@ -7,3 +7,8 @@
 - Decided: open PR for user merge approval (no self-merge).
 - Next: user reviews PR and says `merge` to merge to `main` (then run `soulgen.py --platform orca` + `--check`).
 - Status: ready for merge
+
+## 2026-12-06 09:20 · Antigravity · close
+- PR #56 merged to main with user approval (`global/standards/app-AGENTS.md:34` `≥600s` shell-tool timeout).
+- Checks on Mac main: `soulgen.py --platform orca` regenerated 5 role SOULs + `~/.config/opencode/AGENTS.md`; `--check` 6/6 OK; `pytest global/scripts -q` 63 passed.
+- Status: done
