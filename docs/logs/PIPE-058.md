@@ -6,4 +6,5 @@
 - Checks: soulgen fresh out-dir `--check` all OK; `pytest global/scripts -q` 63 passed. Heartbreak `docs/ux-product` is docs-only, 5 commits ahead of `heartbreak-recovery`, and merges cleanly.
 - Next: user reviews PR; on merge run `soulgen.py --platform orca` + `--check`.
 - Also: Notion primary, git secondary; a git failure never rolls back Notion.
+- Also: Notion route is MCP only (Hermes via its Nous connector); headless `notion-update-page` dropped from the push rule.
 - Status: ready for merge
