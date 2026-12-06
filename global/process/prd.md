@@ -280,7 +280,7 @@ Fill real dates: `M0 = [date]`, then add durations.
 #### Traceability
 - Every PRD feature has `Why: @HMW` (≥1 Notion page mention); HMW mentions problem; problem mentions research insight.
 - Feature with no Why goes in "Parked" at PRD bottom.
-- Project PRD lives in its Notion space; workers may draft in `docs/product/`, Notion page is canonical once pushed.
+- Project PRD lives in its Notion space and the Notion page is always canonical; worker drafts stay in their delegate output file, and `docs/product/` is a read-only mirror refreshed from Notion on push.
 
 ### 23. Status tracker
 

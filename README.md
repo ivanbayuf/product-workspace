@@ -27,7 +27,7 @@ Apps live in their own repos (`~/code/<app>`), with docs under `<app>/docs/` per
 
 ## Rules (summary)
 
-1. Git is the canonical source for documentation, decisions, and change history.
+1. Git is the canonical source for documentation, decisions, and change history, except app Product/UX docs: Notion is canonical, git holds a read-only mirror.
 2. Workers own execution and quality; Orca / Hermes coordinates; the user alone approves stages, merges to `main`, and public releases (Notion updates sync on the user's `"push"` after review per `global/standards/approvals.md` and `global/standards/app-AGENTS.md`).
 3. No agent may fabricate outcomes or evidence, discard another contributor's work, or silently overwrite approved content.
 4. Internal Notion publication, `main` merges, and public portfolio deployment are separate gates (see `global/standards/approvals.md`).
