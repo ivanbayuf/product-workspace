@@ -137,6 +137,30 @@ for i in $ins; do inputs="$inputs
 - $i"; done
 [ -n "$inputs" ] || inputs="
 - (none named: use AGENTS.md and the task log to find what you need)"
+# Reviews without named inputs make the worker search and read whole files (slow, PIPE-066).
+if [ "$mode" = read ] && [ -z "$ins" ] && printf '%s' "$instr" | grep -qi 'review'; then
+  echo "warning: review step with no --in: the worker will search for the files (slow). Pass the changed files and a diff (git diff > .pipeline/pending/<task>.diff) with --in." >&2
+fi
+
+# Never edit the product-workspace main checkout on main: work goes in a worktree (AGENTS.md "Checkout and worktrees").
+pw_main=""
+if pw_gcd="$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+  pw_main="$(dirname "$pw_gcd")"
+fi
+pw_dirty() { git -C "$pw_main" status --porcelain -- . ':!docs/logs' ':!indexes/todos.md' 2>/dev/null; }
+if [ "$mode" = edit ] && [ -n "$pw_main" ] && [ "$(git -C "$pw_main" branch --show-current 2>/dev/null)" = main ]; then
+  [ "$root" = "$pw_main" ] && die "--edit in the product-workspace main checkout ($pw_main, branch main) is not allowed. Make a worktree first: git -C $pw_main worktree add ../.wt-<topic> -b claude/<topic> main, and run from there."
+  pw_before="$(pw_dirty)"
+  pw_check() {
+    st=$?
+    if [ "$(pw_dirty)" != "$pw_before" ]; then
+      echo "✗ this step changed files in the product-workspace main checkout ($pw_main) on main. Move them to a worktree (git stash -u, worktree add, stash pop); never edit main directly." >&2
+      [ "$st" -eq 0 ] && st=1
+    fi
+    exit "$st"
+  }
+  trap pw_check EXIT
+fi
 
 mkdir -p "$KIT_HOME/prompts" "$KIT_HOME/runs"
 stamp="$(date +%Y%m%d-%H%M%S)"

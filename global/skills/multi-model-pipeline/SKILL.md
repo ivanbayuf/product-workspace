@@ -108,18 +108,18 @@ Small tasks: `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user appro
 - No model critique for UI (`critique` forbidden); user reviews and does Design QA (talking through ≠ review step, never logged).
 
 ### Dev → code + review.md
-Small new features: `glm-flash` builds + Step 2 fix loop (fallback `agy-med → agy-sonnet → claude`) → user approves. Existing-code bugs/tweaks never route here (§8 `Bug triage`).
+Small new features: `glm-flash` builds + Step 2 fix loop (fallback `agy → agy-sonnet → claude`) → user approves. Existing-code bugs/tweaks never route here (§8 `Bug triage`).
 | # | Role | Case | Primary | Fallback list |
 |---|---|---|---|---|
 | 1 | Swarm ∥: code / tests, per feature | Medium | ds-flash (code) + glm-flash (tests) | agy → agy-sonnet → claude |
-| 2 | Build/test fix loop, max 3 rounds (build failures only; bugs → §8) | Medium | glm-flash | agy-med → agy-sonnet → claude |
+| 2 | Build/test fix loop, max 3 rounds (build failures only; bugs → §8) | Medium | glm-flash | agy → agy-sonnet → claude |
 | 3 | Review: security + PRD acceptance criteria | High | agy-neon (split with codex when reset) | agy-sonnet → claude |
 | 4 | Hard bugs / still failing after 3 rounds ★ | Critical | agy-opus | claude-opus → ask user |
 | 5 | Approve | | user | |
 
 #### Dev rules
 - New builds: build → review → build and tests until green → polish → tests again. Bug fixes/tweaks: §8 `Bug triage` only (no polish unless Critical ★).
-- Review: `critique <changed file or diff> --task <task-id>` w/ §3 Dev reviewer.
+- Review: `critique <changed file or diff> --task <task-id>` w/ §3 Dev reviewer. Any read-only review via `delegate` gets the changed files plus a diff (`git diff > .pipeline/pending/<task-id>.diff`) as `--in` and reviews only the change; never "find what you need" (slow; `delegate` warns).
 - Failing tests: delegate to §3 fix-loop model (`--edit --fallback "<§3 fallback list>"`; UI fixes → §8 UI bug triage; `claude` is the last fallback, 1-line switch; template: `references/invoking-workers.md`).
 - Polish / hard bugs (★): delegate per §3 Dev (`--out docs/dev/<task-id>-polish.md --task <task-id> --edit --star`), rerun build/tests, log commands/results.
 
@@ -133,7 +133,7 @@ Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus
 - Quota/limit: save per-pool "blocked until" note (parsed reset time, cap 30m), use next model; retry original & clear note once time passes. Pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`), `agy-claude` (`agy-sonnet`, `agy-opus`).
 - Temporary error (timeout/overload/5xx): retry once, then next model for that call.
 - Guards: ★ never drops below Opus (`agy-opus`, `claude-opus`); ask if none left. Log and report every switch (either direction); never ask.
-- `--fallback` validation: `agy-neon` is **read-only** (rejected on `--edit`); never put `agy-neon` in fix/build `--fallback` (use `agy-med → agy-sonnet`, or `agy-sonnet`). Piped via `tail`, rejected-fallback exits 0: check task log, never exit code alone.
+- `--fallback` validation: `agy-neon` is **read-only** (rejected on `--edit`); never put `agy-neon` in fix/build `--fallback` (use `agy → agy-sonnet`, or `agy-sonnet`). Piped via `tail`, rejected-fallback exits 0: check task log, never exit code alone.
 
 **Group, critic, Claude limits:**
 - Parallel-group failures: take recommended group option in 1 line (phases run sequentially; never collect decisions across pipeline).
@@ -224,9 +224,9 @@ Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `refere
 **Bug routing — one rule.** `state.json` phase sets only WHO owns a defect (`ui.*` → UI bot, `dev.*` → Dev bot; no phase → UI visual, Dev behaviour). `Bug triage` ALWAYS picks the model for any existing-file defect/tweak in any phase; §3 tables (Dev #2, UI #6, "Small tasks") and user/profile preferences never pick a bug's model/tier.
 
 **product-workspace routing:** follow `references/bug-fix-pipeline.md` (triage → 1 edit+verify run incl. broken tests → 1 read-only review → report; every tier reviewed, incl. new scripts/tools; never §3 Dev build swarm or spec file):
-- `Minor (glm-flash)`: 1–2 isolated wording/config spots, no behavior change.
-- `Medium (agy-med, fallback agy-sonnet)`: multi-file rule/doc edits, or any `global/bots/`, `global/bin/`, `global/scripts/` change.
-- `High`: new scripts/tools → `Dev Step 1→3` (review `agy-neon`); cross-file behavior changes or `Medium` still failing on existing files → `agy` (fallback `agy-sonnet`, review per `Dev Major` / `bug-fix-pipeline.md` Stage 5, park & ask only if none left; never `Dev Step 1`/`ds-flash`).
+- Start from a product-workspace tab in a worktree off `main`, never from an app workspace tab; `delegate --edit` refuses the main checkout on `main` and fails a step that changes it from another repo.
+- `Minor (glm-flash, fallback agy)`: 1–2 isolated wording/config spots, no behavior change.
+- `High (agy, fallback agy-sonnet)`: everything else on existing files: multi-file rule/doc edits, any `global/bots/`, `global/bin/`, `global/scripts/` change, cross-file behavior changes (review per `Dev Major` / `bug-fix-pipeline.md` Stage 5, park & ask only if none left; never `Dev Step 1`/`ds-flash`). New scripts/tools → `Dev Step 1→3` (review `agy-neon`). No Medium tier here.
 - `Critical ★ (agy-opus)`: structural/safety rules or hard failures after `High`.
 
 ### Bug triage: Minor vs. Medium vs. High vs. Critical ★
@@ -237,8 +237,8 @@ Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `refere
 
 | Tier | Objective Scope & Examples | Model & Escalation |
 |---|---|---|
-| **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) or 1-spot plain JS bug; exact line/cause known; repro `<1 min`; existing tokens/pattern; no animations/audio/3D/auth/data/UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`). 2 fails/quota → `agy-med` in 1 line (§6 #11). |
-| **Medium** | **Any (no High/★):** UI animations/transitions/timing curves; visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile); 2–3 UI components/files or 1 shared component; deterministic repro matching pilot | **`agy-med`** `--fallback "agy-sonnet"` (`tokens.json` values: `agy-sonnet --fallback "agy claude"` directly). Misses → **High (`agy`)** in 1 line, then `claude` Sonnet (1 line). |
+| **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) or 1-spot plain JS bug; exact line/cause known; repro `<1 min`; existing tokens/pattern; no animations/audio/3D/auth/data/UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`). 2 fails/quota → `agy` (Dev, product-workspace) or `agy-med` (UI) in 1 line (§6 #11). |
+| **Medium** (UI only; Dev and product-workspace skip it: non-Minor → High `agy`) | **Any (no High/★):** UI animations/transitions/timing curves; visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile); 2–3 UI components/files or 1 shared component; deterministic repro matching pilot | **`agy-med`** `--fallback "agy-sonnet"` (`tokens.json` values: `agy-sonnet --fallback "agy claude"` directly). Misses → **High (`agy`)** in 1 line, then `claude` Sonnet (1 line). |
 | **High** | **UI High:** `>3` UI components/files (single item), pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, device-only (e.g. iOS Safari) | **UI High:** **`agy`** (fallback **`agy-sonnet`**, then **`claude`** Sonnet in 1 line).<br>**Dev Major:** new scripts/tools → **Full Dev** (`Step 1→3`, review `agy-neon`); existing files → **`agy`** (fallback **`agy-sonnet`**, then **`claude`** Sonnet in 1 line; review **`agy-sonnet`**, else `claude`, or `agy-neon` if Claude authored; ask only if none left; never `Dev Step 1`/`ds-flash`). *(UX choice → UX #5b; `tokens.json` values → `agy-sonnet` → `claude`.)* |
 | **Critical ★** | `tokens.json` structure (`UI #4 ★`) or hard bugs failing after High / 3 Dev rounds (`Dev #4 ★`) | **`agy-opus` ★** (fallback **`claude-opus`**); always ask first, never auto-triggered or dropped < Opus. |
 
@@ -251,7 +251,7 @@ UI fixes use this table's fallbacks, **never** UI #6's `agy → claude`. Fix sta
 
 **Review (separate read-only worker on every fix, Minor included):** Minor = `ds-flash`; Medium+ = `references/bug-fix-pipeline.md` Stage 5. Chain fix, `.pipeline/pending/<run>.diff`, and `critique` in 1 shell call (§6 #11; example: `references/invoking-workers.md`). Reviewer fails passes lacking pasted verification output. Never auto-apply; rounds follow §6 #12.
 
-Triage (§6 #11): unsure Minor/Medium → Medium; escalate only if 1 item exceeds tier; fill `cause:` only if given (else `"worker finds"`):
+Triage (§6 #11): unsure Minor/Medium → Medium (Dev/product-workspace: → High); escalate only if 1 item exceeds tier; fill `cause:` only if given (else `"worker finds"`):
 - `[<Role> / minor (glm-flash)] — <1–2 spots in file>, cause: <line/value or "worker finds">, revert: 1 line`
 - `[<Role> / medium (agy-med)] — <animation/state or 2–3 components>, cause: <module/state or "worker finds">`
 - `[<Role> / high | critical ★] — <reason>, route: <agy | Dev Step 1→3 | agy-opus ★>`
