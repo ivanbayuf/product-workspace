@@ -51,3 +51,7 @@
 - Decided: —
 - Next: retry with another alias (see the step's SKILL.md §3 fallback list)
 - Status: failed
+
+## 2026-12-06 08:24 · Antigravity · close
+- Temporary alias probe during PIPE-047; PIPE-047 merged in PR #48 (`5dc4fa8`).
+- Status: done

@@ -32,7 +32,10 @@ TASK_ID_RE = re.compile(r"\b([A-Z]+-\d+)\b")
 BACKLOG_REF_RE = re.compile(r"\bBacklog\s+#(\d+)\b", re.IGNORECASE)
 GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", re.IGNORECASE)
 
-DONE_STATUSES = {"done", "closed", "canceled", "cancelled"}
+DONE_STATUSES = {"done", "closed", "canceled", "cancelled", "deployed"}
+DONE_STATUS_PREFIX_RE = re.compile(
+    r"^(done|closed|canceled|cancelled|deployed)(?:$|[\s(\[:,;.\u2014\u2013-])"
+)
 IN_REVIEW_STATUSES = {"in_review"}
 ACTIVE_STATUS_TAGS = {
     "blocked": "blocked",
@@ -135,7 +138,11 @@ def _run_json_cmd(cmd, timeout=5):
 def _normalize_status(raw):
     if not raw:
         return None
-    return raw.strip().lower().replace("-", "_").replace(" ", "_")
+    s = raw.strip().lower()
+    m = DONE_STATUS_PREFIX_RE.match(s)
+    if m:
+        return m.group(1)
+    return s.replace("-", "_").replace(" ", "_")
 
 
 def _parse_github_slug(url):
