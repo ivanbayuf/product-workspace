@@ -58,10 +58,10 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
 | 1 | Swarm ∥: problem hypotheses, users, risks | ds-flash + luna-oc, third glm-flash | agy → agy-sonnet |
-| 2 | Draft framing from swarm | ds-flash (codex when reset) | agy → agy-sonnet → claude |
+| 2 | Draft framing from swarm | ds-flash (codex when reset) | agy → agy-sonnet → agy-neon → claude |
 | 3 | Critique ∥ | ds-flash + glm-flash | agy → agy-sonnet |
 | 4 | Merge: brief, scope, PRD, acceptance criteria | agy-neon (codex when reset) | agy-sonnet → claude |
-| 5 | Review | agy-sonnet | claude (ask user if #4 used agy-sonnet/claude) |
+| 5 | Review | agy-sonnet | agy-neon → claude (skip any that wrote #4; ask user if none left) |
 | 6 | Polish ★ | agy-opus | claude-opus → ask user |
 | 7 | Approve | user | |
 
@@ -70,14 +70,14 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 - Small factual doc typos: fix yourself (§6 #11); decisions → "Open decisions" with options.
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
-Small tasks: `agy-sonnet` (fallback `claude`) 1 pass → user approves.
+Small tasks: `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves.
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
-| 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: claude-opus → agy-opus → claude (Claude always --web --redacted); if none left: ask |
-| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | Small: skip · Normal: ds-flash + luna-oc · Big: ds-flash + luna-oc + glm-flash | agy-sonnet → claude |
-| 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (IDs; read originals) | agy-sonnet | claude |
+| 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: Opus side claude-opus → agy-opus → claude (approved drop to claude), Neon side fails → Opus side continues alone; every research model searches the web (`--web --redacted`); if none left: ask |
+| 2 | Swarm ∥: extract candidate insights, split by source; each insight keeps its source ID + link | Small: skip · Normal: ds-flash + luna-oc · Big: ds-flash + luna-oc + glm-flash | agy-sonnet → agy-neon → claude |
+| 3 | Draft Discover + Define: research synthesis, users & journeys, problem statements + HMWs, competitive analysis + gaps, opportunity ranking, positioning input (IDs; read originals) | agy-sonnet | agy-neon → claude |
 | 4 | Critique ∥ | ds-flash + glm-flash | luna-oc |
-| 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | agy | agy-sonnet → claude |
+| 5 | Merge Define: final problems/HMWs, opportunity ranking (cite finding IDs) | agy | agy-sonnet → agy-neon → claude |
 | 5b | Develop + Deliver: solution exploration, intervention concepts, product logic + assumption register, IA + screen list, user flows w/ real copy, validation findings, solution prioritization (cite finding/HMW IDs) | agy-neon | agy-sonnet → claude |
 | 6 | Polish ★ (Big only) | agy-opus | claude-opus → ask user |
 | 7 | Approve | user | |
@@ -93,11 +93,11 @@ Small tasks: `agy-sonnet` (fallback `claude`) 1 pass → user approves.
 | # | Role | Case | Primary | Fallback list |
 |---|---|---|---|---|
 | 1 | Moodboards (optional App/Orca helper: agy / agy-neon + image-generator) | | user | |
-| 2 | 2–3 visual directions → user picks | High | agy-sonnet | claude |
-| 3 | Design system draft | Critical | agy-sonnet | claude |
+| 2 | 2–3 visual directions → user picks | High | agy-sonnet | agy → claude |
+| 3 | Design system draft | Critical | agy-sonnet | agy → claude |
 | 4 | Design system polish ★ + lint script | Critical | agy-opus | claude-opus → ask user |
-| 5 | Pilot screen → user approves | High | agy-sonnet | claude |
-| 6 | Swarm ∥: remaining screens, by screen | Medium | luna-oc (1 base worker default; optional 2nd agy on complex screens) | agy-sonnet → claude |
+| 5 | Pilot screen → user approves | High | agy-sonnet | agy → claude |
+| 6 | Swarm ∥: remaining screens, by screen | Medium | luna-oc (1 base worker default; optional 2nd agy on complex screens) | agy-sonnet → agy → claude |
 | 7 | Design QA | | user | |
 
 #### UI rules
@@ -122,7 +122,7 @@ Small new features: `glm-flash` builds + Step 2 fix loop (fallback `agy-med → 
 - Failing tests: delegate to §3 fix-loop model (`--edit --fallback "<§3 fallback list>"`; UI fixes → §8 UI bug triage; `claude` is the last fallback, 1-line switch; template: `references/invoking-workers.md`).
 - Polish / hard bugs (★): delegate per §3 Dev (`--out docs/dev/<task-id>-polish.md --task <task-id> --edit --star`), rerun build/tests, log commands/results.
 
-Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) via `delegate` pass §3 fallback list verbatim as `--fallback "<space-separated aliases>"` (no `→`/notes/flags; never reordered/invented), + `--star` on ★. `delegate --web` supports `claude`/`claude-opus` only (no non-`claude` `--fallback`; ask if fails).
+Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) via `delegate` pass §3 fallback list verbatim as `--fallback "<space-separated aliases>"` (no `→`/notes/flags; never reordered/invented), + `--star` on ★. `delegate --web` works with `claude`/`claude-opus` and agy models (agy search with their own tools; `--web` turns on Claude web tools for any `claude` fallback and the `--redacted` guard); fallbacks may mix both.
 
 ## 4. Fallbacks
 
@@ -158,8 +158,8 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
 
 ## 6. Standing rules
 
-1. Fallbacks go same tier first, then up; never down unless user chooses.
-2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `claude` = same family; skip both if either wrote it).
+1. Fallback order (every role): agy Claude (`agy-sonnet`/`agy-opus`) → agy Gemini → `claude`/`claude-opus`. Gemini = `agy-neon` on read-only steps, `agy` on `--edit` steps (`agy-neon` is read-only). ★ never drops below Opus. Otherwise fallbacks never go down unless user chooses.
+2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus` = Claude family; `agy`, `agy-med`, `agy-neon` = Gemini family; skip a family if it wrote the work).
 3. Model after swarm checks original evidence, not just swarm output.
 4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps and Big UX #1 research; `agy-opus` `--edit` only on ★; `agy-sonnet` may `--edit`. Before asking or escalating to Opus (`★`), finish non-Opus checks/rounds and batch all unresolved questions and evidence into one Opus pass.
 5. Raw interviews go to paid models only (`Data rule`; all §1 models are paid).
@@ -217,7 +217,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 ### Commands
 Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `references/commands.md`.
-- `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs → `codex` (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `claude`). Change only what asked, show diff, user approves/rejects.
+- `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs → `codex` (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `agy → claude`). Change only what asked, show diff, user approves/rejects.
 - Uncommanded problem report: propose entry via `references/re-entry-maps.md`.
 
 **Bug routing — one rule.** `state.json` phase sets only WHO owns a defect (`ui.*` → UI bot, `dev.*` → Dev bot; no phase → UI visual, Dev behaviour). `Bug triage` ALWAYS picks the model for any existing-file defect/tweak in any phase; §3 tables (Dev #2, UI #6, "Small tasks") and user/profile preferences never pick a bug's model/tier.
@@ -237,7 +237,7 @@ Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `refere
 | Tier | Objective Scope & Examples | Model & Escalation |
 |---|---|---|
 | **Minor** | **All true:** 1–2 isolated static CSS/markup/copy spots (`color`, `background`, `padding`, `width/height`, `crop`, `z-index`, static text) or 1-spot plain JS bug; exact line/cause known; repro `<1 min`; existing tokens/pattern; no animations/audio/3D/auth/data/UX choice & safe 1-line revert | **`glm-flash` only** (max 2 passes; no `ds-flash`). 2 fails/quota → `agy-med` in 1 line (§6 #11). |
-| **Medium** | **Any (no High/★):** UI animations/transitions/timing curves; visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile); 2–3 UI components/files or 1 shared component; deterministic repro matching pilot | **`agy-med`** `--fallback "agy-sonnet"` (`tokens.json` values: `agy-sonnet --fallback "claude"` directly). Misses → **High (`agy`)** in 1 line, then `claude` Sonnet (1 line). |
+| **Medium** | **Any (no High/★):** UI animations/transitions/timing curves; visual handoff states (`hover`, `pressed`, `disabled`, `loading`, `empty`, `dark mode`, `375px` mobile); 2–3 UI components/files or 1 shared component; deterministic repro matching pilot | **`agy-med`** `--fallback "agy-sonnet"` (`tokens.json` values: `agy-sonnet --fallback "agy claude"` directly). Misses → **High (`agy`)** in 1 line, then `claude` Sonnet (1 line). |
 | **High** | **UI High:** `>3` UI components/files (single item), pilot/visual direction flaw, or still broken after Medium (`agy-med`)<br>**Dev Major:** cross-layer, 3D, audio, auth, user data, API, intermittent, device-only (e.g. iOS Safari) | **UI High:** **`agy`** (fallback **`agy-sonnet`**, then **`claude`** Sonnet in 1 line).<br>**Dev Major:** new scripts/tools → **Full Dev** (`Step 1→3`, review `agy-neon`); existing files → **`agy`** (fallback **`agy-sonnet`**, then **`claude`** Sonnet in 1 line; review **`agy-sonnet`**, else `claude`, or `agy-neon` if Claude authored; ask only if none left; never `Dev Step 1`/`ds-flash`). *(UX choice → UX #5b; `tokens.json` values → `agy-sonnet` → `claude`.)* |
 | **Critical ★** | `tokens.json` structure (`UI #4 ★`) or hard bugs failing after High / 3 Dev rounds (`Dev #4 ★`) | **`agy-opus` ★** (fallback **`claude-opus`**); always ask first, never auto-triggered or dropped < Opus. |
 

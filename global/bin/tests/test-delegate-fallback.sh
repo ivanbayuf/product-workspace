@@ -1306,6 +1306,24 @@ ck "delegate <30m reset run exit 0" 0 "$st_62_run"
 ck "delegate <30m reset stays uncapped (now+600)" "$((NOW + 600))" "$(block_epoch "$d62" codex)"
 end_case
 
+# 63 PIPE-059: --web accepts agy models (redacted guard applies), mixes with claude fallback; rejects others.
+d63="$(new_case 63)"; plan "$d63" "quota:quota exceeded; resets 2027-01-20T09:30:00Z" agy-neon; plan "$d63" ok claude
+run_d "$d63" "$NOW" agy-neon "desk research" --out out/c63.md --task C63 --role ux --web --redacted --fallback "claude"
+st_63=$?
+d63b="$(new_case 631)"
+run_d "$d63b" "$NOW" agy-neon "desk research" --out out/c63b.md --task C63 --role ux --web
+st_63b=$?
+d63c="$(new_case 632)"
+run_d "$d63c" "$NOW" ds-flash "desk research" --out out/c63c.md --task C63 --role ux --web --redacted
+st_63c=$?
+begin_case 63 "--web accepts agy (redacted guard applies) and falls back to claude; rejects ds-flash"
+ck "agy-neon --web exit 0" 0 "$st_63"
+ck "agy-neon then claude ran" "agy-neon claude" "$(calls_of "$d63")"
+ck "ux --web without --redacted rejected" 1 "$( [ "$st_63b" -ne 0 ] && echo 1 || echo 0 )"
+ck "no model ran without --redacted" "" "$(calls_of "$d63b")"
+ck "ds-flash --web rejected" 1 "$( [ "$st_63c" -ne 0 ] && echo 1 || echo 0 )"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
