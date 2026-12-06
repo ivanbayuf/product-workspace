@@ -6,3 +6,7 @@
 - Checks: soulgen `--platform orca` into temp dir + `--check` OK (this section is not in the generated SOULs; app bots read app-AGENTS.md directly).
 - Next: user merges; soulgen on Mac main; Hermes pulls/regenerates.
 - Status: ready for merge
+
+## 2026-12-06 19:05 · Claude Code · close
+- PR #67 merged to main with user approval; Mac main pulled; soulgen --platform orca + --check OK (app-AGENTS.md changed). Hermes pulls/regenerates itself.
+- Status: done
