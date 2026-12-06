@@ -55,6 +55,7 @@ case "$mode" in
   needlog:*) [ -f "${mode#needlog:}" ] || { echo "stub: task log missing at run time" >&2; exit 2; }
            printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
   sleep:*) sleep "${mode#sleep:}" ;;
+  touch:*) printf 'x\n' > "${mode#touch:}"; printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
   perm_nopath)
            printf 'Error: The user rejected permission to use this specific tool call.\n' >&2
            exit 1 ;;
@@ -1366,6 +1367,27 @@ ck_has "second call says already running" "critique already running for docs/ux/
 ck "only the first call ran a critic" 1 "$calls65"
 ck "lock released after run" 0 "$locks65"
 ck_has "dead-pid lock is taken over" "▶ hy4-flash" "$out65c"
+end_case
+
+# 66 PIPE-066: --edit refuses the product-workspace main checkout; cross-repo edits there fail; review without --in warns.
+d66="$(new_case 66)"; mkdir -p "$d66/kit"
+PW66="$SB/pw66"; rm -rf "$PW66"; mkdir -p "$PW66/global" "$PW66/docs/logs"
+cp -R "$WT/global/bin" "$PW66/global/bin"; cp -R "$WT/global/config" "$PW66/global/config" 2>/dev/null
+( cd "$PW66" && git init -q -b main && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
+printf '# Task log: T66\n' > "$PW66/docs/logs/T66.md"
+out66a="$( cd "$PW66" && env -u ORCA_KIT_HOME KIT_HOME="$d66/kit" DELEGATE_TEST_RUN="$STUB" STUB_CALLS="$d66/calls" STUB_PLAN="$d66/plan" \
+  "$PW66/global/bin/delegate" glm-flash "fix x" --out out66a.md --task T66 --edit --no-guard 2>&1 )"; st66a=$?
+plan "$d66" "touch:$PW66/stray.txt" glm-flash
+printf '# Task log: T66B\n' > "$SB/repo/docs/logs/T66B.md"
+out66b="$( cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$d66/kit" DELEGATE_TEST_RUN="$STUB" STUB_CALLS="$d66/calls" STUB_PLAN="$d66/plan" DELEGATE_TIMEOUT=10 \
+  "$PW66/global/bin/delegate" glm-flash "fix y" --out out/c66b.md --task T66B --edit --no-guard 2>&1 )"; st66b=$?
+d66c="$(new_case 66c)"; run_d "$d66c" "$NOW" glm-flash "Review the change for bugs" --out out/c66c.md --task T66C
+begin_case 66 "PIPE-066: no --edit on product-workspace main; cross-repo edits caught; review without --in warns"
+ck "edit in main checkout refused" 1 "$st66a"
+ck_has "refusal names the worktree fix" "Make a worktree first" "$out66a"
+ck "cross-repo edit of main checkout fails" 1 "$st66b"
+ck_has "cross-repo edit says what happened" "changed files in the product-workspace main checkout" "$out66b"
+ck_has "review without --in warns" "review step with no --in" "$(cat "$d66c/stderr")"
 end_case
 
 say ""
