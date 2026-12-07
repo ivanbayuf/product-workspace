@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--min 2]
+#
+# Runs one read-only swarm step (SKILL.md §3 Product #1 / UX #2) in one call: the same instructions and
+# inputs go to every alias in parallel via delegate; each answer lands in <out-stem>-<alias>.md, and
+# <merged.md> gets all successful answers under "## Source: <alias>" headings for the next step.
+# A failed alias is reported and skipped; the step fails (exit 1) if fewer than --min (default 2) succeed.
+# Prints one ✓/✗ line per alias plus each worker's summary block (see delegate), then the merged path.
+. "$(dirname "$0")/orca-kit-lib.sh"
+instr="${1:-}"; shift || true
+[ -n "$instr" ] || die 'usage: swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--min 2]'
+aliases=""; out=""; id=""; role=""; min=2; ins=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --aliases) [ $# -ge 2 ] || die "$1 requires a value"; aliases="$2"; shift 2 ;;
+    --out)     [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
+    --task)    [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+    --role)    [ $# -ge 2 ] || die "$1 requires a value"; role="$2"; shift 2 ;;
+    --in)      [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); shift 2 ;;
+    --min)     [ $# -ge 2 ] || die "$1 requires a value"; min="$2"; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+[ -n "$aliases" ] && [ -n "$out" ] && [ -n "$id" ] || die "--aliases, --out and --task are required"
+for a in $aliases; do is_alias "$a" || die "unknown alias '$a'"; done
+stem="${out%.md}"; mkdir -p "$(dirname "$out")"
+dl="$(dirname "$0")/delegate"
+tmpd="$(mktemp -d)"; trap 'rm -rf "$tmpd"' EXIT
+for a in $aliases; do
+  ( "$dl" "$a" "$instr" --out "$stem-$a.md" --task "$id" ${role:+--role "$role"} "${ins[@]}" >"$tmpd/$a.log" 2>&1; echo $? >"$tmpd/$a.rc" ) &
+done
+wait
+ok=0; : > "$out"
+for a in $aliases; do
+  rc="$(cat "$tmpd/$a.rc" 2>/dev/null || echo 1)"
+  f="$(sed -n 's/^✓ .* → \(.*\)   \[model:.*/\1/p' "$tmpd/$a.log" | tail -1)"
+  if [ "$rc" -eq 0 ] && [ -n "$f" ]; then
+    case "$f" in /*) ;; *) f="$(repo_root)/$f" ;; esac
+    ok=$((ok+1)); printf '## Source: %s\n\n' "$a" >> "$out"; cat "$f" >> "$out"; printf '\n' >> "$out"
+    grep '^✓' "$tmpd/$a.log"; sed -n '/^SUMMARY:/,/^READ FULL:/p' "$tmpd/$a.log" | grep -v '^READ FULL:'
+  else
+    echo "✗ $a: $(grep -E '^✗|error' "$tmpd/$a.log" | tail -1)"
+  fi
+done
+if [ "$ok" -lt "$min" ]; then
+  echo "✗ swarm: only $ok of $(echo $aliases | wc -w | tr -d ' ') succeeded (need $min). Rerun the failed ones with their §3 fallback."
+  exit 1
+fi
+echo "✓ swarm: $ok answers merged → $out"
+echo "READ FULL: no (the next step reads the merged file)"

@@ -157,6 +157,7 @@ for p in $pids; do
   fi
   if [ "$ok" -eq 1 ]; then
     echo "✓ $c   verdict: $verdict"
+    case "$verdict" in pass) echo "  READ FULL: no (pass; follow-ups are logged)" ;; *) echo "  READ FULL: yes (blocking issues)" ;; esac
     append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
       "$r owner revises using docs/$r/critiques/$(today)-*" "done"
   else
