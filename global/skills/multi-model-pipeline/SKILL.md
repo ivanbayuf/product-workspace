@@ -71,7 +71,7 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 - Small factual doc typos: fix yourself (§6 #11); decisions → "Open decisions" with options.
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
-Small tasks: `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves.
+Small tasks (new small research or a new doc only): `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves. Changing an existing Product/UX doc (reword, add a column or descriptions, restructure) is never a Small task: it is `fix` (§8, PIPE-073).
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
 | 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: Opus side claude-opus → agy-opus → claude (approved drop to claude), Neon side fails → Opus side continues alone; every research model searches the web (Claude models via `--web --redacted`; agy models with their own search, no `--web`); if none left: ask |
@@ -198,6 +198,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 - Same feature: Product → UX → UI → Dev sequentially (each needs prior approval).
 - Parallel: independent work (Dev setup during Product, design system during UX research, different features/projects).
+- FigCraft (`.figcraft` files, PIPE-073), every role: a step that needs design content gets it exported by the Orca orchestrator with `figcraft-snapshot <file> "<page>" docs/<role>/<topic>-<date>/` (no `delegate`; PNG per frame or per screenshot on tall boards, `content.json` with text and comments, each comment naming its PNG), committed and pushed so Hermes sees the same files; pass them as `--in` to the step's usual §3 models, using only image-reading models (`claude`, `agy*`) when PNGs matter. Editing the `.figcraft` file itself: `delegate claude --edit` only (only `claude` has the FigCraft MCP; plan mode blocks it). Never probe other aliases for FigCraft.
 
 ## 7. Run log
 
@@ -221,7 +222,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 ### Commands
 Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `references/commands.md`.
-- `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs → `codex` (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `agy → claude`). Change only what asked, show diff, user approves/rejects.
+- `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs (any change to an existing Product/UX doc: reword, add a column or descriptions, restructure) → `codex`, one pass (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `agy → claude`). Change only what asked, show diff, user approves/rejects.
 - Uncommanded problem report: propose entry via `references/re-entry-maps.md`.
 
 **Bug routing — one rule.** `state.json` phase sets only WHO owns a defect (`ui.*` → UI bot, `dev.*` → Dev bot; no phase → UI visual, Dev behaviour). `Bug triage` ALWAYS picks the model for any existing-file defect/tweak in any phase; §3 tables (Dev #2, UI #6, "Small tasks") and user/profile preferences never pick a bug's model/tier.

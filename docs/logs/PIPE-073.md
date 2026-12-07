@@ -1,0 +1,9 @@
+# Task log: PIPE-073
+
+## 2026-12-07 19:10 · dev · claude-opus-5-5 · FigCraft for every role + existing-doc changes are `fix`
+- Read: heartbreak docs/logs/FIGCRAFT-PERF-001.md; Define 2.1 description-column run (UX Small route → agy-neon, 5.5 min)
+- Did: new global/bin/figcraft-snapshot (page → PNGs + content.json, comments mapped to their screenshot). SKILL.md: FigCraft rule for every role (Orca exports, pushes, Hermes reads; edits only via claude --edit); UX "Small tasks" = new work only, changes to an existing Product/UX doc are `fix` (luna-oc / codex).
+- Found: Screen Moodboard snapshot: 205 PNGs + 58 text layers + 1 comment in 24s, ~31 MB at 2x; the comment maps to AppleHealth 05 (pin inside its bounds)
+- Decided: —
+- Next: Ivan reviews PR
+- Status: in review

@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""figcraft-snapshot <file.figcraft> <page name> <out dir> [--scale N]
+
+Export one FigCraft page so any pipeline model (and Hermes, after a push) can read it (PIPE-073):
+  <out>/content.json  every top-level frame's text layers (in order) + the page's comments
+  <out>/*.png         one PNG per top-level frame; a frame taller than 3000 px (a moodboard board)
+                      is exported as one PNG per non-text child instead, so screenshots stay readable
+"""
+import json, os, re, subprocess, sys, tempfile
+
+def die(msg):
+    sys.exit(f"figcraft-snapshot: {msg}")
+
+args = sys.argv[1:]
+scale = "2"
+if "--scale" in args:
+    i = args.index("--scale"); scale = args[i + 1]; del args[i:i + 2]
+if len(args) != 3:
+    die(__doc__.strip().splitlines()[0])
+src, page, out = args
+if not os.path.isfile(src):
+    die(f"file not found: {src}")
+os.makedirs(out, exist_ok=True)
+
+def cli(*a):
+    r = subprocess.run(["figcraft-cli", *a], capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"figcraft-cli {a[0]} failed: {(r.stderr or r.stdout).strip()[:300]}")
+    return r.stdout
+
+# Top-level frames of the page, from `info`: '  <id> FRAME "<name>" <w>×<h>' under 'page <id> "<name>"'.
+frames, cur = [], None
+for line in cli("info", src).splitlines():
+    m = re.match(r'^page \d+ "(.*)":', line)
+    if m:
+        cur = m.group(1); continue
+    m = re.match(r'^\s+(\d+) (\w+) "(.*)" ([\d.]+)×([\d.]+)$', line)
+    if m and cur == page:
+        frames.append({"id": m.group(1), "type": m.group(2), "name": m.group(3), "h": float(m.group(5))})
+if not frames:
+    die(f'no page "{page}" or it has no top-level frames')
+
+script = [{"command": "node.get", "params": {"id": f["id"], "fields": ["name", "type", "visible", "characters", "absoluteBounds", "children"]}} for f in frames]
+script.append({"command": "comment.list", "params": {}})
+with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:
+    json.dump(script, t)
+res = [json.loads(l) for l in cli("run", "--in", src, t.name).splitlines() if l.startswith("{")]
+os.unlink(t.name)
+
+safe = lambda s: re.sub(r"[^\w.-]+", "-", s).strip("-")[:80] or "layer"
+content = {"file": os.path.basename(src), "page": page, "frames": []}
+pngs = 0
+shots = []  # (png name, absoluteBounds) so each comment can name the screenshot it sits on
+for f, r in zip(frames, res):
+    node = r.get("result") or {}
+    kids = node.get("children") or []
+    content["frames"].append({"id": f["id"], "name": f["name"],
+                              "text": [k["characters"] for k in kids if k.get("type") == "TEXT" and k.get("characters")]})
+    if f["h"] > 3000:
+        for k in kids:
+            if k.get("type") != "TEXT" and k.get("visible", True):
+                png = f"{safe(f['name'])}__{safe(k.get('name', ''))}.png"
+                cli("export", "--node", str(k["id"]), "--scale", scale, "--out", os.path.join(out, png), src)
+                shots.append((png, k.get("absoluteBounds") or {})); pngs += 1
+    else:
+        png = f"{safe(f['name'])}.png"
+        cli("export", "--node", f["id"], "--scale", scale, "--out", os.path.join(out, png), src)
+        shots.append((png, node.get("absoluteBounds") or {})); pngs += 1
+
+def under(c):
+    """The exported PNG a comment's pin sits on, else the nearest one on its frame."""
+    x, y = c.get("x"), c.get("y")
+    if x is None or y is None or not shots:
+        return None
+    def dist(b):
+        dx = max(b.get("x", 0) - x, 0, x - b.get("x", 0) - b.get("width", 0))
+        dy = max(b.get("y", 0) - y, 0, y - b.get("y", 0) - b.get("height", 0))
+        return dx * dx + dy * dy
+    return min(shots, key=lambda sb: dist(sb[1]))[0]
+content["comments"] = [
+    {"frame": c.get("frameName"), "png": under(c), "text": c.get("text"), "resolved": c.get("resolved"),
+     "replies": [x.get("text") for x in c.get("replies", [])]}
+    for c in (res[-1].get("result") or {}).get("comments", []) if c.get("pageName") == page]
+with open(os.path.join(out, "content.json"), "w") as fh:
+    json.dump(content, fh, ensure_ascii=False, indent=1)
+print(f"✓ {page}: {pngs} PNGs + content.json ({sum(len(f['text']) for f in content['frames'])} text layers, "
+      f"{len(content['comments'])} comments) → {out}")
