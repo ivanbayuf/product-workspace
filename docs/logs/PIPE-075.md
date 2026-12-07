@@ -13,3 +13,8 @@
 - Found: all 422 vendored files committed (none git-ignored, no case clashes, exec bit kept); hard-coded `.claude/skills/...` paths inside impeccable/ui-ux-pro-max predate this and still resolve through the links. Gap: a real folder blocking a link was reported but exit 0, so the doctor said "linked" while that worker kept its own copy. My first doctor fix used `\|` in sed, which macOS sed ignores.
 - Did: skills-link exits 1 while a real folder blocks a link (doctor warns and lists it); doctor detail filter uses sed -E. Tests updated.
 - Status: in review
+
+## 2026-12-08 01:30 · dev · claude-opus-5-5 · third break check (callers)
+- Found: `swarm` rejected `--skill` ("unknown option"), but SKILL.md defaults give UX #2 (a swarm step) skills → that step would have stopped. critique/review-round/war-room take no skill defaults: unaffected.
+- Did: swarm passes `--skill` to every worker like `--in`; paperwork test case added (34/0).
+- Status: in review

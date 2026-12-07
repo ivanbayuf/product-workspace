@@ -58,6 +58,10 @@ has "failed alias reported" "✗ glm-flash" "$o"
 echo fail > "$SB/plan/luna-oc"
 o="$("$BIN/swarm" "extract" --aliases "hy4-flash luna-oc glm-flash" --out docs/ux/sw2.md --task T3 --role ux 2>&1)"; st=$?
 ck "1 of 3 ok -> exit 1" 1 "$st"
+rm -f "$SB/plan/"*
+o="$("$BIN/swarm" "extract" --aliases "hy4-flash luna-oc" --out docs/ux/sw3.md --task T3S --role ux --skill research-synthesis 2>&1)"; st=$?
+ck "swarm --skill passes through -> exit 0" 0 "$st"
+has "swarm workers got the skill as input" "skills-vendor/research-synthesis/SKILL.md" "$(cat docs/logs/T3S.md 2>/dev/null)"
 
 echo "review-round"
 rm -f "$SB/plan/"*; printf '[BLOCKING] · wrong claim\nVERDICT: fail\n' > docs/ux/crit.md
