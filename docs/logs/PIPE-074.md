@@ -43,3 +43,8 @@
 - Read: delegate fallback build, pool keys, --redacted, round marks, gem_guard order, lock release paths; Linux portability (date -j fallback, awk, wc, -L).
 - Found: no new bugs. Live chain with a failing agy stub: agy-neon retried once → gem-app answered (23s); agy-sonnet skipped by its real pool block (until 2026-12-13).
 - Status: in review
+
+## 2026-12-07 23:55 · dev · claude-opus-5-5 · merged
+- Did: PR #80 merged by Ivan's approval; Mac main pulled (bdd0c46). No souls.json/app-AGENTS.md change, so no soulgen.
+- Next: Hermes picks it up on its next `git pull` of main (VPS bot account already signed in); raise nothing else.
+- Status: done
