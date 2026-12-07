@@ -31,3 +31,9 @@
 - Found: orca-kit-doctor: skills linked ✓, gemini-app-cli 0.1.4 ✓, graphify 0.9.114 ✓, rtk 0.49.0 vs pin 1.2.1 (warn, expected).
 - Next: VPS rollout after Hermes check output (delegate install, codexrun read access, opencode.jsonc, skills-link --check).
 - Status: done
+
+## 2026-12-08 03:00 · dev · claude-opus-5-5 · VPS rollout (run by Hermes)
+- Did (Hermes, on Ivan's go): 21 old real skill folders moved to ~/skills-backup-20261208; skills-link 146 changes, 0 skipped; ~/.local/bin/skills-link; uv tool install graphifyy==0.9.114 + graphify install for claude/codex/antigravity; ~/.hermes/scripts/git-updates.sh runs skills-link after a successful product-workspace pull (committed in ~/.hermes, 030012a).
+- Found: skills-link --check 0 changes; graphify 0.9.114, rtk 1.2.1, gemini-app 0.1.4. codexrun has its own /home/codexrun/.codex/skills and pipeline-codex sets no CODEX_HOME, so Codex (run as codexrun) does not see the linked skills yet (--skill inputs still work: codexrun can read skills-vendor).
+- Next: link skills for codexrun too and refresh them in git-updates.sh.
+- Status: in progress
