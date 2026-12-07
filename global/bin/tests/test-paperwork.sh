@@ -46,6 +46,8 @@ has "pass -> READ FULL: no" "READ FULL: no (pass" "$o"
 echo critfail > "$SB/plan/hy4-flash"
 o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
 has "fail -> READ FULL: yes" "READ FULL: yes (blocking issues)" "$o"
+o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 --swap gem-app 2>&1)"
+has "critique refuses gem-app" "skip critic gem-app" "$o"
 
 echo "swarm"
 rm -f "$SB/plan/"*; echo fail > "$SB/plan/glm-flash"

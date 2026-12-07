@@ -17,3 +17,8 @@
 ## 2026-12-07 21:30 · dev · claude-opus-5-5 · review fixes
 - Did: SKILL.md §6 #2 adds gem-app to the Gemini family (it is Neon, so it must not review agy-neon's work); AGENTS.md rule 7 data rule lists gem-app to match SKILL.md.
 - Status: in review
+
+## 2026-12-07 22:00 · dev · claude-opus-5-5 · conflict check
+- Found: `critique` runs critics directly (not via delegate), so `critique --swap/--only gem-app` would skip pacing and the daily cap. swarm calls delegate per alias (no agy in list, so no gem); review-round fixer is --edit (no gem).
+- Did: critique skips gem-app with a note; test-paperwork case added (32/0).
+- Status: in review
