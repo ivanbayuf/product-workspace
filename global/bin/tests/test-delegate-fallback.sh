@@ -1418,6 +1418,28 @@ ck "model process stopped too" 0 "$left67"
 ck_has "kill is reported" "delegate was killed" "$(cat "$d67b/stderr")"
 end_case
 
+# 68 PIPE-072: a slow model leaves time for its fallback; a timeout is not retried; out of time stops at once;
+#    a watch file with a finish marker ends a process that hangs on.
+d68a="$(new_case 68a)"; plan "$d68a" "sleep:30" claude; plan "$d68a" "ok" agy
+run_d "$d68a" "$NOW" claude "slow" --out out/c68a.md --task C68A --timeout 10 --fallback "agy"; st68a=$?
+d68b="$(new_case 68b)"; plan "$d68b" "sleep:30" claude; plan "$d68b" "sleep:30" agy; plan "$d68b" "sleep:30" agy-neon
+t68=$(date +%s); run_d "$d68b" "$NOW" claude "slow" --out out/c68b.md --task C68B --timeout 4 --fallback "agy agy-neon"; st68b=$?; e68b=$(( $(date +%s) - t68 ))
+f68="$SB/c68.out"; rm -f "$f68"
+t68=$(date +%s); ( . "$LIB"; run_limited 30 "printf 'answer\n===END===\n' > '$f68'; sleep 30" "$f68" ); st68c=$?; e68c=$(( $(date +%s) - t68 ))
+f68d="$SB/c68d.out"; rm -f "$f68d"
+( . "$LIB"; run_limited 3 "printf 'still writing\n' > '$f68d'; sleep 30" "$f68d" ); st68d=$?
+begin_case 68 "PIPE-072: fallback keeps time; no retry after timeout; out of time stops; marker ends a hung run"
+ck "slow first model, fallback succeeds" 0 "$st68a"
+ck "timed-out model not retried" "claude agy" "$(calls_of "$d68a")"
+ck_has "first model kept back time" "limit 5s; 10s left of 10s" "$(cat "$d68a/stdout")"
+ck "out of time -> exit 1" 1 "$st68b"
+ck "out of time stops near --timeout (<8s)" 1 "$([ "$e68b" -lt 8 ] && echo 1 || echo 0)"
+ck "no retries, no runs with 0s left" "0 0" "$(grep -c '^retry:' "$d68b/stdout") $(grep -c 'limit 0s' "$d68b/stdout")"
+ck "marker + quiet file -> exit 0" 0 "$st68c"
+ck "hung process stopped soon after the marker (<10s)" 1 "$([ "$e68c" -lt 10 ] && echo 1 || echo 0)"
+ck "no marker -> still times out (142)" 142 "$st68d"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"
