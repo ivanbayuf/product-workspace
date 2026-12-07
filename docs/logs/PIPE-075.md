@@ -25,3 +25,9 @@
 - Did: Dev #3 skill default dropped; --skill resolved before the gem-app checks (caller's own --in decides "has inputs"; skill bytes and file count included; >16 files skips gem-app; lib caps attachments at 16, caller files first); --skill name validated; review warning uses caller's --in; usage lists --skill; skills-link refuses a real run from a worktree (--check allowed); doctor prints the full skills-link path. Tests: fallback 407/0 (+7), skills-link 19/0 (+3).
 - Next (rollout after merge): Mac: Skills Manager undeploy the 36 skills (claude_code, codex, gemini_cli, antigravity) → main checkout global/bin/skills-link → ln -s it into ~/.local/bin → graphify install --platform antigravity → doctor. VPS: check message first (delegate install, codexrun access to skills-vendor, opencode.jsonc external_directory, skills-link --check).
 - Status: in review
+
+## 2026-12-08 02:20 · dev · claude-opus-5-5 · merged + Mac rollout
+- Did: PR #81 merged on Ivan's approval; Mac main pulled (7628e7b), no soulgen needed. Skills Manager: undeployed the 36 vendored skills from claude_code/codex/gemini_cli/antigravity (81 links). Main checkout skills-link: 144 links, 0 skipped. ~/.local/bin/skills-link linked. graphify install --platform antigravity (skill files only, ~/.gemini/config/skills/graphify).
+- Found: orca-kit-doctor: skills linked ✓, gemini-app-cli 0.1.4 ✓, graphify 0.9.114 ✓, rtk 0.49.0 vs pin 1.2.1 (warn, expected).
+- Next: VPS rollout after Hermes check output (delegate install, codexrun read access, opencode.jsonc, skills-link --check).
+- Status: done
