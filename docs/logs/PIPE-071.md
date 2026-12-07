@@ -16,3 +16,7 @@ Status: in-review
   1. `--timeout` now covers the whole delegate call incl. fallbacks (first model gets it all; each fallback gets what is left; none left → "time limit used up"). Rule: shell-tool timeout = `--timeout` + 60 s (default 660 s), stated in `delegate --help` (the orchestrator reads it before calling) and app-AGENTS.md (replaces "≥600s").
   2. A killed delegate/critique stops its model(s): delegate runs the model as a background job + wait with a TERM/INT/HUP trap; run_limited's perl forwards TERM/INT/HUP to the model's process group.
 - Tests: test-delegate-fallback case 67 (+6: whole-call limit, kill stops model and is reported) → 367/0 from real and symlinked paths; paperwork, war-room-round, newfile-guard, round-limit 33/0, repo-guard 53/0, pytest 86 pass. soulgen --out-dir check ok.
+
+## 2026-12-07 — Claude Code (claude-opus-5-5) — dev
+Status: done
+- Merged PR #77 (e70097e) on Ivan's "merge"; Mac main pulled; soulgen --platform orca written + --check OK. Hermes: pull + soulgen hermes + rerun test-delegate-fallback.sh (expect 367/0).
