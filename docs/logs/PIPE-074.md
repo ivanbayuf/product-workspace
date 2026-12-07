@@ -27,3 +27,8 @@
 - Did: web steps (--web or "search the web") now get gem-app via one `gemini-app search` call, inputs piped as text (skipped with images or >60 KB inputs); daily cap 20 → 60 (Ivan: fallback only). SKILL.md §4 line updated.
 - Found: fallback tests 393/0 (case 69: web step uses search, image web step skips); live `gemini-app search` with piped input returned 2 apps with source links.
 - Status: in review
+
+## 2026-12-07 23:00 · dev · claude-opus-5-5 · bug check
+- Found: (1) `gemini-app search` prints its Sources list after ===END===, and orca-kit-clean cut it, so web steps lost their grounded sources; (2) gem_guard ran before the time-budget check, so a step already out of time used up a gem-app call and its 60s slot.
+- Did: search output gets ===END=== moved to the very end (awk, only after a successful call); gem_guard moved after the budget check. Stub run: sources kept, marker ok.
+- Status: in review

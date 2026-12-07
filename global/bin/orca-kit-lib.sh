@@ -508,7 +508,10 @@ EOF_INS
         while IFS= read -r gi; do [ -f "$gi" ] && [ ! -L "$gi" ] && gcat="$gcat '$(sq "$gi")'"; done <<EOF_GEMS
 $ins_arg
 EOF_GEMS
-        if [ -n "$gcat" ]; then echo "cat$gcat | gemini-app search $p > '$q_out'"; else echo "gemini-app search $p < /dev/null > '$q_out'"; fi
+        # The CLI appends its "### Sources" list after the answer, i.e. after ===END===, where orca-kit-clean cuts it;
+        # move the marker to the very end so the grounded sources stay in the output.
+        gsrc="gemini-app search $p < /dev/null"; [ -n "$gcat" ] && gsrc="cat$gcat | gemini-app search $p"
+        echo "$gsrc > '$q_out' && awk '/^===END===\$/{e=1;next}{print}END{if(e)print \"===END===\"}' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'"
         return 0
       fi
       gf=""

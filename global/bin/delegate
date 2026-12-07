@@ -482,7 +482,6 @@ gem_guard() {
 # Sets A_ST A_SECS A_ACTUAL A_ERR A_FAIL A_CLASS A_PARTIAL A_HEADING A_BYTES (A_FAIL empty = success).
 attempt_run() {
   ar_alias="$1"; ar_out="$2"
-  if [ "$ar_alias" = gem-app ]; then gem_guard || return 0; fi
   ar_stamp="$(date +%Y%m%d-%H%M%S)-$$-$ar_alias"
   ar_runlog="$KIT_HOME/runs/$ar_stamp.log"; ar_errlog="$KIT_HOME/runs/$ar_stamp.err"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
@@ -498,6 +497,8 @@ attempt_run() {
     A_ST=142; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
     A_FAIL="time limit used up (--timeout ${tmo}s covers all models)"; A_CLASS=budget; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return
   fi
+  # After the budget check, so a step out of time never uses up a gem-app call or its pacing slot.
+  if [ "$ar_alias" = gem-app ]; then gem_guard || return 0; fi
   # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
   ar_lim=$ar_left
   if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
