@@ -38,3 +38,8 @@
 - Did: folder/link inputs skip gem-app; web check is "browse the web"; --timeout 600 on ask/search; gem-app system instruction (no files, skip read instructions, do the step with what is attached); SKILL.md + models.env setup note.
 - Found: live delegate read step OK (23s); live web step OK after fix (38s, 2 apps with links); pacing refused a call 31s after the last one.
 - Status: in review
+
+## 2026-12-07 23:50 · dev · claude-opus-5-5 · 3 more bug rounds (no changes)
+- Read: delegate fallback build, pool keys, --redacted, round marks, gem_guard order, lock release paths; Linux portability (date -j fallback, awk, wc, -L).
+- Found: no new bugs. Live chain with a failing agy stub: agy-neon retried once → gem-app answered (23s); agy-sonnet skipped by its real pool block (until 2026-12-13).
+- Status: in review
