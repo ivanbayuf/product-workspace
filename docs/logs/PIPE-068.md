@@ -8,3 +8,7 @@ Status: in-review
 - Live: War Room round 1 (incl. cross-critique) 75 s; claude leg 20 s (was 113 s). Live critique: critics no longer open the draft (2 calls each), but glm-flash spent 200 s on its first model call and 190 s writing (total 427 s) — model latency, not round trips; not fixed here.
 - Wording: critics told to check every claim against its source and open any source not inlined (so inlining never discourages verification).
 - Not done: no tool-disabling for inlined Claude steps (prompt says don't open files; enough so far).
+
+## 2026-12-07 — Claude Code (claude-opus-5-5) — dev
+Status: done
+- Merged PR #74 (d785daa) on Ivan's "merge"; Mac main pulled. No souls.json / app-AGENTS.md change, so no soulgen. Hermes: pull only, no new symlinks.
