@@ -10,3 +10,7 @@ Status: in-review
   5. "Swarm worker fails: continue with fewer" vs swarm --min 2: continue while ≥2 succeeded, else rerun failed with §3 fallback; Ivan skip to 1 → --min 1.
   6. Bug triage Medium misses skipped agy-sonnet: now points to the UI High row (agy → agy-sonnet → claude).
 - Checked: no copies of these rules in references/ or AGENTS.md; soulgen --out-dir /tmp/soulgen-check ok; pytest global/scripts 63 passed.
+
+## 2026-12-07 — Claude Code (claude-opus-5-5) — dev
+Status: done
+- Merged PR #76 (6a6b5e3) on Ivan's "merge"; Mac main pulled; soulgen --platform orca written + --check OK. Hermes: pull + regenerate SOULs.
