@@ -35,6 +35,7 @@ Run a project or Product/UX/UI/Dev step. Order: Product → UX → UI → Dev (u
 | agy-neon | Gemini 4 Neon (`gemini-4-neon-high`) | Google AI Pro | High | Medium+ |
 | agy-sonnet | Claude Sonnet 5.5 (`claude-sonnet-5-5-medium`) | Google AI Pro | Medium | High |
 | agy-opus | Claude Opus 5.5 (`claude-opus-5-5-medium`) | Google AI Pro | Medium | Highest |
+| gem-app | Gemini 4 Neon via Gemini app (`gemini-app-cli`, a bot account in the AI Pro family plan per machine: one for the Mac, one for the Hermes VPS; skipped where not installed) | Google AI Pro (family) | Default | Medium+, read-only fallback |
 | codex | GPT-6 Luna via Codex | ChatGPT Go | Default | Medium |
 | claude | Claude Sonnet (`sonnet`) | Claude Pro | Normal | High |
 | claude-opus | Claude Opus (`opus`) | Claude Pro | Normal | Highest |
@@ -133,6 +134,7 @@ Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus
 
 **With `--fallback`:**
 - Quota/limit: save per-pool "blocked until" note (parsed reset time, cap 30m), use next model; retry original & clear note once time passes. Pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`), `agy-claude` (`agy-sonnet`, `agy-opus`).
+- `gem-app` (PIPE-074) is added by `delegate` itself right after the last agy model on read-only, non-★ steps that have `--in` files, or that search the web (then it runs one `gemini-app search` with text inputs up to 60 KB, no images); folder or link inputs skip it. Never list it by hand; `critique` refuses it. It is paced (one at a time, 60s apart, daily cap in `models.env`), never retried, and blocked 7 days on any sign-in/terms/"unusual activity" error (tell Ivan). Kill switch: `GEM_APP_OFF=1`.
 - Temporary error (overload/5xx): retry once, then next model for that call. Timeout: no retry, next model. While a next model is left, each model keeps back half the remaining `--timeout` (max 300s) for it; a step that needs one model for longer passes a bigger `--timeout`.
 - Read-only steps run workers in plan mode (no commands). A step that must run commands or tests (build, e2e, smoke test) uses `--edit`.
 - Guards: ★ never drops below Opus (`agy-opus`, `claude-opus`); ask if none left. Log and report every switch (either direction); never ask.
@@ -163,7 +165,7 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
 ## 6. Standing rules
 
 1. Fallback order: the step's §3 or `Bug triage` list sets the order; only where no list is given: agy Claude (`agy-sonnet`/`agy-opus`) → agy Gemini → `claude`/`claude-opus`. Gemini = `agy-neon` on read-only steps, `agy` on `--edit` steps (`agy-neon` is read-only). ★ never drops below Opus. Otherwise fallbacks never go down unless user chooses.
-2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus` = Claude family; `agy`, `agy-med`, `agy-neon` = Gemini family; skip a family if it wrote the work).
+2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus` = Claude family; `agy`, `agy-med`, `agy-neon`, `gem-app` = Gemini family; skip a family if it wrote the work).
 3. Model after swarm checks original evidence, not just swarm output.
 4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps and Big UX #1 research; `agy-opus` `--edit` only on ★; `agy-sonnet` may `--edit`. Before asking or escalating to Opus (`★`), finish non-Opus checks/rounds and batch all unresolved questions and evidence into one Opus pass.
 5. Raw interviews go to paid models only (`Data rule`; all §1 models are paid).
@@ -192,7 +194,7 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
 
 ## Data rule
 
-Raw research (interviews, participant details) goes only to paid models: `claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `hy4-flash`, `glm-flash`, `agy*`. All §1 paid; never add free models without updating this rule.
+Raw research (interviews, participant details) goes only to paid models: `claude`, `claude-opus`, `codex`, `luna-oc`, `ds-flash`, `hy4-flash`, `glm-flash`, `agy*`, `gem-app` (Gemini Apps Activity off on its account). All §1 paid; never add free models without updating this rule.
 
 ## Across roles
 

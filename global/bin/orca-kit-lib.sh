@@ -186,7 +186,7 @@ block_clear() {
 }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 
@@ -208,6 +208,7 @@ alias_model() {
     agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
     agy-sonnet)  echo "antigravity (${M_AGY_SONNET:-claude-sonnet-5-5-medium})" ;;
     agy-opus)    echo "antigravity (${M_AGY_OPUS:-claude-opus-5-5-medium})" ;;
+    gem-app)     echo "gemini app (${M_GEM_APP:-gemini-neon}, bot account)" ;;
     *)           echo "$1" ;;
   esac
 }
@@ -499,6 +500,35 @@ EOF_INS
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
+    gem-app)
+      # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
+      # Web steps (GEM_SEARCH=1, set by delegate): one `search` request, inputs piped in as text.
+      # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
+      gsys="-s 'You cannot open files or run tools. Everything you get is included in this message (attached files or text below the instructions). Skip any instruction to open, read or check a file that is not included, and do not count that as a reason to fail; do the step with what you have.'"
+      if [ "${GEM_SEARCH:-0}" = 1 ]; then
+        gcat=""
+        while IFS= read -r gi; do [ -f "$gi" ] && [ ! -L "$gi" ] && gcat="$gcat '$(sq "$gi")'"; done <<EOF_GEMS
+$ins_arg
+EOF_GEMS
+        # The CLI appends its "### Sources" list after the answer, i.e. after ===END===, where orca-kit-clean cuts it;
+        # move the marker to the very end so the grounded sources stay in the output.
+        # --timeout 600 (CLI max; default 180): delegate's own timer decides when to stop.
+        gsrc="gemini-app search --timeout 600 $gsys $p < /dev/null"; [ -n "$gcat" ] && gsrc="cat$gcat | gemini-app search --timeout 600 $gsys $p"
+        echo "$gsrc > '$q_out' && awk '/^===END===\$/{e=1;next}{print}END{if(e)print \"===END===\"}' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'"
+        return 0
+      fi
+      gf=""
+      while IFS= read -r gi; do
+        [ -f "$gi" ] && [ ! -L "$gi" ] || continue
+        case "$(printf '%s' "$gi" | tr 'A-Z' 'a-z')" in
+          *.png|*.jpg|*.jpeg|*.webp|*.gif) gf="$gf -i '$(sq "$gi")'" ;;
+          *) gf="$gf -f '$(sq "$gi")'" ;;
+        esac
+      done <<EOF_GEM
+$ins_arg
+EOF_GEM
+      # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
+      echo "gemini-app ask -m ${M_GEM_APP:-gemini-neon} --no-stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'" ;;
     luna-oc|ds-flash|hy4-flash|glm-flash|glm)
       case "$a" in
         luna-oc)   oc_m="$M_LUNA" ;;

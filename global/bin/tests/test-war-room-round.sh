@@ -17,7 +17,7 @@ case "$alias_name" in
 esac
 EOS
 chmod +x "$SB/stub.sh"
-export DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" SB_FAIL="$SB/fail" KIT_HOME="$SB/kit" PATH="$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
+export GEM_APP_OFF=1 DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" SB_FAIL="$SB/fail" KIT_HOME="$SB/kit" PATH="$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
 unset ORCA_KIT_HOME
 mkdir -p "$SB/fail"
 R="$SB/war-room/t1"; WR="$WT/global/bin/war-room-round"

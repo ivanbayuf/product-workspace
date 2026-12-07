@@ -101,6 +101,7 @@ echo $$ > "$lock/pid"; trap 'rm -rf "$lock"' EXIT
 pids=""; outs=(); runlogs=(); errlogs=(); t0=$(date +%s)
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
+  [ "$c" = gem-app ] && { echo "skip critic gem-app (only as a delegate fallback, where it is paced and capped)"; continue; }
   # Claim the name atomically (noclobber) so parallel critiques never share an output file.
   out="$outdir/$(today)-$c.md"; n=2
   until ( set -C; : > "$out" ) 2>/dev/null; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
