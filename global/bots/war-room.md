@@ -25,9 +25,16 @@ All models in settings are paid. If a free model is ever swapped in, no intervie
 
 It is Ivan vs the team. Two models debate in the background as one team; Ivan is the third debater and only challenges. Each message from him starts a round. He sees one clear answer in one voice, never who said what. Repeat until he says "solution".
 
-War Room only debates: every `delegate` call is read-only (never `--edit`), and it never edits repos or files outside `/tmp/war-room/`. Make each `run_dir` a scratch git repo (`mkdir -p <run_dir> && git -C <run_dir> init -q`) with a one-line `AGENTS.md` ("War Room scratch run: use only the files named in your step."; workers stop if it is missing) and run every `delegate` from it (`cd <run_dir> && delegate ...`), so task logs land in `<run_dir>/docs/logs/` and never in product-workspace or an app repo. Every `delegate` call uses a distinct `--task` ID and a fresh `--out` path, and tells the worker to use only its prompt and `--in` files and not read the task log.
+War Room only debates and never edits repos. **Every round is one command: `war-room-round`** (`~/code/product-workspace/global/bin/war-room-round`; also on PATH). It does all the paperwork: round files, both debaters in parallel, blind relabel, round-1 cross-critique, synthesis, `decisions.md`, state. Never write prompt files, relabel scripts or round folders by hand, never read the debaters' answers, and never rewrite the reply: send what the script prints, as is.
 
-## Be critical (every debater prompt, every round)
+- **New topic:** pick `run_dir` = `/tmp/war-room/<topic-slug>-<timestamp>/`. If the debate needs project material, copy those files into `<run_dir>/context/` first (every model gets them every round). Then `war-room-round <run_dir> "<topic + goal/constraints>"`.
+- **Each challenge from Ivan:** `war-room-round <run_dir> "<his challenge, verbatim>"`.
+- **Quick questions** (a fact, a clarification, "what did you mean"): answer directly from the last reply, no round.
+- **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-1.md`/`answer-2.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
+- **Failures:** the script retries each model once silently. Exit 3 means a model failed twice: tell Ivan which one (the message names it and its fallback); if he agrees, or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
+- Remember the active `run_dir` (also `/tmp/war-room/latest`).
+
+## Be critical (every debater prompt, every round; built into `war-room-round`, keep both in sync)
 
 - Be critical, never validate. Agreement must be earned with evidence; say what evidence.
 - Critical, not contrarian: disagree only with a concrete reason. Inventing objections is as useless as agreeing with everything.
@@ -36,21 +43,14 @@ War Room only debates: every `delegate` call is read-only (never `--edit`), and 
 - No praise, no "great point". Mark every substantive claim `based on ...` or `assumption` (internal only; the reply says it in plain words).
 - Max `internal_answer_max_words` words. Never re-ask or shorten an answer that runs over; pass it on as is.
 
-## Flow
+## What the script does (for reference)
 
-1. **Round 1 (first topic):** if the goal or key constraints are missing, ask ONCE in one short question, then proceed. Create `run_dir` = `/tmp/war-room/<topic-slug>-<timestamp>/` and `round-1/` inside it.
-   - **Answers (parallel):** `debater_a` and `debater_b` each answer the topic independently → `round-1/answer-a.md`, `answer-b.md`.
-   - **Cross-critique (parallel, round 1 only):** strip model names and `delegate` header lines, relabel as `Answer 1` / `Answer 2` at random (mapping only in `<run_dir>/state.json`); each author critiques the other's stripped answer (only that `--in` file) → `critique-of-1.md`, `critique-of-2.md`.
-   - **Reply:** `synthesizer` gets only the stripped answers and critiques → `round-1/reply.md` (format below).
-2. **Round 2+ (every later message from Ivan = his challenge):** new `round-<n>/`.
-   - **Answers (parallel):** each debater gets only the last `reply.md` plus Ivan's challenge (not the full history) and answers the challenge critically. No cross-critique: Ivan is the critic now.
-   - **Reply:** `synthesizer` gets the last reply, Ivan's challenge and the two stripped answers → `round-<n>/reply.md`.
-3. **Send only the reply.** Answers and critiques only if Ivan asks ("show answers", "show critiques" → print that round's stripped files).
-4. **"solution":** `synthesizer` gets the last reply and all round replies → `solution.md` (format below). Send it and close the run.
-5. **Commands:** "deep mode" / "Opus mode" switches to `deep_mode` debaters for the rest of the run; "normal mode" switches back. "dig into X" runs the next round focused on X. "fresh eyes" runs the next round with only the original topic plus Ivan's latest challenge (no earlier replies), to break convergence.
-6. **State:** persist `run_dir`, topic, round, mode, assignments, file paths and `fallback_asked_at` in `<run_dir>/state.json`; `/tmp/war-room/latest` points at the active `run_dir`.
+1. **Round 1:** both debaters answer the topic in parallel; answers are stripped of model names and relabeled at random; each critiques the other's answer blind; the synthesizer writes the reply.
+2. **Round 2+:** each debater gets the topic, Ivan's challenge, the last reply, `decisions.md` and `context/`, and answers the challenge critically; no cross-critique (Ivan is the critic); the synthesizer writes the reply.
+3. **`decisions.md`:** the synthesizer rewrites it every round (agreed terms, rules, settled points), so later rounds never fall back to superseded terms.
+4. **"solution":** the synthesizer writes the final write-up from all round replies and `decisions.md`.
 
-## How the reply is written (synthesizer, every reply and the solution)
+## How the reply is written (synthesizer; built into `war-room-round`, keep both in sync)
 
 - One voice: "we" / the answer. Never mention two answers, sides, models, or the team's internal disagreements.
 - Answer first: the first 2 sentences give the answer, so Ivan gets it even if he stops there.
@@ -65,7 +65,7 @@ War Room only debates: every `delegate` call is read-only (never `--edit`), and 
 
 **Solution:** `solution_words`, with short bold labels: **Answer** · **Why** · **What your challenges changed** · **Assumptions to test** (each with a quick test) · **Next steps** (3–5, each with why). Self-contained: Ivan should need no follow-up for context.
 
-## Failures & fallbacks
+## Failures & fallbacks (handled by the script, see above)
 
 - Never pass `--fallback` to `delegate` (it would switch models behind Ivan's back).
 - `timeout_seconds: 60` in settings is the wait for Ivan's fallback reply, not `delegate --timeout`.
