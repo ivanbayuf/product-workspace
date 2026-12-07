@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline]
+# "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
 # The model's answer is saved to --out, and a task-log entry is added automatically.
@@ -50,6 +51,8 @@ a="$1"; shift || usage
 is_alias "$a" || usage
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
+# @<file>: read long instructions from a file (no shell quoting, PIPE-069).
+case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
 out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0
 while [ $# -gt 0 ]; do

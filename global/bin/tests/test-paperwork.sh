@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline tests for PIPE-067/068: delegate summary block + READ FULL, critique READ FULL, swarm, review-round, notion-md.
+# Offline tests for PIPE-067/068/069: delegate summary block + READ FULL, critique READ FULL, swarm, review-round, notion-md.
 set -u
 WT="$(cd "$(dirname "$0")/../../.." && pwd)"; BIN="$WT/global/bin"
 SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
@@ -90,6 +90,14 @@ printf 'DRAFT-LINE-7\n' > docs/ux/d2.md
 has "critique: draft inlined" "DRAFT-LINE-7" "$(cat "$(latest critique-hy4-flash)")"
 "$BIN/critique" docs/ux/big.md --role ux --task T5 >/dev/null 2>&1
 has "critique: big draft read by path" "Open and read the file under review" "$(cat "$(latest critique-hy4-flash)")"
+
+echo "instructions file (PIPE-069)"
+printf 'Use the `Discover` page'"'"'s "framing" as-is.\n' > "$SB/instr.md"
+"$BIN/delegate" luna-oc "@$SB/instr.md" --out out/f1.md --task T6 >/dev/null 2>&1
+has "@file: text with quotes/backticks reaches prompt" 'Use the `Discover` page'"'"'s "framing" as-is.' "$(cat "$(latest delegate-luna-oc)")"
+o="$("$BIN/delegate" luna-oc "@$SB/nope.md" --out out/f2.md --task T6 2>&1)"; st=$?
+ck "@missing file -> exit 1" 1 "$st"
+has "@missing file -> clear error" "instructions file not found" "$o"
 
 echo "notion-md"
 printf '{"object":"page","markdown":"# Hi\\nbody","truncated":true}' > "$SB/p.json"
