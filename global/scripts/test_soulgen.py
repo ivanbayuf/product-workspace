@@ -103,7 +103,7 @@ class SoulgenTest(unittest.TestCase):
             'waits for "go"',
             "Never research, write substance",
             "verify or review yourself",
-            "Questions, quick lookups (a chat answer producing no file, decision or deliverable) and chat",
+            "Questions, quick lookups (a chat answer producing no file, decision or deliverable; never a review) and chat",
         ):
             self.assertIn(phrase, canon)
         precedence_line = (
