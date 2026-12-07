@@ -74,7 +74,7 @@ After the reply, write one line exactly {mark} and then the full updated decisio
 
 
 def delegate(run_dir, alias, instr, ins, out, task):
-    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task]
+    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline"]
     for f in ins:
         cmd += ["--in", str(f)]
     r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, stdin=subprocess.DEVNULL)

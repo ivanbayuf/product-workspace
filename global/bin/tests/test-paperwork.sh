@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline tests for PIPE-067: delegate summary block + READ FULL, critique READ FULL, swarm, review-round, notion-md.
+# Offline tests for PIPE-067/068: delegate summary block + READ FULL, critique READ FULL, swarm, review-round, notion-md.
 set -u
 WT="$(cd "$(dirname "$0")/../../.." && pwd)"; BIN="$WT/global/bin"
 SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
@@ -68,6 +68,28 @@ has "re-review verdict printed" "verdict: pass" "$o"
 printf 'VERDICT: pass\n' > docs/ux/crit2.md
 o="$("$BIN/review-round" docs/ux/d.md --critique docs/ux/crit2.md --fixer agy-sonnet --task T4 2>&1)"; st=$?
 ck "no blocking -> refuses" 1 "$st"
+
+echo "inline (PIPE-068)"
+rm -f "$SB/plan/"*; latest() { ls -t "$SB/kit/prompts/"*"$1"* | head -1; }
+printf 'SECRET-LINE-42\n' > docs/ux/in1.md
+"$BIN/delegate" luna-oc "sum it" --out out/i1.md --task T5 --in docs/ux/in1.md --inline >/dev/null 2>&1
+p="$(cat "$(latest delegate-luna-oc)")"
+has "inline: file text in prompt" "SECRET-LINE-42" "$p"
+has "inline: told not to open files" "Do not open files or run tools." "$p"
+"$BIN/delegate" luna-oc "sum it" --out out/i2.md --task T5 --in docs/ux/in1.md >/dev/null 2>&1
+ck "no --inline: text not in prompt" 0 "$(grep -c SECRET-LINE-42 "$(latest delegate-luna-oc)")"
+head -c 70000 /dev/zero | tr '\0' 'a' > docs/ux/big.md
+o="$("$BIN/delegate" luna-oc "sum it" --out out/i3.md --task T5 --in docs/ux/big.md --inline 2>&1)"
+has "inline: over cap falls back" "--inline skipped" "$o"
+has "inline: fallback reads by path" "Open and read every input file" "$(cat "$(latest delegate-luna-oc)")"
+o="$("$BIN/delegate" luna-oc "sum it" --out out/i4.md --task T5 --in docs/ux --inline 2>&1)"
+has "inline: folder falls back" "--inline skipped" "$o"
+echo critpass > "$SB/plan/hy4-flash"; echo critpass > "$SB/plan/glm-flash"
+printf 'DRAFT-LINE-7\n' > docs/ux/d2.md
+"$BIN/critique" docs/ux/d2.md --role ux --task T5 >/dev/null 2>&1
+has "critique: draft inlined" "DRAFT-LINE-7" "$(cat "$(latest critique-hy4-flash)")"
+"$BIN/critique" docs/ux/big.md --role ux --task T5 >/dev/null 2>&1
+has "critique: big draft read by path" "Open and read the file under review" "$(cat "$(latest critique-hy4-flash)")"
 
 echo "notion-md"
 printf '{"object":"page","markdown":"# Hi\\nbody","truncated":true}' > "$SB/p.json"

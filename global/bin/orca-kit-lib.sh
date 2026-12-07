@@ -571,3 +571,25 @@ infer_role() {
     *)                                   echo dev ;;
   esac
 }
+
+# inline_files "<newline list>": print each file's full text for a prompt (PIPE-068).
+# Each file a worker opens costs one model round trip (~10 s); inlining skips them.
+# Returns 1 (prints nothing) if any path is not a regular text file or the total is over INLINE_MAX bytes.
+inline_files() {
+  _if_total=0
+  while IFS= read -r _f; do
+    [ -n "$_f" ] || continue
+    [ -f "$_f" ] || return 1
+    [ -s "$_f" ] && ! grep -Iq . "$_f" 2>/dev/null && return 1
+    _if_total=$((_if_total + $(wc -c < "$_f")))
+  done <<EOF_IF
+$1
+EOF_IF
+  [ "$_if_total" -le "${INLINE_MAX:-60000}" ] || return 1
+  while IFS= read -r _f; do
+    [ -n "$_f" ] || continue
+    printf '\n===== FILE: %s =====\n' "$_f"; cat "$_f"; printf '\n===== END FILE: %s =====\n' "$_f"
+  done <<EOF_IF
+$1
+EOF_IF
+}
