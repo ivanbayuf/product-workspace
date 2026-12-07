@@ -165,7 +165,7 @@ Parked step saves: original inputs + file hashes, partial outputs (finished work
 ## 6. Standing rules
 
 1. Fallback order: the step's §3 or `Bug triage` list sets the order; only where no list is given: agy Claude (`agy-sonnet`/`agy-opus`) → agy Gemini → `claude`/`claude-opus`. Gemini = `agy-neon` on read-only steps, `agy` on `--edit` steps (`agy-neon` is read-only). ★ never drops below Opus. Otherwise fallbacks never go down unless user chooses.
-2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus` = Claude family; `agy`, `agy-med`, `agy-neon` = Gemini family; skip a family if it wrote the work).
+2. Critics/fallbacks never check own work; author check compares model families (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus` = Claude family; `agy`, `agy-med`, `agy-neon`, `gem-app` = Gemini family; skip a family if it wrote the work).
 3. Model after swarm checks original evidence, not just swarm output.
 4. Opus (`agy-opus`, `claude-opus`) runs only on ★ steps and Big UX #1 research; `agy-opus` `--edit` only on ★; `agy-sonnet` may `--edit`. Before asking or escalating to Opus (`★`), finish non-Opus checks/rounds and batch all unresolved questions and evidence into one Opus pass.
 5. Raw interviews go to paid models only (`Data rule`; all §1 models are paid).

@@ -13,3 +13,7 @@
 - Found: VPS `gemini-app quota` AI Pro; `ask` returned OK, exit 0
 - Next: Ivan reviews PR; after merge Hermes pulls main
 - Status: in review
+
+## 2026-12-07 21:30 · dev · claude-opus-5-5 · review fixes
+- Did: SKILL.md §6 #2 adds gem-app to the Gemini family (it is Neon, so it must not review agy-neon's work); AGENTS.md rule 7 data rule lists gem-app to match SKILL.md.
+- Status: in review
