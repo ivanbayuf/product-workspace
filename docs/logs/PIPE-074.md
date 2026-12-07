@@ -7,3 +7,9 @@
 - Decided: Ivan: gem-app may take raw research like agy*; stealth over volume (no tools, no web)
 - Next: Ivan reviews PR; raise GEM_APP_DAILY_CAP to 60 after a clean week (~2026-12-14)
 - Status: in review
+
+## 2026-12-07 21:00 · dev · claude-opus-5-5 · gem-app on Hermes too
+- Did: Hermes VPS gets its own bot account (2nd family member): gemini-app-cli@0.1.4 installed and signed in by Ivan (login --remote --accept-terms), auth dir chmod 700; SKILL.md §1 + models.env note "one bot account per machine". No delegate change: it already uses gem-app wherever gemini-app is installed.
+- Found: VPS `gemini-app quota` AI Pro; `ask` returned OK, exit 0
+- Next: Ivan reviews PR; after merge Hermes pulls main
+- Status: in review
