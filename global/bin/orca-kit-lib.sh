@@ -501,7 +501,16 @@ EOF_INS
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     gem-app)
-      # One plain question with the inputs attached: no tool loop, no web search (fewer, human-like requests; PIPE-074).
+      # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
+      # Web steps (GEM_SEARCH=1, set by delegate): one `search` request, inputs piped in as text.
+      if [ "${GEM_SEARCH:-0}" = 1 ]; then
+        gcat=""
+        while IFS= read -r gi; do [ -f "$gi" ] && [ ! -L "$gi" ] && gcat="$gcat '$(sq "$gi")'"; done <<EOF_GEMS
+$ins_arg
+EOF_GEMS
+        if [ -n "$gcat" ]; then echo "cat$gcat | gemini-app search $p > '$q_out'"; else echo "gemini-app search $p < /dev/null > '$q_out'"; fi
+        return 0
+      fi
       gf=""
       while IFS= read -r gi; do
         [ -f "$gi" ] && [ ! -L "$gi" ] || continue

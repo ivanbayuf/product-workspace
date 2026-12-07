@@ -1456,6 +1456,9 @@ d69c="$(new_case 69c)"; plan "$d69c" "temp:x" agy-neon
 gem_run "$d69c" "$NOW" agy-neon "review it" --out out/c69c.md --task C69C --fallback "claude"
 d69d="$(new_case 69d)"; plan "$d69d" "temp:x" agy-neon
 gem_run "$d69d" "$NOW" agy-neon "Search the web for competitors" --out out/c69d.md --task C69D --in in69.md --fallback "claude"
+d69j="$(new_case 69j)"; plan "$d69j" "temp:x" agy-neon
+gem_run "$d69j" "$NOW" agy-neon "Search the web for competitors" --out out/c69j.md --task C69J --in in69.png --fallback "claude"
+cmd69s="$(GEM_SEARCH=1 KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null "'"$SB/repo/in69.md"'"')"
 d69e="$(new_case 69e)"; plan "$d69e" "temp:x" agy-neon
 GEM_APP_DAILY_CAP=0 gem_run "$d69e" "$NOW" agy-neon "review it" --out out/c69e.md --task C69E --in in69.md --fallback "claude"
 d69f="$(new_case 69f)"; plan "$d69f" "temp:x" agy-neon; plan "$d69f" "temp:Error: Not signed in to Google Gemini." gem-app
@@ -1470,7 +1473,9 @@ ck "gem-app answered" 0 "$st69a"
 ck_has "second call within 60s skips gem-app (pacing)" "pacing" "$out69a2"
 ck "edit step: no gem-app" "agy agy claude" "$(calls_of "$d69b")"
 ck "no --in files: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69c")"
-ck "web search step: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69d")"
+ck "web search step: gem-app via search" "agy-neon agy-neon gem-app" "$(calls_of "$d69d")"
+ck "web step with image: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69j")"
+ck_has "web step pipes inputs into gemini-app search" "cat '$SB/repo/in69.md' | gemini-app search" "$cmd69s"
 ck_has "daily cap skips gem-app" "daily cap reached" "$(cat "$d69e/stdout")"
 ck "daily cap blocks gem-app" 1 "$(block_has "$d69e" gem-app && echo 1 || echo 0)"
 ck "warning: gem-app not retried, claude runs" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69f")"

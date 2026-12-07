@@ -22,3 +22,8 @@
 - Found: `critique` runs critics directly (not via delegate), so `critique --swap/--only gem-app` would skip pacing and the daily cap. swarm calls delegate per alias (no agy in list, so no gem); review-round fixer is --edit (no gem).
 - Did: critique skips gem-app with a note; test-paperwork case added (32/0).
 - Status: in review
+
+## 2026-12-07 22:30 · dev · claude-opus-5-5 · web steps + cap 60
+- Did: web steps (--web or "search the web") now get gem-app via one `gemini-app search` call, inputs piped as text (skipped with images or >60 KB inputs); daily cap 20 → 60 (Ivan: fallback only). SKILL.md §4 line updated.
+- Found: fallback tests 393/0 (case 69: web step uses search, image web step skips); live `gemini-app search` with piped input returned 2 apps with source links.
+- Status: in review

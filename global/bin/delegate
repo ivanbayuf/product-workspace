@@ -99,18 +99,31 @@ if [ "$web" -eq 1 ]; then
 fi
 
 # gem-app (PIPE-074): Gemini app quota on a separate bot account, used as quietly as a person would.
-# Read-only steps with input files and no web search get it right after the last agy model; never on ★, never when
-# gemini-app is not installed (Hermes). An explicit gem-app on a step it cannot do is dropped the same way.
+# Read-only steps with input files, or web steps (via `gemini-app search`), get it right after the last agy model;
+# never on ★, never where gemini-app is not installed. An explicit gem-app on a step it cannot do is dropped the same way.
 gem_ok=1; gem_why=""
 command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not installed"; }
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
 [ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
-gem_in=0; while IFS= read -r gi; do [ -f "$gi" ] && gem_in=1; done <<EOF_GEMIN
+gem_in=0; gem_bytes=0; gem_img=0
+while IFS= read -r gi; do
+  [ -f "$gi" ] || continue; gem_in=1; gem_bytes=$(( gem_bytes + $(wc -c < "$gi") ))
+  case "$(printf '%s' "$gi" | tr 'A-Z' 'a-z')" in *.png|*.jpg|*.jpeg|*.webp|*.gif) gem_img=1 ;; esac
+done <<EOF_GEMIN
 $ins_nl
 EOF_GEMIN
-[ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
-if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse'; then gem_ok=0; gem_why="step needs web search"; fi
+# Web steps use `gemini-app search` (one Google-grounded request, like the Gemini app): inputs go in as text on
+# stdin (CLI limit 64 KB, no images). Non-web steps need input files, since gem-app cannot read the repo itself.
+GEM_SEARCH=0
+if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse'; then
+  GEM_SEARCH=1
+  [ "$gem_img" -eq 0 ] || { gem_ok=0; gem_why="web step with images"; }
+  [ "$gem_bytes" -le 60000 ] || { gem_ok=0; gem_why="web step inputs over 60 KB"; }
+else
+  [ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
+fi
+export GEM_SEARCH
 if [ "$gem_ok" -eq 1 ]; then
   case " $a $fbl " in
     *" gem-app "*) ;;
@@ -448,9 +461,9 @@ gem_skip() { A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model gem-app)"; A_ERR=""; A_FA
 gem_guard() {
   mkdir -p "$KIT_HOME/locks"
   gcf="$KIT_HOME/gem-app-calls-$(date +%Y%m%d)"; gn="$(cat "$gcf" 2>/dev/null || echo 0)"
-  if [ "$gn" -ge "${GEM_APP_DAILY_CAP:-20}" ]; then
+  if [ "$gn" -ge "${GEM_APP_DAILY_CAP:-60}" ]; then
     block_set gem-app "$(date -j -v+1d -v0H -v0M -v0S +%s 2>/dev/null || date -d 'tomorrow 00:00' +%s)" none
-    gem_skip "gem-app daily cap reached (${GEM_APP_DAILY_CAP:-20} calls); blocked until midnight"; return 1
+    gem_skip "gem-app daily cap reached (${GEM_APP_DAILY_CAP:-60} calls); blocked until midnight"; return 1
   fi
   glast="$(cat "$KIT_HOME/gem-app-last" 2>/dev/null || echo 0)"; gwait=$(( glast + ${GEM_APP_MIN_GAP:-60} - $(date +%s) ))
   if [ "$gwait" -gt 0 ]; then gem_skip "gem-app used ${GEM_APP_MIN_GAP:-60}s ago or less (pacing; free in ${gwait}s)"; return 1; fi
