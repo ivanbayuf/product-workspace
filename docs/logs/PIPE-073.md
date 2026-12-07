@@ -8,3 +8,11 @@
 - Next: Ivan reviews PR
 - Status: in review
 - Conflict pass: Small tasks vs UX #1 Small (research → #1); codex override covers all PRD/UX fix; Bug routing limited to UI/code (doc changes → fix); FigCraft rule overrides the figcraft-heartbreak-app skill MCP read path.
+
+## 2026-12-07 18:50 · dev · claude-opus-5-5 · merged
+- Read: PR #79
+- Did: merged to main, pulled Mac main (no souls.json/app-AGENTS.md change, soulgen not needed)
+- Found: paperwork test passes; figcraft-snapshot tested on Screen Moodboard (205 PNGs, 24s)
+- Decided: Ivan approved merge
+- Next: Hermes pulls PIPE-073
+- Status: done
