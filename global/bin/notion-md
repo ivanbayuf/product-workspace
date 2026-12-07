@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""notion-md: pull readable text out of a saved Notion MCP tool-output file (read-only).
+
+Usage:
+  notion-md <tool-output.json> [--out file.md]
+
+Handles the two shapes Notion MCP results take:
+  - a page fetch ({"markdown": ...}): prints the page markdown (warns if truncated);
+  - a search/list ({"results": [...]}): prints one line per result: title · id · last edited · url.
+Use it instead of hand-written python to read Notion results; never writes to Notion.
+"""
+import json, sys
+
+
+def title_of(r):
+    for v in (r.get("properties") or {}).values():
+        if isinstance(v, dict) and v.get("type") == "title":
+            return "".join(t.get("plain_text", "") for t in v.get("title", [])) or "(untitled)"
+    t = r.get("title")
+    if isinstance(t, list):
+        return "".join(x.get("plain_text", "") for x in t) or "(untitled)"
+    return t or "(untitled)"
+
+
+def render(d):
+    if isinstance(d, dict) and isinstance(d.get("markdown"), str):
+        out = d["markdown"]
+        if d.get("truncated"):
+            out += "\n\n[notion-md: Notion says this page is TRUNCATED; fetch the missing blocks before relying on it]\n"
+        return out
+    if isinstance(d, dict) and isinstance(d.get("results"), list):
+        lines = []
+        for r in d["results"]:
+            lines.append(" · ".join(str(x) for x in (title_of(r), r.get("id", ""), r.get("last_edited_time", ""), r.get("url", ""))))
+        if d.get("has_more"):
+            lines.append(f"[notion-md: more results; next_cursor={d.get('next_cursor')}]")
+        return "\n".join(lines) + "\n"
+    raise ValueError("not a Notion page or result list (no 'markdown' or 'results' key)")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__); return 0 if argv else 2
+    out = None
+    if "--out" in argv:
+        i = argv.index("--out"); out = argv[i + 1]; argv = argv[:i] + argv[i + 2:]
+    try:
+        d = json.load(open(argv[0], encoding="utf-8"))
+        text = render(d)
+    except (OSError, ValueError) as e:
+        print(f"notion-md: {e}", file=sys.stderr); return 1
+    if out:
+        open(out, "w", encoding="utf-8").write(text); print(f"✓ wrote {out} ({len(text)} chars)")
+    else:
+        try:
+            sys.stdout.write(text)
+        except BrokenPipeError:  # e.g. piped into head
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

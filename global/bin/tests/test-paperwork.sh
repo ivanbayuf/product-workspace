@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Offline tests for PIPE-067: delegate summary block + READ FULL, critique READ FULL, swarm, review-round, notion-md.
+set -u
+WT="$(cd "$(dirname "$0")/../../.." && pwd)"; BIN="$WT/global/bin"
+SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
+PASS=0; FAIL=0
+ck()  { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "  ok   $1"; else FAIL=$((FAIL+1)); echo "  FAIL $1 (want '$2' got '$3')"; fi; }
+has() { case "$3" in *"$2"*) PASS=$((PASS+1)); echo "  ok   $1";; *) FAIL=$((FAIL+1)); echo "  FAIL $1 (missing '$2')"; echo "$3" | tail -5;; esac; }
+cat > "$SB/stub.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"; echo "$a" >> "$STUB_CALLS"
+mode="$(cat "$STUB_PLAN/$a" 2>/dev/null || echo done)"
+case "$mode" in
+  fail) echo "stub: forced failure" >&2; exit 1 ;;
+  nosum) printf 'Body only.\n===END===\n' > "$out" ;;
+  open) printf 'Body.\n===SUMMARY===\nSTATUS: done\nGIST: did it\nNEEDS IVAN: no\nOPEN: one risky bit\n===END===\n' > "$out" ;;
+  critpass) printf '## Issues\n[FOLLOW-UP] · minor\nVERDICT: pass\n===END===\n' > "$out" ;;
+  critfail) printf '## Issues\n[BLOCKING] · wrong claim\nVERDICT: fail\n===END===\n' > "$out" ;;
+  *) printf 'Body from %s.\n===SUMMARY===\nSTATUS: done\nGIST: wrote the thing\nNEEDS IVAN: no\nOPEN: none\n===END===\n' "$a" > "$out" ;;
+esac
+EOS
+chmod +x "$SB/stub.sh"
+mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/ux" "$SB/plan" && (cd "$SB/repo" && git init -q)
+export DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" STUB_PLAN="$SB/plan" KIT_HOME="$SB/kit" DELEGATE_TIMEOUT=20 ORCA_AGENT_SESSION_ID=test
+unset ORCA_KIT_HOME
+mkdir -p "$SB/kit" && cp "$WT/global/config/models.env" "$SB/kit/models.env"
+cd "$SB/repo"
+
+echo "delegate summary"
+o="$("$BIN/delegate" luna-oc "do x" --out out/a.md --task T1 2>&1)"
+has "prints READ FULL: no on clean done" "READ FULL: no" "$o"
+has "prints the gist" "GIST: wrote the thing" "$o"
+ck "summary cut from deliverable" 0 "$(grep -c SUMMARY out/a.md)"
+has "deliverable body kept" "Body from luna-oc." "$(cat out/a.md)"
+echo open > "$SB/plan/luna-oc"; o="$("$BIN/delegate" luna-oc "do y" --out out/b.md --task T1 2>&1)"
+has "open items force full read" "READ FULL: yes (open items)" "$o"
+echo nosum > "$SB/plan/luna-oc"; o="$("$BIN/delegate" luna-oc "do z" --out out/c.md --task T1 2>&1)"
+has "missing summary forces full read" "READ FULL: yes (no summary block)" "$o"
+rm "$SB/plan/luna-oc"
+
+echo "critique READ FULL"
+printf 'draft\n' > docs/ux/d.md
+echo critpass > "$SB/plan/hy4-flash"; echo critpass > "$SB/plan/glm-flash"
+o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
+has "pass -> READ FULL: no" "READ FULL: no (pass" "$o"
+echo critfail > "$SB/plan/hy4-flash"
+o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
+has "fail -> READ FULL: yes" "READ FULL: yes (blocking issues)" "$o"
+
+echo "swarm"
+rm -f "$SB/plan/"*; echo fail > "$SB/plan/glm-flash"
+o="$("$BIN/swarm" "extract insights" --aliases "hy4-flash luna-oc glm-flash" --out docs/ux/sw.md --task T3 --role ux 2>&1)"; st=$?
+ck "2 of 3 ok -> exit 0" 0 "$st"
+ck "merged file has 2 sources" 2 "$(grep -c '^## Source:' docs/ux/sw.md)"
+has "failed alias reported" "✗ glm-flash" "$o"
+echo fail > "$SB/plan/luna-oc"
+o="$("$BIN/swarm" "extract" --aliases "hy4-flash luna-oc glm-flash" --out docs/ux/sw2.md --task T3 --role ux 2>&1)"; st=$?
+ck "1 of 3 ok -> exit 1" 1 "$st"
+
+echo "review-round"
+rm -f "$SB/plan/"*; printf '[BLOCKING] · wrong claim\nVERDICT: fail\n' > docs/ux/crit.md
+echo critpass > "$SB/plan/hy4-flash"; echo critpass > "$SB/plan/glm-flash"
+: > "$SB/calls"
+o="$("$BIN/review-round" docs/ux/d.md --critique docs/ux/crit.md --fixer agy-sonnet --task T4 --role ux 2>&1)"; st=$?
+ck "round 2 exits 0" 0 "$st"
+ck "fixer then 2 critics ran" "agy-sonnet glm-flash hy4-flash" "$(sort "$SB/calls" | tr '\n' ' ' | sed 's/ $//')"
+has "re-review verdict printed" "verdict: pass" "$o"
+printf 'VERDICT: pass\n' > docs/ux/crit2.md
+o="$("$BIN/review-round" docs/ux/d.md --critique docs/ux/crit2.md --fixer agy-sonnet --task T4 2>&1)"; st=$?
+ck "no blocking -> refuses" 1 "$st"
+
+echo "notion-md"
+printf '{"object":"page","markdown":"# Hi\\nbody","truncated":true}' > "$SB/p.json"
+has "page markdown" "# Hi" "$("$BIN/notion-md" "$SB/p.json")"
+has "truncated warning" "TRUNCATED" "$("$BIN/notion-md" "$SB/p.json")"
+printf '{"results":[{"id":"x1","url":"u","last_edited_time":"t","properties":{"Name":{"type":"title","title":[{"plain_text":"Page A"}]}}}],"has_more":false}' > "$SB/r.json"
+has "result line" "Page A · x1 · t · u" "$("$BIN/notion-md" "$SB/r.json")"
+"$BIN/notion-md" "$SB/calls" >/dev/null 2>&1; ck "non-Notion file -> exit 1" 1 $?
+
+echo "checks passed: $PASS, failed: $FAIL"
+[ "$FAIL" -eq 0 ] && echo "ALL CASES PASS" || { echo "FAILURES PRESENT"; exit 1; }

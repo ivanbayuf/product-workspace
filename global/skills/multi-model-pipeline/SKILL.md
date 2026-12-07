@@ -125,6 +125,8 @@ Small new features: `glm-flash` builds + Step 2 fix loop (fallback `agy → agy-
 
 Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus`) via `delegate` pass §3 fallback list verbatim as `--fallback "<space-separated aliases>"` (no `→`/notes/flags; never reordered/invented), + `--star` on ★. `delegate --web` works with `claude`/`claude-opus` and agy models (agy search with their own tools; `--web` turns on Claude web tools for any `claude` fallback and the `--redacted` guard); fallbacks may mix both.
 
+**Worker results (PIPE-067; summary-only reads and `review-round` are an Orca trial: Hermes keeps reading full files and running round 2 by hand until Ivan enables them):** every `delegate` run prints a `SUMMARY` (status, gist, needs Ivan, open) and `READ FULL: yes|no`; `critique` prints `READ FULL` per critic. `READ FULL: no` → move to the next step on the summary alone. `READ FULL: yes` → read the full file before deciding. Always read the full file when you show Ivan content, or when he asks about, discusses or challenges a step's results; never answer him from the summary. Fixed steps run as one call: swarm steps (Product #1, UX #2) via `swarm "<instr>" --aliases "<§3 swarm aliases>" --out <merged.md> --task <id> --role <r> --in ...`; a round-1 critique fail on a single-file draft via `review-round <draft> --critique <failed critique> --fixer <§3 author alias> --task <id> --role <r> --fallback "<§3 list>"` (Dev diffs stay manual); Notion MCP results are read with `notion-md <tool-output file> [--out f]`, never hand-written parsing.
+
 ## 4. Fallbacks
 
 **Default after "go" (§6 #11):** pick recommended model (first in step's fallback list not failed and not author), report switch in 1 line.

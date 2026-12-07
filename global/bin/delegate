@@ -187,6 +187,11 @@ $rules
 Never invent facts, sources, users, or numbers. Mark unknowns as unknown.
 Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read.
 If you cannot open an input, or cannot do the step, do not guess and do not answer from the instructions alone: say in 1-3 sentences what you could not do and why, and finish with a last line containing exactly ===FAILED=== instead.
+Before that last line, add a short summary for the pipeline (it is cut from your deliverable): one line exactly ===SUMMARY===, then exactly these four lines:
+STATUS: done | partial | fail
+GIST: 3-5 sentences on what you found or changed, in plain words
+NEEDS IVAN: no | yes: <the decision or question for Ivan>
+OPEN: none | <only what the next step or Ivan must act on: a gap that blocks, a risky change, a part not done> (general caveats and unknowns already marked in the deliverable are not OPEN)
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
 EOP
 
@@ -545,12 +550,47 @@ quota_block_reset() {
   printf '%s\n' "$q_reset"
 }
 
+# PIPE-067: cut the worker's ===SUMMARY=== block out of the deliverable and print it with a READ FULL flag.
+# READ FULL: yes whenever the block is missing, STATUS isn't done, NEEDS IVAN isn't no, or OPEN isn't none.
+summary_report() {
+  python3 - "$1" <<'PYEOF'
+import re, sys
+p = sys.argv[1]
+try:
+    body = open(p, encoding="utf-8").read()
+except OSError:
+    sys.exit(0)
+m = re.search(r"^[ \t]*===SUMMARY===[ \t]*$", body, re.M)
+if not m:
+    print("SUMMARY: missing\nREAD FULL: yes (no summary block)")
+    sys.exit(0)
+block = body[m.end():].strip()
+open(p, "w", encoding="utf-8").write(body[:m.start()].rstrip() + "\n")
+f = {}
+for line in block.splitlines():
+    k, _, v = line.partition(":")
+    if k.strip().upper() in ("STATUS", "GIST", "NEEDS IVAN", "OPEN"):
+        f[k.strip().upper()] = v.strip()
+    elif f and line.strip():
+        last = list(f)[-1]; f[last] += " " + line.strip()
+why = []
+if f.get("STATUS", "").lower().split()[:1] != ["done"]: why.append("status " + (f.get("STATUS") or "missing"))
+if not f.get("NEEDS IVAN", "").lower().startswith("no"): why.append("needs Ivan")
+if f.get("OPEN", "").lower().rstrip(".") not in ("none", "nothing", "-"): why.append("open items")
+print("SUMMARY:")
+for k in ("STATUS", "GIST", "NEEDS IVAN", "OPEN"):
+    print(f"  {k}: {f.get(k, '(missing)')}")
+print("READ FULL: " + ("yes (" + ", ".join(why) + ")" if why else "no (done, nothing open, nothing for Ivan)"))
+PYEOF
+}
+
 # No --fallback: unchanged single-model behavior, no automatic switching.
 if [ -z "$fbl" ]; then
   attempt_run "$a" "$outabs"
   export LOG_MODEL="$A_ACTUAL"
   if [ -z "$A_FAIL" ]; then
     echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
+    summary_report "$outabs"
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
       "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
@@ -630,6 +670,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       mv "$tmp" "$outabs"
       export LOG_MODEL="$A_ACTUAL"
       echo "✓ $m done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
+      summary_report "$outabs"
       append_log "$log" "$r (delegated)" "$m" "$short" "$readlist" \
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
