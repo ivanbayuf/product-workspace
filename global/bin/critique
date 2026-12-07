@@ -132,7 +132,8 @@ EOF
   errlog="$KIT_HOME/runs/$cstamp-critique.err"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
   else cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog")" || { rm -f "$out"; echo "skip: no headless mode for '$c'"; continue; }; fi
-  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" ) 2>"$errlog" &
+  watch=""; case "$c" in agy*) watch="$out" ;; esac  # agy --print can hang after its answer (PIPE-072)
+  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" "$watch" ) 2>"$errlog" &
   pids="$pids $!"; outs+=("$c=$out"); runlogs+=("$runlog"); errlogs+=("$errlog")
   echo "▶ $c → ${out#$root/}"
 done

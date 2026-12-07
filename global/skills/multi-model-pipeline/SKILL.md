@@ -133,7 +133,8 @@ Bots: CLI workers (`codex`, `claude`, `agy`, `agy-neon`, `agy-sonnet`, `agy-opus
 
 **With `--fallback`:**
 - Quota/limit: save per-pool "blocked until" note (parsed reset time, cap 30m), use next model; retry original & clear note once time passes. Pools: `agy-gemini` (`agy`, `agy-med`, `agy-neon`), `agy-claude` (`agy-sonnet`, `agy-opus`).
-- Temporary error (timeout/overload/5xx): retry once, then next model for that call.
+- Temporary error (overload/5xx): retry once, then next model for that call. Timeout: no retry, next model. While a next model is left, each model keeps back half the remaining `--timeout` (max 300s) for it; a step that needs one model for longer passes a bigger `--timeout`.
+- Read-only steps run workers in plan mode (no commands). A step that must run commands or tests (build, e2e, smoke test) uses `--edit`.
 - Guards: ★ never drops below Opus (`agy-opus`, `claude-opus`); ask if none left. Log and report every switch (either direction); never ask.
 - `--fallback` validation: `agy-neon` is **read-only** (rejected on `--edit`); never put `agy-neon` in fix/build `--fallback` (use `agy → agy-sonnet`, or `agy-sonnet`). Piped via `tail`, rejected-fallback exits 0: check task log, never exit code alone.
 

@@ -18,16 +18,27 @@ die() { echo "error: $*" >&2; exit 1; }
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 
-# run_limited <seconds> "<command string>"
+# run_limited <seconds> "<command string>" [watch-file]
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
+# With a watch file, it also stops the group (exit 0) once that file ends with a finish marker and stops growing.
 # Uses perl, which every Mac has (macOS has no `timeout` command). It execs: call it only inside a ( subshell ).
-run_limited() {
-  exec perl -e 'my ($t,$c)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
+run_limited() { # <secs> <cmd> [watch-file]
+  exec perl -MPOSIX=:sys_wait_h -e 'my ($t,$c,$f)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
     if(!$p){ setpgrp(0,0); exec("bash","-c",$c); exit 127 }
-    $SIG{ALRM}=sub{ kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit 142 };
+    sub stop { kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit $_[0] }
     # Killed by the caller (e.g. a shell-tool timeout): stop the model too, never leave it running unseen (PIPE-071).
-    $SIG{TERM}=$SIG{INT}=$SIG{HUP}=sub{ kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit 143 };
-    alarm $t; waitpid($p,0); my $s=$?; exit(($s & 127) ? 128+($s & 127) : ($s >> 8));' "$1" "$2"
+    $SIG{TERM}=$SIG{INT}=$SIG{HUP}=sub{ stop(143) };
+    my $end=time+$t; my ($sz,$at)=(-1,time);
+    while(1){
+      if(waitpid($p,WNOHANG)==$p){ my $s=$?; exit(($s & 127) ? 128+($s & 127) : ($s >> 8)) }
+      stop(142) if time>=$end;
+      # Watch file: a finish marker near the end and no growth for 5s means the answer is done; stop a process that hangs on (PIPE-072).
+      if(length $f){ my $n=-s $f; $n=-1 unless defined $n;
+        if($n!=$sz){ ($sz,$at)=($n,time) }
+        elsif($n>0 && time-$at>=5 && open(my $h,"<",$f)){ seek($h,-800,2) or seek($h,0,0); local $/; my $tail=<$h>; close $h; stop(0) if $tail=~/^\s*===(END|FAILED)===\s*$/m }
+      }
+      select(undef,undef,undef,0.5);
+    }' "$1" "$2" "${3:-}"
 }
 
 repo_root() { git rev-parse --show-toplevel 2>/dev/null || pwd; }
