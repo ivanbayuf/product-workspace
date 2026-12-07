@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""war-room-round: run one War Room round (or the final "solution") in one call.
+
+Usage:
+  war-room-round <run_dir> "<topic or challenge>"     # round 1 if run_dir has no rounds yet, else next round
+  war-room-round <run_dir> "<challenge>" --fresh      # "fresh eyes": only the topic + this challenge, no earlier reply
+  war-room-round <run_dir> --solution                 # final write-up from all round replies
+Options: --deep (deep_mode debaters) · --a/--b/--synth <alias> (override one model, e.g. its fallback)
+
+Models, lengths and fallbacks come from the settings block in global/bots/war-room.md.
+Files in <run_dir>/context/ are passed to every model every round; <run_dir>/decisions.md
+(agreed terms and settled points) is kept up to date by the synthesizer and passed every round.
+Prints the reply to send Ivan on stdout. Exit 0 ok, 2 usage, 3 a model failed twice (message says
+which and its fallback; rerun with --a/--b/--synth <fallback>).
+"""
+import json, os, random, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
+DECISIONS_MARK = "---DECISIONS---"
+MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|luna|hydrogen|neon)\b", re.I)
+
+
+def die(msg, code=2):
+    print(f"war-room-round: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def settings():
+    text = SPEC.read_text(encoding="utf-8")
+    m = re.search(r"## Settings\s+```yaml\n(.*?)```", text, re.S)
+    if not m:
+        die(f"no settings block in {SPEC}")
+    s = {}
+    for line in m.group(1).splitlines():
+        line = line.split("#", 1)[0].rstrip()
+        if ":" in line:
+            k, v = line.split(":", 1)
+            s[k.strip()] = v.strip()
+    first = lambda v: v.split()[0]
+    deep = dict(re.findall(r"(debater_[ab])\s*=\s*([\w-]+)", s.get("deep_mode", "")))
+    fb = dict(re.findall(r"([\w-]+)\s*->\s*([\w-]+)", s.get("fallbacks", "")))
+    return {
+        "a": first(s["debater_a"]), "b": first(s["debater_b"]), "synth": first(s["synthesizer"]),
+        "deep_a": deep.get("debater_a"), "deep_b": deep.get("debater_b"),
+        "max_words": s.get("internal_answer_max_words", "600"),
+        "reply_words": s.get("round_reply_words", "400-600"),
+        "solution_words": s.get("solution_words", "700-900"),
+        "fallbacks": fb,
+    }
+
+
+CRITICAL = """Rules:
+- Be critical, never validate. Agreement must be earned with evidence; say what evidence.
+- Critical, not contrarian: disagree only with a concrete reason.
+- Ivan's challenge is a claim like any other: test it. If it is wrong, say so and why. Never agree just because he said it.
+- Don't accept the last answer by default; find what is weak in it.
+- Follow decisions.md (agreed terms and settled points) unless you give a concrete reason to reopen one.
+- No praise. Mark every substantive claim `based on ...` or `assumption`.
+- Max {max_words} words. Do not name any model."""
+
+WRITING = """How to write (Ivan reads this on his phone):
+- One voice ("we" / the answer). Never mention two answers, sides, models, or internal disagreements.
+- Answer first: the first 2 sentences give the answer.
+- Short paragraphs, one idea each, plain words, no jargon; explain any needed term.
+- No file names, row IDs or `based on`/`assumption` tags; say it naturally ("the studies show...", "this is a guess").
+- Use the terms in decisions.md; never older or superseded terms.
+- Bold the 2-3 key points.
+- When Ivan's challenge holds, say so plainly and show what it changed; when it doesn't, say why.
+- Mention what is still unsure only when there is real uncertainty.
+{tail}
+After the reply, write one line exactly {mark} and then the full updated decisions list: every agreed term, rule and settled point so far (from decisions.md plus anything settled this round), one per line, plain. Nothing else after it."""
+
+
+def delegate(run_dir, alias, instr, ins, out, task):
+    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task]
+    for f in ins:
+        cmd += ["--in", str(f)]
+    r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    ok = r.returncode == 0 and Path(out).exists() and Path(out).stat().st_size > 0
+    return ok, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
+
+
+def run_model(run_dir, alias, instr, ins, out, task, fb):
+    for attempt in (1, 2):  # one silent retry
+        if Path(out).exists():
+            Path(out).unlink()
+        ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}")
+        if ok:
+            return
+    die(f"{alias} failed twice ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
+        f"Ask Ivan, then rerun with the matching --a/--b/--synth <fallback>.", 3)
+
+
+def strip(text):
+    return MODEL_WORDS.sub("[model]", text)
+
+
+def parallel(jobs):
+    with ThreadPoolExecutor(len(jobs)) as ex:
+        for f in [ex.submit(*j) for j in jobs]:
+            f.result()
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    run_dir = Path(argv[0]).resolve()
+    rest = argv[1:]
+    flags = {"--fresh": False, "--deep": False, "--solution": False}
+    over = {}
+    text = None
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a in flags:
+            flags[a] = True
+        elif a in ("--a", "--b", "--synth"):
+            if i + 1 >= len(rest):
+                die(f"{a} needs an alias")
+            over[a[2:]] = rest[i + 1]
+            i += 1
+        elif a.startswith("--"):
+            die(f"unknown option {a}")
+        elif text is None:
+            text = a
+        else:
+            die("give the topic/challenge as one quoted argument")
+        i += 1
+    if not flags["--solution"] and not text:
+        die("missing topic/challenge text")
+
+    cfg = settings()
+    fb = cfg["fallbacks"]
+    a = over.get("a") or (cfg["deep_a"] if flags["--deep"] else cfg["a"])
+    b = over.get("b") or (cfg["deep_b"] if flags["--deep"] else cfg["b"])
+    synth = over.get("synth") or cfg["synth"]
+
+    # Scratch git repo so delegate logs stay here, never in a real repo.
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if not (run_dir / ".git").exists():
+        subprocess.run(["git", "init", "-q"], cwd=run_dir, check=True)
+    agents = run_dir / "AGENTS.md"
+    if not agents.exists():
+        agents.write_text("War Room scratch run: use only the files named in your step.\n")
+    (run_dir / "context").mkdir(exist_ok=True)
+    decisions = run_dir / "decisions.md"
+    if not decisions.exists():
+        decisions.write_text("(no decisions yet)\n")
+    state_f = run_dir / "state.json"
+    state = json.loads(state_f.read_text()) if state_f.exists() else {"rounds": 0, "mapping": {}}
+    context = sorted(p for p in (run_dir / "context").glob("*") if p.is_file())
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", run_dir.name)[:40]
+
+    def read_reply(path):
+        body = path.read_text(encoding="utf-8")
+        if DECISIONS_MARK in body:
+            reply, dec = body.split(DECISIONS_MARK, 1)
+            if dec.strip():
+                decisions.write_text(dec.strip() + "\n")
+            path.write_text(reply.rstrip() + "\n")
+            return reply.strip()
+        return body.strip()
+
+    if flags["--solution"]:
+        replies = sorted(run_dir.glob("round-*/reply.md"), key=lambda p: int(p.parent.name.split("-")[1]))
+        if not replies:
+            die("no rounds yet")
+        out = run_dir / "solution.md"
+        tail = (f"Length: {cfg['solution_words']} words. Short bold labels: **Answer** · **Why** · "
+                "**What your challenges changed** · **Assumptions to test** (each with a quick test) · "
+                "**Next steps** (3-5, each with why). Self-contained: Ivan needs no follow-up for context. "
+                "End with one question.")
+        instr = ("You write the FINAL War Room solution for Ivan from the topic, every round reply (in order) "
+                 "and decisions.md. Read ONLY your --in files; do not read any task log.\n\n"
+                 + WRITING.format(tail=tail, mark=DECISIONS_MARK))
+        run_model(run_dir, synth, instr, [run_dir / "topic.md", decisions, *context, *replies], out,
+                  f"WR-{slug}-SOL", fb)
+        print(read_reply(out))
+        state["solution"] = str(out)
+        state_f.write_text(json.dumps(state, indent=2))
+        return 0
+
+    n = state["rounds"] + 1
+    rd = run_dir / f"round-{n}"
+    rd.mkdir(exist_ok=True)
+    if n == 1:
+        (run_dir / "topic.md").write_text(text.strip() + "\n")
+        task = "Answer Ivan's topic in topic.md independently."
+        base = [run_dir / "topic.md"]
+    else:
+        (rd / "challenge.md").write_text(text.strip() + "\n")
+        task = ("Ivan challenged the last answer: his challenge is in challenge.md. Answer it critically: "
+                "does it hold, partly hold, or not, and what should the answer be now.")
+        last = run_dir / f"round-{n - 1}" / "reply.md"
+        base = [run_dir / "topic.md", rd / "challenge.md"] + ([] if flags["--fresh"] or not last.exists() else [last])
+    ins = base + [decisions] + context
+    names = ", ".join(p.name for p in ins)
+    dinstr = (f"You are one of two independent debaters. {task} Read ONLY your --in files ({names}); "
+              "do not read any task log, other file or repo.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
+
+    # 1. Both debaters in parallel.
+    parallel([(run_model, run_dir, a, dinstr, ins, rd / "answer-a.md", f"WR-{slug}-{n}A", fb),
+              (run_model, run_dir, b, dinstr, ins, rd / "answer-b.md", f"WR-{slug}-{n}B", fb)])
+
+    # 2. Strip model names, relabel at random (mapping only in state.json).
+    order = ["a", "b"]
+    random.shuffle(order)
+    for label, src in zip(("1", "2"), order):
+        (rd / f"answer-{label}.md").write_text(strip((rd / f"answer-{src}.md").read_text(encoding="utf-8")))
+    state["mapping"][str(n)] = {"answer-1": order[0], "answer-2": order[1]}
+    synth_ins = [rd / "answer-1.md", rd / "answer-2.md"]
+
+    # 3. Round 1 only: blind cross-critique.
+    if n == 1:
+        alias_of = {"a": a, "b": b}
+        cinstr = ("Critique the answer in your --in file ({f}) only; do not read any task log or other file. "
+                  "Give at least 3 concrete weaknesses, the strongest case against its main point, and one fix "
+                  "each. No praise.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
+        jobs = []
+        for label, author in (("1", order[0]), ("2", order[1])):
+            other = "2" if label == "1" else "1"
+            jobs.append((run_model, run_dir, alias_of[author], cinstr.format(f=f"answer-{other}.md"),
+                         [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
+                         f"WR-{slug}-{n}C{other}", fb))
+        parallel(jobs)
+        for k in ("1", "2"):
+            (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))
+        synth_ins += [rd / "critique-of-1.md", rd / "critique-of-2.md"]
+
+    # 4. Synthesis: the reply Ivan reads.
+    extra = [p for p in base if p.name != "topic.md"]
+    tail = (f"Length: {cfg['reply_words']} words, no headings. End with one question, never a list.")
+    sinstr = ("You write the War Room reply for Ivan from the topic, "
+              + ("Ivan's challenge, the last reply, " if n > 1 else "")
+              + "the debaters' answers" + (" and critiques" if n == 1 else "")
+              + " and decisions.md. Read ONLY your --in files; do not read any task log.\n\n"
+              + WRITING.format(tail=tail, mark=DECISIONS_MARK))
+    run_model(run_dir, synth, sinstr, [run_dir / "topic.md", *extra, decisions, *context, *synth_ins],
+              rd / "reply.md", f"WR-{slug}-{n}S", fb)
+    reply = read_reply(rd / "reply.md")
+
+    state.update(rounds=n, mode="deep" if flags["--deep"] else "normal", run_dir=str(run_dir))
+    state_f.write_text(json.dumps(state, indent=2))
+    latest = run_dir.parent / "latest"
+    try:
+        if latest.is_symlink() or latest.exists():
+            latest.unlink()
+        latest.symlink_to(run_dir)
+    except OSError:
+        pass
+    print(reply)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
