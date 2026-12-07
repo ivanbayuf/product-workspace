@@ -7,3 +7,4 @@
 - Decided: —
 - Next: Ivan reviews PR
 - Status: in review
+- Conflict pass: Small tasks vs UX #1 Small (research → #1); codex override covers all PRD/UX fix; Bug routing limited to UI/code (doc changes → fix); FigCraft rule overrides the figcraft-heartbreak-app skill MCP read path.

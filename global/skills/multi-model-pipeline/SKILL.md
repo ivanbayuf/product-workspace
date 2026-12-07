@@ -53,7 +53,7 @@ Value Score (`Task Performance / Total Cost`) order: Cheap `ds-flash` (code), `h
 ∥ = parallel. Swarms = base pair + optional 3rd worker; `max-workers` (`models.env` in Orca) sets count (default 2). Exceptions: Dev #1 fixed pair (code/tests); UI #6 defaults 1 worker (optional 2nd `agy` on complex screens).
 Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` + screens; Dev → `code` + `review.md`.
 
-**Standing override (until `codex` resets ~2026-12-15 15:24):** non-PII/redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review) use `agy-neon` (`gemini-4-neon-high`); `Path B`/`fix` on unredacted PRD/UX docs use `luna-oc` (log `fallback: <alias> (standing, codex quota)`, no park/ask). After reset: try `codex` first (split Product #4/Dev #3 with `agy-neon`) and tell Ivan.
+**Standing override (until `codex` resets ~2026-12-15 15:24):** non-PII/redacted `codex` steps (`Product #4` PRD merge, `Dev #3` review) use `agy-neon` (`gemini-4-neon-high`); `Path B`/`fix` on PRD/UX docs use `luna-oc` (log `fallback: <alias> (standing, codex quota)`, no park/ask). After reset: try `codex` first (split Product #4/Dev #3 with `agy-neon`) and tell Ivan.
 
 ### Product (critical) → PRD.md
 | # | Role | Primary | Fallback list |
@@ -71,7 +71,7 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 - Small factual doc typos: fix yourself (§6 #11); decisions → "Open decisions" with options.
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
-Small tasks (new small research or a new doc only): `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves. Changing an existing Product/UX doc (reword, add a column or descriptions, restructure) is never a Small task: it is `fix` (§8, PIPE-073).
+Small tasks (a new small doc only; small research follows #1 `Small`): `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves. Changing an existing Product/UX doc (reword, add a column or descriptions, restructure) is never a Small task: it is `fix` (§8, PIPE-073).
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
 | 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: Opus side claude-opus → agy-opus → claude (approved drop to claude), Neon side fails → Opus side continues alone; every research model searches the web (Claude models via `--web --redacted`; agy models with their own search, no `--web`); if none left: ask |
@@ -198,7 +198,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 - Same feature: Product → UX → UI → Dev sequentially (each needs prior approval).
 - Parallel: independent work (Dev setup during Product, design system during UX research, different features/projects).
-- FigCraft (`.figcraft` files, PIPE-073), every role: a step that needs design content gets it exported by the Orca orchestrator with `figcraft-snapshot <file> "<page>" docs/<role>/<topic>-<date>/` (no `delegate`; PNG per frame or per screenshot on tall boards, `content.json` with text and comments, each comment naming its PNG), committed and pushed so Hermes sees the same files; pass them as `--in` to the step's usual §3 models, using only image-reading models (`claude`, `agy*`) when PNGs matter. Editing the `.figcraft` file itself: `delegate claude --edit` only (only `claude` has the FigCraft MCP; plan mode blocks it). Never probe other aliases for FigCraft.
+- FigCraft (`.figcraft` files, PIPE-073), every role: a step that needs design content gets it exported by the Orca orchestrator with `figcraft-snapshot <file> "<page>" docs/<role>/<topic>-<date>/` (no `delegate`; PNG per frame or per screenshot on tall boards, `content.json` with text and comments, each comment naming its PNG), committed and pushed so Hermes sees the same files; pass them as `--in` to the step's usual §3 models, using only image-reading models (`claude`, `agy*`) when PNGs matter. Editing the `.figcraft` file itself: `delegate claude --edit` only (only `claude` has the FigCraft MCP; plan mode blocks it). Never probe other aliases for FigCraft. This overrides the `figcraft-heartbreak-app` skill's MCP path for pipeline reads (that skill is for direct Claude editing sessions).
 
 ## 7. Run log
 
@@ -225,7 +225,7 @@ Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `refere
 - `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs (any change to an existing Product/UX doc: reword, add a column or descriptions, restructure) → `codex`, one pass (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `agy → claude`). Change only what asked, show diff, user approves/rejects.
 - Uncommanded problem report: propose entry via `references/re-entry-maps.md`.
 
-**Bug routing — one rule.** `state.json` phase sets only WHO owns a defect (`ui.*` → UI bot, `dev.*` → Dev bot; no phase → UI visual, Dev behaviour). `Bug triage` ALWAYS picks the model for any existing-file defect/tweak in any phase; §3 tables (Dev #2, UI #6, "Small tasks") and user/profile preferences never pick a bug's model/tier.
+**Bug routing — one rule.** `state.json` phase sets only WHO owns a defect (`ui.*` → UI bot, `dev.*` → Dev bot; no phase → UI visual, Dev behaviour). `Bug triage` ALWAYS picks the model for any existing UI/code defect/tweak in any phase (changes to existing Product/UX docs follow `fix` routing above); §3 tables (Dev #2, UI #6, "Small tasks") and user/profile preferences never pick a bug's model/tier.
 
 **product-workspace routing:** follow `references/bug-fix-pipeline.md` (triage → 1 edit+verify run incl. broken tests → 1 read-only review → report; every tier reviewed, incl. new scripts/tools; never §3 Dev build swarm or spec file):
 - Start from a product-workspace tab in a worktree off `main`, never from an app workspace tab; `delegate --edit` refuses the main checkout on `main` and fails a step that changes it from another repo.
