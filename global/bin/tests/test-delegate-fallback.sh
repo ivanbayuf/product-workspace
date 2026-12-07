@@ -1131,15 +1131,15 @@ rm -rf "$SB/repo/.scratch"
 begin_case 56 "DEEPSEEK-002: refuse --in for /, \$HOME, and .env folders; suggest in-repo copy and accept it"
 ck "root --in exits non-zero" 1 "$st_56a"
 ck "root --in never calls model" "" "$(calls_of "$d56a")"
-ck_has "root refusal names / and reason root" "refusing --in /: granted folder / is root; copy the needed file to $SB/repo/.scratch/in/<file-you-need> and pass $SB/repo/.scratch/in/<file-you-need> instead" "$(cat "$d56a/stderr")"
+ck_has "root refusal names / and reason root" "refusing --in /: granted folder / is root; copy the needed file to $SB_REAL/.scratch/in/<file-you-need> and pass $SB_REAL/.scratch/in/<file-you-need> instead" "$(cat "$d56a/stderr")"
 ck "home --in exits non-zero" 1 "$st_56b"
 ck "home --in never calls model" "" "$(calls_of "$d56b")"
 ck_has "home refusal names path and reason home" "refusing --in $d56b/fake-home: granted folder " "$(cat "$d56b/stderr")"
-ck_has "home refusal suggests in-repo copy" " is home; copy the needed file to $SB/repo/.scratch/in/<file-you-need> and pass $SB/repo/.scratch/in/<file-you-need> instead" "$(cat "$d56b/stderr")"
+ck_has "home refusal suggests in-repo copy" " is home; copy the needed file to $SB_REAL/.scratch/in/<file-you-need> and pass $SB_REAL/.scratch/in/<file-you-need> instead" "$(cat "$d56b/stderr")"
 ck "env-dir --in exits non-zero" 1 "$st_56c"
 ck "env-dir --in never calls model" "" "$(calls_of "$d56c")"
 ck_has "env-dir refusal names path and reason contains .env" "refusing --in $d56c/env-dir/spec.md: granted folder " "$(cat "$d56c/stderr")"
-ck_has "env-dir refusal suggests concrete in-repo copy" " is contains .env; copy the needed file to $SB/repo/.scratch/in/spec.md and pass $SB/repo/.scratch/in/spec.md instead" "$(cat "$d56c/stderr")"
+ck_has "env-dir refusal suggests concrete in-repo copy" " is contains .env; copy the needed file to $SB_REAL/.scratch/in/spec.md and pass $SB_REAL/.scratch/in/spec.md instead" "$(cat "$d56c/stderr")"
 ck_no "env-dir refusal never leaks .env contents" "never_print_this" "$(cat "$d56c/stdout" "$d56c/stderr")"
 ck "suggested safe path exits 0" 0 "$st_56d"
 ck "suggested safe path calls ds-flash" "ds-flash" "$(calls_of "$d56d")"
@@ -1188,7 +1188,7 @@ ck "claude with --fallback ds-flash and external .env --in exits non-zero" 1 "$s
 ck "claude with --fallback ds-flash never calls model on refusal" "" "$(calls_of "$d57c")"
 ck "file under \$HOME ancestor exits non-zero" 1 "$st_57d"
 ck "file under \$HOME ancestor never calls model" "" "$(calls_of "$d57d")"
-ck_has "\$HOME ancestor refusal uses reason home and suggests safe copy" " is home; copy the needed file to $SB/repo/.scratch/in/top.txt and pass $SB/repo/.scratch/in/top.txt instead" "$(cat "$d57d/stderr")"
+ck_has "\$HOME ancestor refusal uses reason home and suggests safe copy" " is home; copy the needed file to $SB_REAL/.scratch/in/top.txt and pass $SB_REAL/.scratch/in/top.txt instead" "$(cat "$d57d/stderr")"
 end_case
 
 # 58 PIPE-050: every alias (OpenCode and non-OpenCode) receives external --in parent dir; read and edit modes for claude, codex, agy; no --add-dir without --in.
@@ -1202,6 +1202,7 @@ M_LUNA=opencode-go/luna-oc-1
 EOF
 printf 'spec\n' > "$d58/ext/spec.md"
 ext_dir_58="$(cd -P "$d58/ext" && pwd -P)"
+ext_first_58="$(cd -L "$d58/ext" && pwd)"  # first --add-dir is the path as given (differs from real path under a symlink)
 begin_case 58 "PIPE-050: all aliases get external --in parent dir; read/edit modes and empty --in"
 for al_58 in luna-oc ds-flash hy4-flash glm-flash glm; do
   cmd_58="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
@@ -1220,10 +1221,10 @@ cmd_58_ag_e="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headl
 ck_has "claude read uses --permission-mode plan" "--permission-mode plan" "$cmd_58_cl_r"
 ck_has "claude edit uses --permission-mode acceptEdits" "--permission-mode acceptEdits" "$cmd_58_cl_e"
 ck_has "claude edit has --add-dir" "--add-dir '$ext_dir_58'" "$cmd_58_cl_e"
-ck_has "codex read keeps --sandbox read-only before --add-dir" "--sandbox read-only --add-dir '$ext_dir_58'" "$cmd_58_cx_r"
-ck_has "codex edit keeps --sandbox workspace-write before --add-dir" "--sandbox workspace-write --add-dir '$ext_dir_58'" "$cmd_58_cx_e"
-ck_has "agy read uses --mode plan" "--mode plan --dangerously-skip-permissions --add-dir '$ext_dir_58'" "$cmd_58_ag_r"
-ck_has "agy edit uses --mode accept-edits" "--mode accept-edits --dangerously-skip-permissions --add-dir '$ext_dir_58'" "$cmd_58_ag_e"
+ck_has "codex read keeps --sandbox read-only before --add-dir" "--sandbox read-only --add-dir '$ext_first_58'" "$cmd_58_cx_r"
+ck_has "codex edit keeps --sandbox workspace-write before --add-dir" "--sandbox workspace-write --add-dir '$ext_first_58'" "$cmd_58_cx_e"
+ck_has "agy read uses --mode plan" "--mode plan --dangerously-skip-permissions --add-dir '$ext_first_58'" "$cmd_58_ag_r"
+ck_has "agy edit uses --mode accept-edits" "--mode accept-edits --dangerously-skip-permissions --add-dir '$ext_first_58'" "$cmd_58_ag_e"
 for al_58 in claude codex agy; do
   cmd_58_noin="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null')"
   ck_no "$al_58 without --in omits --add-dir" "--add-dir" "$cmd_58_noin"
@@ -1333,6 +1334,10 @@ printf 'answer cut off mid\n' > "$f64"; mk64b="$(perl "$CLEAN_64" "$f64" | sed -
 printf 'answer\n===END===\n%s\n' "$(printf 'x%.0s' $(seq 1 700))" > "$f64"; mk64c="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
 cmd64_on="$(KIT_HOME="$SB/k64" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
 cmd64_off="$(KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+mkdir -p "$SB/h64/.config/opencode"
+printf '{\n  // comment with "quote"\n  "plugin": ["ponytail@x", "other"], /* block */\n  "url": "http://a//b",\n}\n' > "$SB/h64/.config/opencode/opencode.jsonc"
+cmd64_jsonc="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+pony64_jsonc="$(cat "$SB/k64j/nopony-xdg/opencode/opencode.json" 2>/dev/null)"
 begin_case 64 "PIPE-063: marker + short note ok; cut-off still missing; Product/UX no-ponytail flags"
 ck "marker then short note -> ok" "ok" "$mk64a"
 ck "note kept, marker removed" "answer
@@ -1342,6 +1347,8 @@ ck "long text after marker -> missing" "missing" "$mk64c"
 ck_has "claude gets ponytail off" "\"ponytail@ponytail\":false" "$cmd64_on"
 ck_has "opencode gets clean config home" "XDG_CONFIG_HOME=" "$cmd64_on"
 ck "no flags without DELEGATE_NO_PONYTAIL" "0" "$(printf '%s' "$cmd64_off" | grep -c -E 'ponytail|XDG_CONFIG_HOME')"
+ck_has "opencode.jsonc (Hermes) also gets clean config home" "XDG_CONFIG_HOME=" "$cmd64_jsonc"
+ck "jsonc: ponytail dropped, other plugin and // in string kept" "other|http://a//b" "$(printf '%s' "$pony64_jsonc" | python3 -c 'import json,sys; c=json.load(sys.stdin); print("|".join(c["plugin"])+"|"+c["url"])' 2>&1)"
 end_case
 
 # 65 PIPE-064: a second critique on the same file is refused while one runs; stale lock is taken over.
@@ -1388,6 +1395,27 @@ ck_has "refusal names the worktree fix" "Make a worktree first" "$out66a"
 ck "cross-repo edit of main checkout fails" 1 "$st66b"
 ck_has "cross-repo edit says what happened" "changed files in the product-workspace main checkout" "$out66b"
 ck_has "review without --in warns" "review step with no --in" "$(cat "$d66c/stderr")"
+end_case
+
+# 67 PIPE-071: --timeout covers the whole call incl. fallbacks; a killed delegate stops its model.
+d67a="$(new_case 67a)"; plan "$d67a" "sleep:6" claude; plan "$d67a" "sleep:6" agy
+t67=$(date +%s); run_d "$d67a" "$NOW" claude "slow" --out out/c67a.md --task C67A --timeout 3 --fallback "agy"; st67a=$?; e67a=$(( $(date +%s) - t67 ))
+d67b="$(new_case 67b)"; plan "$d67b" "sleep:41.7" claude
+run_d "$d67b" "$NOW" claude "slow" --out out/c67b.md --task C67B --timeout 60 &
+bg67=$!; sleep 2; t67=$(date +%s)
+# Signal only delegate (the run_d subshell itself, or its direct child), like a shell tool killing its command.
+desc67() { for c in $(pgrep -P "$1"); do echo "$c"; desc67 "$c"; done; }
+for p67 in $bg67 $(desc67 "$bg67"); do ps -o command= -p "$p67" | grep -q '^bash .*bin/delegate' && kill -TERM "$p67"; done
+wait "$bg67" 2>/dev/null
+e67b=$(( $(date +%s) - t67 )); sleep 1
+left67="$(pgrep -f 'sleep 41.7' | wc -l | tr -d ' ')"
+begin_case 67 "PIPE-071: whole-call time limit; killed delegate stops its model"
+ck "budget used up -> exit 1" 1 "$st67a"
+ck "whole call stays near --timeout (<10s)" 1 "$([ "$e67a" -lt 10 ] && echo 1 || echo 0)"
+ck_has "fallback told the limit is used up" "time limit used up" "$(cat "$d67a/stdout")"
+ck "killed delegate exits fast (<5s)" 1 "$([ "$e67b" -lt 5 ] && echo 1 || echo 0)"
+ck "model process stopped too" 0 "$left67"
+ck_has "kill is reported" "delegate was killed" "$(cat "$d67b/stderr")"
 end_case
 
 say ""

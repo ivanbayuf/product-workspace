@@ -20,11 +20,13 @@ DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 
 # run_limited <seconds> "<command string>"
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
-# Uses perl, which every Mac has (macOS has no `timeout` command).
+# Uses perl, which every Mac has (macOS has no `timeout` command). It execs: call it only inside a ( subshell ).
 run_limited() {
-  perl -e 'my ($t,$c)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
+  exec perl -e 'my ($t,$c)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
     if(!$p){ setpgrp(0,0); exec("bash","-c",$c); exit 127 }
     $SIG{ALRM}=sub{ kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit 142 };
+    # Killed by the caller (e.g. a shell-tool timeout): stop the model too, never leave it running unseen (PIPE-071).
+    $SIG{TERM}=$SIG{INT}=$SIG{HUP}=sub{ kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit 143 };
     alarm $t; waitpid($p,0); my $s=$?; exit(($s & 127) ? 128+($s & 127) : ($s >> 8));' "$1" "$2"
 }
 
@@ -293,6 +295,9 @@ guard_in_paths() {
       fi
       if [ "$oc_repo_real" != "/" ]; then
         case "$oc_cand" in "$oc_repo_real"|"$oc_repo_real"/*) continue ;; esac
+        # A path reached through a symlink (e.g. ~/code/product-workspace on Hermes) is in-repo if its real path is.
+        oc_cand_real="$(cd -P -- "$oc_cand" 2>/dev/null && pwd -P || true)"
+        case "$oc_cand_real" in "$oc_repo_real"|"$oc_repo_real"/*) continue ;; esac
       fi
       oc_reason=""
       if [ "$oc_cand" = "/" ]; then
@@ -391,17 +396,22 @@ EOF
 # plugin switch, so this builds a config home that mirrors ~/.config except opencode.json without ponytail.
 nopony_xdg() {
   src="${XDG_CONFIG_HOME:-$HOME/.config}"; oc="$src/opencode"
-  [ -f "$oc/opencode.json" ] || return 1
+  cfg="$oc/opencode.json"; [ -f "$cfg" ] || cfg="$oc/opencode.jsonc"  # Hermes uses .jsonc
+  [ -f "$cfg" ] || return 1
   d="$KIT_HOME/nopony-xdg"; rm -rf "$d"; mkdir -p "$d/opencode" || return 1
   for e in "$src"/* "$src"/.[!.]*; do
     [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode ] && continue; ln -s "$e" "$d/$b"
   done
   for e in "$oc"/* "$oc"/.[!.]*; do
-    [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode.json ] && continue; ln -s "$e" "$d/opencode/$b"
+    [ -e "$e" ] || continue; b="${e##*/}"; case "$b" in opencode.json|opencode.jsonc) continue ;; esac; ln -s "$e" "$d/opencode/$b"
   done
-  python3 - "$oc/opencode.json" "$d/opencode/opencode.json" <<'EOPY' || return 1
-import json, sys
-c = json.load(open(sys.argv[1]))
+  python3 - "$cfg" "$d/opencode/opencode.json" <<'EOPY' || return 1
+import json, re, sys
+t = open(sys.argv[1]).read()
+# JSONC: drop comments and trailing commas outside strings.
+t = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda m: m.group(0) if m.group(0)[0] == '"' else '', t, flags=re.S)
+t = re.sub(r'"(?:\\.|[^"\\])*"|,(\s*[}\]])', lambda m: m.group(0) if m.group(0)[0] == '"' else m.group(1), t)
+c = json.loads(t)
 if isinstance(c.get("plugin"), list):
     c["plugin"] = [p for p in c["plugin"] if "ponytail" not in str(p)]
 json.dump(c, open(sys.argv[2], "w"), indent=2)
