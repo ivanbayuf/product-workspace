@@ -12,6 +12,7 @@ WT="$(cd "$HERE/../../.." && pwd)"
 DELEGATE="$WT/global/bin/delegate"
 LIB="$WT/global/bin/orca-kit-lib.sh"
 SB="$WT/.scratch/pipe007-tests"
+export GEM_APP_OFF=1  # gem-app (PIPE-074) only where a case turns it on
 cleanup() { rm -rf "$SB" "${PLAIN_DIR:-}"; }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -1438,6 +1439,47 @@ ck "no retries, no runs with 0s left" "0 0" "$(grep -c '^retry:' "$d68b/stdout")
 ck "marker + quiet file -> exit 0" 0 "$st68c"
 ck "hung process stopped soon after the marker (<10s)" 1 "$([ "$e68c" -lt 10 ] && echo 1 || echo 0)"
 ck "no marker -> still times out (142)" 142 "$st68d"
+end_case
+
+# 69 PIPE-074: gem-app follows the last agy model on read steps with --in files; paced, capped, stops on warnings.
+mkdir -p "$SB/gbin"; printf '#!/bin/sh\nexit 0\n' > "$SB/gbin/gemini-app"; chmod +x "$SB/gbin/gemini-app"
+printf 'input\n' > "$SB/repo/in69.md"; printf 'png\n' > "$SB/repo/in69.png"
+gem_run() { PATH="$SB/gbin:$PATH" GEM_APP_OFF=0 run_d "$@"; }
+d69a="$(new_case 69a)"; plan "$d69a" "temp:overloaded" agy-neon
+gem_run "$d69a" "$NOW" agy-neon "review it" --out out/c69a.md --task C69A --in in69.md --fallback "claude"; st69a=$?
+calls69a="$(calls_of "$d69a")"
+plan "$d69a" "temp:overloaded" agy-neon
+gem_run "$d69a" "$NOW" agy-neon "review it" --out out/c69a2.md --task C69A --in in69.md --fallback "claude"; out69a2="$(cat "$d69a/stdout")"
+d69b="$(new_case 69b)"; plan "$d69b" "temp:x" agy
+gem_run "$d69b" "$NOW" agy "fix it" --out out/c69b.md --task C69B --in in69.md --edit --no-guard --fallback "claude"
+d69c="$(new_case 69c)"; plan "$d69c" "temp:x" agy-neon
+gem_run "$d69c" "$NOW" agy-neon "review it" --out out/c69c.md --task C69C --fallback "claude"
+d69d="$(new_case 69d)"; plan "$d69d" "temp:x" agy-neon
+gem_run "$d69d" "$NOW" agy-neon "Search the web for competitors" --out out/c69d.md --task C69D --in in69.md --fallback "claude"
+d69e="$(new_case 69e)"; plan "$d69e" "temp:x" agy-neon
+GEM_APP_DAILY_CAP=0 gem_run "$d69e" "$NOW" agy-neon "review it" --out out/c69e.md --task C69E --in in69.md --fallback "claude"
+d69f="$(new_case 69f)"; plan "$d69f" "temp:x" agy-neon; plan "$d69f" "temp:Error: Not signed in to Google Gemini." gem-app
+gem_run "$d69f" "$NOW" agy-neon "review it" --out out/c69f.md --task C69F --in in69.md --fallback "claude"
+b69f="$(block_epoch "$d69f" gem-app)"
+cmd69="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null "'"$SB/repo/in69.md"'
+'"$SB/repo/in69.png"'"')"
+d69i="$(new_case 69i)"; gem_run "$d69i" "$NOW" claude "fix" --out out/c69i.md --task C69I --in in69.md --edit --no-guard --fallback "gem-app"; st69i=$?
+begin_case 69 "PIPE-074: gem-app after last agy; read+inputs only; paced; capped; warning blocks 7 days"
+ck "read step: agy-neon x2 then gem-app" "agy-neon agy-neon gem-app" "$calls69a"
+ck "gem-app answered" 0 "$st69a"
+ck_has "second call within 60s skips gem-app (pacing)" "pacing" "$out69a2"
+ck "edit step: no gem-app" "agy agy claude" "$(calls_of "$d69b")"
+ck "no --in files: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69c")"
+ck "web search step: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69d")"
+ck_has "daily cap skips gem-app" "daily cap reached" "$(cat "$d69e/stdout")"
+ck "daily cap blocks gem-app" 1 "$(block_has "$d69e" gem-app && echo 1 || echo 0)"
+ck "warning: gem-app not retried, claude runs" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69f")"
+ck "warning blocks ~7 days" 1 "$([ -n "$b69f" ] && [ "$b69f" -gt $(( $(date +%s) + 6 * 86400 )) ] && echo 1 || echo 0)"
+ck_has "warning is reported" "account warning" "$(cat "$d69f/stderr")"
+ck_has "png attached as image" "-i '$SB/repo/in69.png'" "$cmd69"
+ck_has "md attached as file" "-f '$SB/repo/in69.md'" "$cmd69"
+ck "no tool loop or web flags" 0 "$(printf '%s' "$cmd69" | grep -c -E -- '--tools|search')"
+ck "explicit gem-app on --edit refused" 1 "$([ "$st69i" -ne 0 ] && echo 1 || echo 0)"
 end_case
 
 say ""

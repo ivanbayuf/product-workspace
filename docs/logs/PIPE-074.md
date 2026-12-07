@@ -1,0 +1,9 @@
+# Task log: PIPE-074
+
+## 2026-12-07 20:00 · dev · claude-opus-5-5 · gem-app fallback after agy
+- Read: gemini-app2api repo (CLI code, hosts, auth storage), delegate/orca-kit-lib fallback code
+- Did: new alias gem-app (gemini-app-cli, Gemini Neon, bot account): delegate adds it after the last agy model on read-only, non-★ steps with --in files and no web search; inputs attached (-f/-i), no tool loop, no web; one call at a time, 60s gap, 20/day cap (week one), 7-day block on account warnings, GEM_APP_OFF=1 kill switch; refused on --edit. SKILL.md: §1 row, §4 rule, data rule (Gemini Apps Activity off).
+- Found: live delegate gem-app call OK (21s); fallback tests 391/0 (new case 69)
+- Decided: Ivan: gem-app may take raw research like agy*; stealth over volume (no tools, no web)
+- Next: Ivan reviews PR; raise GEM_APP_DAILY_CAP to 60 after a clean week (~2026-12-14)
+- Status: in review
