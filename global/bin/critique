@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
 done
 
 root="$(repo_root)"
-abs="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")"
+abs="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"  # real path: repo_root is real too
 rel="${abs#$root/}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or code → dev.
@@ -59,7 +59,7 @@ focus() {
 
 if [ -n "$prev" ]; then
   [ -f "$prev" ] || die "--prev file not found: $prev"
-  prevabs="$(cd "$(dirname "$prev")" && pwd)/$(basename "$prev")"
+  prevabs="$(cd "$(dirname "$prev")" && pwd -P)/$(basename "$prev")"
 fi
 
 case "$r" in

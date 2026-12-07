@@ -293,6 +293,9 @@ guard_in_paths() {
       fi
       if [ "$oc_repo_real" != "/" ]; then
         case "$oc_cand" in "$oc_repo_real"|"$oc_repo_real"/*) continue ;; esac
+        # A path reached through a symlink (e.g. ~/code/product-workspace on Hermes) is in-repo if its real path is.
+        oc_cand_real="$(cd -P -- "$oc_cand" 2>/dev/null && pwd -P || true)"
+        case "$oc_cand_real" in "$oc_repo_real"|"$oc_repo_real"/*) continue ;; esac
       fi
       oc_reason=""
       if [ "$oc_cand" = "/" ]; then
@@ -391,17 +394,22 @@ EOF
 # plugin switch, so this builds a config home that mirrors ~/.config except opencode.json without ponytail.
 nopony_xdg() {
   src="${XDG_CONFIG_HOME:-$HOME/.config}"; oc="$src/opencode"
-  [ -f "$oc/opencode.json" ] || return 1
+  cfg="$oc/opencode.json"; [ -f "$cfg" ] || cfg="$oc/opencode.jsonc"  # Hermes uses .jsonc
+  [ -f "$cfg" ] || return 1
   d="$KIT_HOME/nopony-xdg"; rm -rf "$d"; mkdir -p "$d/opencode" || return 1
   for e in "$src"/* "$src"/.[!.]*; do
     [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode ] && continue; ln -s "$e" "$d/$b"
   done
   for e in "$oc"/* "$oc"/.[!.]*; do
-    [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode.json ] && continue; ln -s "$e" "$d/opencode/$b"
+    [ -e "$e" ] || continue; b="${e##*/}"; case "$b" in opencode.json|opencode.jsonc) continue ;; esac; ln -s "$e" "$d/opencode/$b"
   done
-  python3 - "$oc/opencode.json" "$d/opencode/opencode.json" <<'EOPY' || return 1
-import json, sys
-c = json.load(open(sys.argv[1]))
+  python3 - "$cfg" "$d/opencode/opencode.json" <<'EOPY' || return 1
+import json, re, sys
+t = open(sys.argv[1]).read()
+# JSONC: drop comments and trailing commas outside strings.
+t = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda m: m.group(0) if m.group(0)[0] == '"' else '', t, flags=re.S)
+t = re.sub(r'"(?:\\.|[^"\\])*"|,(\s*[}\]])', lambda m: m.group(0) if m.group(0)[0] == '"' else m.group(1), t)
+c = json.loads(t)
 if isinstance(c.get("plugin"), list):
     c["plugin"] = [p for p in c["plugin"] if "ponytail" not in str(p)]
 json.dump(c, open(sys.argv[2], "w"), indent=2)
