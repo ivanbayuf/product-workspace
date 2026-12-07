@@ -76,6 +76,7 @@ while [ $# -gt 0 ]; do
     --allow-existing) allow_existing=1; shift ;;
     --force-round) force_round=1; shift ;;
     --inline)    inline=1; shift ;;
+    --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="${skl:-} $2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -156,6 +157,22 @@ for i in $ins; do
   case "$i" in /*) iabs="$i" ;; *) iabs="$(pwd -P)/$i" ;; esac
   [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
 done
+# --skill <name> (PIPE-075): the orchestrator names the skills; every worker gets that skill's SKILL.md as an input
+# (workers with tools can also open the rest of the skill folder; gem-app reads the attached file).
+dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done
+DELEGATE_SKILLS_DIR="$(cd -P "$(dirname "$dself")/../skills-vendor" 2>/dev/null && pwd)"; export DELEGATE_SKILLS_DIR
+if [ -n "${skl:-}" ]; then
+  sk_names=""
+  for s in $skl; do
+    sf="$DELEGATE_SKILLS_DIR/$s/SKILL.md"
+    [ -n "$DELEGATE_SKILLS_DIR" ] && [ -f "$sf" ] || die "unknown skill '$s' (not in global/skills-vendor)"
+    ins="$ins $sf"; ins_nl="${ins_nl:+$ins_nl
+}$sf"; sk_names="${sk_names:+$sk_names, }$s"
+  done
+  instr="$instr
+
+Skills for this step: $sk_names. Each skill's SKILL.md is among your inputs; follow it where it applies. On any conflict, this step's own inputs (spec, tokens.json, approved pilot) win over a skill."
+fi
 if [ -n "$ins_nl" ]; then
   while IFS= read -r i; do
     [ -n "$i" ] || continue

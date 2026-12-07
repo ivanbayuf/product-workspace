@@ -1495,6 +1495,18 @@ ck "no tool loop or web flags" 0 "$(printf '%s' "$cmd69" | grep -c -E -- '--tool
 ck "explicit gem-app on --edit refused" 1 "$([ "$st69i" -ne 0 ] && echo 1 || echo 0)"
 end_case
 
+# 70 PIPE-075: --skill adds the skill's SKILL.md as an input and names it in the instructions; unknown skill refused.
+d70="$(new_case 70)"
+run_d "$d70" "$NOW" claude "review it" --out out/c70.md --task C70 --skill impeccable; st70=$?
+d70b="$(new_case 70b)"
+run_d "$d70b" "$NOW" claude "review it" --out out/c70b.md --task C70B --skill no-such-skill; st70b=$?
+begin_case 70 "PIPE-075: --skill input + instruction; unknown skill refused"
+ck "--skill run succeeds" 0 "$st70"
+ck_has "skill SKILL.md listed as read input" "skills-vendor/impeccable/SKILL.md" "$(cat "$SB/repo/docs/logs/C70.md" 2>/dev/null)"
+ck "unknown skill refused" 1 "$([ "$st70b" -ne 0 ] && echo 1 || echo 0)"
+ck_has "unknown skill message" "unknown skill 'no-such-skill'" "$(cat "$d70b/stdout" "$d70b/stderr" 2>/dev/null)"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

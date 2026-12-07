@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# skills-link [--check]  (PIPE-075)
+# Links every skill in global/skills-vendor/ into each worker's skill folder on this machine, so the repo is the
+# one source of truth on the Mac and the Hermes VPS: a `git pull` of main updates every worker's skills.
+#   ~/.claude/skills (claude, OpenCode), ~/.codex/skills (codex), ~/.gemini/config/skills + ~/.gemini/skills (agy)
+# Only touches links: a real folder of the same name is left alone and reported. Links into the vendor folder whose
+# skill was removed from the repo are deleted. --check changes nothing and exits 1 when something would change.
+set -u
+case "$#:${1:-}" in 0:) check=0 ;; 1:--check) check=1 ;; *) echo "usage: skills-link [--check]" >&2; exit 2 ;; esac
+
+self="$0"; while [ -L "$self" ]; do l="$(readlink "$self")"; case "$l" in /*) self="$l" ;; *) self="$(dirname "$self")/$l" ;; esac; done  # ~/.local/bin links
+src="$(cd -P "$(dirname "$self")/../skills-vendor" 2>/dev/null && pwd)" || { echo "skills-link: no global/skills-vendor next to this script" >&2; exit 2; }
+targets=""
+for t in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills" "$HOME/.gemini/skills"; do
+  [ -d "$(dirname "$t")" ] && targets="$targets $t"   # only for tools installed on this machine
+done
+
+changes=0; skipped=0
+act() { changes=$((changes + 1)); if [ "$check" -eq 1 ]; then echo "would $1"; else echo "$1"; fi; }
+for t in $targets; do
+  [ -d "$t" ] || { act "create $t"; [ "$check" -eq 1 ] || mkdir -p "$t"; }
+  for d in "$src"/*/; do
+    s="$(basename "$d")"; want="$src/$s"; dest="$t/$s"
+    if [ -L "$dest" ]; then
+      [ "$(readlink "$dest")" = "$want" ] && continue
+      act "relink $dest -> $want (was $(readlink "$dest"))"
+      [ "$check" -eq 1 ] || ln -sfn "$want" "$dest"
+    elif [ -e "$dest" ]; then
+      echo "skip $dest: a real folder, not a link (left alone)"; skipped=$((skipped + 1))
+    else
+      act "link $dest -> $want"
+      [ "$check" -eq 1 ] || ln -s "$want" "$dest"
+    fi
+  done
+  # Our links whose skill is gone from the repo.
+  for l in "$t"/*; do
+    [ -L "$l" ] || continue
+    case "$(readlink "$l")" in "$src"/*) [ -e "$l" ] || { act "remove $l (skill no longer in the repo)"; [ "$check" -eq 1 ] || rm "$l"; } ;; esac
+  done
+done
+echo "skills-link: $changes change(s)$( [ "$check" -eq 1 ] && echo " needed"), $skipped skipped; source $src"
+[ "$check" -eq 1 ] && [ "$changes" -gt 0 ] && exit 1
+exit 0
