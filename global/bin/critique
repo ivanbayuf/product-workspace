@@ -138,6 +138,8 @@ EOF
 done
 
 [ -n "$pids" ] || die "no critics ran"
+# Killed by the caller (shell-tool timeout): stop the critics too (PIPE-071).
+trap 'kill -TERM $pids 2>/dev/null; wait 2>/dev/null; echo "✗ critique was killed; stopped the critics too" >&2; exit 143' TERM INT HUP
 echo "Running in parallel…"
 fail=0; i=0
 for p in $pids; do

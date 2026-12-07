@@ -45,6 +45,7 @@ Without it, a failure still stops the step. --star marks a ★ step (claude-opus
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
 --inline (read steps) puts the --in files' full text in the prompt so the worker opens no files (faster); over 60 KB, a folder, or a binary file falls back to paths.
+--timeout (default ${DELEGATE_TIMEOUT}s) is the limit for the whole call, fallbacks included. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
 a="$1"; shift || usage
@@ -80,6 +81,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$out" ] || die "--out <file> is required (where the result is saved)"
 case "$tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
+# --timeout covers the whole call, fallbacks included, so the caller's shell timeout is one number: --timeout + 60 (PIPE-071).
+deadline=""  # set when the first model starts
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
@@ -419,7 +422,13 @@ attempt_run() {
       A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
       A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }
   fi
-  echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${tmo}s) → $rel"
+  [ -n "$deadline" ] || deadline=$(( $(date +%s) + tmo ))
+  ar_left=$(( deadline - $(date +%s) ))
+  if [ "$ar_left" -lt 1 ]; then
+    A_ST=142; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
+    A_FAIL="time limit used up (--timeout ${tmo}s covers all models)"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return
+  fi
+  echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${ar_left}s of ${tmo}s) → $rel"
   ar_start=$(date +%s)
   # Policy guard: ds-flash builds new files only. Snapshot the tree before the
   # model runs so the post-check can tell its edits from pre-existing dirt.
@@ -430,8 +439,13 @@ attempt_run() {
     esac
   fi
   [ "$nf_guard" -eq 1 ] && nf_pre="$(git -C "$root" status --porcelain -uall 2>/dev/null || true)"
-  ( cd "$root" && run_limited "$tmo" "$ar_cmd" ) 2>"$ar_errlog"
-  A_ST=$?; A_SECS=$(( $(date +%s) - ar_start ))
+  # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
+  ( cd "$root" && run_limited "$ar_left" "$ar_cmd" ) 2>"$ar_errlog" &
+  ar_pid=$!
+  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
+  wait "$ar_pid"; A_ST=$?
+  trap - TERM INT HUP
+  A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
   case "$ar_alias" in
     codex|codex-ds|codex-glm)
@@ -445,7 +459,7 @@ attempt_run() {
     luna-oc|ds-flash|hy4-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
   esac
   if [ "$A_ST" -eq 142 ]; then
-    A_FAIL="timed out after ${tmo}s"; A_CLASS=temporary
+    A_FAIL="timed out after ${ar_left}s (--timeout ${tmo}s covers all models)"; A_CLASS=temporary
   elif [ "$A_ST" -ne 0 ]; then
     A_CLASS="$(classify_err "$A_ERR")"
     if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then

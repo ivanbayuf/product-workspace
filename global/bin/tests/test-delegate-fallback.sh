@@ -1397,6 +1397,27 @@ ck_has "cross-repo edit says what happened" "changed files in the product-worksp
 ck_has "review without --in warns" "review step with no --in" "$(cat "$d66c/stderr")"
 end_case
 
+# 67 PIPE-071: --timeout covers the whole call incl. fallbacks; a killed delegate stops its model.
+d67a="$(new_case 67a)"; plan "$d67a" "sleep:6" claude; plan "$d67a" "sleep:6" agy
+t67=$(date +%s); run_d "$d67a" "$NOW" claude "slow" --out out/c67a.md --task C67A --timeout 3 --fallback "agy"; st67a=$?; e67a=$(( $(date +%s) - t67 ))
+d67b="$(new_case 67b)"; plan "$d67b" "sleep:41.7" claude
+run_d "$d67b" "$NOW" claude "slow" --out out/c67b.md --task C67B --timeout 60 &
+bg67=$!; sleep 2; t67=$(date +%s)
+# Signal only delegate (the run_d subshell itself, or its direct child), like a shell tool killing its command.
+desc67() { for c in $(pgrep -P "$1"); do echo "$c"; desc67 "$c"; done; }
+for p67 in $bg67 $(desc67 "$bg67"); do ps -o command= -p "$p67" | grep -q '^bash .*bin/delegate' && kill -TERM "$p67"; done
+wait "$bg67" 2>/dev/null
+e67b=$(( $(date +%s) - t67 )); sleep 1
+left67="$(pgrep -f 'sleep 41.7' | wc -l | tr -d ' ')"
+begin_case 67 "PIPE-071: whole-call time limit; killed delegate stops its model"
+ck "budget used up -> exit 1" 1 "$st67a"
+ck "whole call stays near --timeout (<10s)" 1 "$([ "$e67a" -lt 10 ] && echo 1 || echo 0)"
+ck_has "fallback told the limit is used up" "time limit used up" "$(cat "$d67a/stdout")"
+ck "killed delegate exits fast (<5s)" 1 "$([ "$e67b" -lt 5 ] && echo 1 || echo 0)"
+ck "model process stopped too" 0 "$left67"
+ck_has "kill is reported" "delegate was killed" "$(cat "$d67b/stderr")"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

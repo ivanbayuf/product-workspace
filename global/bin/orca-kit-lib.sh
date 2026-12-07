@@ -20,11 +20,13 @@ DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 
 # run_limited <seconds> "<command string>"
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
-# Uses perl, which every Mac has (macOS has no `timeout` command).
+# Uses perl, which every Mac has (macOS has no `timeout` command). It execs: call it only inside a ( subshell ).
 run_limited() {
-  perl -e 'my ($t,$c)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
+  exec perl -e 'my ($t,$c)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
     if(!$p){ setpgrp(0,0); exec("bash","-c",$c); exit 127 }
     $SIG{ALRM}=sub{ kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit 142 };
+    # Killed by the caller (e.g. a shell-tool timeout): stop the model too, never leave it running unseen (PIPE-071).
+    $SIG{TERM}=$SIG{INT}=$SIG{HUP}=sub{ kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit 143 };
     alarm $t; waitpid($p,0); my $s=$?; exit(($s & 127) ? 128+($s & 127) : ($s >> 8));' "$1" "$2"
 }
 
