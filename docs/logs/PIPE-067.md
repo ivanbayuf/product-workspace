@@ -12,3 +12,7 @@
 - Found: one live hy4-flash run stalled at OpenCode init (log stops at "init", no session) for ~8 min; second time in two days, in a fresh /tmp git repo. Not caused by this change; delegate's timeout would kill it. Open item.
 - Next: user merges; Mac: symlink swarm, review-round, notion-md into ~/.local/bin; Hermes: pull + same symlinks.
 - Status: ready for merge
+
+## 2026-12-07 14:30 · Claude Code · close
+- PR #73 merged to main with user approval; Mac main pulled; swarm, review-round, notion-md symlinked into ~/.local/bin; soulgen --platform orca + --check OK (app-AGENTS.md changed). Hermes: pull + symlinks; keeps full reads until Ivan enables the trial.
+- Status: done
