@@ -8,3 +8,8 @@
 - Found (break check): graphify ships a different SKILL.md per platform (Codex: spawn_agent; Claude: Agent tool), so one vendored copy would mislead agy/Codex → removed from skills-vendor, installed per platform with `graphify install --platform <p>`, version pinned (PIN_GRAPHIFY, doctor checks). orca-kit-doctor called through ~/.local/bin could not find skills-link → resolves its own link now. ~/.claude/skills/graphify and ~/.codex/skills/graphify are real folders: skills-link leaves them alone. VPS: OpenCode deny-by-default may block ~/product-workspace (real path) → Hermes check first.
 - Next: Ivan reviews PR; after merge: Mac skills-link (replaces Skills Manager links for these skills), Hermes message (pull, skills-link, hook into its update script, graphifyy).
 - Status: in review
+
+## 2026-12-08 01:10 · dev · claude-opus-5-5 · second break check
+- Found: all 422 vendored files committed (none git-ignored, no case clashes, exec bit kept); hard-coded `.claude/skills/...` paths inside impeccable/ui-ux-pro-max predate this and still resolve through the links. Gap: a real folder blocking a link was reported but exit 0, so the doctor said "linked" while that worker kept its own copy. My first doctor fix used `\|` in sed, which macOS sed ignores.
+- Did: skills-link exits 1 while a real folder blocks a link (doctor warns and lists it); doctor detail filter uses sed -E. Tests updated.
+- Status: in review

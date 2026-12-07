@@ -5,6 +5,7 @@
 #   ~/.claude/skills (claude, OpenCode), ~/.codex/skills (codex), ~/.gemini/config/skills + ~/.gemini/skills (agy)
 # Only touches links: a real folder of the same name is left alone and reported. Links into the vendor folder whose
 # skill was removed from the repo are deleted. --check changes nothing and exits 1 when something would change.
+# Exit 1 also when a real folder blocks a link (that worker keeps its own copy, so it is out of sync).
 set -u
 case "$#:${1:-}" in 0:) check=0 ;; 1:--check) check=1 ;; *) echo "usage: skills-link [--check]" >&2; exit 2 ;; esac
 
@@ -39,5 +40,6 @@ for t in $targets; do
   done
 done
 echo "skills-link: $changes change(s)$( [ "$check" -eq 1 ] && echo " needed"), $skipped skipped; source $src"
+[ "$skipped" -gt 0 ] && exit 1
 [ "$check" -eq 1 ] && [ "$changes" -gt 0 ] && exit 1
 exit 0

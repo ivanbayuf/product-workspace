@@ -16,7 +16,7 @@ run() { HOME="$SB/home" bash "$SB/kit/bin/skills-link" "$@"; }
 
 run --check >/dev/null; ck "--check exits 1 when changes are needed" 1 "$?"
 ck "--check changed nothing" 0 "$([ -e "$SB/home/.claude/skills/alpha" ] && echo 1 || echo 0)"
-out="$(run)"; ck "run exits 0" 0 "$?"
+out="$(run)"; ck "run exits 1 while a real folder blocks a link" 1 "$?"
 ck "claude alpha linked" "$SRC/alpha" "$(readlink "$SB/home/.claude/skills/alpha")"
 ck "real folder left alone" 0 "$([ -L "$SB/home/.claude/skills/beta" ] && echo 1 || echo 0)"
 ck "real folder reported" 1 "$(printf '%s' "$out" | grep -c 'skip .*beta: a real folder')"
@@ -26,7 +26,9 @@ ck "dangling link into the repo removed" 0 "$([ -L "$SB/home/.claude/skills/gone
 ck "someone else's link kept" /tmp "$(readlink "$SB/home/.claude/skills/other")"
 ln -sfn /old/place "$SB/home/.codex/skills/alpha"; run >/dev/null
 ck "wrong link relinked" "$SRC/alpha" "$(readlink "$SB/home/.codex/skills/alpha")"
-run --check >/dev/null; ck "second --check: nothing to do" 0 "$?"
+run --check >/dev/null; ck "second --check: still out of sync (real folder)" 1 "$?"
+rm -rf "$SB/home/.claude/skills/beta"; run >/dev/null; ck "real folder gone: run exits 0" 0 "$?"
+run --check >/dev/null; ck "then --check: nothing to do" 0 "$?"
 mkdir -p "$SB/lbin"; ln -s "$SB/kit/bin/skills-link" "$SB/lbin/skills-link"
 HOME="$SB/home" bash "$SB/lbin/skills-link" --check >/dev/null; ck "called through a ~/.local/bin link: finds the repo" 0 "$?"
 run --bogus >/dev/null 2>&1; ck "bad argument exits 2" 2 "$?"
