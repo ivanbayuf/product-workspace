@@ -4,7 +4,7 @@ Shared Git-centered documentation workspace for multi-product dev via Orca bots 
 
 ## Layout
 
-- `global/` (process docs, standards, bots, scripts): `bots/` (`todo.md` To-Do spec; `soul-template.md`, `souls.json` SOUL generator); `standards/` (approvals, documentation, commits, handoffs, replies, app-AGENTS canonical app rules); `scripts/` (`tasklock.py`, `todo.py`, `soulgen.py`: task registry, file locks, shared to-dos, SOUL sync); `skills/multi-model-pipeline/SKILL.md` (canonical model-pipeline spec, step owners); `process/` (worker role inputs: `prd.md`, `ux.md`, `ui.md`, `dev.md`, `task-logs.md`).
+- `global/` (process docs, standards, bots, scripts): `bots/` (`todo.md` To-Do spec; `soul-template.md`, `souls.json` SOUL generator); `standards/` (approvals, documentation, commits, handoffs, replies, app-AGENTS canonical app rules); `scripts/` (`tasklock.py`, `todo.py`, `soulgen.py`: task registry, file locks, shared to-dos, SOUL sync); `skills-vendor/` (worker skills for every model, linked by `bin/skills-link`); `skills/multi-model-pipeline/SKILL.md` (canonical model-pipeline spec, step owners); `process/` (worker role inputs: `prd.md`, `ux.md`, `ui.md`, `dev.md`, `task-logs.md`).
 - `indexes/tasks.json` — committed/historical task registry, read-only for `tasklock.py` (live locks/claims: untracked `<git-common-dir>/tasklocks.json`, same host/clone only; cross-machine conflicts: Git merge detection + `docs/logs/<TASK-ID>.md`).
 - `docs/logs/` — append-only log per task id (`docs/logs/<task-id>.md`).
 - Apps: own repos (`~/code/<app>`), docs under `<app>/docs/` per `global/standards/app-AGENTS.md`.
@@ -12,7 +12,7 @@ Shared Git-centered documentation workspace for multi-product dev via Orca bots 
 ## Branches
 
 - `main` — canonical approved state; merged only with explicit user approval.
-  - **After approved merge (one step):** `gh pr merge` → `git pull --ff-only` in main checkout (`~/code/product-workspace`) → if `global/bots/souls.json` or `global/standards/app-AGENTS.md` changed, run `python3 global/scripts/soulgen.py --platform orca` + `--check` (Hermes pulls/regenerates itself) → append closing entry (`Status: done`) to task log and push.
+  - **After approved merge (one step):** `gh pr merge` → `git pull --ff-only` in main checkout (`~/code/product-workspace`) → if `global/bots/souls.json` or `global/standards/app-AGENTS.md` changed, run `python3 global/scripts/soulgen.py --platform orca` + `--check` (Hermes pulls/regenerates itself) → if `global/skills-vendor/` changed, run `global/bin/skills-link` (Hermes runs it after its own pull) → append closing entry (`Status: done`) to task log and push.
   - **To-Do Bot exception:** `indexes/todos.md` may be committed/pushed directly to `main` via `python3 global/scripts/todo.py ... --sync` so Orca (laptop) and Hermes (mobile) stay synced without approval prompts.
 - `hermes/work` — shared Hermes worker branch; task-scoped commits only, never force-pushed.
 - `muse/<topic>` — independent Muse proposals; user review before integration.

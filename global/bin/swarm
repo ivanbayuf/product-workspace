@@ -8,7 +8,7 @@
 # Prints one ✓/✗ line per alias plus each worker's summary block (see delegate), then the merged path.
 . "$(dirname "$0")/orca-kit-lib.sh"
 instr="${1:-}"; shift || true
-[ -n "$instr" ] || die 'usage: swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--min 2]'
+[ -n "$instr" ] || die 'usage: swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--skill name]... [--min 2]'
 aliases=""; out=""; id=""; role=""; min=2; ins=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -17,6 +17,7 @@ while [ $# -gt 0 ]; do
     --task)    [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
     --role)    [ $# -ge 2 ] || die "$1 requires a value"; role="$2"; shift 2 ;;
     --in)      [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); shift 2 ;;
+    --skill)   [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--skill "$2"); shift 2 ;;  # passed to every worker (PIPE-075)
     --min)     [ $# -ge 2 ] || die "$1 requires a value"; min="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac

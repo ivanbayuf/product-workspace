@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline]
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
@@ -37,7 +37,7 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline]
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
@@ -76,6 +76,7 @@ while [ $# -gt 0 ]; do
     --allow-existing) allow_existing=1; shift ;;
     --force-round) force_round=1; shift ;;
     --inline)    inline=1; shift ;;
+    --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="${skl:-} $2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -98,6 +99,24 @@ if [ "$web" -eq 1 ]; then
   case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus) ;; *) die "--web works with claude, claude-opus or agy models only." ;; esac
 fi
 
+user_ins="$ins"; user_ins_nl="$ins_nl"  # the caller's own --in files, before --skill adds SKILL.md files
+# --skill <name> (PIPE-075): the orchestrator names the skills; every worker gets that skill's SKILL.md as an input
+# (workers with tools can also open the rest of the skill folder; gem-app reads the attached file).
+dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done
+DELEGATE_SKILLS_DIR="$(cd -P "$(dirname "$dself")/../skills-vendor" 2>/dev/null && pwd)"; export DELEGATE_SKILLS_DIR
+if [ -n "${skl:-}" ]; then
+  sk_names=""
+  for s in $skl; do
+    case "$s" in ''|*/*|.*) die "bad --skill name '$s' (a folder name in global/skills-vendor)" ;; esac
+    sf="$DELEGATE_SKILLS_DIR/$s/SKILL.md"
+    [ -n "$DELEGATE_SKILLS_DIR" ] && [ -f "$sf" ] || die "unknown skill '$s' (not in global/skills-vendor)"
+    ins="$ins $sf"; ins_nl="${ins_nl:+$ins_nl
+}$sf"; sk_names="${sk_names:+$sk_names, }$s"
+  done
+  instr="$instr
+
+Skills for this step: $sk_names. Each skill's SKILL.md is among your inputs; follow it where it applies. On any conflict, this step's own inputs (spec, tokens.json, approved pilot) win over a skill."
+fi
 # gem-app (PIPE-074): Gemini app quota on a separate bot account, used as quietly as a person would.
 # Read-only steps with input files, or web steps (via `gemini-app search`), get it right after the last agy model;
 # never on ★, never where gemini-app is not installed. An explicit gem-app on a step it cannot do is dropped the same way.
@@ -106,12 +125,15 @@ command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not ins
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
 [ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
-gem_in=0; gem_bytes=0; gem_img=0; gem_bad=""
+gem_in=0; gem_bytes=0; gem_img=0; gem_bad=""; gem_n=0
+case "
+$user_ins_nl
+" in *[![:space:]]*) gem_in=1 ;; esac  # skills alone are not material to work on
 while IFS= read -r gi; do
   [ -n "$gi" ] || continue
   # gem-app gets only attached regular files: a folder or link input would silently be missing from its answer.
   if [ ! -f "$gi" ] || [ -L "$gi" ]; then gem_bad="$gi"; continue; fi
-  gem_in=1; gem_bytes=$(( gem_bytes + $(wc -c < "$gi") ))
+  gem_n=$((gem_n + 1)); gem_bytes=$(( gem_bytes + $(wc -c < "$gi") ))
   case "$(printf '%s' "$gi" | tr 'A-Z' 'a-z')" in *.png|*.jpg|*.jpeg|*.webp|*.gif) gem_img=1 ;; esac
 done <<EOF_GEMIN
 $ins_nl
@@ -127,6 +149,7 @@ else
   [ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
 fi
 [ -z "$gem_bad" ] || { gem_ok=0; gem_why="input it cannot attach ($gem_bad)"; }
+[ "$gem_n" -le 16 ] || { gem_ok=0; gem_why="more than 16 files (gemini-app limit)"; }
 export GEM_SEARCH
 if [ "$gem_ok" -eq 1 ]; then
   case " $a $fbl " in
@@ -208,7 +231,7 @@ $body"
   fi
 fi
 # Reviews without named inputs make the worker search and read whole files (slow, PIPE-066).
-if [ "$mode" = read ] && [ -z "$ins" ] && printf '%s' "$instr" | grep -qi 'review'; then
+if [ "$mode" = read ] && [ -z "$user_ins" ] && printf '%s' "$instr" | grep -qi 'review'; then
   echo "warning: review step with no --in: the worker will search for the files (slow). Pass the changed files and a diff (git diff > .pipeline/pending/<task>.diff) with --in." >&2
 fi
 

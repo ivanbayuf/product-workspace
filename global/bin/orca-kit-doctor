@@ -16,6 +16,20 @@ for t in git node perl orca-kit-clean "$ORCA_BIN" claude codex opencode agy rtk 
 done
 "$ORCA_BIN" status --json >/dev/null 2>&1 && ok "Orca running" || warn "Orca not running (open the app)"
 
+echo "Same setup as the other machine (PIPE-075; warns only, never installs)"
+pin_check() { # <name> <pinned> <version command...>
+  pn="$1"; pv="$2"; shift 2
+  [ -n "$pv" ] || return 0
+  command -v "$1" >/dev/null 2>&1 || { warn "$pn not installed (pinned $pv)"; return 0; }
+  have="$("$@" 2>/dev/null | head -1)"
+  case "$have" in *"$pv"*) ok "$pn $pv" ;; *) warn "$pn is '${have:-unknown}', pinned $pv in models.env" ;; esac
+}
+pin_check rtk "${PIN_RTK:-}" rtk --version
+pin_check gemini-app-cli "${PIN_GEMINI_APP_CLI:-}" gemini-app --version
+pin_check graphify "${PIN_GRAPHIFY:-}" graphify --version
+dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done  # called via ~/.local/bin
+if sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; then ok "worker skills linked to global/skills-vendor"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
+
 echo "Keys (names only)"
 for k in OPENCODE_API_KEY; do
   eval "v=\${$k}"; [ -n "$v" ] && ok "$k set" || bad "$k missing in $KIT_HOME/keys.env"

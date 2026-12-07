@@ -104,7 +104,7 @@ Small tasks (a new small doc only; small research follows #1 `Small`): `agy-sonn
 
 #### UI rules
 - `tokens.json` includes font source (provider + link) so every screen loads same fonts. Never state a contrast ratio without computing it: run a script, record the number (no estimates).
-- Screens step gets only: tokens, spec, approved pilot, screen brief; build 1 screen at a time until user checks first against pilot.
+- Screens step gets only: tokens, spec, approved pilot, screen brief (+ `--skill` files); build 1 screen at a time until user checks first against pilot.
 - Screen drift: fix what user names; if still failing, escalate per §6 #11 (ask only if UX choice/no allowed model left; never rebuild yourself).
 - No model critique for UI (`critique` forbidden); user reviews and does Design QA (talking through ≠ review step, never logged).
 
@@ -200,6 +200,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 - Same feature: Product → UX → UI → Dev sequentially (each needs prior approval).
 - Parallel: independent work (Dev setup during Product, design system during UX research, different features/projects).
+- Skills (PIPE-075): worker skills live in `global/skills-vendor/` (linked into every worker by `skills-link`, Mac and VPS); the orchestrator names them per step with `delegate --skill <name>` (repeatable; adds the SKILL.md as an input, so `gem-app` gets it too; spec, `tokens.json` and approved pilot win over any skill). Defaults: Product #2/#4 `create-prd`; UX #2/#3/#5/#5b `user-research research-synthesis`; UI #2/#3 `impeccable antislop-ui`; UI #5/#6 `impeccable antislop-ui mobile-native` (`critique` takes no `--skill`; Dev reviewers use their own installed skills). `gem-app` on UI/Dev also gets ponytail and `graphify-out/GRAPH_REPORT.md` (may be stale). graphify is not vendored (its skill differs per platform: `graphify install --platform <p>`); workers only query `graphify-out/`, never rebuild it (Ivan's call).
 - FigCraft (`.figcraft` files): only when a step needs one, read `references/figcraft.md` first; never probe aliases for FigCraft (PIPE-073).
 
 ## 7. Run log

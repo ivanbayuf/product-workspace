@@ -518,14 +518,30 @@ EOF_GEMS
         return 0
       fi
       gf=""
+      # UI/Dev steps (ponytail on, PIPE-063): also attach the ponytail skill and the repo's graphify summary (PIPE-075).
+      gx=""
+      if [ "${DELEGATE_NO_PONYTAIL:-0}" != 1 ]; then
+        gpt="${DELEGATE_SKILLS_DIR:-}/ponytail/SKILL.md"; [ -n "${DELEGATE_SKILLS_DIR:-}" ] && [ -f "$gpt" ] && gx="$gpt"
+        ggr="$(repo_root)/graphify-out/GRAPH_REPORT.md"; [ -f "$ggr" ] && gx="${gx:+$gx
+}$ggr"
+      fi
+      gseen="
+"; gcount=0
       while IFS= read -r gi; do
         [ -f "$gi" ] && [ ! -L "$gi" ] || continue
+        case "$gseen" in *"
+$gi
+"*) continue ;; esac  # ponytail may also be a --skill input
+        gseen="$gseen$gi
+"
+        gcount=$(( ${gcount:-0} + 1 )); [ "$gcount" -le 16 ] || continue  # gemini-app limit; the caller's own files come first
         case "$(printf '%s' "$gi" | tr 'A-Z' 'a-z')" in
           *.png|*.jpg|*.jpeg|*.webp|*.gif) gf="$gf -i '$(sq "$gi")'" ;;
           *) gf="$gf -f '$(sq "$gi")'" ;;
         esac
       done <<EOF_GEM
 $ins_arg
+$gx
 EOF_GEM
       # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
       echo "gemini-app ask -m ${M_GEM_APP:-gemini-neon} --no-stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'" ;;
