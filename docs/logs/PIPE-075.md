@@ -37,3 +37,8 @@
 - Found: skills-link --check 0 changes; graphify 0.9.114, rtk 1.2.1, gemini-app 0.1.4. codexrun has its own /home/codexrun/.codex/skills and pipeline-codex sets no CODEX_HOME, so Codex (run as codexrun) does not see the linked skills yet (--skill inputs still work: codexrun can read skills-vendor).
 - Next: link skills for codexrun too and refresh them in git-updates.sh.
 - Status: in progress
+
+## 2026-12-08 03:30 · dev · claude-opus-5-5 · Mac RTK 0.49.0 → 1.2.1
+- Did: official v1.2.1 release (aarch64-apple-darwin, sha256 checked) replaced ~/.cargo/bin/rtk; old binary kept in ~/.rtk-backup-0.49.0/rtk (stats DB not backed up: name clash; 1.2.1 migrated it, history kept).
+- Found: hook rewrites identical in both versions for every delegate-allowed command (git status/diff/branch, ls, grep, pytest forms; unittest and test-*.sh not rewritten); hook subcommands for claude/codex/opencode/antigravity unchanged. Tests: fallback 407/0 and all other suites pass; live claude --edit step ran `git status` through the hook and finished (16s). Doctor: all green (rtk 1.2.1 matches the VPS).
+- Status: done
