@@ -72,7 +72,7 @@ Artifacts: Product → `PRD.md`; UX → `ux-synthesis.md`; UI → `tokens.json` 
 - Small factual doc typos: fix yourself (§6 #11); decisions → "Open decisions" with options.
 
 ### UX (high; Big tasks = critical) → ux-synthesis.md
-Small tasks (a new small doc only; small research follows #1 `Small`): `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves. Changing an existing Product/UX doc (reword, add a column or descriptions, restructure) is never a Small task: it is `fix` (§8, PIPE-073).
+Small tasks (a new small doc only; small research follows #1 `Small`): `agy-sonnet` (fallback `agy-neon → claude`) 1 pass → user approves. Changing an existing Product/UX doc (reword, add a column or descriptions, restructure) is never a Small task: an edit (nothing new to find) is `fix` (§8, PIPE-073); a revision (new findings or research, or conclusions change) re-enters #1 → #3 → #4 (+ #6 if Big) at its proposed size (PIPE-078).
 | # | Role | Primary | Fallback list |
 |---|---|---|---|
 | 1 | Discover + Define research: desk/competitors, public sources, URL/claim (only if gaps) | Small: agy-med · Normal: agy · Big: claude-opus --web --redacted ∥ agy-neon (full scope each) | Small: agy → claude · Normal: agy-neon → claude · Big: Opus side claude-opus → agy-opus → claude (approved drop to claude), Neon side fails → Opus side continues alone; every research model searches the web (Claude models via `--web --redacted`; agy models with their own search, no `--web`); if none left: ask |
@@ -85,7 +85,7 @@ Small tasks (a new small doc only; small research follows #1 `Small`): `agy-sonn
 | 7 | Approve | user | |
 
 #### UX rules
-- Follow `ux.md` (Discover→Define→Develop→Deliver); `ux-synthesis.md` sections name their Notion page. Propose a task size (`small`/`normal`/`big research`) first, wait for OK.
+- Follow `ux.md` (Discover→Define→Develop→Deliver); `ux-synthesis.md` sections name their Notion page. Propose a task size (`small`/`normal`/`big research`) first, wait for OK; this includes revisions of existing UX docs (edit vs revision: §3 UX intro).
 - User runs real-user concept/usability tests; test builds via Dev, results → #5b (`references/re-entry-maps.md`); PRD = Product.
 - Critics: both assigned §3 critics via `critique <draft> --role ux --task <id>` (∥, §6 #12 verdicts, `--prev <critique>` on re-review), then revise; never plain `delegate`. One call runs both critics: call it once per draft, never once per model (a second call on the same draft is refused). Disputed claims → worker verifies (§6 #11).
 - Desk research (§3 UX #1): all sizes run via `delegate` (Orca and Hermes). agy models search with their own web tools (no `--web`; the task says "search the web"); Claude uses `--web --redacted`. Inputs are public only (no raw research/participant details: `--redacted` does not guard agy). Every source records link, author, year, peer-reviewed or not, key quote.
@@ -225,7 +225,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 ### Commands
 Syntax (`status`, `run`, `back`, `fix`, `next`) and `[Re-entry]` format: `references/commands.md`.
-- `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs (any change to an existing Product/UX doc: reword, add a column or descriptions, restructure) → `codex`, one pass (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `agy → claude`). Change only what asked, show diff, user approves/rejects.
+- `fix` routing: existing UI/code bugs → `Bug triage`; brand-new feature/screen only → `ds-flash`; PRD/UX docs (an edit to an existing Product/UX doc: reword, add a column or descriptions, restructure, nothing new to find; a UX revision with new findings or research goes to UX #1 → #3 → #4 instead, §3 UX) → `codex`, one pass (§3 override; app-repo Product/UX sync to Notion on "push" per `app-AGENTS.md`); `tokens.json` values → `agy-sonnet` (fallback `agy → claude`). Change only what asked, show diff, user approves/rejects.
 - Uncommanded problem report: propose entry via `references/re-entry-maps.md`.
 
 **Bug routing — one rule.** `state.json` phase sets only WHO owns a defect (`ui.*` → UI bot, `dev.*` → Dev bot; no phase → UI visual, Dev behaviour). `Bug triage` ALWAYS picks the model for any existing UI/code defect/tweak in any phase (changes to existing Product/UX docs follow `fix` routing above); §3 tables (Dev #2, UI #6, "Small tasks") and user/profile preferences never pick a bug's model/tier.
