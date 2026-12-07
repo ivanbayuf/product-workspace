@@ -32,3 +32,9 @@
 - Found: (1) `gemini-app search` prints its Sources list after ===END===, and orca-kit-clean cut it, so web steps lost their grounded sources; (2) gem_guard ran before the time-budget check, so a step already out of time used up a gem-app call and its 60s slot.
 - Did: search output gets ===END=== moved to the very end (awk, only after a successful call); gem_guard moved after the budget check. Stub run: sources kept, marker ok.
 - Status: in review
+
+## 2026-12-07 23:30 · dev · claude-opus-5-5 · 3 bug rounds
+- Found: (1) folder/link --in inputs were silently missing from gem-app's answer; (2) "browser" in a step matched the web-search check; (3) gemini-app's default 180s timeout cut long answers before delegate's limit; (4) live web step failed: the shared prompt says "read AGENTS.md / the task log" and gem-app cannot open files, so it gave up.
+- Did: folder/link inputs skip gem-app; web check is "browse the web"; --timeout 600 on ask/search; gem-app system instruction (no files, skip read instructions, do the step with what is attached); SKILL.md + models.env setup note.
+- Found: live delegate read step OK (23s); live web step OK after fix (38s, 2 apps with links); pacing refused a call 31s after the last one.
+- Status: in review

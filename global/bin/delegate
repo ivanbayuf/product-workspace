@@ -106,9 +106,12 @@ command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not ins
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
 [ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
-gem_in=0; gem_bytes=0; gem_img=0
+gem_in=0; gem_bytes=0; gem_img=0; gem_bad=""
 while IFS= read -r gi; do
-  [ -f "$gi" ] || continue; gem_in=1; gem_bytes=$(( gem_bytes + $(wc -c < "$gi") ))
+  [ -n "$gi" ] || continue
+  # gem-app gets only attached regular files: a folder or link input would silently be missing from its answer.
+  if [ ! -f "$gi" ] || [ -L "$gi" ]; then gem_bad="$gi"; continue; fi
+  gem_in=1; gem_bytes=$(( gem_bytes + $(wc -c < "$gi") ))
   case "$(printf '%s' "$gi" | tr 'A-Z' 'a-z')" in *.png|*.jpg|*.jpeg|*.webp|*.gif) gem_img=1 ;; esac
 done <<EOF_GEMIN
 $ins_nl
@@ -116,13 +119,14 @@ EOF_GEMIN
 # Web steps use `gemini-app search` (one Google-grounded request, like the Gemini app): inputs go in as text on
 # stdin (CLI limit 64 KB, no images). Non-web steps need input files, since gem-app cannot read the repo itself.
 GEM_SEARCH=0
-if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse'; then
+if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse (the )?(web|internet)'; then
   GEM_SEARCH=1
   [ "$gem_img" -eq 0 ] || { gem_ok=0; gem_why="web step with images"; }
   [ "$gem_bytes" -le 60000 ] || { gem_ok=0; gem_why="web step inputs over 60 KB"; }
 else
   [ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
 fi
+[ -z "$gem_bad" ] || { gem_ok=0; gem_why="input it cannot attach ($gem_bad)"; }
 export GEM_SEARCH
 if [ "$gem_ok" -eq 1 ]; then
   case " $a $fbl " in
