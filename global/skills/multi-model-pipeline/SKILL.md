@@ -20,7 +20,7 @@ Run a project or Product/UX/UI/Dev step. Order: Product → UX → UI → Dev (u
 
 - Job: §6 #11; Models: §3; Existing-file bugs/tweaks: §8 `Bug triage`; `codex` override: §3; Failures: §4.
 - Raw research → paid models (`Data rule`); `--redacted` only with `--web` (Product/UX desk research).
-- Read `references/` only as needed: `bug-fix-pipeline.md`, `invoking-workers.md`, `run-log.md`, `commands.md`, `re-entry-maps.md`, `path-b.md`, `dry-run-procedure.md`, `maintenance.md`.
+- Read `references/` only as needed: `bug-fix-pipeline.md`, `invoking-workers.md`, `run-log.md`, `commands.md`, `re-entry-maps.md`, `path-b.md`, `dry-run-procedure.md`, `maintenance.md`, `figcraft.md`.
 
 ## 1. Models
 
@@ -198,7 +198,7 @@ Raw research (interviews, participant details) goes only to paid models: `claude
 
 - Same feature: Product → UX → UI → Dev sequentially (each needs prior approval).
 - Parallel: independent work (Dev setup during Product, design system during UX research, different features/projects).
-- FigCraft (`.figcraft` files, PIPE-073), every role: a step that needs design content gets it exported by the Orca orchestrator with `figcraft-snapshot <file> "<page>" docs/<role>/<topic>-<date>/` (no `delegate`; PNG per frame or per screenshot on tall boards, `content.json` with text and comments, each comment naming its PNG), committed and pushed so Hermes sees the same files; pass them as `--in` to the step's usual §3 models, using only image-reading models (`claude`, `agy*`) when PNGs matter. Editing the `.figcraft` file itself: `delegate claude --edit` only (only `claude` has the FigCraft MCP; plan mode blocks it). Never probe other aliases for FigCraft. This overrides the `figcraft-heartbreak-app` skill's MCP path for pipeline reads (that skill is for direct Claude editing sessions).
+- FigCraft (`.figcraft` files): only when a step needs one, read `references/figcraft.md` first; never probe aliases for FigCraft (PIPE-073).
 
 ## 7. Run log
 
