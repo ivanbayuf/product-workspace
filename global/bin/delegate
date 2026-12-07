@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round]
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline]
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
 # The model's answer is saved to --out, and a task-log entry is added automatically.
@@ -36,13 +36,14 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round]
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline]
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
 --allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
+--inline (read steps) puts the --in files' full text in the prompt so the worker opens no files (faster); over 60 KB, a folder, or a binary file falls back to paths.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
 a="$1"; shift || usage
@@ -50,7 +51,7 @@ is_alias "$a" || usage
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 
-out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0
+out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -70,6 +71,7 @@ while [ $# -gt 0 ]; do
     --no-guard)  no_guard=1; shift ;;
     --allow-existing) allow_existing=1; shift ;;
     --force-round) force_round=1; shift ;;
+    --inline)    inline=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -137,6 +139,19 @@ for i in $ins; do inputs="$inputs
 - $i"; done
 [ -n "$inputs" ] || inputs="
 - (none named: use AGENTS.md and the task log to find what you need)"
+# --inline: embed the inputs so the worker skips one round trip per file (PIPE-068).
+taskline="Task log: ${log#$root/} (read its latest entry for context)."
+readline="Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read."
+if [ "$inline" -eq 1 ] && [ "$mode" = read ] && [ -n "$ins_nl" ]; then
+  if body="$(inline_files "$ins_nl")"; then
+    inputs=" (full text below; do not open these files or the task log, everything you need is here)
+$body"
+    taskline="Task log: ${log#$root/} (not needed for this step)."
+    readline="Base the answer only on the inputs above. Do not open files or run tools."
+  else
+    echo "note: --inline skipped (inputs over ${INLINE_MAX:-60000} bytes, a folder, or binary): the worker reads them by path." >&2
+  fi
+fi
 # Reviews without named inputs make the worker search and read whole files (slow, PIPE-066).
 if [ "$mode" = read ] && [ -z "$ins" ] && printf '%s' "$instr" | grep -qi 'review'; then
   echo "warning: review step with no --in: the worker will search for the files (slow). Pass the changed files and a diff (git diff > .pipeline/pending/<task>.diff) with --in." >&2
@@ -177,7 +192,7 @@ You may search the web and fetch pages. Cite every outside claim with its URL; m
 cat > "$pf" <<EOP
 You are doing one step of the ${r} pipeline, delegated by the ${r} worker.
 Repo: $root. Follow AGENTS.md there. Process doc (only if phase rules are unclear): $(role_doc "$r") (current phase only).
-Task log: ${log#$root/} (read its latest entry for context).
+$taskline
 
 Step: $instr
 
@@ -185,7 +200,7 @@ Read these inputs:$inputs
 
 $rules
 Never invent facts, sources, users, or numbers. Mark unknowns as unknown.
-Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read.
+$readline
 If you cannot open an input, or cannot do the step, do not guess and do not answer from the instructions alone: say in 1-3 sentences what you could not do and why, and finish with a last line containing exactly ===FAILED=== instead.
 Before that last line, add a short summary for the pipeline (it is cut from your deliverable): one line exactly ===SUMMARY===, then exactly these four lines:
 STATUS: done | partial | fail
