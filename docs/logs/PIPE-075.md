@@ -18,3 +18,10 @@
 - Found: `swarm` rejected `--skill` ("unknown option"), but SKILL.md defaults give UX #2 (a swarm step) skills → that step would have stopped. critique/review-round/war-room take no skill defaults: unaffected.
 - Did: swarm passes `--skill` to every worker like `--in`; paperwork test case added (34/0).
 - Status: in review
+
+## 2026-12-08 02:00 · dev · claude-opus-5-5 · external review fixes
+- Read: external review of PR #81 (6 findings); verified each against the code.
+- Found: (1) swarm already fixed; critique takes no --skill but SKILL.md gave Dev #3 (a critique step) defaults; (2) gem-app size/16-file checks ran before --skill added files; (5) --skill hid the missing---in review warning, accepted ''/../ names, missing from usage; (6) skills-link run from a worktree would point every worker at a temporary folder. (3) Skills Manager undeploy and (4) VPS codexrun/OpenCode deny are rollout steps.
+- Did: Dev #3 skill default dropped; --skill resolved before the gem-app checks (caller's own --in decides "has inputs"; skill bytes and file count included; >16 files skips gem-app; lib caps attachments at 16, caller files first); --skill name validated; review warning uses caller's --in; usage lists --skill; skills-link refuses a real run from a worktree (--check allowed); doctor prints the full skills-link path. Tests: fallback 407/0 (+7), skills-link 19/0 (+3).
+- Next (rollout after merge): Mac: Skills Manager undeploy the 36 skills (claude_code, codex, gemini_cli, antigravity) → main checkout global/bin/skills-link → ln -s it into ~/.local/bin → graphify install --platform antigravity → doctor. VPS: check message first (delegate install, codexrun access to skills-vendor, opencode.jsonc external_directory, skills-link --check).
+- Status: in review

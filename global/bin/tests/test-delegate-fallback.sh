@@ -1500,11 +1500,32 @@ d70="$(new_case 70)"
 run_d "$d70" "$NOW" claude "review it" --out out/c70.md --task C70 --skill impeccable; st70=$?
 d70b="$(new_case 70b)"
 run_d "$d70b" "$NOW" claude "review it" --out out/c70b.md --task C70B --skill no-such-skill; st70b=$?
+d70c="$(new_case 70c)"
+run_d "$d70c" "$NOW" claude "review it" --out out/c70c.md --task C70C --skill ../skills; st70c=$?
+d70d="$(new_case 70d)"
+run_d "$d70d" "$NOW" claude "review it" --out out/c70d.md --task C70D --skill antislop-code; st70d=$?
+head -c 50000 /dev/zero | tr '\0' 'a' > "$SB/repo/big70.md"
+d70e="$(new_case 70e)"; plan "$d70e" "temp:x" agy-neon
+gem_run "$d70e" "$NOW" agy-neon "Search the web for rivals" --out out/c70e.md --task C70E --in big70.md --skill antislop-ui --fallback "claude"
+d70f="$(new_case 70f)"; plan "$d70f" "temp:x" agy-neon
+gem_run "$d70f" "$NOW" agy-neon "review it" --out out/c70f.md --task C70F --skill impeccable --fallback "claude"
+mkdir -p "$SB/g70/sk/ponytail" "$SB/g70/r/graphify-out"; touch "$SB/g70/sk/ponytail/SKILL.md" "$SB/g70/r/graphify-out/GRAPH_REPORT.md" "$SB/g70/r/a.md"
+( cd "$SB/g70/r" && git init -q )
+cmd70="$(cd "$SB/g70/r" && DELEGATE_SKILLS_DIR="$SB/g70/sk" KIT_HOME="$SB/k70" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf /tmp/o read /dev/null "'"$SB/g70/r/a.md"'
+'"$SB/g70/sk/ponytail/SKILL.md"'"')"
+cmd70n="$(cd "$SB/g70/r" && DELEGATE_NO_PONYTAIL=1 DELEGATE_SKILLS_DIR="$SB/g70/sk" KIT_HOME="$SB/k70" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf /tmp/o read /dev/null "'"$SB/g70/r/a.md"'"')"
 begin_case 70 "PIPE-075: --skill input + instruction; unknown skill refused"
 ck "--skill run succeeds" 0 "$st70"
 ck_has "skill SKILL.md listed as read input" "skills-vendor/impeccable/SKILL.md" "$(cat "$SB/repo/docs/logs/C70.md" 2>/dev/null)"
 ck "unknown skill refused" 1 "$([ "$st70b" -ne 0 ] && echo 1 || echo 0)"
 ck_has "unknown skill message" "unknown skill 'no-such-skill'" "$(cat "$d70b/stdout" "$d70b/stderr" 2>/dev/null)"
+ck "path-like skill name refused" 1 "$([ "$st70c" -ne 0 ] && echo 1 || echo 0)"
+ck_has "review with only --skill still warns about missing --in" "review step with no --in" "$(cat "$d70d/stdout" "$d70d/stderr" 2>/dev/null)"
+ck "web step: skill bytes count toward 60 KB (no gem-app)" "agy-neon agy-neon claude" "$(calls_of "$d70e")"
+ck "skills alone are not inputs for gem-app" "agy-neon agy-neon claude" "$(calls_of "$d70f")"
+ck "gem-app UI/Dev: ponytail attached once" 1 "$(printf '%s' "$cmd70" | grep -o 'ponytail/SKILL.md' | wc -l | tr -d ' ')"
+ck_has "gem-app UI/Dev: graph report attached" "graphify-out/GRAPH_REPORT.md" "$cmd70"
+ck "gem-app Product/UX: no ponytail, no graph" 0 "$(printf '%s' "$cmd70n" | grep -cE 'ponytail|GRAPH_REPORT')"
 end_case
 
 say ""

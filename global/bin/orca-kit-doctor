@@ -28,7 +28,7 @@ pin_check rtk "${PIN_RTK:-}" rtk --version
 pin_check gemini-app-cli "${PIN_GEMINI_APP_CLI:-}" gemini-app --version
 pin_check graphify "${PIN_GRAPHIFY:-}" graphify --version
 dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done  # called via ~/.local/bin
-if sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; then ok "worker skills linked to global/skills-vendor"; else warn "worker skills out of date: run skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
+if sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; then ok "worker skills linked to global/skills-vendor"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
 
 echo "Keys (names only)"
 for k in OPENCODE_API_KEY; do

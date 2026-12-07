@@ -31,6 +31,10 @@ rm -rf "$SB/home/.claude/skills/beta"; run >/dev/null; ck "real folder gone: run
 run --check >/dev/null; ck "then --check: nothing to do" 0 "$?"
 mkdir -p "$SB/lbin"; ln -s "$SB/kit/bin/skills-link" "$SB/lbin/skills-link"
 HOME="$SB/home" bash "$SB/lbin/skills-link" --check >/dev/null; ck "called through a ~/.local/bin link: finds the repo" 0 "$?"
+( cd "$SB/kit" && git init -q && touch skills-vendor/alpha/SKILL.md && git add -A && git -c user.email=t@t -c user.name=t commit -qm x && git worktree add -q "$SB/wt" ) >/dev/null 2>&1
+HOME="$SB/home" bash "$SB/wt/bin/skills-link" >/dev/null 2>&1; ck "real run from a worktree refused" 2 "$?"
+HOME="$SB/home" bash "$SB/wt/bin/skills-link" --check >/dev/null 2>&1; st=$?; ck "--check from a worktree allowed" 1 "$([ "$st" -ne 2 ] && echo 1 || echo 0)"
+HOME="$SB/home" bash "$SB/kit/bin/skills-link" >/dev/null 2>&1; ck "real run from the main checkout allowed" 0 "$?"
 run --bogus >/dev/null 2>&1; ck "bad argument exits 2" 2 "$?"
 
 echo "checks passed: $PASS, failed: $FAIL"
