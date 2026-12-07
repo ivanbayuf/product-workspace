@@ -80,7 +80,7 @@ log="$(task_log "$id")"
 review_body=""; read_line="Open and read the file under review before you answer."
 if body="$(inline_files "$abs${prev:+
 $prevabs}")"; then
-  review_body="Full text is below; do not open these files again. Open other files only if a point cannot be checked without them.
+  review_body="Full text is below; do not open these files again. Check every claim against its source; open any source not included below.
 $body"
   read_line="Base the review on the text above."
 fi
