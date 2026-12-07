@@ -7,3 +7,11 @@
 - Decided: —
 - Next: Ivan reviews PR
 - Status: in review
+
+## 2026-12-07 17:38 · dev · claude-opus-5-5 · merged
+- Read: PR #78
+- Did: merged to main, pulled Mac main (no souls.json/app-AGENTS.md change, soulgen not needed)
+- Found: all suites pass (fallback 376/0, round-limit 33/0, repo-guard 53/0, paperwork, newfile-guard, war-room-round)
+- Decided: Ivan approved merge
+- Next: Hermes pulls PIPE-072
+- Status: done
