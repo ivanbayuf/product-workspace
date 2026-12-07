@@ -97,6 +97,18 @@ has "critique: draft inlined" "DRAFT-LINE-7" "$(cat "$(latest critique-hy4-flash
 "$BIN/critique" docs/ux/big.md --role ux --task T5 >/dev/null 2>&1
 has "critique: big draft read by path" "Open and read the file under review" "$(cat "$(latest critique-hy4-flash)")"
 
+echo "critique skills (PIPE-077)"
+"$BIN/critique" docs/ux/d2.md --role ux --task T6 >/dev/null 2>&1
+pf="$(cat "$(latest critique-hy4-flash)")"
+has "critique: UX default skills named" "Skills for this review: user-research, research-synthesis" "$pf"
+has "critique: skill text inlined" "skills-vendor/research-synthesis/SKILL.md =====" "$pf"
+"$BIN/critique" docs/ux/d2.md --role ux --task T6 --skill antislop >/dev/null 2>&1
+has "critique: --skill replaces defaults" "Skills for this review: antislop." "$(cat "$(latest critique-hy4-flash)")"
+o="$("$BIN/critique" docs/ux/d2.md --role ux --task T6 --skill nope 2>&1)"; st=$?
+ck "critique: unknown skill exits 1" 1 "$st"; has "critique: unknown skill named" "unknown skill 'nope'" "$o"
+o="$("$BIN/critique" docs/ux/d2.md --role ux --task T6 --skill ../x 2>&1)"
+has "critique: path skill refused" "bad --skill name" "$o"
+
 echo "instructions file (PIPE-069)"
 printf 'Use the `Discover` page'"'"'s "framing" as-is.\n' > "$SB/instr.md"
 "$BIN/delegate" luna-oc "@$SB/instr.md" --out out/f1.md --task T6 >/dev/null 2>&1
