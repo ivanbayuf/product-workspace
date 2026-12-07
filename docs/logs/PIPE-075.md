@@ -42,3 +42,8 @@
 - Did: official v1.2.1 release (aarch64-apple-darwin, sha256 checked) replaced ~/.cargo/bin/rtk; old binary kept in ~/.rtk-backup-0.49.0/rtk (stats DB not backed up: name clash; 1.2.1 migrated it, history kept).
 - Found: hook rewrites identical in both versions for every delegate-allowed command (git status/diff/branch, ls, grep, pytest forms; unittest and test-*.sh not rewritten); hook subcommands for claude/codex/opencode/antigravity unchanged. Tests: fallback 407/0 and all other suites pass; live claude --edit step ran `git status` through the hook and finished (16s). Doctor: all green (rtk 1.2.1 matches the VPS).
 - Status: done
+
+## 2026-12-08 04:00 · dev · claude-opus-5-5 · VPS codexrun links (run by Hermes)
+- Did (Hermes): codexrun skills-link 33 links; git-updates.sh also refreshes codexrun links after a pull (~/.hermes 8385310); 3 old real folders (ponytail, ponytail-audit, ponytail-debt) moved to /home/codexrun/skills-backup-20261208; re-link 3 changes, 0 skipped.
+- Found: VPS ubuntu and codexrun both 0 skipped; Mac and VPS match on skills, rtk 1.2.1, gemini-app-cli 0.1.4, graphify 0.9.114.
+- Status: done
