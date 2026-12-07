@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias] [--prev <previous critique>]
+# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
+# --skill (PIPE-077): skills from global/skills-vendor given to both critics; default Product create-prd, UX user-research research-synthesis.
 # Max 2 critics. --swap replaces the second critic (e.g. UX Path B: --swap glm-flash).
 # Runs the role's critics in parallel, read-only. Each writes its own file in
 # docs/<role>/critiques/, and each gets a task-log entry automatically.
@@ -9,9 +10,9 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 
 target="$1"; shift || true
-[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias] [--prev <critique>]"
+[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias] [--prev <critique>] [--skill name]..."
 
-id=""; r=""; swap=""; only=""; prev=""
+id=""; r=""; swap=""; only=""; prev=""; skl=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --task)  [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
@@ -20,6 +21,7 @@ while [ $# -gt 0 ]; do
     --extra) die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
     --only)  [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
     --prev)  [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
+    --skill) [ $# -ge 2 ] || die "$1 requires a value"; skl="$skl $2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -43,6 +45,21 @@ esac
 [ -n "$only" ] && critics="$only"
 if [ -n "$swap" ]; then set -- $critics; critics="$1 $swap"; fi
 set -- $critics; [ $# -le 2 ] || die "max 2 critics (got: $critics)"
+
+# Skills (PIPE-077): critics on OpenCode no longer browse skills themselves, so the review gets them here.
+if [ -z "$skl" ]; then
+  case "$r" in product) skl="create-prd" ;; ux) skl="user-research research-synthesis" ;; esac
+fi
+cself="$0"; while [ -L "$cself" ]; do cl="$(readlink "$cself")"; case "$cl" in /*) cself="$cl" ;; *) cself="$(dirname "$cself")/$cl" ;; esac; done
+skdir="$(cd -P "$(dirname "$cself")/../skills-vendor" 2>/dev/null && pwd)"
+sk_files=""; sk_names=""
+for s in $skl; do
+  case "$s" in */*|.*) die "bad --skill name '$s' (a folder name in global/skills-vendor)" ;; esac
+  sf="$skdir/$s/SKILL.md"
+  [ -n "$skdir" ] && [ -f "$sf" ] || die "unknown skill '$s' (not in global/skills-vendor)"
+  sk_files="${sk_files:+$sk_files
+}$sf"; sk_names="${sk_names:+$sk_names, }$s"
+done
 
 focus() {
   case "$r:$1" in
@@ -85,6 +102,17 @@ $body"
   read_line="Base the review on the text above."
 fi
 
+skill_block=""
+if [ -n "$sk_files" ]; then
+  if sk_body="$(inline_files "$sk_files")"; then
+    skill_block="Skills for this review: $sk_names. Use them as review criteria where they apply; the file's own sources and task win over a skill.
+$sk_body"
+  else
+    skill_block="Skills for this review: $sk_names. Read them first and use them as review criteria where they apply; the file's own sources and task win over a skill:
+$sk_files"
+  fi
+fi
+
 np_line=""
 case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1; np_line='This is a writing step: ignore any ponytail / lazy-senior-developer instructions. Give the complete deliverable, and put nothing after the ===END=== line.' ;; esac
 outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs" "$KIT_HOME/locks"
@@ -111,6 +139,7 @@ You are a read-only critic for the ${r} role. Do not edit, create, or delete any
 Review: $abs
 $review_body
 Focus: $(focus "$c")
+$skill_block
 Context if needed: AGENTS.md in $root, and $(role_doc "$r") (current phase only).
 
 $scope
