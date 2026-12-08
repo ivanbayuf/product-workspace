@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
@@ -8,9 +8,9 @@
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
 #   agy, agy-med, and agy-sonnet are allowed on UI/Dev (--edit or read); agy-opus may --edit only on ★ steps (--star);
 #   agy-neon stays read-only.
-#   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds the
-#   --redacted guard and web tools for any claude fallback). On Product/UX it needs --redacted,
-#   because search queries leave your machine.
+#   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds
+#   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
+#   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
 #   Safety: a step is stopped after 600s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
 #   end with a finish marker, otherwise the step counts as failed and the text is kept as <file>.partial
 #   (--no-marker turns that check off). A short answer saying it could not read or access its inputs also counts as failed; terminal junk, the opencode banner and a wrapping ```fence are
@@ -37,7 +37,7 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
@@ -145,16 +145,15 @@ if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|inte
 else
   [ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
 fi
-# Same guard as claude --web: Product/UX web searches need --redacted.
-if [ "$gem_web" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then gem_ok=0; gem_why="web step without --redacted"; fi
 [ -z "$gem_bad" ] || { gem_ok=0; gem_why="input it cannot attach ($gem_bad)"; }
 [ "$gem_n" -le 16 ] || { gem_ok=0; gem_why="more than 16 files (gemini-app limit)"; }
 if [ "$gem_ok" -eq 1 ]; then
   case " $a $fbl " in
     *" gem-app "*) ;;
     *)
-      gem_last=""; for x in $a $fbl; do case "$x" in agy*) gem_last="$x" ;; esac; done
-      if [ -n "$gem_last" ]; then
+      # Only chains with a Gemini agy model get gem-app (also Gemini): a Claude-only chain may be a cross-family review (G6).
+      gem_last=""; gem_gem=0; for x in $a $fbl; do case "$x" in agy|agy-med|agy-neon) gem_gem=1 ;; esac; case "$x" in agy*) gem_last="$x" ;; esac; done
+      if [ -n "$gem_last" ] && [ "$gem_gem" -eq 1 ]; then
         gem_nf=""; [ "$a" = "$gem_last" ] && gem_nf="gem-app"
         for x in $fbl; do gem_nf="$gem_nf $x"; [ "$x" = "$gem_last" ] && [ "$a" != "$gem_last" ] && gem_nf="$gem_nf gem-app"; done
         fbl="$(echo $gem_nf)"
@@ -193,10 +192,6 @@ if [ -z "$r" ]; then
   r="$(infer_role "$rel")"
 fi
 
-# Data rule, non-interactive so it never hangs inside a bot.
-if [ "$web" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then
-  die "--web sends search queries off your machine. For $r steps add --redacted to confirm the inputs hold no raw research or participant details."
-fi
 
 log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found. Pass --task <id>"

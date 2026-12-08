@@ -1,21 +1,21 @@
 # Invoking worker models headless
 
-Practical patterns for calling the worker models (claude, codex, agy, OpenCode Go models) from the orchestrator during a pipeline step.
+Practical patterns for calling the worker models (claude, codex, agy, OpenCode Go models) during a pipeline step. Running tests, writing scratch tests, verifying and diffing are WORKER jobs: an orchestrator puts these requirements in the worker's note and only relays the pasted results (SKILL.md G4, G5).
 
 ## Calling pipeline workers
 
 - All pipeline workers go through `delegate`; aliases and model IDs come from `global/config/models.env`.
 - Dev failing-test fix template: `delegate <alias> "Fix: <failure>" --in <log> --out docs/dev/<task-id>-fix.md --task <task-id> --edit --fallback "<tier chain>"`
-- Chained fix + review diff + Minor review in one shell call: `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
+- Chained fix + review diff + light-fix review (another family than the fixer, G6) in one shell call: `delegate glm-flash "<note>" --out <summary> --task <id> --edit && mkdir -p .pipeline/pending && git add -N . && git diff > .pipeline/pending/<run>.diff && critique .pipeline/pending/<run>.diff --only ds-flash --role dev --task <id>`
 - `agy-neon` read-only rejection on `--edit` prints `error: agy-neon can only run read-only steps here`.
 - `delegate --edit` enforces `repo-guard check`: exit 2 → exit 9 with bind command and no model runs; exits 3/4/5 pass through; `--no-guard` bypasses and prints bypass. `repo-guard bind` command forms: `repo-guard bind --profile <p> --project <slug> --repo <url> --workdir <path>` (exit 2 → exit 9) and `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`.
-- If a worker's DIFF comes back truncated mid-hunk or malformed, do not ask it to 'continue the diff' — it repeats the same malformed hunk. Ask for the complete fixed FILE instead, verify it compiles/behaves, then generate the diff yourself from the two versions. The worker still authors the change; the diff is presentation.
+- If a worker's DIFF comes back truncated mid-hunk or malformed, do not ask it to 'continue the diff' — it repeats the same malformed hunk. Ask for the complete fixed FILE instead, and have a worker verify it compiles/behaves and produce the diff from the two versions.
 - NEVER send a worker only a code SLICE when asking it to output a full corrected file: it hallucinates the unseen parts and silently drops most of the file (an 8KB response vs a 17KB original). Send the COMPLETE source and require byte-for-byte fidelity elsewhere; verify with a full-file diff before accepting.
 
 ## Headless diffs (claude example)
 
-- `claude -p "<task>" --permission-mode plan` runs read-only: good when a step must PROPOSE a diff without touching files. State in the prompt: output ONLY the unified diff, do not write/edit files.
-- Verify afterwards with `git status --short` that the worker changed nothing.
+- To have a step PROPOSE a diff without touching files, run it read-only through `delegate` (no `--edit`) and ask for ONLY the unified diff. Never call `claude -p` or another model CLI directly (G5).
+- `git status --short` afterwards shows the worker changed nothing.
 
 ## Independent test workers
 
@@ -26,8 +26,8 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 ## Fix loop protocol (test failures)
 
 - Triage each failing test as TEST BUG or CODE GAP before fixing anything: wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap.
-- Send test-bug failures back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use — it corrects its own helper/format mistakes far faster than rewriting the tests yourself. Keep the round budget; do not widen scope.
-- Delegate code-gap fixes to `glm-flash` (the fixer per SKILL.md Guardrail G4 — never edit source files directly as the orchestrator), then rerun the full suite (worker tests + your scratch tests) before declaring the round closed. `ds-flash` builds new features and screens only; it never receives fixes on existing files and never sits in a fix fallback list.
+- Send test-bug failures in NEW tests back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use. Changing existing tests needs reviewer approval (SKILL.md Lesson 8). Keep the round budget; do not widen scope.
+- Delegate code-gap fixes to a fix model sized from the SKILL.md Model menu (never edit source files directly as the orchestrator, G4); the fixing worker reruns the full suite and pastes the output before the round is closed. `ds-flash` builds new features and screens only; it never receives fixes on existing files and never sits in a fix fallback list.
 
 ## Passing JSON arguments to pipeline-log.py
 
@@ -43,11 +43,11 @@ Practical patterns for calling the worker models (claude, codex, agy, OpenCode G
 - Never let a worker hard-code an absolute scratch path (e.g. /tmp/fixcand/...) as the
   script source in tests: the suite then passes against the WRONG file and both fix and
   original "pass" (vacuous). Require `Path(__file__).with_name("pipeline-log.py")`.
-- Prove tests non-vacuous before trusting green: run the suite against the PRE-fix file
-  too — exactly the bug-targeting tests must fail there.
+- Prove tests non-vacuous before trusting green: the worker runs the suite against the
+  PRE-fix file too — exactly the bug-targeting tests must fail there.
 - Reviewer premise-check: a reviewer's "this will be rejected" claim may be empirically
-  wrong (e.g. run-id validation exists only on park/resume, not append-run). Verify by
-  running the CLI before acting on the finding; fix the hygiene, downgrade the finding.
+  wrong (e.g. run-id validation exists only on park/resume, not append-run). Have a worker
+  check it by running the CLI before acting on the finding.
 
 ## Standing fallbacks
 

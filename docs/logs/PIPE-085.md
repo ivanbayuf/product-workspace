@@ -1,0 +1,10 @@
+# Task log: PIPE-085
+
+## 2026-12-08 11:22 · dev · claude-opus-5-5 · v2 review fixes (3 rounds)
+- Read: SKILL.md, app-AGENTS.md, souls, AGENTS.md, references/bug-fix-pipeline.md, references/invoking-workers.md, global/bin/delegate, critique (main f67aca4).
+- Found: round 1 (claude-opus-5-5), round 2 (agy-neon), round 3 (hy4-flash), all verified against files/code: gem-app was inserted after agy-sonnet/agy-opus, so a Claude-only review chain of Gemini work got a Gemini fallback (G6 break); G10 "stop after every step" vs multi-step pre-flight; bug-fix stage 6 committed/pushed before "push"/"ship"; invoking-workers had the orchestrator run tests, verify and call claude -p directly (G4/G5); Lesson 4 put --web on raw-interview steps; G2 missing gem-app Activity-off; G6 families incomplete and Dev critic agy-neon is Gemini; Principle 2 vs every-fix review; principle 4 vs worker --out under docs/ux; Lesson 6 vs round 2; --only missing; G1 missing mirror exception; dead v1 pointers; "pull" as push approval. Dismissed: luna-oc not in chains; closing log entry after app merge and 'no repo' path (pre-v2 behaviour).
+- Decided: Ivan: 1A "go" covers every step in the pre-flight; remove --redacted (2026-12-08).
+- Did: delegate: gem-app only when the chain has a Gemini agy model; --redacted accepted and ignored, its checks removed; tests updated + new case (Claude-only chain gets no gem-app). SKILL G1/G2/G6/G8/G10, Principle 2, Judgment "After go" (fallbacks never count as beyond the pre-flight), Tools, ds-flash limits, Lessons 4/6. app-AGENTS: typo on push, principle 4, "pull" only pulls. souls: --redacted removed, one --in per file. bug-fix-pipeline + invoking-workers rewritten where they conflicted.
+- Found (verify): global/bin/tests all 7 suites pass (fallback 410/0); test_soulgen 10 passed. Dry-run bench re-run on the new rules (hy4-flash, agy): 9/9 each after one wording fix (hy4 had parked on a quota failure).
+- Next: Ivan says "merge"; then soulgen --platform orca + --check.
+- Status: in review
