@@ -1319,11 +1319,11 @@ st_63b=$?
 d63c="$(new_case 632)"
 run_d "$d63c" "$NOW" ds-flash "desk research" --out out/c63c.md --task C63 --role ux --web --redacted
 st_63c=$?
-begin_case 63 "--web accepts agy (redacted guard applies) and falls back to claude; rejects ds-flash"
+begin_case 63 "--web accepts agy and falls back to claude; rejects ds-flash; --redacted is a no-op"
 ck "agy-neon --web exit 0" 0 "$st_63"
 ck "agy-neon then claude ran" "agy-neon claude" "$(calls_of "$d63")"
-ck "ux --web without --redacted rejected" 1 "$( [ "$st_63b" -ne 0 ] && echo 1 || echo 0 )"
-ck "no model ran without --redacted" "" "$(calls_of "$d63b")"
+ck "ux --web without --redacted runs (flag removed, PIPE-085)" 0 "$st_63b"
+ck "--redacted still accepted" "agy-neon claude" "$(calls_of "$d63")"
 ck "ds-flash --web rejected" 1 "$( [ "$st_63c" -ne 0 ] && echo 1 || echo 0 )"
 end_case
 
@@ -1472,6 +1472,11 @@ gem_run "$d69m" "$NOW" agy-neon "Search the web for competitors" --out out/c69m.
 d69n="$(new_case 69n)"; plan "$d69n" "temp:x" agy-neon; plan "$d69n" "quota:usage limit reached" gem-app
 gem_run "$d69n" "$NOW" agy-neon "review it" --out out/c69n.md --task C69N --in in69.md --fallback "claude"
 b69n="$(block_epoch "$d69n" gem-app)"
+d69o="$(new_case 69o)"; plan "$d69o" "temp:x" agy-sonnet
+gem_run "$d69o" "$NOW" agy-sonnet "review it" --out out/c69o.md --task C69O --in in69.md --fallback "claude"
+d69p="$(new_case 69p)"; plan "$d69p" "temp:x" agy-neon; plan "$d69p" "temp:Error: [NATIVE_TURN_ABORTED] Native response failed verification" gem-app
+gem_run "$d69p" "$NOW" agy-neon "review it" --out out/c69p.md --task C69P --in in69.md --fallback "claude"
+b69p="$(block_epoch "$d69p" gem-app)"
 d69f="$(new_case 69f)"; plan "$d69f" "temp:x" agy-neon; plan "$d69f" "temp:Error: Not signed in to Google Gemini." gem-app
 gem_run "$d69f" "$NOW" agy-neon "review it" --out out/c69f.md --task C69F --in in69.md --fallback "claude"
 b69f="$(block_epoch "$d69f" gem-app)"
@@ -1491,10 +1496,12 @@ ck "web step with image: gem-app runs (ask takes images)" "agy-neon agy-neon gem
 ck_has "gem-app always uses ask with files attached" "-f '$SB/repo/in69.md'" "$cmd69s"
 ck_has "span citation markers stripped" "(start|end)_span" "$cmd69s"
 ck "web step over 16 KB: gem-app runs (no search limit)" "agy-neon agy-neon gem-app" "$(calls_of "$d69e")"
-ck "ux web step without --redacted: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69m")"
+ck "ux web step without --redacted: gem-app runs" "agy-neon agy-neon gem-app" "$(calls_of "$d69m")"
+ck "Claude-only chain (agy-sonnet): no gem-app (G6)" "agy-sonnet agy-sonnet claude" "$(calls_of "$d69o")"
 ck "gem-app quota: claude runs next" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69n")"
 ck "gem-app quota blocks past 30m (5h when unreadable)" 1 "$([ -n "$b69n" ] && [ "$b69n" -gt $(( $(date +%s) + 4 * 3600 )) ] && echo 1 || echo 0)"
 ck "warning: gem-app not retried, claude runs" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69f")"
+ck "failed verification (reply error) is not an account warning: no 7-day block" 1 "$([ -z "$b69p" ] || [ "$b69p" -lt $(( $(date +%s) + 86400 )) ] && echo 1 || echo 0)"
 ck "warning blocks ~7 days" 1 "$([ -n "$b69f" ] && [ "$b69f" -gt $(( $(date +%s) + 6 * 86400 )) ] && echo 1 || echo 0)"
 ck_has "warning is reported" "account warning" "$(cat "$d69f/stderr")"
 ck_has "png attached as image" "-i '$SB/repo/in69.png'" "$cmd69"

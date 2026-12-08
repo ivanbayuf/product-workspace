@@ -27,23 +27,23 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 | # | Guardrail | Enforced by |
 |---|---|---|
-| G1 | Ivan approves: "go" before any build, fix or change; "push" before any Notion write; "merge" before anything reaches `main`; also before deleting data, uninstalling or restarting a gateway. Lookups and questions need no "go". | you + `repo-guard`, `delegate` |
-| G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. Product/UX web steps pass `--redacted`, and their inputs hold no raw research. | `delegate` |
+| G1 | Ivan approves: "go" before any build, fix or change; "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Lookups and questions need no "go". | you + `repo-guard`, `delegate` |
+| G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` gets raw research only while its Gemini Apps Activity is off. Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
 | G3 | ★ (critical) steps never drop below Opus (`agy-opus`, `claude-opus`). If none is left, ask. | `delegate --star` |
 | G4 | Orchestrators never do the work themselves (research, writing substance, design, code, diagnosis, review): they delegate. Workers never re-delegate. Exception: Ivan says "fix it yourself" for one task. | `app-AGENTS.md` scope line |
 | G5 | All model calls go through `delegate`, `critique` or `swarm`. Fallbacks run inside `delegate` (`--fallback`), never by calling another model by hand. | `delegate` |
-| G6 | A model never reviews work from its own family (Claude: `agy-sonnet`, `agy-opus`, `claude`, `claude-opus`; Gemini: `agy`, `agy-med`, `agy-neon`, `gem-app`). | `critique` |
+| G6 | A model never reviews work from its own family. Families: Claude (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus`); Gemini (`agy`, `agy-med`, `agy-neon`, `gem-app`); GPT (`luna-oc`, `codex`); GLM (`glm-flash`); DeepSeek (`ds-flash`); Hy4 (`hy4-flash`). | `critique` (Product/UX critics are GLM + Hy4); you for Dev reviews (default critic `agy-neon` is Gemini: on Gemini-written code pass `--only` with another family) |
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
-| G8 | Every step is logged in `docs/logs/<task-id>.md`; pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
+| G8 | Every step is logged in `docs/logs/<task-id>.md` (a Product/UX "push" logs in the Notion page `## Log` until the mirror copies it); pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
-| G10 | Stop after every step: short summary, output file, suggested next step. Never start the next step without Ivan. | you |
+| G10 | "go" covers every step in the pre-flight. Stop when they are done, and earlier before a ★ step, when something needs Ivan, or when a critique fails its second round: short summary, output file, suggested next step. Never start work beyond the pre-flight without Ivan. | you |
 
 ## 2. Principles
 
 1. **Cheapest model that does the job well.** Go up a tier only when the job needs it, and say why.
-2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Small edits (typo, wording, one value) don't.
+2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Every code fix gets a read-only review, however small. Small doc edits (typo, wording, one value) don't.
 3. **Research means evidence.** Search the web; record link, author, year, peer-reviewed or not, and a key quote for every source.
-4. **Size follows the work.** Light: one item or section. Normal: check or extend what exists. Heavy: find new evidence, rewrite conclusions, or touch many parts. If you size lower than earlier for the same task, say so.
+4. **Size is scored, not guessed.** Score every step with the Sizing framework (Judgment) and let the score set the run. If you score lower than earlier for the same task, say so.
 5. **Change only what was asked.** Show the diff; Ivan approves.
 6. **Verify, don't claim.** Fixes reproduce before and after; reports quote files and logs. If you don't know, say "not found".
 7. **Let the tools handle failures.** Give `delegate` a sensible `--fallback` list and a long enough `--timeout`; don't improvise model calls.
@@ -53,16 +53,40 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 ## 3. Judgment: pre-flight, run, report
 
+**Sizing framework.** Score each step on three factors, 1–3 each:
+
+| Factor | 1 | 2 | 3 |
+|---|---|---|---|
+| **Hard** (thinking needed) | copy, extract, typo, one value | check, extend, align, known fix | new evidence, synthesis, rewrite conclusions, unknown cause |
+| **Critical** (cost if wrong) | scratch, internal draft | doc Ivan reviews, a screen, a normal bug or code change | changes approved decisions or Notion conclusions; crashes, data loss, security, payments |
+| **Big** (volume in + out) | one section or small file | one page or a few files | several full pages, many files, or ready-to-apply edits across pages |
+
+**Score = Hard × Critical × Big**, and the score sets the run:
+
+| Score | Size | Lead tier | Check | Fallbacks | Timeout |
+|---|---|---|---|---|---|
+| 1–3 | Light | Cheap | none for docs; read-only review for code | tier chain | default |
+| 4–8 | Normal | Medium | critique or review by another family | tier chain | default (research 1200) |
+| 9–17 | Heavy | High (never Cheap) | critique by another family | at most 2 | 1200, in the background |
+| 18–27 | Heavy ★ | High, then ★ polish (G3) | critique, then Ivan | at most 2 | 1200, in the background |
+
+Overrides:
+- Big = 3 always means split per page or part, one call each (score each part again).
+- Any factor at 3 never runs on Cheap.
+- Failed before (timed out, cut off, or failed critique twice): the re-run goes one size up.
+- Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).
+- A step with raw interviews never uses `--web` (G2).
+
 **Pre-flight** (before "go", at most 8 lines):
 ```
 Task: <one-line restatement>
-Size: <light | normal | heavy> — <why> [lower than earlier: <why>]
+Size: <light | normal | heavy | heavy ★> (H<n>×C<n>×B<n>=<score>) — <why> [lower than earlier: <why>]
 Steps: <e.g. research → draft → critique>
 Models: <step: model (fallbacks)> — <why, one line>
 Asks: <anything that needs Ivan, or "none">
 ```
 
-**After "go":** run the steps, fall back without asking, one line per switch. Stop after each step (G10).
+**After "go":** run all the steps in the pre-flight, fall back without asking, one line per switch; a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain: switching models is never "work beyond the pre-flight". Park only when no allowed model is left. Stop per G10.
 
 **Report:** `Step · Model` + up to 5 lines: what ran, which model actually ran, output file, verification, verdict.
 
@@ -76,7 +100,7 @@ Options: <allowed models> · wait for reset · skip · type a model
 
 | Alias | Model | Tier | Good at | Limits |
 |---|---|---|---|---|
-| ds-flash | DeepSeek V4.1 Flash | Cheap | new code | new features only; never fixes to existing files |
+| ds-flash | DeepSeek V4.1 Flash | Cheap | new code, diff reviews | edits: new code only, never fixes to existing files |
 | glm-flash | GLM-5.3-Flash | Cheap | tests, small fixes, critiques | |
 | hy4-flash | Hy4 Flash | Cheap | Product/UX swarms, critiques | |
 | luna-oc | GPT-6 Luna (OpenCode) | Cheap | extraction, raw swarms, doc edits | weak on deep synthesis |
@@ -103,8 +127,8 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 ## 5. Tools
 
-- `delegate <alias> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--star] [--web --redacted] [--skill s] [--fallback "a b c"] [--timeout s]`. One `--in` per file. Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
-- `critique <file> --task <id> [--role r] [--prev <critique>]`: runs both critics in one call. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
+- `delegate <alias> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--star] [--web] [--skill s] [--fallback "a b c"] [--timeout s]`. One `--in` per file. Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
+- `critique <file> --task <id> [--role r] [--only alias] [--prev <critique>]`: runs both critics in one call (`--only`: one chosen critic). Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
 - `swarm "<instr>" --aliases "a b" --out <merged> --task <id> --in ...`: parallel workers; continues while at least 2 succeed.
 - `review-round`, `notion-md`, `pipeline-log.py`: see `references/invoking-workers.md` and `references/run-log.md`.
 - **Timeouts:** `--timeout` covers the whole fallback chain, and each model keeps back half the rest for the next one. If `--timeout` + 60 s is longer than your shell tool allows, run in the background and wait for the ✓/✗ line. If a call is cut off, re-run the same command.
@@ -125,9 +149,9 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 1. `agy-neon` is read-only: never put it in an `--edit` fallback list.
 2. `ds-flash` only for brand-new code, never fixes to existing files.
 3. `gem-app` can't edit files (its CLI only reads); it searches the web by itself.
-4. A research chain needs `--web --redacted` even when agy leads, or a Claude fallback can't search.
+4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
-6. One `critique` call per draft runs both critics; a second call on the same draft is refused.
+6. One `critique` call per draft runs both critics; a second call on the same unchanged draft is refused (round 2 critiques the revised draft).
 7. UI contrast ratios are computed by a script, never estimated; `tokens.json` records the font source.
 8. Tests change only with reviewer approval.
 9. Read Notion tool output with `notion-md`, never by hand.

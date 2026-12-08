@@ -19,7 +19,7 @@ Worker reproduces first (SKILL.md Principle 6):
 - Light: the worker reads the code path and states the cause. No browser.
 - Normal and heavy: the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
 - Doc/rule-only or `product-workspace` script/bot changes: follow the reproduction and verification rules in SKILL.md Principle 6 and the 'Changing product-workspace' playbook.
-- If it does not reproduce: the worker stops without editing and reports the evidence. The orchestrator relays it in the SKILL.md Judgment park format: (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible.
+- If it does not reproduce: the worker stops without editing and reports the evidence. The orchestrator relays it to Ivan in one message with three options: (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible.
 
 ## Stage 3: Fix (one writer per file)
 
@@ -40,10 +40,9 @@ Reviewer fails any pass without pasted verification output (`[BLOCKING]`). Round
 
 ## Stage 6: Log, then stop
 
-1. Worker edits working tree (`--edit`); `delegate` logs to `docs/logs/<task-id>.md`. Keep `.pipeline/pending/<run_id>.diff` as `critique` record (SKILL.md Guardrail G8), never applied.
-2. On "ship": `pipeline-log.py append-run` only for approved-artifact fixes (SKILL.md Guardrail G8) with inputs/refs (SKILL.md Guardrail G8); deploy if applicable; no `git apply`, re-verify, or sha256 check (SKILL.md Guardrail G8).
-3. Commit on fix branch, push, open PR (`main` blocked); run `graphify update .` after code changes.
-4. Post summary (tier, model run, files changed, repro before/after, verdict, stale items) and stop; a verified batch is one step, never chain next step.
+1. Worker edits working tree (`--edit`); `delegate` logs to `docs/logs/<task-id>.md`. Keep `.pipeline/pending/<run_id>.diff` as `critique` record (`references/run-log.md`), never applied.
+2. Post summary (tier, model run, files changed, repro before/after, verdict, stale items) and stop (SKILL.md G10). Nothing is committed or pushed yet.
+3. Only on Ivan's "push" or "ship": commit on a fix branch, push, open PR (`main` blocked); run `graphify update .` after code changes. On "ship" also: `pipeline-log.py append-run` only for approved-artifact fixes, with inputs/refs (`references/run-log.md`); deploy if applicable; no `git apply`, re-verify, or sha256 check.
 
 ## Fallbacks during a fix
 
@@ -55,6 +54,6 @@ End immediately with a question instead of a fix when:
 1. Bug does not reproduce (Stage 2).
 2. Fix forces a choice between two valid behaviors (escalate to UX/user).
 3. Fix changes `tokens.json` structure, PRD scope, or approved UX flow (rework at owning step).
-4. Fix needs tests changed (reviewer approval in Dev Step 3).
+4. Fix needs existing tests changed (needs reviewer approval: SKILL.md Lesson 8).
 5. No allowed model remains.
 6. Any `repo-guard` non-zero exit.
