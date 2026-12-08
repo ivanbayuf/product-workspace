@@ -31,4 +31,4 @@ echo "▶ round 2: $fixer fixes $nblock [BLOCKING] item(s) in $draft"
   --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || {
   echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
 echo "▶ re-review"
-"$bin/critique" "$draft" --task "$id" --prev "$crit" ${role:+--role "$role"}
+"$bin/critique" "$draft" --task "$id" --prev "$crit" ${role:+--role "$role"} "${ins[@]}"

@@ -17,14 +17,17 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
-# Tier chains (PIPE-088): defaults when models.env doesn't set them; models.env is where Ivan changes them.
+CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
+INLINE_MAX="${INLINE_MAX:-90000}"
+# Tier chains (PIPE-088, PIPE-091): defaults when models.env doesn't set them; models.env is where Ivan changes them.
 : "${TIER_CHEAP_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_EDIT:=glm-flash agy claude}"
 : "${TIER_CHEAP_EXTRACT_READ:=luna-oc glm-flash agy}" "${TIER_CHEAP_EXTRACT_EDIT:=luna-oc glm-flash agy}"
 : "${TIER_CHEAP_NEWCODE_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_NEWCODE_EDIT:=ds-flash glm-flash agy}"
 : "${TIER_MEDIUM_READ:=agy agy-neon claude}" "${TIER_MEDIUM_EDIT:=agy agy-sonnet claude}"
-: "${TIER_HIGH_READ:=agy-sonnet agy-neon claude}" "${TIER_HIGH_EDIT:=agy-sonnet agy claude}"
-: "${TIER_STAR_READ:=agy-opus claude-opus}" "${TIER_STAR_EDIT:=agy-opus claude-opus}"
+: "${TIER_HIGH_READ:=agy-sonnet agy-neon claude}" "${TIER_HIGH_EDIT:=agy-sonnet agy-neon claude}"
+: "${TIER_STAR_READ:=agy-opus claude-opus agy-neon}" "${TIER_STAR_EDIT:=agy-opus claude-opus agy-neon}"
 : "${CHEAP_MODELS:=ds-flash glm-flash hy4-flash luna-oc}" "${BIG_INPUT_KB:=100}"
+: "${CRITIC_FALLBACK_PRODUCT:=luna-oc agy-neon claude}" "${CRITIC_FALLBACK_UX:=luna-oc agy-neon claude}" "${CRITIC_FALLBACK_DEV:=glm-flash hy4-flash claude}"
 
 # run_limited <seconds> "<command string>" [watch-file]
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
@@ -198,6 +201,48 @@ ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash 
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 
+# Model family for cross-family review checks (G6).
+family() {
+  case "$1" in
+    agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
+    agy|agy-med|agy-neon|gem-app)           echo gemini ;;
+    luna-oc|codex)                          echo gpt ;;
+    glm-flash|glm|codex-glm)                echo glm ;;
+    ds-flash|codex-ds)                      echo deepseek ;;
+    hy4-flash)                              echo hy4 ;;
+    *)                                      echo "$1" ;;
+  esac
+}
+
+# quota / usage limit, else temporary (timeout, overload, 5xx, unknown).
+classify_err() {
+  lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  case "$lc" in
+    *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*) echo quota ;;
+    *) echo temporary ;;
+  esac
+}
+
+# Cap quota blocks at 30m (1800s); unknown resets also default to 1800s.
+quota_block_reset() {
+  q_cap=$(( $(now_epoch) + 1800 ))
+  q_reset="$(parse_reset_epoch "$1")"
+  if [ -z "$q_reset" ] || [ "$q_reset" -gt "$q_cap" ]; then
+    q_reset="$q_cap"
+  fi
+  printf '%s\n' "$q_reset"
+}
+
+# True on Hermes Linux VPS (or when HERMES_* session vars are set outside Orca); Figma is unavailable there.
+is_hermes_runtime() {
+  [ "${DELEGATE_FORCE_HERMES:-0}" = 1 ] && return 0
+  [ "${DELEGATE_FORCE_ORCA:-0}" = 1 ] && return 1
+  [ -n "${ORCA_AGENT_SESSION_ID:-}" ] && return 1
+  [ "$(uname -s 2>/dev/null)" != Darwin ] && return 0
+  [ -n "${HERMES_PROFILE:-}${HERMES_PROFILE_NAME:-}${HERMES_SESSION_PROFILE:-}" ] && return 0
+  return 1
+}
+
 # Human label of the model actually behind an alias (for logs).
 alias_model() {
   case "$1" in
@@ -328,6 +373,11 @@ guard_in_paths() {
           case "$oc_h" in
             "$oc_cand"|"$oc_cand"/*) oc_reason="home"; break ;;
           esac
+          for oc_sub in Documents Desktop Downloads Library .ssh .aws .gnupg; do
+            case "$oc_cand" in
+              "$oc_h/$oc_sub"|"$oc_h/$oc_sub"/*) oc_reason="protected home folder ($oc_sub)"; break 2 ;;
+            esac
+          done
         done
       fi
       if [ -z "$oc_reason" ] && [ -f "$oc_cand/.env" ]; then
@@ -412,32 +462,102 @@ EOF
   printf '{"external_directory":{%s},"edit":%s%s}' "$oc_ext" "$oc_edit" "$oc_bash"
 }
 
-# Product/UX workers run without the ponytail coding plugin (PIPE-063). OpenCode has no per-run
-# plugin switch, so this builds a config home that mirrors ~/.config except opencode.json without ponytail.
-nopony_xdg() {
-  src="${XDG_CONFIG_HOME:-$HOME/.config}"; oc="$src/opencode"
-  cfg="$oc/opencode.json"; [ -f "$cfg" ] || cfg="$oc/opencode.jsonc"  # Hermes uses .jsonc
-  [ -f "$cfg" ] || return 1
-  d="$KIT_HOME/nopony-xdg"; rm -rf "$d"; mkdir -p "$d/opencode" || return 1
-  for e in "$src"/* "$src"/.[!.]*; do
-    [ -e "$e" ] || continue; b="${e##*/}"; [ "$b" = opencode ] && continue; ln -s "$e" "$d/$b"
+# Cached, parallel-safe headless OpenCode config home (PIPE-063, PIPE-091).
+# Strips interactive-only plugins (status, markdown-memory, plus ponytail when DELEGATE_NO_PONYTAIL=1)
+# from both opencode.json(c) and ~/.config/opencode/plugin(s)/, and disables global MCP servers unless
+# requested (DELEGATE_NOTION=1 enables notion/Workers; DELEGATE_FIGMA=1 on Orca enables figma-console,
+# never on Hermes). Cached per variant by mtime with atomic mv so parallel workers never race on rm -rf.
+headless_xdg() {
+  hx_src="${XDG_CONFIG_HOME:-$HOME/.config}"; hx_oc="$hx_src/opencode"
+  hx_cfg="$hx_oc/opencode.json"; [ -f "$hx_cfg" ] || hx_cfg="$hx_oc/opencode.jsonc"  # Hermes uses .jsonc
+  [ -f "$hx_cfg" ] || return 1
+  hx_np="${DELEGATE_NO_PONYTAIL:-0}"
+  hx_nt="${DELEGATE_NOTION:-0}"
+  hx_fg="${DELEGATE_FIGMA:-0}"
+  is_hermes_runtime && hx_fg=0
+  hx_var="p$((1 - hx_np))-n${hx_nt}-f${hx_fg}"
+  hx_d="$KIT_HOME/headless-xdg/$hx_var"
+  hx_out="$hx_d/opencode/opencode.json"
+  hx_rebuild=0
+  if [ ! -s "$hx_out" ] || [ "$hx_cfg" -nt "$hx_out" ] || [ "$hx_oc" -nt "$hx_out" ]; then
+    hx_rebuild=1
+  else
+    for hx_pd in "$hx_oc/plugin" "$hx_oc/plugins"; do
+      [ -d "$hx_pd" ] && [ "$hx_pd" -nt "$hx_out" ] && { hx_rebuild=1; break; }
+    done
+  fi
+  if [ "$hx_rebuild" -eq 0 ]; then
+    printf '%s' "$hx_d"; return 0
+  fi
+  mkdir -p "$hx_d/opencode" || return 1
+  for hx_e in "$hx_src"/* "$hx_src"/.[!.]*; do
+    [ -e "$hx_e" ] || continue
+    hx_b="${hx_e##*/}"; [ "$hx_b" = opencode ] && continue
+    [ -L "$hx_d/$hx_b" ] || ln -s "$hx_e" "$hx_d/$hx_b" 2>/dev/null || true
   done
-  for e in "$oc"/* "$oc"/.[!.]*; do
-    [ -e "$e" ] || continue; b="${e##*/}"; case "$b" in opencode.json|opencode.jsonc) continue ;; esac; ln -s "$e" "$d/opencode/$b"
+  for hx_e in "$hx_oc"/* "$hx_oc"/.[!.]*; do
+    [ -e "$hx_e" ] || continue
+    hx_b="${hx_e##*/}"
+    case "$hx_b" in
+      opencode.json|opencode.jsonc) continue ;;
+      plugin|plugins)
+        [ -L "$hx_d/opencode/$hx_b" ] && rm -f "$hx_d/opencode/$hx_b"
+        mkdir -p "$hx_d/opencode/$hx_b" || continue
+        for hx_pe in "$hx_e"/* "$hx_e"/.[!.]*; do
+          [ -e "$hx_pe" ] || continue
+          hx_pb="${hx_pe##*/}"
+          hx_pbl="$(printf '%s' "$hx_pb" | tr 'A-Z' 'a-z')"
+          case "$hx_pbl" in
+            *status*|*markdown-memory*) rm -f "$hx_d/opencode/$hx_b/$hx_pb"; continue ;;
+            *ponytail*) [ "$hx_np" = 1 ] && { rm -f "$hx_d/opencode/$hx_b/$hx_pb"; continue; } ;;
+          esac
+          ln -sfn "$hx_pe" "$hx_d/opencode/$hx_b/$hx_pb" 2>/dev/null || true
+        done
+        for hx_pl in "$hx_d/opencode/$hx_b"/* "$hx_d/opencode/$hx_b"/.[!.]*; do
+          [ -L "$hx_pl" ] && [ ! -e "$hx_pl" ] && rm -f "$hx_pl"
+        done
+        continue ;;
+    esac
+    [ -L "$hx_d/opencode/$hx_b" ] || ln -s "$hx_e" "$hx_d/opencode/$hx_b" 2>/dev/null || true
   done
-  python3 - "$cfg" "$d/opencode/opencode.json" <<'EOPY' || return 1
+  hx_tmp="$hx_out.tmp.$$"
+  python3 - "$hx_cfg" "$hx_tmp" "$hx_np" "$hx_nt" "$hx_fg" <<'EOPY' || { rm -f "$hx_tmp"; return 1; }
 import json, re, sys
-t = open(sys.argv[1]).read()
+cfg_p, out_p, no_pony, want_notion, want_figma = sys.argv[1:6]
+t = open(cfg_p, encoding="utf-8").read()
 # JSONC: drop comments and trailing commas outside strings.
 t = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda m: m.group(0) if m.group(0)[0] == '"' else '', t, flags=re.S)
 t = re.sub(r'"(?:\\.|[^"\\])*"|,(\s*[}\]])', lambda m: m.group(0) if m.group(0)[0] == '"' else m.group(1), t)
 c = json.loads(t)
 if isinstance(c.get("plugin"), list):
-    c["plugin"] = [p for p in c["plugin"] if "ponytail" not in str(p)]
-json.dump(c, open(sys.argv[2], "w"), indent=2)
+    keep_p = []
+    for p in c["plugin"]:
+        ps = str(p).lower()
+        if "status" in ps or "markdown-memory" in ps:
+            continue
+        if no_pony == "1" and "ponytail" in ps:
+            continue
+        keep_p.append(p)
+    c["plugin"] = keep_p
+if isinstance(c.get("mcp"), dict):
+    for k, v in c["mcp"].items():
+        if not isinstance(v, dict):
+            continue
+        kl = k.lower()
+        on = bool(v.get("enabled", True))
+        allow = (
+            (want_notion == "1" and ("notion" in kl or "workers" in kl))
+            or (want_figma == "1" and "figma" in kl and "figcraft" not in kl)
+        )
+        v["enabled"] = bool(on and allow)
+with open(out_p, "w", encoding="utf-8") as fh:
+    json.dump(c, fh, indent=2)
 EOPY
-  printf '%s' "$d"
+  mv "$hx_tmp" "$hx_out" || { rm -f "$hx_tmp"; return 1; }
+  printf '%s' "$hx_d"
 }
+
+nopony_xdg() { DELEGATE_NO_PONYTAIL=1 headless_xdg; }
 
 headless_cmd() {
   a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; ins_arg="${6:-}"
@@ -471,30 +591,39 @@ EOF_DIRS
 $ins_arg
 EOF_INS
   fi
-  # Pre-approve Notion MCP for claude -p (no permission prompt in background runs); Mac server name, then VPS "Workers"
-  ct="mcp__claude_ai_Notion,mcp__Workers"
-  # Figma (figma-console, PIPE-089): read steps get its plugin read tools only; edit steps get the whole server.
+  ct=""
+  oc_add_ct() { ct="${ct:+$ct,}$1"; }
+  # Pre-approve Notion MCP for claude -p only when enabled (default on for direct headless_cmd calls; delegate gates via DELEGATE_NOTION).
+  if [ "${DELEGATE_NOTION:-1}" = 1 ]; then
+    oc_add_ct "mcp__claude_ai_Notion,mcp__Workers"
+  fi
+  # Figma (figma-console, PIPE-089/091): Orca Mac only (unavailable on Hermes); read steps get plugin read tools only, edit gets server.
   # No figma_get_file_data: on the Starter plan a few REST file reads use up the allowance (429 for about a day).
-  if [ "$mode" = edit ]; then ct="$ct,mcp__figma-console"
-  else for ft in get_status list_open_files get_selection take_screenshot capture_screenshot get_component get_component_details \
-      get_component_image enable_toolsets get_variables get_styles get_text_styles get_comments get_annotations search_components get_design_system_summary get_token_values; do
-    ct="$ct,mcp__figma-console__figma_$ft"; done
+  if [ "${DELEGATE_FIGMA:-1}" = 1 ] && ! is_hermes_runtime; then
+    if [ "$mode" = edit ]; then oc_add_ct "mcp__figma-console"
+    else for ft in get_status list_open_files get_selection take_screenshot capture_screenshot get_component get_component_details \
+        get_component_image enable_toolsets get_variables get_styles get_text_styles get_comments get_annotations search_components get_design_system_summary get_token_values; do
+      oc_add_ct "mcp__figma-console__figma_$ft"; done
+    fi
   fi
   # Edit steps may run only these checks; anything else (commit, push, rm, curl, env...) is denied in -p.
   # shortcut: pytest/unittest/test-*.sh run code the worker can edit, so keys.env is also dropped below; a real sandbox is the upgrade.
   # The rtk hook (Mac) rewrites git/ls/grep to `rtk ...` before the permission check, so both forms are listed.
   # It also rewrites both `python3 -m pytest` and `pytest` to `rtk pytest`, so both forms are listed in edit-mode allowedTools.
   if [ "$mode" = edit ]; then
-    for b in "git status:*" "git diff:*" "git branch --show-current" "ls:*" "grep:*"; do ct="$ct,Bash($b),Bash(rtk $b)"; done
-    ct="$ct,Bash(python3 -m pytest:*),Bash(rtk bypass python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)"
+    for b in "git status:*" "git diff:*" "git branch --show-current" "ls:*" "grep:*"; do oc_add_ct "Bash($b),Bash(rtk $b)"; done
+    oc_add_ct "Bash(python3 -m pytest:*),Bash(rtk bypass python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)"
   fi
-  [ "${DELEGATE_WEB:-0}" = 1 ] && ct="$ct,WebSearch,WebFetch"
-  cl="$cl --allowedTools '$ct'"
+  [ "${DELEGATE_WEB:-0}" = 1 ] && oc_add_ct "WebSearch,WebFetch"
+  [ -n "$ct" ] && cl="$cl --allowedTools '$ct'"
   oxe=""
   if [ "${DELEGATE_NO_PONYTAIL:-0}" = 1 ]; then
     cl="$cl --settings '{\"enabledPlugins\":{\"ponytail@ponytail\":false}}'"
-    oxd="$(nopony_xdg 2>/dev/null)" && oxe="XDG_CONFIG_HOME='$(sq "$oxd")' "
   fi
+  case "$a" in
+    luna-oc|ds-flash|hy4-flash|glm-flash|glm)
+      oxd="$(headless_xdg 2>/dev/null)" && oxe="XDG_CONFIG_HOME='$(sq "$oxd")' " ;;
+  esac
   ce=""; for v in $KIT_KEY_VARS; do ce="$ce -u $v"; done; [ -n "$ce" ] && ce="env$ce "
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables
   # (session, thread, home...) and can behave differently from a plain Terminal run (e.g. it answers
@@ -656,7 +785,7 @@ inline_files() {
   done <<EOF_IF
 $1
 EOF_IF
-  [ "$_if_total" -le "${INLINE_MAX:-60000}" ] || return 1
+  [ "$_if_total" -le "${INLINE_MAX:-90000}" ] || return 1
   while IFS= read -r _f; do
     [ -n "$_f" ] || continue
     printf '\n===== FILE: %s =====\n' "$_f"; cat "$_f"; printf '\n===== END FILE: %s =====\n' "$_f"

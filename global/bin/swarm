@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--min 2]
+# swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--skill name]... [--timeout secs] [--min 2]
 #
 # Runs one read-only swarm step (SKILL.md Product/UX playbooks) in one call: the same instructions and
 # inputs go to every alias in parallel via delegate; each answer lands in <out-stem>-<alias>.md, and
@@ -8,8 +8,8 @@
 # Prints one ✓/✗ line per alias plus each worker's summary block (see delegate), then the merged path.
 . "$(dirname "$0")/orca-kit-lib.sh"
 instr="${1:-}"; shift || true
-[ -n "$instr" ] || die 'usage: swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--skill name]... [--min 2]'
-aliases=""; out=""; id=""; role=""; min=2; ins=()
+[ -n "$instr" ] || die 'usage: swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--skill name]... [--timeout secs] [--min 2]'
+aliases=""; out=""; id=""; role=""; min=2; tmo_arg=(); ins=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --aliases) [ $# -ge 2 ] || die "$1 requires a value"; aliases="$2"; shift 2 ;;
@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
     --role)    [ $# -ge 2 ] || die "$1 requires a value"; role="$2"; shift 2 ;;
     --in)      [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); shift 2 ;;
     --skill)   [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--skill "$2"); shift 2 ;;  # passed to every worker (PIPE-075)
+    --timeout) [ $# -ge 2 ] || die "$1 requires a value"; tmo_arg=(--timeout "$2"); shift 2 ;;
     --min)     [ $# -ge 2 ] || die "$1 requires a value"; min="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
@@ -27,8 +28,15 @@ for a in $aliases; do is_alias "$a" || die "unknown alias '$a'"; done
 stem="${out%.md}"; mkdir -p "$(dirname "$out")"
 dl="$(dirname "$0")/delegate"
 tmpd="$(mktemp -d)"; trap 'rm -rf "$tmpd"' EXIT
+now_sw="$(now_epoch)"
 for a in $aliases; do
-  ( "$dl" "$a" "$instr" --out "$stem-$a.md" --task "$id" ${role:+--role "$role"} "${ins[@]}" >"$tmpd/$a.log" 2>&1; echo $? >"$tmpd/$a.rc" ) &
+  bu_sw="$(block_get "$a")"
+  if [ -n "$bu_sw" ] && [ "$bu_sw" -gt "$now_sw" ]; then
+    printf '✗ %s skipped: pool %s is blocked until %s\n' "$a" "$(pool_key "$a")" "$(iso_utc "$bu_sw")" >"$tmpd/$a.log"
+    echo 1 >"$tmpd/$a.rc"
+    continue
+  fi
+  ( "$dl" "$a" "$instr" --out "$stem-$a.md" --task "$id" ${role:+--role "$role"} "${tmo_arg[@]}" "${ins[@]}" >"$tmpd/$a.log" 2>&1; echo $? >"$tmpd/$a.rc" ) &
 done
 wait
 ok=0; : > "$out"

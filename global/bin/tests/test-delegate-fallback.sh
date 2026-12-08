@@ -262,12 +262,14 @@ d="$(new_case 14b)"
 mkdir -p "$d/bin" "$d/kit"; printf 'FAKE_SECRET=s3cr3t\n' > "$d/kit/keys.env"
 printf '#!/bin/sh\nprintf "%%s\\n" "${FAKE_SECRET:-unset}"\n' > "$d/bin/claude"; chmod +x "$d/bin/claude"
 printf 'x\n' > "$d/pf.txt"
-h_edit="$(env -u DELEGATE_WEB KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md edit')"
-h_read="$(env -u DELEGATE_WEB KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+h_edit="$(env -u DELEGATE_WEB DELEGATE_FORCE_ORCA=1 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md edit')"
+h_read="$(env -u DELEGATE_WEB DELEGATE_FORCE_ORCA=1 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+h_hermes="$(env -u DELEGATE_WEB DELEGATE_FORCE_HERMES=1 DELEGATE_NOTION=0 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 tools_of() { printf '%s' "$1" | sed -nE "s/.*--allowedTools '([^']*)'.*/\1/p"; }
-begin_case 14b "headless_cmd exact --allowedTools per mode; keys.env not inherited by claude"
+begin_case 14b "headless_cmd exact --allowedTools per mode; Hermes/DELEGATE_NOTION gating; keys.env not inherited by claude"
 ck "edit allowedTools" "mcp__claude_ai_Notion,mcp__Workers,mcp__figma-console,Bash(git status:*),Bash(rtk git status:*),Bash(git diff:*),Bash(rtk git diff:*),Bash(git branch --show-current),Bash(rtk git branch --show-current),Bash(ls:*),Bash(rtk ls:*),Bash(grep:*),Bash(rtk grep:*),Bash(python3 -m pytest:*),Bash(rtk bypass python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)" "$(tools_of "$h_edit")"
 ck "read allowedTools (Figma: read tools only, no figma_call)" "mcp__claude_ai_Notion,mcp__Workers,mcp__figma-console__figma_get_status,mcp__figma-console__figma_list_open_files,mcp__figma-console__figma_get_selection,mcp__figma-console__figma_take_screenshot,mcp__figma-console__figma_capture_screenshot,mcp__figma-console__figma_get_component,mcp__figma-console__figma_get_component_details,mcp__figma-console__figma_get_component_image,mcp__figma-console__figma_enable_toolsets,mcp__figma-console__figma_get_variables,mcp__figma-console__figma_get_styles,mcp__figma-console__figma_get_text_styles,mcp__figma-console__figma_get_comments,mcp__figma-console__figma_get_annotations,mcp__figma-console__figma_search_components,mcp__figma-console__figma_get_design_system_summary,mcp__figma-console__figma_get_token_values" "$(tools_of "$h_read")"
+ck_no "Hermes + DELEGATE_NOTION=0 omits figma and notion allowedTools" "mcp__" "$h_hermes"
 ck_has "edit mode allows rtk bypass python3 -m pytest" "Bash(rtk bypass python3 -m pytest:*)" "$(tools_of "$h_edit")"
 ck_no "read mode omits rtk bypass python3 -m pytest" "Bash(rtk bypass python3 -m pytest:*)" "$(tools_of "$h_read")"
 KIT_HOME="$d/kit" PATH="$d/bin:$PATH" bash -c '. "'"$LIB"'"; [ "$FAKE_SECRET" = s3cr3t ] || exit 9; eval "$(headless_cmd claude '"$d"'/pf.txt '"$d"'/out.md edit)"'
@@ -306,18 +308,20 @@ ck_has "agy edit passes hydrogen model" "agy --model gemini-4-hydrogen-high" "$c
 ck_has "agy edit passes accept-edits + skip-perms" "--mode accept-edits --dangerously-skip-permissions --print" "$cmd_edit"
 end_case
 
-# 17 agy-neon rejected on --edit (primary and fallback), agy allowed on --edit.
-d="$(new_case 17)"; plan "$d" ok ds-flash; plan "$d" ok agy
+# 17 PIPE-091: agy-neon allowed on --edit (primary and fallback), gem-app still rejected.
+d="$(new_case 17)"; plan "$d" "temp:503" ds-flash; plan "$d" ok agy-neon; plan "$d" ok agy
 run_d "$d" "$NOW" agy-neon "edit code" --out out/c17a.md --task C17 --edit --no-guard
 st_pri=$?
 run_d "$d" "$NOW" ds-flash "edit code" --out out/c17b.md --task C17 --edit --no-guard --fallback "agy-neon"
 st_fb=$?
-run_d "$d" "$NOW" agy "edit code" --out out/c17c.md --task C17 --edit --no-guard --fallback "claude"
-st_ok=$?
-begin_case 17 "--edit rejects agy-neon (primary and fallback) and allows agy"
-ck "agy-neon primary --edit rejected" "nonzero" "$( [ "$st_pri" -ne 0 ] && echo nonzero || echo zero )"
-ck "agy-neon fallback --edit rejected" "nonzero" "$( [ "$st_fb" -ne 0 ] && echo nonzero || echo zero )"
-ck "agy --edit succeeds" 0 "$st_ok"
+run_d "$d" "$NOW" gem-app "edit code" --out out/c17c.md --task C17 --edit --no-guard
+st_gem=$?
+cmd_neon_ed="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-neon /tmp/pf.txt /tmp/out.md edit /dev/null')"
+begin_case 17 "PIPE-091: --edit allows agy-neon (primary and fallback) and rejects gem-app"
+ck "agy-neon primary --edit succeeds" 0 "$st_pri"
+ck "agy-neon fallback --edit succeeds" 0 "$st_fb"
+ck_has "agy-neon edit passes accept-edits" "agy --model gemini-4-neon-high --mode accept-edits --dangerously-skip-permissions --print" "$cmd_neon_ed"
+ck "gem-app --edit rejected" "nonzero" "$( [ "$st_gem" -ne 0 ] && echo nonzero || echo zero )"
 end_case
 
 # 18 agy fallback runs on product without --redacted.
@@ -728,7 +732,7 @@ ck "second run exit 0" 0 "$st_37b"
 ck "agy-sonnet skipped blocked agy-opus pool and used claude" "agy-sonnet claude" "$calls_37b"
 end_case
 
-# 38 ★ step: agy-opus falls back to claude-opus, never drops below Opus.
+# 38 ★ step: agy-opus -> claude-opus -> agy-neon (PIPE-091), never drops to other non-Opus models.
 d="$(new_case 38)"
 plan "$d" "quota:usage limit resets 2099-01-01T00:00:00Z" agy-opus
 plan "$d" ok claude-opus
@@ -742,11 +746,21 @@ plan "$d2" ok claude
 run_d "$d2" "$NOW" agy-opus "polish prd" --out out/c38b.md --task C38 --role product --star --fallback "claude"
 st_38b=$?
 calls_38b="$(calls_of "$d2")"
-begin_case 38 "★ step: agy-opus falls back to claude-opus, never drops to non-Opus"
+d3="$(new_case 3803)"
+note "$d3" "$((NOW + 99999))" agy-claude none
+plan "$d3" "quota:usage limit resets 2099-01-01T00:00:00Z" claude-opus
+plan "$d3" ok agy-neon
+run_d "$d3" "$NOW" --tier star "polish code" --out out/c38c.md --task C38C --role dev --edit --no-guard
+st_38c=$?
+calls_38c="$(calls_of "$d3")"
+begin_case 38 "★ step: agy-opus -> claude-opus -> agy-neon allowed; other non-Opus models still blocked"
 ck "agy-opus -> claude-opus exit 0" 0 "$st_38a"
 ck "agy-opus fell back to claude-opus" "agy-opus claude-opus" "$calls_38a"
-ck "agy-opus -> non-Opus parks (non-zero)" "nonzero" "$( [ "$st_38b" -ne 0 ] && echo nonzero || echo zero )"
+ck "agy-opus -> claude (Sonnet) parks (non-zero)" "nonzero" "$( [ "$st_38b" -ne 0 ] && echo nonzero || echo zero )"
 ck "non-Opus claude never ran" "agy-opus" "$calls_38b"
+ck "--tier star --edit falls back to agy-neon when both Opus fail/block" 0 "$st_38c"
+ck "agy-opus skipped (blocked), claude-opus -> agy-neon ran" "claude-opus agy-neon" "$calls_38c"
+ck_has "logs ★ fallback below Opus tag" "★ fallback below Opus" "$(cat "$d3/stdout")"
 end_case
 
 # 39 PIPE-025: a new --task id gets its log created before the model runs (the prompt tells the worker to read it).
@@ -1328,29 +1342,46 @@ ck "--redacted still accepted" "agy-neon claude" "$(calls_of "$d63")"
 ck "ds-flash --web rejected" 1 "$( [ "$st_63c" -ne 0 ] && echo 1 || echo 0 )"
 end_case
 
-# 64 PIPE-063: finish marker followed by a short note still counts; Product/UX workers run without ponytail.
+# 64 PIPE-063/091: finish marker + short note ok; cached headless_xdg strips MCPs and interactive plugins across Orca & Hermes.
 CLEAN_64="$(dirname "$LIB")/orca-kit-clean"
 f64="$SB/c64.md"
 printf 'answer\n===END===\nSkipped: did not check X.\n' > "$f64"; mk64a="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"; body64a="$(cat "$f64")"
 printf 'answer cut off mid\n' > "$f64"; mk64b="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
 printf 'answer\n===END===\n%s\n' "$(printf 'x%.0s' $(seq 1 700))" > "$f64"; mk64c="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
-cmd64_on="$(KIT_HOME="$SB/k64" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
-cmd64_off="$(KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
-mkdir -p "$SB/h64/.config/opencode"
-printf '{\n  // comment with "quote"\n  "plugin": ["ponytail@x", "other"], /* block */\n  "url": "http://a//b",\n}\n' > "$SB/h64/.config/opencode/opencode.jsonc"
-cmd64_jsonc="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
-pony64_jsonc="$(cat "$SB/k64j/nopony-xdg/opencode/opencode.json" 2>/dev/null)"
-begin_case 64 "PIPE-063: marker + short note ok; cut-off still missing; Product/UX no-ponytail flags"
+mkdir -p "$SB/h64/.config/opencode/plugins"
+touch "$SB/h64/.config/opencode/plugins/rtk.ts" "$SB/h64/.config/opencode/plugins/status.ts" "$SB/h64/.config/opencode/plugins/markdown-memory.ts" "$SB/h64/.config/opencode/plugins/ponytail.ts"
+printf '{\n  // comment with "quote"\n  "plugin": ["ponytail@x", "status-bar", "markdown-memory", "other"], /* block */\n  "mcp": {\n    "notion": {"type":"local","enabled":true},\n    "Workers": {"type":"local","enabled":true},\n    "figma-console": {"type":"remote","enabled":true},\n    "figcraft": {"type":"local","enabled":true}\n  },\n  "url": "http://a//b",\n}\n' > "$SB/h64/.config/opencode/opencode.jsonc"
+cmd64_on="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+cmd64_cl_off="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+cmd64_oc_dev="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NO_PONYTAIL=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+cfg64_np="$SB/k64j/headless-xdg/p0-n0-f0/opencode/opencode.json"
+pony64_jsonc="$(cat "$cfg64_np" 2>/dev/null)"
+# Cache hit test: set sentinel mtime in the future vs source so second call does not overwrite sentinel key
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["_cached"]=True; json.dump(d,open(p,"w"))' "$cfg64_np"
+HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NO_PONYTAIL=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+cached64_hit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("_cached",False))' "$cfg64_np")"
+# Notion + Figma variant on Orca vs Hermes
+HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_HERMES=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+mcp64_orca="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"])' "$SB/k64j/headless-xdg/p1-n1-f1/opencode/opencode.json")"
+mcp64_hermes="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"])' "$SB/k64j/headless-xdg/p1-n1-f0/opencode/opencode.json")"
+begin_case 64 "PIPE-063/091: marker + short note ok; cached headless_xdg strips MCPs + plugins across Orca & Hermes"
 ck "marker then short note -> ok" "ok" "$mk64a"
 ck "note kept, marker removed" "answer
 Skipped: did not check X." "$body64a"
 ck "cut-off answer -> missing" "missing" "$mk64b"
 ck "long text after marker -> missing" "missing" "$mk64c"
 ck_has "claude gets ponytail off" "\"ponytail@ponytail\":false" "$cmd64_on"
-ck_has "opencode gets clean config home" "XDG_CONFIG_HOME=" "$cmd64_on"
-ck "no flags without DELEGATE_NO_PONYTAIL" "0" "$(printf '%s' "$cmd64_off" | grep -c -E 'ponytail|XDG_CONFIG_HOME')"
-ck_has "opencode.jsonc (Hermes) also gets clean config home" "XDG_CONFIG_HOME=" "$cmd64_jsonc"
-ck "jsonc: ponytail dropped, other plugin and // in string kept" "other|http://a//b" "$(printf '%s' "$pony64_jsonc" | python3 -c 'import json,sys; c=json.load(sys.stdin); print("|".join(c["plugin"])+"|"+c["url"])' 2>&1)"
+ck_has "opencode gets clean config home (Product/UX)" "XDG_CONFIG_HOME=" "$cmd64_on"
+ck_has "opencode also gets clean config home on Dev/UI" "XDG_CONFIG_HOME=" "$cmd64_oc_dev"
+ck "claude has no ponytail flag without DELEGATE_NO_PONYTAIL" "0" "$(printf '%s' "$cmd64_cl_off" | grep -c 'ponytail')"
+ck "jsonc: ponytail/status/markdown-memory dropped, other + // in string kept" "other|http://a//b" "$(printf '%s' "$pony64_jsonc" | python3 -c 'import json,sys; c=json.load(sys.stdin); print("|".join(c["plugin"])+"|"+c["url"])' 2>&1)"
+ck "default headless MCPs all disabled" "False False False False" "$(printf '%s' "$pony64_jsonc" | python3 -c 'import json,sys; m=json.load(sys.stdin)["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"])')"
+ck "plugins dir keeps rtk.ts and drops status/markdown-memory/ponytail" "rtk.ts" "$(ls "$SB/k64j/headless-xdg/p0-n0-f0/opencode/plugins" | tr '\n' ' ' | sed 's/ $//')"
+ck "headless_xdg reuses cached opencode.json when source mtime unchanged" "True" "$cached64_hit"
+ck "Orca --notion --figma enables notion, Workers, figma-console, never figcraft" "True True True False" "$mcp64_orca"
+ck "Hermes --notion --figma enables notion/Workers, keeps figma-console disabled" "True True False False" "$mcp64_hermes"
 end_case
 
 # 65 PIPE-064: a second critique on the same file is refused while one runs; stale lock is taken over.
@@ -1596,6 +1627,97 @@ ck "===FAILED=== moves on without a retry" "0 agy agy-neon" "$st72d $(calls_of "
 ck "without --notion gem-app still joins the read chain" "0 agy agy agy-neon agy-neon gem-app" "$st72e $(calls_of "$d72e")"
 ck "--notion, Notion server under another name (VPS Workers): agy stays" "0 agy agy agy-neon agy-neon claude" "$st72g $(calls_of "$d72g")"
 ck "--notion with --inline refused" "1 " "$st72f $(calls_of "$d72f")"
+end_case
+
+# 73 PIPE-091: suspect regex false-positive fix, perm skip (no retry), protected home subdirs, --figma Hermes refusal,
+#    single-alias/swarm block_get, CHEAP_TIMEOUT, and critique cross-family fallback chain.
+f73="$SB/c73.md"
+printf '## Issues\nNone.\n## Confidence\nHigh; couldn'\''t inspect live runtime logs.\nVERDICT: pass\n===END===\n' > "$f73"
+sus73a="$(perl "$CLEAN_64" "$f73" | sed -n 's/^suspect=//p')"
+printf '## Issues\n- [BLOCKING] Bug\n## Confidence\nMedium; couldn'\''t see prod DB.\nVERDICT: fail\n===END===\n' > "$f73"
+sus73b="$(perl "$CLEAN_64" "$f73" | sed -n 's/^suspect=//p')"
+printf 'Fixed it.\nSkipped: couldn'\''t inspect VPS logs.\n===END===\n' > "$f73"
+sus73c="$(perl "$CLEAN_64" "$f73" | sed -n 's/^suspect=//p')"
+printf 'I cannot open the input file provided.\n===END===\n' > "$f73"
+sus73d="$(perl "$CLEAN_64" "$f73" | sed -n 's/^suspect=//p')"
+
+# Permission rejection skips immediately without burning a second retry on the same model
+d73p="$(new_case 73p)"; plan "$d73p" "perm:external_directory|~/Documents/*" glm-flash; plan "$d73p" ok hy4-flash
+run_d "$d73p" "$NOW" glm-flash "read it" --out out/c73p.md --task C73P --fallback "hy4-flash"; st73p=$?
+
+# Protected home subdirs refused by guard_in_paths, while symlinked repo under $HOME (Hermes pattern) still allowed
+d73h="$(new_case 73h)"; mkdir -p "$d73h/home/Documents" "$d73h/home/.ssh"
+printf 'doc\n' > "$d73h/home/Documents/notes.md"; printf 'cfg\n' > "$d73h/home/.ssh/config"
+ln -s "$SB/repo" "$d73h/home/sym-repo"
+g73_doc="$(cd "$SB/repo" && HOME="$d73h/home" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d73h"'/home/Documents/notes.md"' 2>&1 >/dev/null)"; st73_doc=$?
+g73_ssh="$(cd "$SB/repo" && HOME="$d73h/home" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d73h"'/home/.ssh/config"' 2>&1 >/dev/null)"; st73_ssh=$?
+g73_sym="$(cd "$SB/repo" && HOME="$d73h/home" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d73h"'/home/sym-repo/in69.md"' 2>&1 >/dev/null)"; st73_sym=$?
+
+# --figma refused on Hermes, allowed on Orca (drops gem-app)
+d73fh="$(new_case 73fh)"; DELEGATE_FORCE_HERMES=1 run_d "$d73fh" "$NOW" claude "inspect figma" --out out/c73fh.md --task C73FH --figma; st73fh=$?
+d73fo="$(new_case 73fo)"; plan "$d73fo" ok agy
+DELEGATE_FORCE_ORCA=1 gem_run "$d73fo" "$NOW" --tier medium "inspect figma" --out out/c73fo.md --task C73FO --in in69.md --figma; st73fo=$?
+
+# Single-alias delegate and swarm honor model-blocks.env upfront
+d73s="$(new_case 73s)"; note "$d73s" "$((NOW + 99999))" agy-claude none; plan "$d73s" ok agy-sonnet
+run_d "$d73s" "$NOW" agy-sonnet "draft" --out out/c73s.md --task C73S; st73s=$?
+d73sw="$(new_case 73sw)"; note "$d73sw" "$((NOW + 99999))" agy-claude none
+plan "$d73sw" ok hy4-flash; plan "$d73sw" ok glm-flash; plan "$d73sw" ok agy-sonnet
+cp "$WT/global/config/models.env" "$d73sw/kit/models.env"
+out73sw="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73sw/kit" DELEGATE_TEST_RUN="$STUB" \
+  DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d73sw/calls" STUB_PLAN="$d73sw/plan" \
+  "$WT/global/bin/swarm" "extract" --aliases "agy-sonnet hy4-flash glm-flash" --out out/c73sw.md --task C73SW --role ux 2>&1 )"; st73sw=$?
+
+# CHEAP_TIMEOUT caps --tier cheap when --timeout is omitted, while explicit --timeout wins
+d73t1="$(new_case 73t1)"; d73t2="$(new_case 73t2)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73t1/kit" DELEGATE_TEST_RUN="$STUB" \
+  DELEGATE_TIMEOUT=600 CHEAP_TIMEOUT=300 STUB_CALLS="$d73t1/calls" STUB_PLAN="$d73t1/plan" \
+  "$DELEGATE" --tier cheap "quick fix" --out out/c73t1.md --task C73T1 ) >"$d73t1/stdout" 2>"$d73t1/stderr"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73t2/kit" DELEGATE_TEST_RUN="$STUB" \
+  DELEGATE_TIMEOUT=600 CHEAP_TIMEOUT=300 STUB_CALLS="$d73t2/calls" STUB_PLAN="$d73t2/plan" \
+  "$DELEGATE" --tier cheap "run suite" --out out/c73t2.md --task C73T2 --timeout 900 ) >"$d73t2/stdout" 2>"$d73t2/stderr"
+
+# Critique fallback chain: blocked/quota primary falls back cross-family, sets block note, and respects --review-of
+d73c="$(new_case 73c)"; mkdir -p "$d73c/kit" "$SB/repo/docs/ux"
+cp "$WT/global/config/models.env" "$d73c/kit/models.env"
+printf 'draft under review\n' > "$SB/repo/docs/ux/c73c.md"
+cat > "$d73c/cstub.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"; printf '%s\n' "$a" >> "$STUB_CALLS"
+m="$(cat "$STUB_PLAN/$a" 2>/dev/null || echo pass)"
+case "$m" in
+  quota:*) printf '%s\n' "${m#quota:}" >&2; exit 1 ;;
+  *) printf '## Issues\nNone.\n## Confidence\nHigh; couldn'\''t inspect prod logs.\nVERDICT: pass\n===END===\n' > "$out" ;;
+esac
+EOS
+chmod +x "$d73c/cstub.sh"
+plan "$d73c" "quota:429 Too Many Requests; resets in 20m" hy4-flash
+out73c="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73c/kit" DELEGATE_TEST_RUN="$d73c/cstub.sh" \
+  DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d73c/calls" STUB_PLAN="$d73c/plan" \
+  "$WT/global/bin/critique" docs/ux/c73c.md --role ux --task C73C --review-of luna-oc 2>&1 )"; st73c=$?
+
+begin_case 73 "PIPE-091: clean suspect fix, perm skip, protected home dirs, --figma Hermes gate, block_get, CHEAP_TIMEOUT, critique fallbacks"
+ck "VERDICT: pass + Confidence couldn't inspect -> suspect=no" "no" "$sus73a"
+ck "VERDICT: fail + Confidence couldn't see -> suspect=no" "no" "$sus73b"
+ck "Skipped: couldn't inspect -> suspect=no" "no" "$sus73c"
+ck "genuine cannot open input -> suspect=yes" "yes" "$sus73d"
+ck "perm rejection falls back and exits 0" 0 "$st73p"
+ck "perm rejection skips same-model retry (1 call each)" "glm-flash hy4-flash" "$(calls_of "$d73p")"
+ck "Documents --in refused" 1 "$st73_doc"
+ck_has "Documents refusal names protected home folder" "protected home folder (Documents)" "$g73_doc"
+ck ".ssh --in refused" 1 "$st73_ssh"
+ck "symlinked repo under \$HOME (Hermes) allowed" 0 "$st73_sym"
+ck "--figma on Hermes refused before running model" "1 " "$st73fh $(calls_of "$d73fh")"
+ck_has "--figma Hermes message" "Figma is unavailable on Hermes" "$(cat "$d73fh/stderr")"
+ck "--figma on Orca runs" "0 agy" "$st73fo $(calls_of "$d73fo")"
+ck "single-alias blocked model skipped without cold start" "1 " "$st73s $(calls_of "$d73s")"
+ck "swarm skips blocked agy-sonnet and succeeds with other 2" 0 "$st73sw"
+ck "swarm never launched blocked agy-sonnet" "glm-flash hy4-flash" "$(sort "$d73sw/calls" | tr '\n' ' ' | sed 's/ $//')"
+ck_has "--tier cheap defaults to 300s budget (limit 150s)" "300s left of 300s" "$(cat "$d73t1/stdout")"
+ck_has "--tier cheap honors explicit --timeout 900" "900s left of 900s" "$(cat "$d73t2/stdout")"
+ck "critique falls back past 429 hy4-flash and exits 0" 0 "$st73c"
+ck_has "critique skips luna-oc (--review-of) and falls back to agy-neon" "fallback: hy4-flash -> agy-neon" "$out73c"
+ck "critique records quota block for hy4-flash" 0 "$(block_has "$d73c" hy4-flash; echo $?)"
 end_case
 
 say ""

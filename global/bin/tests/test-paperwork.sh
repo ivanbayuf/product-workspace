@@ -75,16 +75,18 @@ printf 'VERDICT: pass\n' > docs/ux/crit2.md
 o="$("$BIN/review-round" docs/ux/d.md --critique docs/ux/crit2.md --fixer agy-sonnet --task T4 2>&1)"; st=$?
 ck "no blocking -> refuses" 1 "$st"
 
-echo "inline (PIPE-068)"
+echo "inline (PIPE-068/091)"
 rm -f "$SB/plan/"*; latest() { ls -t "$SB/kit/prompts/"*"$1"* | head -1; }
 printf 'SECRET-LINE-42\n' > docs/ux/in1.md
 "$BIN/delegate" luna-oc "sum it" --out out/i1.md --task T5 --in docs/ux/in1.md --inline >/dev/null 2>&1
 p="$(cat "$(latest delegate-luna-oc)")"
 has "inline: file text in prompt" "SECRET-LINE-42" "$p"
 has "inline: told not to open files" "Do not open files or run tools." "$p"
-"$BIN/delegate" luna-oc "sum it" --out out/i2.md --task T5 --in docs/ux/in1.md >/dev/null 2>&1
-ck "no --inline: text not in prompt" 0 "$(grep -c SECRET-LINE-42 "$(latest delegate-luna-oc)")"
-head -c 70000 /dev/zero | tr '\0' 'a' > docs/ux/big.md
+"$BIN/delegate" luna-oc "sum it" --out out/i1b.md --task T5 --in docs/ux/in1.md >/dev/null 2>&1
+has "auto-inline: read step with --in embeds text by default" "SECRET-LINE-42" "$(cat "$(latest delegate-luna-oc)")"
+"$BIN/delegate" luna-oc "sum it" --out out/i2.md --task T5 --in docs/ux/in1.md --no-inline >/dev/null 2>&1
+ck "--no-inline: text not in prompt" 0 "$(grep -c SECRET-LINE-42 "$(latest delegate-luna-oc)")"
+head -c 95000 /dev/zero | tr '\0' 'a' > docs/ux/big.md
 o="$("$BIN/delegate" luna-oc "sum it" --out out/i3.md --task T5 --in docs/ux/big.md --inline 2>&1)"
 has "inline: over cap falls back" "--inline skipped" "$o"
 has "inline: fallback reads by path" "Open and read every input file" "$(cat "$(latest delegate-luna-oc)")"
@@ -92,8 +94,11 @@ o="$("$BIN/delegate" luna-oc "sum it" --out out/i4.md --task T5 --in docs/ux --i
 has "inline: folder falls back" "--inline skipped" "$o"
 echo critpass > "$SB/plan/hy4-flash"; echo critpass > "$SB/plan/glm-flash"
 printf 'DRAFT-LINE-7\n' > docs/ux/d2.md
-"$BIN/critique" docs/ux/d2.md --role ux --task T5 >/dev/null 2>&1
-has "critique: draft inlined" "DRAFT-LINE-7" "$(cat "$(latest critique-hy4-flash)")"
+printf 'CITED-SOURCE-99\n' > docs/ux/src99.md
+"$BIN/critique" docs/ux/d2.md --in docs/ux/src99.md --role ux --task T5 >/dev/null 2>&1
+cprompt="$(cat "$(latest critique-hy4-flash)")"
+has "critique: draft inlined" "DRAFT-LINE-7" "$cprompt"
+has "critique --in: cited source inlined" "CITED-SOURCE-99" "$cprompt"
 "$BIN/critique" docs/ux/big.md --role ux --task T5 >/dev/null 2>&1
 has "critique: big draft read by path" "Open and read the file under review" "$(cat "$(latest critique-hy4-flash)")"
 

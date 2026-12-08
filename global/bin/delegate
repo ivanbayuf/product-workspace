@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
 # The model's answer is saved to --out, and a task-log entry is added automatically.
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
-#   agy, agy-med, and agy-sonnet are allowed on UI/Dev (--edit or read); agy-opus may --edit only on ★ steps (--star);
-#   agy-neon stays read-only.
+#   agy, agy-med, agy-neon, and agy-sonnet are allowed on --edit or read; agy-opus may --edit only on ★ steps (--star);
+#   gem-app stays read-only.
 #   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds
 #   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
 #   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
@@ -37,15 +37,16 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
-Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
+Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
 --allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
---inline (read steps) puts the --in files' full text in the prompt so the worker opens no files (faster); over 60 KB, a folder, or a binary file falls back to paths.
---timeout (default ${DELEGATE_TIMEOUT}s) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
+--inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; read steps with --in auto-inline up to ${INLINE_MAX}B unless --no-inline, --notion, --figma, or --web is passed.
+--figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
+--timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
@@ -58,7 +59,7 @@ instr="$1"; shift || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
-review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; notion=0
+review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -70,7 +71,8 @@ while [ $# -gt 0 ]; do
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
     --notion)    notion=1; shift ;;
-    --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; tmo="$2"; shift 2 ;;
+    --figma)     figma=1; shift ;;
+    --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; tmo="$2"; tmo_set=1; shift 2 ;;
     --no-marker) marker_check=0; shift ;;
     --fallback)  [ $# -ge 2 ] || die "$1 requires a value"; fbl="$2"; shift 2 ;;
     --star)      star=1; shift ;;
@@ -79,7 +81,8 @@ while [ $# -gt 0 ]; do
     --no-guard)  no_guard=1; shift ;;
     --allow-existing) allow_existing=1; shift ;;
     --force-round) force_round=1; shift ;;
-    --inline)    inline=1; shift ;;
+    --inline)    inline=1; inline_explicit=1; no_inline=0; shift ;;
+    --no-inline) inline=0; inline_explicit=0; no_inline=1; shift ;;
     --review-of) [ $# -ge 2 ] || die "$1 requires a value"; is_alias "$2" || die "--review-of: unknown alias '$2'"; review_of="$2"; shift 2 ;;
     --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="${skl:-} $2"; shift 2 ;;
     *) die "unknown option $1" ;;
@@ -92,13 +95,14 @@ deadline=""  # set when the first model starts
 if [ -n "$tier" ]; then
   [ -z "$fbl" ] || die "--tier picks the whole chain; drop --fallback (or name one alias with --fallback instead of --tier)"
   [ "$tier" = star ] && star=1
+  case "$tier" in
+    cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
+  esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
   chain="$(eval "echo \${$tv:-}")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
 # --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
-family() { case "$1" in agy-sonnet|agy-opus|claude|claude-opus) echo claude ;; agy|agy-med|agy-neon|gem-app) echo gemini ;; luna-oc|codex) echo gpt ;;
-  glm-flash|glm|codex-glm) echo glm ;; ds-flash|codex-ds) echo deepseek ;; hy4-flash) echo hy4 ;; *) echo "$1" ;; esac; }
 if [ -n "$review_of" ]; then
   fam="$(family "$review_of")"; keep=""
   for m in $a $fbl; do [ "$(family "$m")" = "$fam" ] || keep="$keep $m"; done
@@ -108,10 +112,18 @@ fi
 # --notion (PIPE-089): the worker fetches Notion pages itself, so drop models that can't: gem-app (no tools)
 # and agy models where agy has no Notion MCP server configured (any server name: the VPS calls it "Workers").
 if [ "$notion" -eq 1 ]; then
-  [ "$inline" -eq 0 ] || die "--notion needs the worker to run tools; --inline tells it not to. Drop --inline."
+  [ "$inline_explicit" -eq 0 ] || die "--notion needs the worker to run tools; --inline tells it not to. Drop --inline."
   agy_notion=0; grep -qi 'notion' "${AGY_MCP_CONFIG:-$HOME/.gemini/config/mcp_config.json}" 2>/dev/null && agy_notion=1
   keep=""; for m in $a $fbl; do case "$m" in gem-app) ;; agy*) [ "$agy_notion" -eq 0 ] || keep="$keep $m" ;; *) keep="$keep $m" ;; esac; done
   set -- $keep; [ $# -gt 0 ] || die "--notion: no model in the chain can read Notion here; attach a fresh export with --in instead"
+  a="$1"; shift; fbl="$*"
+fi
+# --figma (PIPE-091): Figma Desktop Bridge runs on Orca Mac only (unavailable on Hermes); gem-app has no MCP tools.
+if [ "$figma" -eq 1 ]; then
+  is_hermes_runtime && die "--figma: Figma is unavailable on Hermes (run Figma steps on Orca Mac)"
+  [ "$inline_explicit" -eq 0 ] || die "--figma needs the worker to run tools; --inline tells it not to. Drop --inline."
+  keep=""; for m in $a $fbl; do [ "$m" = gem-app ] || keep="$keep $m"; done
+  set -- $keep; [ $# -gt 0 ] || die "--figma: gem-app cannot run Figma tools; pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
 # Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in times out on Cheap models or short limits. Refuse before any model runs.
@@ -126,8 +138,8 @@ for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'";
 if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     case "$mchk" in
-      agy-neon|gem-app)
-        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-sonnet, or claude for --edit" ;;
+      gem-app)
+        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
       agy-opus)
         [ "$star" -eq 1 ] || die "agy-opus may --edit only on ★ steps (pass --star)" ;;
     esac
@@ -164,6 +176,7 @@ command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not ins
 [ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
 [ "$notion" -eq 1 ] && { gem_ok=0; gem_why="--notion step (gem-app cannot read Notion)"; }
+[ "$figma" -eq 1 ] && { gem_ok=0; gem_why="--figma step (gem-app cannot read Figma)"; }
 gem_in=0; gem_bad=""; gem_n=0
 case "
 $user_ins_nl
@@ -249,17 +262,26 @@ for i in $ins; do inputs="$inputs
 - $i"; done
 [ -n "$inputs" ] || inputs="
 - (none named: use AGENTS.md and the task log to find what you need)"
-# --inline: embed the inputs so the worker skips one round trip per file (PIPE-068).
+# --inline / auto-inline (PIPE-068, PIPE-091): embed inputs up to INLINE_MAX so workers skip file-open round trips.
 taskline="Task log: ${log#$root/} (read its latest entry for context)."
 readline="Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read."
-if [ "$inline" -eq 1 ] && [ "$mode" = read ] && [ -n "$ins_nl" ]; then
-  if body="$(inline_files "$ins_nl")"; then
-    inputs=" (full text below; do not open these files or the task log, everything you need is here)
+if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
+  if [ "$inline_explicit" -eq 1 ]; then
+    if body="$(inline_files "$ins_nl")"; then
+      inputs=" (full text below; do not open these files or the task log, everything you need is here)
 $body"
-    taskline="Task log: ${log#$root/} (not needed for this step)."
-    readline="Base the answer only on the inputs above. Do not open files or run tools."
-  else
-    echo "note: --inline skipped (inputs over ${INLINE_MAX:-60000} bytes, a folder, or binary): the worker reads them by path." >&2
+      taskline="Task log: ${log#$root/} (not needed for this step)."
+      readline="Base the answer only on the inputs above. Do not open files or run tools."
+    else
+      echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
+    fi
+  elif [ "$no_inline" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] && [ -n "$user_ins_nl" ]; then
+    if body="$(inline_files "$ins_nl")"; then
+      inputs=" (full text below; do not open these files again)
+$body"
+      taskline="Task log: ${log#$root/} (not needed unless context is unclear)."
+      readline="Full text of every listed input is included above; do not re-open these files. Open another repo file only if something cited is missing above."
+    fi
   fi
 fi
 # Reviews without named inputs make the worker search and read whole files (slow, PIPE-066).
@@ -321,6 +343,12 @@ Otherwise finish with one last line containing exactly ===END=== (nothing after 
 EOP
 
 export DELEGATE_WEB="$web"
+export DELEGATE_NOTION="$notion"
+if { [ "$figma" -eq 1 ] || [ "$r" = ui ]; } && ! is_hermes_runtime; then
+  export DELEGATE_FIGMA=1
+else
+  export DELEGATE_FIGMA=0
+fi
 # Product/UX steps are writing, not coding: no ponytail plugin for the worker (PIPE-063).
 case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1 ;; esac
 
@@ -504,15 +532,6 @@ fi
 # Create the task log before the worker runs: the prompt tells it to read the log (a missing one caused false failures).
 [ -f "$log" ] || printf "# Task log: %s\n" "$(basename "$log" .md)" > "$log"
 
-# quota / usage limit, else temporary (timeout, overload, 5xx, unknown).
-classify_err() {
-  lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
-  case "$lc" in
-    *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*) echo quota ;;
-    *) echo temporary ;;
-  esac
-}
-
 # gem-app (PIPE-074, PIPE-079): one call at a time; Google's own quota is the only volume limit.
 # Refusals are class "skip": no retry, the next model runs at once.
 gem_lock=""
@@ -591,12 +610,13 @@ attempt_run() {
   elif [ "$A_ST" -ne 0 ]; then
     A_CLASS="$(classify_err "$A_ERR")"
     if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then
-      A_FAIL="$ar_perm_msg"
+      A_FAIL="$ar_perm_msg"; A_CLASS=skip
     else
       A_FAIL="exit $A_ST (limit, login, or model ID)"
     fi
   elif [ ! -s "$ar_out" ]; then
-    A_FAIL="${ar_perm_msg:-no output}"; A_CLASS=temporary
+    A_FAIL="${ar_perm_msg:-no output}"
+    [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
   else
     info="$("$(dirname "$0")/orca-kit-clean" "$ar_out")"
     bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
@@ -610,10 +630,10 @@ attempt_run() {
       A_PARTIAL=1; A_CLASS=skip
       A_FAIL="${ar_perm_msg:-the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial}"
     elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
-      A_PARTIAL=1; A_CLASS=temporary
+      A_PARTIAL=1; [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
       A_FAIL="${ar_perm_msg:-no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)}"
     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
-      A_PARTIAL=1; A_CLASS=temporary
+      A_PARTIAL=1; [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
       A_FAIL="${ar_perm_msg:-the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)}"
     fi
   fi
@@ -714,16 +734,6 @@ print(int(max(out) if out else min(t for _, t in ts)))' 2>/dev/null)"
   echo $(( $(now_epoch) + 18000 ))
 }
 
-# Cap quota blocks at 30m (1800s); unknown resets also default to 1800s.
-quota_block_reset() {
-  q_cap=$(( $(now_epoch) + 1800 ))
-  q_reset="$(parse_reset_epoch "$1")"
-  if [ -z "$q_reset" ] || [ "$q_reset" -gt "$q_cap" ]; then
-    q_reset="$q_cap"
-  fi
-  printf '%s\n' "$q_reset"
-}
-
 # PIPE-067: cut the worker's ===SUMMARY=== block out of the deliverable and print it with a READ FULL flag.
 # READ FULL: yes whenever the block is missing, STATUS isn't done, NEEDS IVAN isn't no, or OPEN isn't none.
 summary_report() {
@@ -758,8 +768,18 @@ print("READ FULL: " + ("yes (" + ", ".join(why) + ")" if why else "no (done, not
 PYEOF
 }
 
-# No --fallback: unchanged single-model behavior, no automatic switching.
+# No --fallback: single-model behavior, no automatic switching, but skip immediately if already pool-blocked (PIPE-091).
 if [ -z "$fbl" ]; then
+  now_s="$(now_epoch)"
+  bu_s="$(block_get "$a")"
+  if [ -n "$bu_s" ] && [ "$bu_s" -gt "$now_s" ]; then
+    A_FAIL="pool $(pool_key "$a") is blocked until $(iso_utc "$bu_s")"
+    echo "✗ $a skipped: $A_FAIL"
+    echo "  Try: delegate --tier <tier> or another alias."
+    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "skipped (blocked until $(iso_utc "$bu_s")) → $rel" "$A_FAIL" \
+      "retry with --tier or another alias (see the tier chains in SKILL.md Model menu)" "failed"
+    exit 1
+  fi
   attempt_run "$a" "$outabs"
   export LOG_MODEL="$A_ACTUAL"
   if [ -z "$A_FAIL" ]; then
@@ -770,6 +790,7 @@ if [ -z "$fbl" ]; then
       "${A_HEADING:-no heading}" \
       "$r owner reviews $rel and continues the pipeline" "done"
     [ -n "$id" ] && round_mark "$log" "$a"
+    [ -n "$bu_s" ] && block_clear "$a"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
@@ -786,19 +807,20 @@ fi
 now="$(now_epoch)"
 origin_note="$(block_get "$a")"
 
-# Guard (b): on a ★ step, never drop below Opus (only agy-opus / claude-opus are allowed).
+# Guard (b): on a ★ step, run Opus (agy-opus / claude-opus) first; agy-neon is the only allowed fallback below Opus (PIPE-091).
 is_opus_model() { case "$1" in agy-opus|claude-opus) return 0 ;; esac; return 1; }
-if [ "$star" -eq 1 ] && is_opus_model "$a" && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
-  # Only allow switching if another Opus model is in the fallback list and unblocked.
-  opus_alt=0
+is_star_allowed() { case "$1" in agy-opus|claude-opus|agy-neon) return 0 ;; esac; return 1; }
+if [ "$star" -eq 1 ] && is_star_allowed "$a" && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
+  # Only allow switching if another allowed ★ model (Opus or agy-neon) is in the fallback list and unblocked.
+  star_alt=0
   for x in $fbl; do
-    if is_opus_model "$x" && [ "$x" != "$a" ]; then
+    if is_star_allowed "$x" && [ "$x" != "$a" ]; then
       bu_x="$(block_get "$x")"
-      if [ -z "$bu_x" ] || [ "$bu_x" -le "$now" ]; then opus_alt=1; break; fi
+      if [ -z "$bu_x" ] || [ "$bu_x" -le "$now" ]; then star_alt=1; break; fi
     fi
   done
-  if [ "$opus_alt" -eq 0 ]; then
-    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) forbids dropping below Opus"
+  if [ "$star_alt" -eq 0 ]; then
+    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) allows only Opus or agy-neon"
   fi
 fi
 
@@ -807,8 +829,8 @@ for x in $fbl; do queue="$queue $x"; done
 allowed=""
 for m in $queue; do
   case " $allowed " in *" $m "*) continue ;; esac
-  if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_opus_model "$m"; then
-    echo "note: skipping non-Opus model $m (★ step never drops below Opus)"
+  if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_star_allowed "$m"; then
+    echo "note: skipping $m (★ step allows only Opus or agy-neon)"
     continue
   fi
   bu="$(block_get "$m")"
@@ -891,19 +913,21 @@ while [ "$i" -lt "${#models[@]}" ]; do
       park_die "$m" "$( [ "$A_CLASS" = policy ] && echo "policy block: " )$A_FAIL"
     fi
 
-    if [ "$star" -eq 1 ] && is_opus_model "$m"; then
+    if [ "$star" -eq 1 ] && is_star_allowed "$m"; then
       next="${models[$((i + 1))]:-}"
+      star_tag=""
+      [ -n "$next" ] && ! is_opus_model "$next" && star_tag=", ★ fallback below Opus"
       if [ "$A_CLASS" = quota ]; then
         reset="$(quota_block_reset "$A_ERR")"
         iso="$(iso_utc "$reset")"
         block_set "$m" "$reset" "${next:-none}"
         if [ -z "$next" ]; then
           dispose_failed
-          park_die "$m" "★ step: $m hit a quota limit; guard (b) forbids dropping below Opus (blocked until $iso)"
+          park_die "$m" "★ step: $m hit a quota limit; guard (b) allows only Opus or agy-neon (blocked until $iso)"
         fi
-        echo "fallback: $m -> $next (quota, blocked until $iso)"
+        echo "fallback: $m -> $next (quota, blocked until $iso$star_tag)"
         append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-          "fallback: $m -> $next (quota, blocked until $iso, after ${A_SECS}s)" "—" "continue the step" "in progress"
+          "fallback: $m -> $next (quota, blocked until $iso$star_tag, after ${A_SECS}s)" "—" "continue the step" "in progress"
         rm -f "$tmp"; break
       fi
       if [ "$tries" -lt 2 ] && [ "$A_ST" -ne 142 ]; then
@@ -912,11 +936,11 @@ while [ "$i" -lt "${#models[@]}" ]; do
       fi
       if [ -z "$next" ]; then
         dispose_failed
-        park_die "$m" "★ step: $m failed twice; guard (b) forbids dropping below Opus"
+        park_die "$m" "★ step: $m failed twice; guard (b) allows only Opus or agy-neon"
       fi
-      echo "fallback: $m -> $next (temporary, no note)"
+      echo "fallback: $m -> $next (temporary, no note$star_tag)"
       append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-        "fallback: $m -> $next (temporary, no note, after ${A_SECS}s)" "—" "continue the step" "in progress"
+        "fallback: $m -> $next (temporary, no note$star_tag, after ${A_SECS}s)" "—" "continue the step" "in progress"
       rm -f "$tmp"; break
     fi
 
