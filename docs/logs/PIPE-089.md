@@ -11,7 +11,7 @@
 - Asked: Ivan: install figma-console-mcp (southleft) and make it available for all models.
 - Did (machine config, not in git): Mac: figma-console added to claude CLI (~/.claude.json, user scope) and opencode (~/.config/opencode/opencode.json), same env as agy plus FIGMA_TOOLSETS=inspect; backups *.bak-<ts>. agy and codex already had it. Hermes VPS: figma-console HTTP server (:9444) upgraded 1.46.0 → 2.5.1, now run by ~/.config/figma-console/run.sh (env file 600, FIGMA_TOOLSETS=inspect, stdin kept open); opencode.jsonc gets it as a remote server.
 - Did (git): orca-kit-lib.sh: claude read steps pre-approve figma-console read tools only; edit steps the whole server.
-- Tests (live): Mac read steps: claude, glm-flash, hy4-flash, agy all read Figma status + selection via the Desktop Bridge. Hermes: claude reads the file over REST (SORA - Heartbreak Recovery, 4 pages). Fallback suite 430/0.
+- Tests: case 14b updated (exact allowedTools incl. Figma read tools); fallback suite all pass. Live: Mac read steps: claude, glm-flash, hy4-flash, agy all read Figma status + selection via the Desktop Bridge. Hermes: claude reads the file over REST (SORA - Heartbreak Recovery, 4 pages). Fallback suite 430/0.
 - Found: Mac FIGMA_ACCESS_TOKEN is expired (403) — REST reads fail on Mac until Ivan makes a new token; bridge reads work. Hermes opencode/glm calls figma_get_file_data without the file URL (fails); claude works. Hermes server is nohup (not restarted on reboot), same as before.
 - Later: Ivan started one shared Mac server (:9300); claude CLI, opencode and agy now point at it (backups kept). Read steps may also call figma_enable_toolsets (lists tools only; figma_call stays blocked).
 - Next: Ivan: new Figma token for the Mac; "merge".
