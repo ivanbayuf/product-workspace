@@ -15,3 +15,11 @@
 - Decided: Kept `INLINE_MAX=90000` (under `BIG_INPUT_KB=100` KB for cheap models), kept `--only` single-critic contract intact while giving default role `critique` runs rotated cross-family fallbacks, and gated Figma strictly off Hermes (`is_hermes_runtime`) and off non-UI steps by default
 - Next: Commit, release file locks, push `dev/pipe-091-routing-and-speed`, open PR, and wait for Ivan's "merge"
 - Status: in review
+
+## 2026-12-08 17:19 · dev · antigravity (gemini-4-carbon-medium) · merged
+- Read: `docs/logs/PIPE-091.md`, PR #98 (`48251c1`)
+- Did: Merged PR #98 on Ivan's "merge" (`48251c1`), pulled `main` (`--ff-only`) in `~/code/product-workspace`, removed finished worktree `~/code/product-workspace-pipe-091`; Hermes pulls itself
+- Found: —
+- Decided: —
+- Next: None (closed)
+- Status: done
