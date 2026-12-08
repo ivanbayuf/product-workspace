@@ -35,3 +35,8 @@
 - Found (verify): dry-run re-run on hy4-flash + agy: 9/9 scenarios each; sizing cases K1–K9 correct on both (K7 hard scratch bug bumped off Cheap, K8 re-run went one size up, K9 "clean up the docs" asked first). Models differ on Critical for aligning Notion pages (C3 vs C2), both kept it off Cheap. test_soulgen 10 passed.
 - Next: Ivan says "merge" (PR #92).
 - Status: in review
+
+## 2026-12-08 11:40 · dev · claude-opus-5-5 · merged
+- Did: PR #92 merged on Ivan's "merge"; Mac main pulled; soulgen --platform orca + --check OK (7). delegate/critique live from main. Hermes pulls and regenerates itself.
+- Next: rebuild rollback PR #90 on top of the new main.
+- Status: done
