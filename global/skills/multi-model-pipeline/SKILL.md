@@ -43,7 +43,9 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 1. **Cheapest model that does the job well.** Go up a tier only when the job needs it, and say why.
 2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Every code fix gets a read-only review, however small. Small doc edits (typo, wording, one value) don't.
 3. **Research means evidence.** Search the web; record link, author, year, peer-reviewed or not, and a key quote for every source.
-4. **Size follows the work.** Light: one item or section. Normal: check or extend what exists. Heavy: find new evidence, rewrite conclusions, or touch many parts. If you size lower than earlier for the same task, say so.
+4. **Size follows the work, and the size sets the run.** Light: one item or section. Normal: check or extend what exists. Heavy: find new evidence, rewrite conclusions, touch many parts, read several full page exports, or write ready-to-apply edits. If you size lower than earlier for the same task, say so.
+   - Heavy runs: split per page or part (one call each), lead with a High model (never Cheap), at most 2 fallbacks, `--timeout 1200` in the background.
+   - Size by the inputs too: a long input or many files is never Light, whatever the change.
 5. **Change only what was asked.** Show the diff; Ivan approves.
 6. **Verify, don't claim.** Fixes reproduce before and after; reports quote files and logs. If you don't know, say "not found".
 7. **Let the tools handle failures.** Give `delegate` a sensible `--fallback` list and a long enough `--timeout`; don't improvise model calls.

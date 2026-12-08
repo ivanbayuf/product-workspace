@@ -14,3 +14,10 @@
 - Did: pattern now matches only "verify it's you" / "verify your identity|account"; new test case (failed verification → no 7-day block); fallback suite 411/0. Cleared the live gem-app block on the Mac (block_clear) at Ivan's question.
 - Next: Ivan says "merge" (PR #92).
 - Status: in review
+
+## 2026-12-08 11:28 · dev · claude-opus-5-5 · Principle 4 tightened (heavy runs)
+- Found: Heartbreak alignment draft (orca halibut, define-2-1-2-2-review log 10:50–11:10) ran luna-oc → agy → agy-med → gem-app on one call reading 3 full Notion exports and writing edits for 3 pages; each model was cut off as the --timeout slices shrank (365 s → 151 s → 149 s). Split per page on agy at 11:14, all 4 drafts finished in 3–5 min. Verify at 11:26 failed the same way (glm-flash → luna-oc → agy, --timeout 600).
+- Decided: Ivan: "tighten the principle" (2026-12-08).
+- Did: Principle 4: heavy now includes reading several full page exports or writing ready-to-apply edits; heavy runs split per page, lead with a High model, ≤2 fallbacks, --timeout 1200 in background; size by inputs too.
+- Next: Ivan says "merge" (PR #92).
+- Status: in review
