@@ -173,4 +173,4 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 ## 8. References and maintenance
 
-Read `references/maintenance.md` before editing this skill. Read the others only when needed: `references/bug-fix-pipeline.md`, `invoking-workers.md`, `run-log.md`, `commands.md`, `re-entry-maps.md`, `path-b.md`, `dry-run-procedure.md`, `maintenance.md`, `figcraft.md`.
+Read `references/maintenance.md` before editing this skill. Read the others only when needed: `references/bug-fix-pipeline.md`, `invoking-workers.md`, `run-log.md`, `commands.md`, `re-entry-maps.md`, `path-b.md`, `dry-run-procedure.md`, `maintenance.md`.
