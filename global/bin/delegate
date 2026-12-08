@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
@@ -37,7 +37,7 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--task id] [--role r] [--in file]... [--edit] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
@@ -58,7 +58,7 @@ instr="$1"; shift || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
-review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0
+review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; notion=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -69,6 +69,7 @@ while [ $# -gt 0 ]; do
     --edit)      mode=edit; shift ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
+    --notion)    notion=1; shift ;;
     --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; tmo="$2"; shift 2 ;;
     --no-marker) marker_check=0; shift ;;
     --fallback)  [ $# -ge 2 ] || die "$1 requires a value"; fbl="$2"; shift 2 ;;
@@ -102,6 +103,15 @@ if [ -n "$review_of" ]; then
   fam="$(family "$review_of")"; keep=""
   for m in $a $fbl; do [ "$(family "$m")" = "$fam" ] || keep="$keep $m"; done
   set -- $keep; [ $# -gt 0 ] || die "--review-of $review_of: every model in the chain is the author's family ($fam); pick another tier or alias"
+  a="$1"; shift; fbl="$*"
+fi
+# --notion (PIPE-089): the worker fetches Notion pages itself, so drop models that can't: gem-app (no tools)
+# and agy models where agy has no Notion MCP server configured (the Hermes VPS today).
+if [ "$notion" -eq 1 ]; then
+  [ "$inline" -eq 0 ] || die "--notion needs the worker to run tools; --inline tells it not to. Drop --inline."
+  agy_notion=0; grep -q '"notion"' "${AGY_MCP_CONFIG:-$HOME/.gemini/config/mcp_config.json}" 2>/dev/null && agy_notion=1
+  keep=""; for m in $a $fbl; do case "$m" in gem-app) ;; agy*) [ "$agy_notion" -eq 0 ] || keep="$keep $m" ;; *) keep="$keep $m" ;; esac; done
+  set -- $keep; [ $# -gt 0 ] || die "--notion: no model in the chain can read Notion here; attach a fresh export with --in instead"
   a="$1"; shift; fbl="$*"
 fi
 # Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in times out on Cheap models or short limits. Refuse before any model runs.
@@ -153,6 +163,7 @@ command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not ins
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
 [ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
+[ "$notion" -eq 1 ] && { gem_ok=0; gem_why="--notion step (gem-app cannot read Notion)"; }
 gem_in=0; gem_bad=""; gem_n=0
 case "
 $user_ins_nl
@@ -595,7 +606,8 @@ attempt_run() {
     A_BYTES="$(printf '%s\n' "$info" | sed -n 's/^bytes=//p')"
     [ -n "$bm" ] && A_ACTUAL="$ar_alias ($bm)"
     if [ "$mk" = failed ]; then
-      A_PARTIAL=1; A_CLASS=temporary
+      # The model itself reported it cannot do the step (e.g. a missing tool): the same model again won't help (PIPE-089).
+      A_PARTIAL=1; A_CLASS=skip
       A_FAIL="${ar_perm_msg:-the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial}"
     elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
       A_PARTIAL=1; A_CLASS=temporary

@@ -56,6 +56,7 @@ case "$mode" in
   needlog:*) [ -f "${mode#needlog:}" ] || { echo "stub: task log missing at run time" >&2; exit 2; }
            printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
   sleep:*) sleep "${mode#sleep:}" ;;
+  failmark) printf '# cannot\n\nThe Notion tool is not available.\n\n===FAILED===\n' > "$out" ;;
   touch:*) printf 'x\n' > "${mode#touch:}"; printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
   perm_nopath)
            printf 'Error: The user rejected permission to use this specific tool call.\n' >&2
@@ -1569,6 +1570,29 @@ ck_has "refusal says split" "Split the step" "$(cat "$d71g/stderr")"
 ck "Big inputs + short --timeout refused" 1 "$st71h"
 ck "Big inputs + medium + 1200 runs" "0 agy" "$st71i $(calls_of "$d71i")"
 ck "Big inputs + bare cheap alias refused" 1 "$st71j"
+end_case
+
+# 72 PIPE-089: --notion drops models that cannot read Notion; a model that reports ===FAILED=== is not retried.
+printf '{"mcpServers":{"notion":{"command":"npx"}}}\n' > "$SB/agy-notion.json"; printf '{"mcpServers":{"Workers":{}}}\n' > "$SB/agy-none.json"
+d72a="$(new_case 72a)"; plan "$d72a" "temp:x" agy; plan "$d72a" "temp:x" agy-neon
+AGY_MCP_CONFIG="$SB/agy-notion.json" gem_run "$d72a" "$NOW" --tier medium "read page" --out out/c72a.md --task C72A --in in69.md --notion; st72a=$?
+d72b="$(new_case 72b)"
+AGY_MCP_CONFIG="$SB/agy-none.json" gem_run "$d72b" "$NOW" --tier medium "read page" --out out/c72b.md --task C72B --in in69.md --notion; st72b=$?
+d72c="$(new_case 72c)"
+AGY_MCP_CONFIG="$SB/agy-none.json" run_d "$d72c" "$NOW" agy "read page" --out out/c72c.md --task C72C --notion; st72c=$?
+d72d="$(new_case 72d)"; plan "$d72d" "failmark" agy
+run_d "$d72d" "$NOW" --tier medium "read page" --out out/c72d.md --task C72D; st72d=$?
+d72e="$(new_case 72e)"; plan "$d72e" "temp:x" agy; plan "$d72e" "temp:x" agy-neon
+gem_run "$d72e" "$NOW" --tier medium "read page" --out out/c72e.md --task C72E --in in69.md; st72e=$?
+d72f="$(new_case 72f)"; run_d "$d72f" "$NOW" --tier medium "read page" --out out/c72f.md --task C72F --notion --inline; st72f=$?
+begin_case 72 "PIPE-089: --notion chain, no retry after ===FAILED==="
+ck "--notion, agy has Notion: agy models stay, gem-app dropped" "0 agy agy agy-neon agy-neon claude" "$st72a $(calls_of "$d72a")"
+ck "--notion, agy has no Notion: only claude runs" "0 claude" "$st72b $(calls_of "$d72b")"
+ck "--notion with only agy and no agy Notion: refused" "1 " "$st72c $(calls_of "$d72c")"
+ck_has "refusal says attach an export" "attach a fresh export" "$(cat "$d72c/stderr")"
+ck "===FAILED=== moves on without a retry" "0 agy agy-neon" "$st72d $(calls_of "$d72d")"
+ck "without --notion gem-app still joins the read chain" "0 agy agy agy-neon agy-neon gem-app" "$st72e $(calls_of "$d72e")"
+ck "--notion with --inline refused" "1 " "$st72f $(calls_of "$d72f")"
 end_case
 
 say ""

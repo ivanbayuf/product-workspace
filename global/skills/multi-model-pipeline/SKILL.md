@@ -137,7 +137,7 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 ## 5. Tools
 
-- `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file. Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
+- `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--notion] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file. Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
 - `critique <file> --task <id> [--role r] [--only alias] [--prev <critique>]`: runs both critics in one call (`--only`: one chosen critic). Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
 - `swarm "<instr>" --aliases "a b" --out <merged> --task <id> --in ...`: parallel workers; continues while at least 2 succeed.
 - `review-round`, `notion-md`, `pipeline-log.py`: see `references/invoking-workers.md` and `references/run-log.md`.
@@ -158,7 +158,7 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 1. `agy-neon` is read-only: never put it in an `--edit` fallback list.
 2. `ds-flash` only for brand-new code, never fixes to existing files.
-3. `gem-app` can't edit files (its CLI only reads); it searches the web by itself.
+3. `gem-app` can't edit files or read Notion (its CLI only reads attached files); it searches the web by itself. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
 6. One `critique` call per draft runs both critics; a second call on the same unchanged draft is refused (round 2 critiques the revised draft).
