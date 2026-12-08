@@ -43,9 +43,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 1. **Cheapest model that does the job well.** Go up a tier only when the job needs it, and say why.
 2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Every code fix gets a read-only review, however small. Small doc edits (typo, wording, one value) don't.
 3. **Research means evidence.** Search the web; record link, author, year, peer-reviewed or not, and a key quote for every source.
-4. **Size follows the work, and the size sets the run.** Light: one item or section. Normal: check or extend what exists. Heavy: find new evidence, rewrite conclusions, touch many parts, read several full page exports, or write ready-to-apply edits. If you size lower than earlier for the same task, say so.
-   - Heavy runs: split per page or part (one call each), lead with a High model (never Cheap), at most 2 fallbacks, `--timeout 1200` in the background.
-   - Size by the inputs too: a long input or many files is never Light, whatever the change.
+4. **Size is scored, not guessed.** Score every step with the Sizing framework (Judgment) and let the score set the run. If you score lower than earlier for the same task, say so.
 5. **Change only what was asked.** Show the diff; Ivan approves.
 6. **Verify, don't claim.** Fixes reproduce before and after; reports quote files and logs. If you don't know, say "not found".
 7. **Let the tools handle failures.** Give `delegate` a sensible `--fallback` list and a long enough `--timeout`; don't improvise model calls.
@@ -55,10 +53,29 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 ## 3. Judgment: pre-flight, run, report
 
+**Sizing framework.** Score each step on three factors, 1–3 each:
+
+| Factor | 1 | 2 | 3 |
+|---|---|---|---|
+| **Hard** (thinking needed) | copy, extract, typo, one value | check, extend, align, known fix | new evidence, synthesis, rewrite conclusions, unknown cause |
+| **Critical** (cost if wrong) | scratch, internal draft | doc Ivan reviews, a screen, a normal bug or code change | changes approved decisions or Notion conclusions; crashes, data loss, security, payments |
+| **Big** (volume in + out) | one section or small file | one page or a few files | several full pages, many files, or ready-to-apply edits across pages |
+
+**Score = Hard × Critical × Big**, and the score sets the run:
+
+| Score | Size | Lead tier | Check | Fallbacks | Timeout |
+|---|---|---|---|---|---|
+| 1–3 | Light | Cheap | none for docs; read-only review for code | tier chain | default |
+| 4–8 | Normal | Medium | critique or review by another family | tier chain | default (research 1200) |
+| 9–17 | Heavy | High (never Cheap) | critique by another family | at most 2 | 1200, in the background |
+| 18–27 | Heavy ★ | High, then ★ polish (G3) | critique, then Ivan | at most 2 | 1200, in the background |
+
+Overrides: Big = 3 always means split per page or part, one call each (score each part again). Critical = 3 never runs on Cheap. A step with raw interviews never uses `--web` (G2).
+
 **Pre-flight** (before "go", at most 8 lines):
 ```
 Task: <one-line restatement>
-Size: <light | normal | heavy> — <why> [lower than earlier: <why>]
+Size: <light | normal | heavy | heavy ★> (H<n>×C<n>×B<n>=<score>) — <why> [lower than earlier: <why>]
 Steps: <e.g. research → draft → critique>
 Models: <step: model (fallbacks)> — <why, one line>
 Asks: <anything that needs Ivan, or "none">

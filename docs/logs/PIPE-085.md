@@ -21,3 +21,10 @@
 - Did: Principle 4: heavy now includes reading several full page exports or writing ready-to-apply edits; heavy runs split per page, lead with a High model, ≤2 fallbacks, --timeout 1200 in background; size by inputs too.
 - Next: Ivan says "merge" (PR #92).
 - Status: in review
+
+## 2026-12-08 11:31 · dev · claude-opus-5-5 · Sizing framework (Hard × Critical × Big)
+- Decided: Ivan: "create framework itself … high = how hard × how critical × how big" (2026-12-08).
+- Did: SKILL.md Judgment: Sizing framework (3 factors scored 1–3, score = H×C×B → Light 1–3 / Normal 4–8 / Heavy 9–17 / Heavy ★ 18–27, each with lead tier, check, fallbacks, timeout; overrides: Big 3 splits per part, Critical 3 never Cheap, no --web with raw interviews). Principle 4 points to it; pre-flight Size line shows the score. test_soulgen updated (10 passed).
+- Found (verify): hy4-flash dry run on 6 real cases (typo, today's alignment draft and verify, interview revision, prod crash, one-line colour): all sized sensibly; the alignment draft split per page onto agy (what worked at 11:14). Colour change over-scored Critical 3 ("production code") → narrowed Critical 3 to approved decisions/Notion conclusions, crashes, data, security, payments.
+- Next: Ivan reviews; "merge" (PR #92).
+- Status: in review
