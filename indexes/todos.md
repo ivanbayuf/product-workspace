@@ -3,6 +3,7 @@
 Managed by `global/scripts/todo.py` (auto-synced across Orca and Hermes).
 
 ## Open
+- [ ] #39 Benchmark pipeline v2 vs v1 after 3-5 tasks (ask Claude Code) · due:2026-12-12 · added:2026-12-08 · via:orca
 
 ## Done
 - [x] #38 [PIPE-046] follow-up: clarify that the user override does not lift bot scope or repo-binding limits, e.g. General bot's 'never edit code' (review claude-14) · added:2026-12-05 · via:orca · done:2026-12-06
