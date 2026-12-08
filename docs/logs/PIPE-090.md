@@ -65,3 +65,11 @@
 - Decided: Follow-up 1 verified clean; Follow-up 2 left as harmless usage-history metadata. Ready to commit, release locks, push branch `dev/pipe-090-remove-figcraft`, and open PR.
 - Next: Open PR; Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 16:46 · dev · orchestrator · merged
+- Read: `docs/logs/PIPE-090.md`, PR #97 (`9ca2718`)
+- Did: Merged PR #97 on Ivan's "merge" (`9ca2718`), pulled `main` (`--ff-only`) in `~/code/product-workspace`; Hermes pulls itself
+- Found: —
+- Decided: —
+- Next: None (closed)
+- Status: done
