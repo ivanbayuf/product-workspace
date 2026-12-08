@@ -107,7 +107,7 @@ fi
 # Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in times out on Cheap models or short limits. Refuse before any model runs.
 in_bytes=0
 for f in $ins; do [ -f "$f" ] && in_bytes=$((in_bytes + $(wc -c < "$f"))); done  # files only: folders are checked by their own guard
-if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-150} * 1024 )) ]; then
+if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
   big_cheap=""; for m in $a $fbl; do case " ${CHEAP_MODELS:-ds-flash glm-flash hy4-flash luna-oc} " in *" $m "*) big_cheap="$big_cheap $m" ;; esac; done
   [ -z "$big_cheap" ] || die "inputs are $((in_bytes / 1024)) KB (Big) and the chain has Cheap models ($(echo $big_cheap)). Split the step into parts under ~100 KB and run them in parallel, or use --tier medium/high with --timeout 1200 in the background."
   [ "$tmo" -ge 900 ] || die "inputs are $((in_bytes / 1024)) KB (Big): use --timeout 1200 and run it in the background, or split the step into parts under ~100 KB."

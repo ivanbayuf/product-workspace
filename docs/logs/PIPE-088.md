@@ -13,3 +13,10 @@
 - Found + fixed: K8 (re-run after timeout) went Heavy → Heavy ★ (Opus) on both models. Override now: one size up, or split if Big = 3; Heavy stays Heavy, ★ only from the score. Re-run: both split into 3 Cheap parts, no ★.
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 13:05 · dev · claude-opus-5-5 · parallel limits + guard 100 KB
+- Decided: Ivan "go" (2026-12-08). Hermes host is 2 GB / 2 CPU: parallel parts up to 2 there, 4 on Orca; test 3 on Hermes at the Dec 12 benchmark (watch `free -m`).
+- Did: mechanical split parts go Cheap whatever their score; Big-input guard 150 → 100 KB (models.env, orca-kit-lib.sh, delegate), matching the split size. test_soulgen 10 passed; delegate-fallback all pass.
+- Open for Dec 12: parallel parts falling back together (agy pool quota), concurrent writes to model-blocks.env.
+- Next: Ivan says "merge".
+- Status: in review

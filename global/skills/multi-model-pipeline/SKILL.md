@@ -71,11 +71,11 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | 18–27 | Heavy ★ | High, then ★ polish (G3) | critique, then Ivan | the tier chain (2) | 1200, in the background |
 
 Overrides:
-- **Big = 3: split, then run the parts in parallel.** Split per page, file or item group so each part's inputs stay under ~100 KB, and score each part again:
-  - mechanical parts (Hard 1–2: extract, check quotes, apply a list) → Cheap, up to 4 at once (`delegate` calls in the background);
+- **Big = 3: split, then run the parts in parallel.** Split per page, file or item group so each part's inputs stay under 100 KB, and score each part again:
+  - mechanical parts (Hard 1–2: extract, check quotes, apply a list) → Cheap whatever the part's score, up to 4 at once on Orca and 2 on Hermes (`delegate` calls in the background);
   - judgment parts (Hard 3, or needs all inputs at once) → Medium/High, in parallel with the rest;
   - join the results with one Medium merge step only when the parts must be combined.
-  `delegate` refuses one call with 150 KB+ of inputs on a Cheap model or with `--timeout` under 900.
+  `delegate` refuses one call with 100 KB+ of inputs on a Cheap model or with `--timeout` under 900.
 - Any factor at 3 never runs on Cheap (after a split, this applies per part).
 - Failed before (timed out, cut off, or failed critique twice): the re-run goes one size up, or splits if Big = 3. Heavy stays Heavy: ★ comes only from the score.
 - Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).

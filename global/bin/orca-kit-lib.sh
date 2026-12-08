@@ -24,7 +24,7 @@ DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 : "${TIER_MEDIUM_READ:=agy agy-neon claude}" "${TIER_MEDIUM_EDIT:=agy agy-sonnet claude}"
 : "${TIER_HIGH_READ:=agy-sonnet agy-neon claude}" "${TIER_HIGH_EDIT:=agy-sonnet agy claude}"
 : "${TIER_STAR_READ:=agy-opus claude-opus}" "${TIER_STAR_EDIT:=agy-opus claude-opus}"
-: "${CHEAP_MODELS:=ds-flash glm-flash hy4-flash luna-oc}" "${BIG_INPUT_KB:=150}"
+: "${CHEAP_MODELS:=ds-flash glm-flash hy4-flash luna-oc}" "${BIG_INPUT_KB:=100}"
 
 # run_limited <seconds> "<command string>" [watch-file]
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
