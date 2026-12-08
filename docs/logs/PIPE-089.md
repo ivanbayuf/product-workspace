@@ -13,5 +13,6 @@
 - Did (git): orca-kit-lib.sh: claude read steps pre-approve figma-console read tools only; edit steps the whole server.
 - Tests (live): Mac read steps: claude, glm-flash, hy4-flash, agy all read Figma status + selection via the Desktop Bridge. Hermes: claude reads the file over REST (SORA - Heartbreak Recovery, 4 pages). Fallback suite 430/0.
 - Found: Mac FIGMA_ACCESS_TOKEN is expired (403) — REST reads fail on Mac until Ivan makes a new token; bridge reads work. Hermes opencode/glm calls figma_get_file_data without the file URL (fails); claude works. Hermes server is nohup (not restarted on reboot), same as before.
+- Later: Ivan started one shared Mac server (:9300); claude CLI, opencode and agy now point at it (backups kept). Read steps may also call figma_enable_toolsets (lists tools only; figma_call stays blocked).
 - Next: Ivan: new Figma token for the Mac; "merge".
 - Status: in review

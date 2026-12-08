@@ -476,7 +476,7 @@ EOF_INS
   # Figma (figma-console, PIPE-089): read steps get its read tools only; edit steps get the whole server.
   if [ "$mode" = edit ]; then ct="$ct,mcp__figma-console"
   else for ft in get_status list_open_files get_file_data get_selection take_screenshot capture_screenshot get_component get_component_details \
-      get_component_image get_variables get_styles get_text_styles get_comments get_annotations search_components get_design_system_summary get_token_values; do
+      get_component_image enable_toolsets get_variables get_styles get_text_styles get_comments get_annotations search_components get_design_system_summary get_token_values; do
     ct="$ct,mcp__figma-console__figma_$ft"; done
   fi
   # Edit steps may run only these checks; anything else (commit, push, rm, curl, env...) is denied in -p.
