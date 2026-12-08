@@ -1464,18 +1464,24 @@ d69k="$(new_case 69k)"; plan "$d69k" "temp:x" agy-neon
 gem_run "$d69k" "$NOW" agy-neon "review it" --out out/c69k.md --task C69K --in in69.md --in dir69 --fallback "claude"
 d69l="$(new_case 69l)"; plan "$d69l" "temp:x" agy-neon
 gem_run "$d69l" "$NOW" agy-neon "check browser support" --out out/c69l.md --task C69L --in in69.png --fallback "claude"
+head -c 17000 /dev/zero | tr '\0' 'x' > "$SB/repo/big69.md"
 d69e="$(new_case 69e)"; plan "$d69e" "temp:x" agy-neon
-GEM_APP_DAILY_CAP=0 gem_run "$d69e" "$NOW" agy-neon "review it" --out out/c69e.md --task C69E --in in69.md --fallback "claude"
+gem_run "$d69e" "$NOW" agy-neon "Search the web for competitors" --out out/c69e.md --task C69E --in big69.md --fallback "claude"
+d69m="$(new_case 69m)"; plan "$d69m" "temp:x" agy-neon
+gem_run "$d69m" "$NOW" agy-neon "Search the web for competitors" --out out/c69m.md --task C69M --role ux --in in69.md --fallback "claude"
+d69n="$(new_case 69n)"; plan "$d69n" "temp:x" agy-neon; plan "$d69n" "quota:usage limit reached" gem-app
+gem_run "$d69n" "$NOW" agy-neon "review it" --out out/c69n.md --task C69N --in in69.md --fallback "claude"
+b69n="$(block_epoch "$d69n" gem-app)"
 d69f="$(new_case 69f)"; plan "$d69f" "temp:x" agy-neon; plan "$d69f" "temp:Error: Not signed in to Google Gemini." gem-app
 gem_run "$d69f" "$NOW" agy-neon "review it" --out out/c69f.md --task C69F --in in69.md --fallback "claude"
 b69f="$(block_epoch "$d69f" gem-app)"
 cmd69="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null "'"$SB/repo/in69.md"'
 '"$SB/repo/in69.png"'"')"
 d69i="$(new_case 69i)"; gem_run "$d69i" "$NOW" claude "fix" --out out/c69i.md --task C69I --in in69.md --edit --no-guard --fallback "gem-app"; st69i=$?
-begin_case 69 "PIPE-074: gem-app after last agy; read+inputs only; paced; capped; warning blocks 7 days"
+begin_case 69 "PIPE-074/079: gem-app after last agy; read+inputs only; no gap or cap; quota blocks to reset; warning blocks 7 days"
 ck "read step: agy-neon x2 then gem-app" "agy-neon agy-neon gem-app" "$calls69a"
 ck "gem-app answered" 0 "$st69a"
-ck_has "second call within 60s skips gem-app (pacing)" "pacing" "$out69a2"
+ck "second call right away still uses gem-app (no gap)" "agy-neon agy-neon gem-app agy-neon agy-neon gem-app" "$(calls_of "$d69a")"
 ck "edit step: no gem-app" "agy agy claude" "$(calls_of "$d69b")"
 ck "no --in files: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69c")"
 ck "web search step: gem-app via search" "agy-neon agy-neon gem-app" "$(calls_of "$d69d")"
@@ -1484,8 +1490,10 @@ ck "'browser' is not a web step (image still attached)" "agy-neon agy-neon gem-a
 ck "web step with image: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69j")"
 ck_has "web step pipes inputs into gemini-app search" "cat '$SB/repo/in69.md' | gemini-app search --timeout 600 -s 'You cannot open files" "$cmd69s"
 ck_has "search moves ===END=== after the Sources list" 'END{if(e)print "===END==="}' "$cmd69s"
-ck_has "daily cap skips gem-app" "daily cap reached" "$(cat "$d69e/stdout")"
-ck "daily cap blocks gem-app" 1 "$(block_has "$d69e" gem-app && echo 1 || echo 0)"
+ck "web step over 16 KB: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69e")"
+ck "ux web step without --redacted: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69m")"
+ck "gem-app quota: claude runs next" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69n")"
+ck "gem-app quota blocks past 30m (5h when unreadable)" 1 "$([ -n "$b69n" ] && [ "$b69n" -gt $(( $(date +%s) + 4 * 3600 )) ] && echo 1 || echo 0)"
 ck "warning: gem-app not retried, claude runs" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69f")"
 ck "warning blocks ~7 days" 1 "$([ -n "$b69f" ] && [ "$b69f" -gt $(( $(date +%s) + 6 * 86400 )) ] && echo 1 || echo 0)"
 ck_has "warning is reported" "account warning" "$(cat "$d69f/stderr")"
