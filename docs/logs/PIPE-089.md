@@ -23,3 +23,9 @@
 - Did (git): read steps no longer pre-approve figma_get_file_data (test 14b updated); SKILL Lesson 14: Figma reads need Figma desktop + Desktop Bridge plugin, Orca only, never whole-file API reads. Ivan "go" (2026-12-08). Fallback suite all pass; test_soulgen 10 passed.
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 15:28 · dev · claude-opus-5-5 · merged
+- Did: PR #96 merged on Ivan's "merge"; Mac main pulled; soulgen --platform orca + --check OK (7). Hermes pulls itself.
+- Open (not approved yet): claude read steps get Notion read tools only; Notion write tools off for opencode/agy workers.
+- Next: Dec 12 benchmark.
+- Status: done
