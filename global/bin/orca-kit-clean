@@ -41,7 +41,12 @@ open(my $o, '>', $f) or die "cannot write $f\n"; print $o $out; close $o;
 my $h = ''; for (@l) { if ($_ =~ /\S/) { $h = $_; last } }
 $h =~ s/^[#*\s]+//; $h =~ s/[|\r]//g; $h = substr($h, 0, 80);
 # A short answer saying it could not read / open / access something is a non-answer, even with a finish marker.
+# Strip critique's "## Confidence" section (which asks "what you couldn't check") and Ponytail "Skipped:" footers
+# before checking, and never flag a valid "VERDICT: pass" critique (PIPE-091).
 my $suspect = 'no';
-if (length($out) < 1500 && $out =~ /(can['\x{2019}]?t|cannot|could not|couldn['\x{2019}]?t|unable to|not available|(?:do not|don['\x{2019}]?t) have access|were not (?:provided|supplied))[^.\n]{0,90}(access|read|open|find|inspect|see|available|provided|supplied|contents)/i) { $suspect = 'yes'; }
+my $chk = $out;
+$chk =~ s/^##+[ \t]*Confidence\b.*?(?=^##|\z|^[ \t*_]*VERDICT\b)//ims;
+$chk =~ s/^Skipped:.*$//im;
+if (length($out) < 1500 && $chk !~ /^[ \t*_]*VERDICT[*_]*:[ \t*_]*pass\b/im && $chk =~ /(can['\x{2019}]?t|cannot|could not|couldn['\x{2019}]?t|unable to|not available|(?:do not|don['\x{2019}]?t) have access|were not (?:provided|supplied))[^.\n]{0,90}(access|read|open|find|inspect|see|available|provided|supplied|contents)/i) { $suspect = 'yes'; }
 my $first = ''; for (@l) { if ($_ =~ /\S/) { $first = $_; last } } $first = substr($first, 0, 160); $first =~ s/[\r|]//g;
 printf "model=%s\nmarker=%s\nbytes=%d\nsuspect=%s\nheading=%s\n", $model, $marker, length($out), $suspect, $h;

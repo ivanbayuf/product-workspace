@@ -1,30 +1,48 @@
 #!/usr/bin/env bash
-# critique <file> [--task id] [--role product|ux|dev] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
+# critique <file> [--task id] [--role product|ux|dev] [--in file]... [--review-of alias] [--fallback "a b"] [--timeout secs] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
 # --skill (PIPE-077): skills from global/skills-vendor given to both critics; default Product create-prd, UX user-research research-synthesis.
+# --in (PIPE-091): cited source files to inline alongside <file> so critics do not burn round-trips rediscovering them.
 # Max 2 critics. --swap replaces the second critic (e.g. UX Path B: --swap glm-flash).
-# Runs the role's critics in parallel, read-only. Each writes its own file in
-# docs/<role>/critiques/, and each gets a task-log entry automatically.
+# Runs the role's critics in parallel, read-only, with cross-family fallbacks and model-blocks.env checks (PIPE-091).
+# Each writes its own file in docs/<role>/critiques/, and each gets a task-log entry automatically.
 # Every issue is labeled [BLOCKING] or [FOLLOW-UP]; each critique ends with VERDICT: pass|fail, logged as
 # "verdict: ..." (delegate's round limit counts failed verdicts). --prev narrows a re-review to the previous
 # critique's blocking issues plus anything new the reviewed change breaks.
 . "$(dirname "$0")/orca-kit-lib.sh"
 
 target="$1"; shift || true
-[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--swap alias] [--only alias] [--prev <critique>] [--skill name]..."
+[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--in file]... [--review-of alias] [--fallback \"a b\"] [--timeout secs] [--swap alias] [--only alias] [--prev <critique>] [--skill name]..."
 
-id=""; r=""; swap=""; only=""; prev=""; skl=""
+id=""; r=""; swap=""; only=""; prev=""; skl=""; c_ins=""; c_ins_nl=""; review_of=""; fbl_opt=""; c_tmo="$DELEGATE_TIMEOUT"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --task)  [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
-    --role)  [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
-    --swap)  [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
-    --extra) die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
-    --only)  [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
-    --prev)  [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
-    --skill) [ $# -ge 2 ] || die "$1 requires a value"; skl="$skl $2"; shift 2 ;;
+    --task)      [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+    --role)      [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
+    --swap)      [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
+    --extra)     die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
+    --only)      [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
+    --prev)      [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
+    --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="$skl $2"; shift 2 ;;
+    --in)        [ $# -ge 2 ] || die "$1 requires a value"; c_ins="$c_ins $2"; c_ins_nl="${c_ins_nl:+$c_ins_nl
+}$2"; shift 2 ;;
+    --review-of) [ $# -ge 2 ] || die "$1 requires a value"; is_alias "$2" || die "--review-of: unknown alias '$2'"; review_of="$2"; shift 2 ;;
+    --fallback)  [ $# -ge 2 ] || die "$1 requires a value"; fbl_opt="$2"; shift 2 ;;
+    --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; c_tmo="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
+case "$c_tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
+for f in $fbl_opt; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
+
+if [ -n "$c_ins_nl" ]; then
+  while IFS= read -r ci; do
+    [ -n "$ci" ] || continue
+    [ -e "$ci" ] || die "--in path does not exist: $ci"
+  done <<EOF_CIN
+$c_ins_nl
+EOF_CIN
+  guard_in_paths "$c_ins_nl"
+fi
 
 root="$(repo_root)"
 abs="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"  # real path: repo_root is real too
@@ -37,9 +55,9 @@ fi
 [ "$r" = "ui" ] && die "UI has no model critique by design. You critique UI work."
 
 case "$r" in
-  product) critics="$CRITICS_PRODUCT" ;;
-  ux)      critics="$CRITICS_UX" ;;
-  dev)     critics="$CRITICS_DEV" ;;
+  product) critics="$CRITICS_PRODUCT"; def_fb="$CRITIC_FALLBACK_PRODUCT" ;;
+  ux)      critics="$CRITICS_UX";      def_fb="$CRITIC_FALLBACK_UX" ;;
+  dev)     critics="$CRITICS_DEV";     def_fb="$CRITIC_FALLBACK_DEV" ;;
   *)       die "unknown role '$r' (expected product|ux|dev)" ;;
 esac
 [ -n "$only" ] && critics="$only"
@@ -93,13 +111,37 @@ fi
 log="$(task_log "$id")"
 [ -n "$log" ] || die "no task log found in docs/logs/. Pass --task <id>."
 
-# Inline the file under review (+ previous review) so critics skip the file-read round trips (PIPE-068).
+# Inline the file under review (+ previous review + --in source files) so critics skip file-read round trips (PIPE-068/091).
 review_body=""; read_line="Open and read the file under review before you answer."
-if body="$(inline_files "$abs${prev:+
-$prevabs}")"; then
-  review_body="Full text is below; do not open these files again. Check every claim against its source; open any source not included below.
+base_inline="$abs${prev:+
+$prevabs}"
+all_inline="$base_inline${c_ins_nl:+
+$c_ins_nl}"
+src_list=""
+if [ -n "$c_ins_nl" ]; then
+  while IFS= read -r ci; do
+    [ -n "$ci" ] || continue
+    src_list="$src_list
+- $ci"
+  done <<EOF_SL
+$c_ins_nl
+EOF_SL
+fi
+if body="$(inline_files "$all_inline")"; then
+  if [ -n "$c_ins_nl" ]; then
+    review_body="Full text of the file under review and its cited sources is below; do not open these files again. Open another repo file only if a cited source is not included below.
 $body"
+  else
+    review_body="Full text is below; do not open these files again. Check every claim against its source; open any source not included below.
+$body"
+  fi
   read_line="Base the review on the text above."
+elif [ -n "$c_ins_nl" ] && body="$(inline_files "$base_inline")"; then
+  review_body="Full text of the file under review is below; do not open it again. Check claims against these sources:$src_list
+$body"
+  read_line="Base the review on the text above and the listed source files."
+elif [ -n "$src_list" ]; then
+  review_body="Sources to check alongside the file under review:$src_list"
 fi
 
 skill_block=""
@@ -113,6 +155,8 @@ $sk_files"
   fi
 fi
 
+export DELEGATE_NOTION=0
+export DELEGATE_FIGMA=0
 np_line=""
 case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1; np_line='This is a writing step: ignore any ponytail / lazy-senior-developer instructions. Give the complete deliverable, and put nothing after the ===END=== line.' ;; esac
 outdir="$root/docs/$r/critiques"; mkdir -p "$outdir" "$KIT_HOME/prompts" "$KIT_HOME/runs" "$KIT_HOME/locks"
@@ -125,20 +169,96 @@ if ! mkdir "$lock" 2>/dev/null; then
   fi
   rm -rf "$lock"; mkdir "$lock" 2>/dev/null || die "critique already running for $rel"
 fi
-echo $$ > "$lock/pid"; trap 'rm -rf "$lock"' EXIT
-pids=""; outs=(); runlogs=(); errlogs=(); t0=$(date +%s)
+slot_dir="$(mktemp -d)"
+echo $$ > "$lock/pid"; trap 'rm -rf "$lock" "$slot_dir"' EXIT
+
+# Build per-slot chains: --only without --fallback stays single-model; default role critics get cross-family fallbacks.
+fb_pool=""
+if [ -n "$fbl_opt" ]; then fb_pool="$fbl_opt"
+elif [ -z "$only" ]; then fb_pool="$def_fb"
+fi
+auth_fam=""
+if [ -n "$review_of" ]; then
+  auth_fam="$(family "$review_of")"
+elif [ -z "$only" ] && [ -f "$log" ]; then
+  # For fallback selection only, avoid the family that most recently edited/authored the task (G6).
+  last_ed="$(awk '/^- Round: edit / { a = $4 } END { print a }' "$log")"
+  [ -n "$last_ed" ] && fb_auth_fam="$(family "$last_ed")"
+fi
+
+valid_primaries=()
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
   [ "$c" = gem-app ] && { echo "skip critic gem-app (only as a delegate fallback, where it is paced and capped)"; continue; }
-  # Claim the name atomically (noclobber) so parallel critiques never share an output file.
-  out="$outdir/$(today)-$c.md"; n=2
-  until ( set -C; : > "$out" ) 2>/dev/null; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
-  pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-$$-critique-$c.txt"
-  cat > "$pf" <<EOF
+  valid_primaries+=("$c")
+done
+
+now_c="$(now_epoch)"
+slot_chains=(); slot_primaries=(); pre_fail=0; lead_used=""
+n_prim="${#valid_primaries[@]}"
+idx=0
+while [ "$idx" -lt "$n_prim" ]; do
+  pk="${valid_primaries[$idx]}"
+  other_p=""
+  if [ "$n_prim" -eq 2 ]; then
+    [ "$idx" -eq 0 ] && other_p="${valid_primaries[1]}" || other_p="${valid_primaries[0]}"
+  fi
+  # Rotate fallback order for slot 2 so simultaneous fallbacks pick two different families.
+  slot_fb="$fb_pool"
+  if [ "$idx" -eq 1 ] && [ -n "$fb_pool" ]; then
+    set -- $fb_pool
+    if [ $# -ge 2 ]; then first_fb="$1"; shift; slot_fb="$* $first_fb"; fi
+  fi
+  chain=""; pk_why=""
+  if [ -n "$auth_fam" ] && [ "$(family "$pk")" = "$auth_fam" ]; then
+    echo "note: skipping critic $pk (same family as --review-of $review_of)"
+    pk_why="same family ($auth_fam) as $review_of"
+  else
+    bu_pk="$(block_get "$pk")"
+    if [ -n "$bu_pk" ] && [ "$bu_pk" -gt "$now_c" ]; then
+      echo "note: skipping critic $pk (blocked until $(iso_utc "$bu_pk"))"
+      pk_why="pool $(pool_key "$pk") is blocked until $(iso_utc "$bu_pk")"
+    else
+      chain="$pk"
+    fi
+  fi
+  for cand in $slot_fb; do
+    is_alias "$cand" || continue
+    [ "$cand" = gem-app ] && continue
+    case " $chain " in *" $cand "*) continue ;; esac
+    [ -n "$auth_fam" ] && [ "$(family "$cand")" = "$auth_fam" ] && continue
+    [ -n "${fb_auth_fam:-}" ] && [ "$(family "$cand")" = "$fb_auth_fam" ] && continue
+    [ -n "$other_p" ] && [ "$(family "$cand")" = "$(family "$other_p")" ] && continue
+    # Don't lead slot 2 with the exact model already leading slot 1.
+    [ -z "$chain" ] && [ -n "$lead_used" ] && [ "$(family "$cand")" = "$(family "$lead_used")" ] && continue
+    bu_c="$(block_get "$cand")"
+    [ -n "$bu_c" ] && [ "$bu_c" -gt "$now_c" ] && continue
+    chain="${chain:+$chain }$cand"
+  done
+  if [ -z "$chain" ]; then
+    echo "✗ $pk failed: ${pk_why:-no unblocked cross-family critic left}. Try: critique $rel --only <alias>  or  --swap <alias>"
+    append_log "$log" "$r critique" "$pk" "critique" "$rel" "critique skipped (0s)" "${pk_why:-all critics blocked}" \
+      "rerun with another critic" "failed"
+    pre_fail=$((pre_fail + 1))
+  else
+    set -- $chain; lead_used="$1"
+    slot_chains+=("$chain")
+    slot_primaries+=("$pk")
+  fi
+  idx=$((idx + 1))
+done
+
+[ "${#slot_chains[@]}" -gt 0 ] || {
+  [ "$pre_fail" -gt 0 ] && { echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"; exit 1; }
+  die "no critics ran"
+}
+
+write_critic_prompt() { # <alias> <prompt_file>
+  cat > "$2" <<EOF
 You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.
 Review: $abs
 $review_body
-Focus: $(focus "$c")
+Focus: $(focus "$1")
 $skill_block
 Context if needed: AGENTS.md in $root, and $(role_doc "$r") (current phase only).
 
@@ -157,72 +277,143 @@ Never invent facts, sources, or numbers. Mark unknowns as unknown.
 $read_line If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
 EOF
-  cstamp="$(date +%Y%m%d-%H%M%S)-$$-$c"
-  runlog="$KIT_HOME/runs/$cstamp-critique.log"
-  errlog="$KIT_HOME/runs/$cstamp-critique.err"
-  if [ -n "${DELEGATE_TEST_RUN:-}" ]; then cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'" # offline tests only
-  else cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog")" || { rm -f "$out"; echo "skip: no headless mode for '$c'"; continue; }; fi
-  watch=""; case "$c" in agy*) watch="$out" ;; esac  # agy --print can hang after its answer (PIPE-072)
-  ( cd "$root" && run_limited "$DELEGATE_TIMEOUT" "$cmd" "$watch" ) 2>"$errlog" &
-  pids="$pids $!"; outs+=("$c=$out"); runlogs+=("$runlog"); errlogs+=("$errlog")
-  echo "▶ $c → ${out#$root/}"
-done
+}
 
-[ -n "$pids" ] || die "no critics ran"
-# Killed by the caller (shell-tool timeout): stop the critics too (PIPE-071).
-trap 'kill -TERM $pids 2>/dev/null; wait 2>/dev/null; echo "✗ critique was killed; stopped the critics too" >&2; exit 143' TERM INT HUP
-echo "Running in parallel…"
-fail=0; i=0
-for p in $pids; do
-  pair="${outs[$i]}"; c="${pair%%=*}"; out="${pair#*=}"
-  runlog="${runlogs[$i]}"; errlog="${errlogs[$i]}"
-  i=$((i+1))
-  ok=0
-  wait "$p"; st=$?
-  cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
-  if [ "$st" -eq 0 ] && [ -s "$out" ]; then
-    info="$("$(dirname "$0")/orca-kit-clean" "$out")"
-    mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
-    # Only the pass|fail token right after "VERDICT:" counts (any case, optional ** or _ around it).
-    vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
-    if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then ok=1
-      # The VERDICT line decides; the count is for the log only (re-reviews may name fixed [BLOCKING] items).
-      nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
-      if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
-    elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
-      mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial"
-    else
-      mv "$out" "$out.partial"
-      if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial"
-      elif [ "$sus" = yes ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#$root/}.partial"
-      else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#$root/}.partial"; fi
+run_critic_slot() { # <slot_idx> "<chain>"
+  s_idx="$1"; s_chain="$2"
+  s_log_out="$slot_dir/$s_idx.out"
+  s_deadline=$(( t0 + c_tmo ))
+  s_models=($s_chain)
+  s_n="${#s_models[@]}"
+  s_i=0
+  while [ "$s_i" -lt "$s_n" ]; do
+    c="${s_models[$s_i]}"
+    next_c="${s_models[$((s_i + 1))]:-}"
+    if [ "$s_i" -gt 0 ]; then
+      bu_now="$(block_get "$c")"
+      if [ -n "$bu_now" ] && [ "$bu_now" -gt "$(now_epoch)" ]; then
+        if [ -n "$next_c" ]; then s_i=$((s_i + 1)); continue; fi
+        echo "✗ $c failed: pool $(pool_key "$c") is blocked until $(iso_utc "$bu_now"). Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
+        append_log "$log" "$r critique" "$c" "critique" "$rel" "critique skipped ($(( $(date +%s) - t0 ))s)" "blocked until $(iso_utc "$bu_now")" "rerun with another critic" "failed"
+        return 1
+      fi
     fi
-  fi
-  if [ "$ok" -eq 1 ]; then
-    echo "✓ $c   verdict: $verdict"
-    case "$verdict" in pass) echo "  READ FULL: no (pass; follow-ups are logged)" ;; *) echo "  READ FULL: yes (blocking issues)" ;; esac
-    append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
-      "$r owner revises using docs/$r/critiques/$(today)-*" "done"
-  else
+    c_left=$(( s_deadline - $(date +%s) ))
+    if [ "$c_left" -lt 1 ]; then
+      echo "✗ $c failed: timed out after ${c_tmo}s. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
+      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed after $(( $(date +%s) - t0 ))s" "timed out after ${c_tmo}s" "rerun with another critic" "failed"
+      return 1
+    fi
+    c_lim=$c_left
+    if [ -n "$next_c" ]; then
+      c_keep=$(( c_left / 2 )); [ "$c_keep" -gt 300 ] && c_keep=300
+      c_lim=$(( c_left - c_keep )); [ "$c_lim" -lt 1 ] && c_lim=1
+    fi
+    out="$outdir/$(today)-$c.md"; n=2
+    until ( set -C; : > "$out" ) 2>/dev/null; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
+    pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-$$-$s_idx-critique-$c.txt"
+    write_critic_prompt "$c" "$pf"
+    cstamp="$(date +%Y%m%d-%H%M%S)-$$-$s_idx-$c"
+    runlog="$KIT_HOME/runs/$cstamp-critique.log"
+    errlog="$KIT_HOME/runs/$cstamp-critique.err"
+    if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
+      cmd="bash '$DELEGATE_TEST_RUN' '$c' '$out'"
+    else
+      cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog" "$c_ins_nl")" || {
+        rm -f "$out"; echo "skip: no headless mode for '$c'" >>"$s_log_out"
+        s_i=$((s_i + 1)); continue
+      }
+    fi
+    [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#$root/} (fallback)" >>"$s_log_out"
+    watch=""; case "$c" in agy*) watch="$out" ;; esac
+    ( cd "$root" && run_limited "$c_lim" "$cmd" "$watch" ) 2>"$errlog" &
+    cpid=$!
+    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; exit 143' TERM INT HUP
+    wait "$cpid"; st=$?
+    trap - TERM INT HUP
+    cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
+    ok=0
+    if [ "$st" -eq 0 ] && [ -s "$out" ]; then
+      info="$("$(dirname "$0")/orca-kit-clean" "$out")"
+      mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
+      vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
+      if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then
+        ok=1
+        nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
+        if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
+      elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
+        mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
+      else
+        mv "$out" "$out.partial"
+        if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
+        elif [ "$sus" != no ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
+        else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#$root/}.partial" >>"$s_log_out"; fi
+      fi
+    fi
+    if [ "$ok" -eq 1 ]; then
+      echo "✓ $c   verdict: $verdict   [→ ${out#$root/}]" >>"$s_log_out"
+      case "$verdict" in pass) echo "  READ FULL: no (pass; follow-ups are logged)" >>"$s_log_out" ;; *) echo "  READ FULL: yes (blocking issues)" >>"$s_log_out" ;; esac
+      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
+        "$r owner revises using docs/$r/critiques/$(today)-*" "done"
+      return 0
+    fi
     [ -s "$out" ] || rm -f "$out"
+    c_class="$(classify_err "$cerr")"
     c_perm_msg=""
-    case "$c" in
-      luna-oc|ds-flash|hy4-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
-    esac
-    if [ "$st" -eq 142 ]; then
-      why="timed out after ${DELEGATE_TIMEOUT}s"
-      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
+    if [ "$c_class" != quota ]; then
+      case "$c" in
+        luna-oc|ds-flash|hy4-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
+      esac
+    fi
+    if [ "$c_class" = quota ] && [ -n "$fb_pool" ]; then
+      c_reset="$(quota_block_reset "$cerr")"
+      block_set "$c" "$c_reset" "${next_c:-none}"
+      why="quota, blocked until $(iso_utc "$c_reset")"
+    elif [ "$st" -eq 142 ]; then
+      why="timed out after ${c_lim}s"
     elif [ -n "$c_perm_msg" ]; then
       why="$c_perm_msg"
-      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>"
+    elif [ -e "$out.partial" ]; then
+      why="not a real critique (kept as ${out#$root/}.partial)"
     else
-      echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>"
-      if [ -e "$out.partial" ]; then why="not a real critique (kept as ${out#$root/}.partial)"; else why="no output"; fi
+      why="no output"
+    fi
+    if [ -n "$next_c" ]; then
+      echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
+      append_log "$log" "$r critique" "$next_c" "critic fallback" "$rel" \
+        "fallback: $c -> $next_c ($why, after $(( $(date +%s) - t0 ))s)" "$why" "continue critique" "in progress"
+      s_i=$((s_i + 1))
+      continue
+    fi
+    if [ "$st" -eq 142 ] || [ -n "$c_perm_msg" ]; then
+      echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
+    else
+      echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
     fi
     append_log "$log" "$r critique" "$c" "critique" "$rel" "critique failed after $(( $(date +%s) - t0 ))s" "$why" \
       "rerun with another critic" "failed"
-    fail=$((fail+1))
-  fi
+    return 1
+  done
+  return 1
+}
+
+pids=""; t0=$(date +%s); s_idx=0
+for ch in "${slot_chains[@]}"; do
+  set -- $ch; lead="$1"
+  echo "▶ $lead → docs/$r/critiques/$(today)-$lead*.md"
+  run_critic_slot "$s_idx" "$ch" &
+  pids="$pids $!"
+  s_idx=$((s_idx + 1))
+done
+
+trap 'kill -TERM $pids 2>/dev/null; wait 2>/dev/null; echo "✗ critique was killed; stopped the critics too" >&2; exit 143' TERM INT HUP
+echo "Running in parallel…"
+fail="$pre_fail"; s_idx=0
+for p in $pids; do
+  wait "$p"; st=$?
+  [ -f "$slot_dir/$s_idx.out" ] && cat "$slot_dir/$s_idx.out"
+  [ "$st" -eq 0 ] || fail=$((fail + 1))
+  s_idx=$((s_idx + 1))
 done
 echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"
 [ "$fail" -eq 0 ]

@@ -29,7 +29,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 |---|---|---|
 | G1 | Ivan approves: "go" before any build, fix or change; "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Any `delegate` step needs "go", read-only included; only chat answers with no file skip it. | you + `repo-guard`, `delegate` |
 | G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` may get raw research (Ivan accepted its history and training setting staying on, 2026-12-08). Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
-| G3 | ★ (critical) steps never drop below Opus (`agy-opus`, `claude-opus`). If none is left, ask. | `delegate --star` |
+| G3 | ★ (critical) steps run Opus first (`agy-opus`, `claude-opus`), with `agy-neon` as the only fallback below Opus. If none is left, ask. | `delegate --star` |
 | G4 | Orchestrators never do the work themselves (research, writing substance, design, code, diagnosis, review): they delegate. Workers never re-delegate. Exception: Ivan says "fix it yourself" for one task. | `app-AGENTS.md` scope line |
 | G5 | All model calls go through `delegate`, `critique` or `swarm`. Fallbacks run inside `delegate` (the `--tier` chain), never by calling another model by hand. | `delegate` |
 | G6 | A model never reviews work from its own family. Families: Claude (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus`); Gemini (`agy`, `agy-med`, `agy-neon`, `gem-app`); GPT (`luna-oc`, `codex`); GLM (`glm-flash`); DeepSeek (`ds-flash`); Hy4 (`hy4-flash`). | `critique` (Product/UX critics are GLM + Hy4); you for Dev reviews (default critic `agy-neon` is Gemini: on Gemini-written code pass `--only` with another family; `delegate` reviews use `--review-of`) |
@@ -65,7 +65,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 | Score | Size | Tier | Check | Fallbacks | Timeout |
 |---|---|---|---|---|---|
-| 1–3 | Light | Cheap | none for docs; read-only review for code | tier chain | default |
+| 1–3 | Light | Cheap | none for docs; read-only review for code | tier chain | default (300) |
 | 4–8 | Normal | Medium | critique or review by another family | tier chain | default (research 1200) |
 | 9–17 | Heavy | High (never Cheap) | critique by another family | the tier chain (2) | 1200, in the background |
 | 18–27 | Heavy ★ | High, then ★ polish (G3) | critique, then Ivan | the tier chain (2) | 1200, in the background |
@@ -110,8 +110,8 @@ Options: <allowed models> · wait for reset · skip · type a model
 | `cheap-extract` | extraction, raw-data parts, doc edits | luna-oc → glm-flash → agy | luna-oc → glm-flash → agy |
 | `cheap-newcode` | brand-new code only | (as cheap) | ds-flash → glm-flash → agy |
 | `medium` | Normal steps, merges | agy → agy-neon → claude | agy → agy-sonnet → claude |
-| `high` | Heavy steps, judgment | agy-sonnet → agy-neon → claude | agy-sonnet → agy → claude |
-| `star` | ★ steps (G3) | agy-opus → claude-opus | agy-opus → claude-opus |
+| `high` | Heavy steps, judgment | agy-sonnet → agy-neon → claude | agy-sonnet → agy-neon → claude |
+| `star` | ★ steps (G3) | agy-opus → claude-opus → agy-neon | agy-opus → claude-opus → agy-neon |
 
 Reviews through `delegate` add `--review-of <author model>`: it drops the author's family from the chain (G6). Chains change only in `models.env`.
 
@@ -125,7 +125,7 @@ Model reference (for reading reports; specialists are reached through their tier
 | luna-oc | GPT-6 Luna (OpenCode) | Cheap | extraction, raw swarms, doc edits | weak on deep synthesis |
 | agy-med | Gemini 4 Hydrogen medium | Medium | UI fixes, light research | |
 | agy | Gemini 4 Hydrogen high | Medium | building, research, UI | |
-| agy-neon | Gemini 4 Neon high | Medium+ | merges, reviews, research | **read-only** (never `--edit`) |
+| agy-neon | Gemini 4 Neon high | Medium+ | merges, reviews, research, High/★ edits | |
 | gem-app | Gemini 4 Neon (Gemini app) | Medium+ | read-only fallback, searches by itself | added by `delegate` after the last agy model; never edit, ★ or critique; never list by hand |
 | codex | GPT-6 Luna (Codex) | Medium | doc edits, reviews | quota-blocked until ~2026-12-15 (use luna-oc / agy-neon) |
 | agy-sonnet | Claude Sonnet 5.5 (Antigravity) | High | drafts, design, edits | |
@@ -137,8 +137,8 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 ## 5. Tools
 
-- `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--notion] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file. Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
-- `critique <file> --task <id> [--role r] [--only alias] [--prev <critique>]`: runs both critics in one call (`--only`: one chosen critic). Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
+- `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--no-inline] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file; read steps auto-inline `--in` text up to 90 KB (`--no-inline` opts out). Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
+- `critique <file> --task <id> [--role r] [--in <source>]... [--review-of <author>] [--only alias] [--prev <critique>]`: runs both critics in one call with cross-family fallbacks (`--only`: single chosen critic, no fallback). Pass cited sources via `--in` so critics don't re-search the repo. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
 - `swarm "<instr>" --aliases "a b" --out <merged> --task <id> --in ...`: parallel workers; continues while at least 2 succeed.
 - `review-round`, `notion-md`, `pipeline-log.py`: see `references/invoking-workers.md` and `references/run-log.md`.
 - **Timeouts:** `--timeout` covers the whole fallback chain, and each model keeps back half the rest for the next one. If `--timeout` + 60 s is longer than your shell tool allows, run in the background and wait for the ✓/✗ line. If a call is cut off, re-run the same command.
@@ -146,9 +146,9 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 ## 6. Playbooks (usual shapes, not requirements)
 
-- **Product → `PRD.md`:** swarm (hypotheses, users, risks) → framing draft → critique → merge into the PRD → review by the other family → ★ polish → Ivan approves. Decisions go to "Open decisions" with options.
-- **UX → `ux-synthesis.md` / Notion:** research (web, sources) → extract insights per source → draft (Discover/Define) → critique → merge → Develop/Deliver → ★ polish for heavy work → Ivan approves. Ivan runs real-user tests. Edits to existing docs (nothing new to find) are one pass; revisions with new findings go through research → draft → critique.
-- **UI → `tokens.json` + screens:** directions (Ivan picks) → design system draft → ★ polish + lint → pilot screen (Ivan approves) → remaining screens one at a time → Ivan's Design QA. No model critique on UI: Ivan reviews.
+- **Product → `PRD.md`:** swarm (hypotheses, users, risks) → framing draft → critique → merge into the PRD → review by the other family → ★ polish for Heavy ★ → Ivan approves. Decisions go to "Open decisions" with options.
+- **UX → `ux-synthesis.md` / Notion:** research (web, sources) → extract insights per source → draft (Discover/Define) → critique → merge → Develop/Deliver → ★ polish for Heavy ★ → Ivan approves. Ivan runs real-user tests. Edits to existing docs (nothing new to find) are one pass; revisions with new findings go through research → draft → critique.
+- **UI → `tokens.json` + screens:** directions (Ivan picks) → design system draft → ★ polish (Heavy ★) + lint → pilot screen (Ivan approves) → remaining screens one at a time → Ivan's Design QA. No model critique on UI: Ivan reviews.
 - **Dev → code + `review.md`:** code + tests in parallel → build/test fix loop (up to 3 rounds) → review (security + PRD acceptance) → ★ for hard bugs → Ivan approves.
 - **Bug fixes and tweaks:** size each item; light fixes on `--tier cheap`, bigger ones on `medium`/`high`; one writer per file at a time; every fix reproduces before and after and gets a read-only review.
 - **Changing product-workspace:** worktree off `main` → edit + verify (tests in `global/bin/tests/`, `test_*.py`, soulgen check for `global/bots/`) → read-only review → PR → Ivan merges.
@@ -156,7 +156,7 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 ## 7. Lessons (max 20; adding one means merging or removing one)
 
-1. `agy-neon` is read-only: never put it in an `--edit` fallback list.
+1. Pass every cited source with `--in` on `critique` and review steps (read inputs auto-inline up to 90 KB; omitting `--in` forces slow repo searches).
 2. `ds-flash` only for brand-new code, never fixes to existing files.
 3. `gem-app` can't edit files or read Notion (its CLI only reads attached files); it searches the web by itself. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
@@ -169,7 +169,7 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 11. Dry runs are observation-only: log mismatches, change nothing until the run ends.
 12. Same-file items run one after another, never two writers at once.
 13. Claude runs at normal effort, never max.
-14. Figma reads need Figma desktop open with the Desktop Bridge plugin, so Figma steps run on Orca only. Never read whole files over the Figma API: the Starter plan allowance runs out after a few reads (429 for about a day).
+14. Figma reads need Figma desktop open with the Desktop Bridge plugin, so Figma steps run on Orca only (`--figma`; unavailable and refused on Hermes). Never read whole files over the Figma API: the Starter plan allowance runs out after a few reads (429 for about a day).
 
 ## 8. References and maintenance
 
