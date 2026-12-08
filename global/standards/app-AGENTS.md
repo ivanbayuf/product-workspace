@@ -19,10 +19,11 @@ Principles:
 1. **Notion is the source of truth** for Product/UX content, always. Read the live Notion page, never the git copy. Workers that need a page get a fresh Notion export in a scratch `--in` file.
 2. **Nothing reaches Notion before "push".** Discuss in chat until agreed; "push" is the approval and writes straight away, with no pre-flight or extra checks (the critique status was already shown with the draft, `SKILL.md` G9).
 3. **Push changes only what was agreed.** Update the existing pages in place and keep their format (sections, toggles, callouts, tables, icons; *Project Template* is the example). Never create, delete or archive pages unless asked; delete or archive needs a "go". Flag linked pages the change affects.
-4. **Workers never write Notion or edit the mirrored Notion pages in git `docs/product/` / `docs/ux/`.** Their output goes to its own `--out` file (drafts, critiques). When agreed text must go into a file, the worker gets that exact text and inserts it as-is.
-5. **Git is a read-only copy of Notion.** Git `docs/product/` and `docs/ux/` are refreshed daily by the Hermes job and on "sync git" (also before a UI/Dev handoff); never hand-edit them.
-6. **Git never blocks or touches Notion.** "push" touches no git. A failed git step reports in one line and retries at the next sync.
-7. **Git wins for everything else.** Process docs, `docs/logs/` and `docs/decisions/log.md` live in git. Both beat bot memory.
+4. **A push only applies.** Before "push", a worker turns the drafts into one clean edit list per page from a fresh export: every OLD text appears exactly once, and no two edits touch the same text (merge overlaps). On "push", apply the list as small edits, batched per page.
+5. **Workers never write Notion or edit the mirrored Notion pages in git `docs/product/` / `docs/ux/`.** Their output goes to its own `--out` file (drafts, critiques). When agreed text must go into a file, the worker gets that exact text and inserts it as-is.
+6. **Git is a read-only copy of Notion.** Git `docs/product/` and `docs/ux/` are refreshed daily by the Hermes job and on "sync git" (also before a UI/Dev handoff); never hand-edit them.
+7. **Git never blocks or touches Notion.** "push" touches no git. A failed git step reports in one line and retries at the next sync.
+8. **Git wins for everything else.** Process docs, `docs/logs/` and `docs/decisions/log.md` live in git. Both beat bot memory.
 
 Facts:
 - Write Notion through the Notion connector (Hermes: its own connector via Nous); don't use `notion-update-page`.
