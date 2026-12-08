@@ -254,7 +254,7 @@ if [ "$mode" = edit ] && [ -n "$pw_main" ] && [ "$(git -C "$pw_main" branch --sh
 fi
 
 mkdir -p "$KIT_HOME/prompts" "$KIT_HOME/runs"
-stamp="$(date +%Y%m%d-%H%M%S)"
+stamp="$(date +%Y%m%d-%H%M%S)-$$"  # pid: same-alias calls in the same second must not share a prompt file
 pf="$KIT_HOME/prompts/$stamp-delegate-$a.txt"
 if [ "$mode" = edit ]; then
   rules="You may edit code in this repo to do the step. Do not commit, push, or delete branches. Your final answer must be a short Markdown summary: files changed (one line each, with why), how you verified it, and anything left open."

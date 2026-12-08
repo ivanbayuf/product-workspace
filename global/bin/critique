@@ -133,7 +133,7 @@ for c in $critics; do
   # Claim the name atomically (noclobber) so parallel critiques never share an output file.
   out="$outdir/$(today)-$c.md"; n=2
   until ( set -C; : > "$out" ) 2>/dev/null; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done
-  pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-critique-$c.txt"
+  pf="$KIT_HOME/prompts/$(date +%Y%m%d-%H%M%S)-$$-critique-$c.txt"
   cat > "$pf" <<EOF
 You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.
 Review: $abs
