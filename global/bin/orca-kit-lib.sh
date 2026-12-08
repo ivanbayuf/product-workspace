@@ -17,6 +17,14 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
+# Tier chains (PIPE-088): defaults when models.env doesn't set them; models.env is where Ivan changes them.
+: "${TIER_CHEAP_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_EDIT:=glm-flash agy claude}"
+: "${TIER_CHEAP_EXTRACT_READ:=luna-oc glm-flash agy}" "${TIER_CHEAP_EXTRACT_EDIT:=luna-oc glm-flash agy}"
+: "${TIER_CHEAP_NEWCODE_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_NEWCODE_EDIT:=ds-flash glm-flash agy}"
+: "${TIER_MEDIUM_READ:=agy agy-neon claude}" "${TIER_MEDIUM_EDIT:=agy agy-sonnet claude}"
+: "${TIER_HIGH_READ:=agy-sonnet agy-neon claude}" "${TIER_HIGH_EDIT:=agy-sonnet agy claude}"
+: "${TIER_STAR_READ:=agy-opus claude-opus}" "${TIER_STAR_EDIT:=agy-opus claude-opus}"
+: "${CHEAP_MODELS:=ds-flash glm-flash hy4-flash luna-oc}" "${BIG_INPUT_KB:=150}"
 
 # run_limited <seconds> "<command string>" [watch-file]
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).

@@ -24,7 +24,7 @@ Worker reproduces first (SKILL.md Principle 6):
 ## Stage 3: Fix (one writer per file)
 
 1. One writer per file (never parallel or same-turn).
-2. Call `delegate` with tier model, the tier chain (SKILL.md Model menu) as `--fallback`, and `--edit`.
+2. Call `delegate --tier <tier>` (SKILL.md Tiers) with `--edit`.
 3. Note (SKILL.md Judgment): symptom, expected behavior, file/function, change only what bug requires, reproduce-first + rerun/paste (`not verified: <why>` if none); light fixes add: touch nothing else, 1-line revert.
 4. Pass COMPLETE source file for full replacements. Mixed-size batches: SKILL.md 'Bug fixes' playbook.
 
@@ -34,7 +34,7 @@ Worker reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes outpu
 
 ## Stage 5: Review (every fix, light ones included)
 
-Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, picked from the Model menu by the fix's size (light fixes: a cheap model chained in the fix call, e.g. `critique <diff> --only ds-flash --role dev`). UI: user Design QA is the real review. ★: review, then user approval.
+Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, picked by `--tier` from the fix's size with `--review-of <author>` (light fixes: a cheap model chained in the fix call, e.g. `critique <diff> --only ds-flash --role dev`). UI: user Design QA is the real review. ★: review, then user approval.
 
 Reviewer fails any pass without pasted verification output (`[BLOCKING]`). Rounds, `[FOLLOW-UP]` to-dos, and escalations follow SKILL.md Tools (critique).
 
