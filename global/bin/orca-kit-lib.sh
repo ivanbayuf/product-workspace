@@ -473,6 +473,12 @@ EOF_INS
   fi
   # Pre-approve Notion MCP for claude -p (no permission prompt in background runs); Mac server name, then VPS "Workers"
   ct="mcp__claude_ai_Notion,mcp__Workers"
+  # Figma (figma-console, PIPE-089): read steps get its read tools only; edit steps get the whole server.
+  if [ "$mode" = edit ]; then ct="$ct,mcp__figma-console"
+  else for ft in get_status list_open_files get_file_data get_selection take_screenshot capture_screenshot get_component get_component_details \
+      get_component_image get_variables get_styles get_text_styles get_comments get_annotations search_components get_design_system_summary get_token_values; do
+    ct="$ct,mcp__figma-console__figma_$ft"; done
+  fi
   # Edit steps may run only these checks; anything else (commit, push, rm, curl, env...) is denied in -p.
   # shortcut: pytest/unittest/test-*.sh run code the worker can edit, so keys.env is also dropped below; a real sandbox is the upgrade.
   # The rtk hook (Mac) rewrites git/ls/grep to `rtk ...` before the permission check, so both forms are listed.

@@ -6,3 +6,12 @@
 - Did: `delegate --notion` drops gem-app and drops agy models when `~/.gemini/config/mcp_config.json` has no "notion" server; refuses with no model left or with --inline. A model that ends with ===FAILED=== moves to the next model without a retry. app-AGENTS Notion principle 1 (workers fetch their own part, `--notion`; export only if none can) and 4 (fresh fetch); SKILL Tools + Lesson 3. Test case 72; fallback 430/0, other suites pass, test_soulgen 10 passed. Live: `--tier medium --notion` fetched Define 2.4 on agy in 32 s.
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 14:52 · dev · claude-opus-5-5 · Figma for all workers
+- Asked: Ivan: install figma-console-mcp (southleft) and make it available for all models.
+- Did (machine config, not in git): Mac: figma-console added to claude CLI (~/.claude.json, user scope) and opencode (~/.config/opencode/opencode.json), same env as agy plus FIGMA_TOOLSETS=inspect; backups *.bak-<ts>. agy and codex already had it. Hermes VPS: figma-console HTTP server (:9444) upgraded 1.46.0 → 2.5.1, now run by ~/.config/figma-console/run.sh (env file 600, FIGMA_TOOLSETS=inspect, stdin kept open); opencode.jsonc gets it as a remote server.
+- Did (git): orca-kit-lib.sh: claude read steps pre-approve figma-console read tools only; edit steps the whole server.
+- Tests (live): Mac read steps: claude, glm-flash, hy4-flash, agy all read Figma status + selection via the Desktop Bridge. Hermes: claude reads the file over REST (SORA - Heartbreak Recovery, 4 pages). Fallback suite 430/0.
+- Found: Mac FIGMA_ACCESS_TOKEN is expired (403) — REST reads fail on Mac until Ivan makes a new token; bridge reads work. Hermes opencode/glm calls figma_get_file_data without the file URL (fails); claude works. Hermes server is nohup (not restarted on reboot), same as before.
+- Next: Ivan: new Figma token for the Mac; "merge".
+- Status: in review
