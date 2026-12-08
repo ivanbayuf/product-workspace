@@ -70,7 +70,12 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | 9–17 | Heavy | High (never Cheap) | critique by another family | at most 2 | 1200, in the background |
 | 18–27 | Heavy ★ | High, then ★ polish (G3) | critique, then Ivan | at most 2 | 1200, in the background |
 
-Overrides: Big = 3 always means split per page or part, one call each (score each part again). Critical = 3 never runs on Cheap. A step with raw interviews never uses `--web` (G2).
+Overrides:
+- Big = 3 always means split per page or part, one call each (score each part again).
+- Any factor at 3 never runs on Cheap.
+- Failed before (timed out, cut off, or failed critique twice): the re-run goes one size up.
+- Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).
+- A step with raw interviews never uses `--web` (G2).
 
 **Pre-flight** (before "go", at most 8 lines):
 ```

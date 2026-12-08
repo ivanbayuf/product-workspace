@@ -28,3 +28,10 @@
 - Found (verify): hy4-flash dry run on 6 real cases (typo, today's alignment draft and verify, interview revision, prod crash, one-line colour): all sized sensibly; the alignment draft split per page onto agy (what worked at 11:14). Colour change over-scored Critical 3 ("production code") → narrowed Critical 3 to approved decisions/Notion conclusions, crashes, data, security, payments.
 - Next: Ivan reviews; "merge" (PR #92).
 - Status: in review
+
+## 2026-12-08 11:38 · dev · claude-opus-5-5 · sizing overrides
+- Decided: Ivan: "okay go" on 3 additions (2026-12-08).
+- Did: Sizing overrides: any factor at 3 never runs on Cheap (replaces Critical-only rule); failed before → re-run one size up; unclear scope → ask one question before scoring.
+- Found (verify): dry-run re-run on hy4-flash + agy: 9/9 scenarios each; sizing cases K1–K9 correct on both (K7 hard scratch bug bumped off Cheap, K8 re-run went one size up, K9 "clean up the docs" asked first). Models differ on Critical for aligning Notion pages (C3 vs C2), both kept it off Cheap. test_soulgen 10 passed.
+- Next: Ivan says "merge" (PR #92).
+- Status: in review
