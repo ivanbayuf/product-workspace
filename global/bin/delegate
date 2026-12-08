@@ -118,14 +118,14 @@ if [ -n "${skl:-}" ]; then
 Skills for this step: $sk_names. Each skill's SKILL.md is among your inputs; follow it where it applies. On any conflict, this step's own inputs (spec, tokens.json, approved pilot) win over a skill."
 fi
 # gem-app (PIPE-074): Gemini app quota on a separate bot account, used as quietly as a person would.
-# Read-only steps with input files, or web steps (via `gemini-app search`), get it right after the last agy model;
+# Read-only steps with input files, or web steps, get it right after the last agy model;
 # never on ★, never where gemini-app is not installed. An explicit gem-app on a step it cannot do is dropped the same way.
 gem_ok=1; gem_why=""
 command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not installed"; }
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
 [ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
-gem_in=0; gem_bytes=0; gem_img=0; gem_bad=""; gem_n=0
+gem_in=0; gem_bad=""; gem_n=0
 case "
 $user_ins_nl
 " in *[![:space:]]*) gem_in=1 ;; esac  # skills alone are not material to work on
@@ -133,25 +133,22 @@ while IFS= read -r gi; do
   [ -n "$gi" ] || continue
   # gem-app gets only attached regular files: a folder or link input would silently be missing from its answer.
   if [ ! -f "$gi" ] || [ -L "$gi" ]; then gem_bad="$gi"; continue; fi
-  gem_n=$((gem_n + 1)); gem_bytes=$(( gem_bytes + $(wc -c < "$gi") ))
-  case "$(printf '%s' "$gi" | tr 'A-Z' 'a-z')" in *.png|*.jpg|*.jpeg|*.webp|*.gif) gem_img=1 ;; esac
+  gem_n=$((gem_n + 1))
 done <<EOF_GEMIN
 $ins_nl
 EOF_GEMIN
-# Web steps use `gemini-app search` (one Google-grounded request, like the Gemini app): inputs go in as text on
-# stdin, no images; its 16 KB limit is checked once the prompt is built. Non-web steps need input files.
-GEM_SEARCH=0
+# gem-app always runs `gemini-app ask`, which searches the web by itself when the step asks (PIPE-081).
+# Web steps need no input files; other steps do, since gem-app cannot read the repo itself.
+gem_web=0
 if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse (the )?(web|internet)'; then
-  GEM_SEARCH=1
-  [ "$gem_img" -eq 0 ] || { gem_ok=0; gem_why="web step with images"; }
+  gem_web=1
 else
   [ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
 fi
 # Same guard as claude --web: Product/UX web searches need --redacted.
-if [ "$GEM_SEARCH" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then gem_ok=0; gem_why="web step without --redacted"; fi
+if [ "$gem_web" -eq 1 ] && { [ "$r" = ux ] || [ "$r" = product ]; } && [ "$redacted" -ne 1 ]; then gem_ok=0; gem_why="web step without --redacted"; fi
 [ -z "$gem_bad" ] || { gem_ok=0; gem_why="input it cannot attach ($gem_bad)"; }
 [ "$gem_n" -le 16 ] || { gem_ok=0; gem_why="more than 16 files (gemini-app limit)"; }
-export GEM_SEARCH
 if [ "$gem_ok" -eq 1 ]; then
   case " $a $fbl " in
     *" gem-app "*) ;;
@@ -288,11 +285,6 @@ NEEDS IVAN: no | yes: <the decision or question for Ivan>
 OPEN: none | <only what the next step or Ivan must act on: a gap that blocks, a risky change, a part not done> (general caveats and unknowns already marked in the deliverable are not OPEN)
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
 EOP
-# gemini-app search takes 16 KB in all (prompt + inputs + its system note), so bigger web steps skip gem-app.
-if [ "$GEM_SEARCH" -eq 1 ] && [ $(( $(wc -c < "$pf") + gem_bytes + 600 )) -gt 16384 ]; then
-  [ "$a" = gem-app ] && die "gem-app cannot run this step (web step over 16 KB)"
-  case " $fbl " in *" gem-app "*) fbl="$(echo " $fbl " | sed 's/ gem-app / /g')"; fbl="$(echo $fbl)" ;; esac
-fi
 
 export DELEGATE_WEB="$web"
 # Product/UX steps are writing, not coding: no ponytail plugin for the worker (PIPE-063).
