@@ -1573,7 +1573,7 @@ ck "Big inputs + bare cheap alias refused" 1 "$st71j"
 end_case
 
 # 72 PIPE-089: --notion drops models that cannot read Notion; a model that reports ===FAILED=== is not retried.
-printf '{"mcpServers":{"notion":{"command":"npx"}}}\n' > "$SB/agy-notion.json"; printf '{"mcpServers":{"Workers":{}}}\n' > "$SB/agy-none.json"
+printf '{"mcpServers":{"notion":{"command":"npx"}}}\n' > "$SB/agy-notion.json"; printf '{"mcpServers":{"figcraft":{}}}\n' > "$SB/agy-none.json"; printf '{"mcpServers":{"Workers":{"command":"npx","args":["-y","@notionhq/notion-mcp-server"]}}}\n' > "$SB/agy-workers.json"
 d72a="$(new_case 72a)"; plan "$d72a" "temp:x" agy; plan "$d72a" "temp:x" agy-neon
 AGY_MCP_CONFIG="$SB/agy-notion.json" gem_run "$d72a" "$NOW" --tier medium "read page" --out out/c72a.md --task C72A --in in69.md --notion; st72a=$?
 d72b="$(new_case 72b)"
@@ -1585,6 +1585,8 @@ run_d "$d72d" "$NOW" --tier medium "read page" --out out/c72d.md --task C72D; st
 d72e="$(new_case 72e)"; plan "$d72e" "temp:x" agy; plan "$d72e" "temp:x" agy-neon
 gem_run "$d72e" "$NOW" --tier medium "read page" --out out/c72e.md --task C72E --in in69.md; st72e=$?
 d72f="$(new_case 72f)"; run_d "$d72f" "$NOW" --tier medium "read page" --out out/c72f.md --task C72F --notion --inline; st72f=$?
+d72g="$(new_case 72g)"; plan "$d72g" "temp:x" agy; plan "$d72g" "temp:x" agy-neon
+AGY_MCP_CONFIG="$SB/agy-workers.json" run_d "$d72g" "$NOW" --tier medium "read page" --out out/c72g.md --task C72G --notion; st72g=$?
 begin_case 72 "PIPE-089: --notion chain, no retry after ===FAILED==="
 ck "--notion, agy has Notion: agy models stay, gem-app dropped" "0 agy agy agy-neon agy-neon claude" "$st72a $(calls_of "$d72a")"
 ck "--notion, agy has no Notion: only claude runs" "0 claude" "$st72b $(calls_of "$d72b")"
@@ -1592,6 +1594,7 @@ ck "--notion with only agy and no agy Notion: refused" "1 " "$st72c $(calls_of "
 ck_has "refusal says attach an export" "attach a fresh export" "$(cat "$d72c/stderr")"
 ck "===FAILED=== moves on without a retry" "0 agy agy-neon" "$st72d $(calls_of "$d72d")"
 ck "without --notion gem-app still joins the read chain" "0 agy agy agy-neon agy-neon gem-app" "$st72e $(calls_of "$d72e")"
+ck "--notion, Notion server under another name (VPS Workers): agy stays" "0 agy agy agy-neon agy-neon claude" "$st72g $(calls_of "$d72g")"
 ck "--notion with --inline refused" "1 " "$st72f $(calls_of "$d72f")"
 end_case
 
