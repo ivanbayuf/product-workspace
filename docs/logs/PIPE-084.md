@@ -7,3 +7,8 @@
 - Decided: Ivan: "go" (2026-12-08).
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 11:03 · dev · claude-opus-5-5 · merged
+- Did: PR #91 merged on Ivan's "merge"; Mac main pulled (delegate/critique are symlinked from main, so live now). No souls or skills-vendor change. Hermes pulls itself.
+- Next: none.
+- Status: done
