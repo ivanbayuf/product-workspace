@@ -28,7 +28,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | # | Guardrail | Enforced by |
 |---|---|---|
 | G1 | Ivan approves: "go" before any build, fix or change; "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Any `delegate` step needs "go", read-only included; only chat answers with no file skip it. | you + `repo-guard`, `delegate` |
-| G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` gets raw research only while its Gemini Apps Activity is off. Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
+| G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` may get raw research (Ivan accepted its history and training setting staying on, 2026-12-08). Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
 | G3 | ★ (critical) steps never drop below Opus (`agy-opus`, `claude-opus`). If none is left, ask. | `delegate --star` |
 | G4 | Orchestrators never do the work themselves (research, writing substance, design, code, diagnosis, review): they delegate. Workers never re-delegate. Exception: Ivan says "fix it yourself" for one task. | `app-AGENTS.md` scope line |
 | G5 | All model calls go through `delegate`, `critique` or `swarm`. Fallbacks run inside `delegate` (the `--tier` chain), never by calling another model by hand. | `delegate` |
