@@ -104,6 +104,8 @@ Options: <allowed models> · wait for reset · skip · type a model
 
 **Pick a tier, never a model.** `delegate --tier <tier>` runs that tier's chain from `models.env`, skips blocked models, and adds `gem-app` on read-only steps. Name a single model (`delegate <alias>`) only for a reason you state in the pre-flight.
 
+Standing rule (Ivan, 2026-12-08): for non-★ synthesis steps — research or coding drafts — name `gem-app` and attach the inputs with `--in`; the draft goes to `--out`, never `--edit`. This preserves the agy Gemini quota. Edits stay on `agy-sonnet`/GLM; reviews use non-Gemini models; ★ steps keep the Opus-first gate (G3).
+
 | Tier | Use for | Read-only chain | Edit chain |
 |---|---|---|---|
 | `cheap` | Light steps, mechanical parts | glm-flash → hy4-flash → agy | glm-flash → agy → claude |
@@ -126,7 +128,7 @@ Model reference (for reading reports; specialists are reached through their tier
 | agy-med | Gemini 4 Hydrogen medium | Medium | UI fixes, light research | |
 | agy | Gemini 4 Hydrogen high | Medium | building, research, UI | |
 | agy-neon | Gemini 4 Neon high | Medium+ | merges, reviews, research, High/★ edits | |
-| gem-app | Gemini 4 Neon (Gemini app) | Medium+ | read-only fallback, searches by itself | added by `delegate` after the last agy model; never edit, ★ or critique; never list by hand |
+| gem-app | Gemini 4 Neon (Gemini app) | Medium+ | synthesis default for non-★ drafts, read-only fallback, searches by itself | added by `delegate` after the last agy model; never edit, ★ or critique; listed by hand only for non-★ synthesis per the standing rule |
 | codex | GPT-6 Luna (Codex) | Medium | doc edits, reviews | quota-blocked until ~2026-12-15 (use luna-oc / agy-neon) |
 | agy-sonnet | Claude Sonnet 5.5 (Antigravity) | High | drafts, design, edits | |
 | claude | Claude Sonnet | High | anything; last non-★ fallback | |
