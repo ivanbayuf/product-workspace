@@ -86,6 +86,8 @@ Small tasks (a new small doc only; small research follows #1 `Small`): `agy-sonn
 
 #### UX rules
 - Follow `ux.md` (Discover→Define→Develop→Deliver); `ux-synthesis.md` sections name their Notion page. Propose a task size (`small`/`normal`/`big research`) first, wait for OK; this includes revisions of existing UX docs (edit vs revision: §3 UX intro).
+- Size: `small` = one claim or one section; `normal` = check or extend sources already in the docs; `big research` = find new studies for open gaps, or rewrite a page's conclusions.
+- If the proposed size is lower than an earlier size for the same task, say so on its own line with the reason (e.g. "Size: normal, lower than the earlier big, because it only checks 2.1's studies") (PIPE-080).
 - User runs real-user concept/usability tests; test builds via Dev, results → #5b (`references/re-entry-maps.md`); PRD = Product.
 - Critics: both assigned §3 critics via `critique <draft> --role ux --task <id>` (∥, §6 #12 verdicts, `--prev <critique>` on re-review), then revise; never plain `delegate`. One call runs both critics: call it once per draft, never once per model (a second call on the same draft is refused). Disputed claims → worker verifies (§6 #11).
 - Desk research (§3 UX #1): all sizes run via `delegate` (Orca and Hermes). agy models search with their own web tools (the task says "search the web"); always pass `--web --redacted` (it gives any Claude fallback web access) and `--timeout 1200`. Inputs are public only (no raw research/participant details: `--redacted` does not guard agy). Every source records link, author, year, peer-reviewed or not, key quote.
