@@ -6,3 +6,8 @@
 - Did: AGENTS.md rule 7 and SKILL.md G2 updated (condition removed, decision recorded). test_soulgen passes.
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 13:07 · dev · claude-opus-5-5 · merged
+- Did: merged main into the branch (conflict on SKILL.md G1/G2: kept PIPE-088 G1 and this PR's G2); test_soulgen 10 passed; PR #94 merged on Ivan's "merge"; Mac main pulled. No soulgen needed (souls.json / app-AGENTS.md unchanged). Hermes pulls itself.
+- Next: none.
+- Status: done
