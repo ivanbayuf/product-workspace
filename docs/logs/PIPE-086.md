@@ -7,3 +7,7 @@
 - Decided: Ivan: "yes" (2026-12-08).
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 · dev · claude-opus-5-5 · principle 4 simplified
+- Decided: Ivan agreed (2026-12-08) to keep only the two no-risk rules: OLD text appears exactly once in the fresh export; no overlapping edits (merge). Whole-section replacement dropped (risk: lost comments/block links/synced blocks, overwriting Ivan's later Notion edits). Push applies small edits batched per page.
+- Status: in review
