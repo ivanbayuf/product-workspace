@@ -1543,6 +1543,34 @@ ck_has "gem-app UI/Dev: graph report attached" "graphify-out/GRAPH_REPORT.md" "$
 ck "gem-app Product/UX: no ponytail, no graph" 0 "$(printf '%s' "$cmd70n" | grep -cE 'ponytail|GRAPH_REPORT')"
 end_case
 
+# 71 PIPE-088: --tier picks the chain; specialist tiers; --review-of drops the author's family; Big inputs refuse Cheap / short limits.
+d71a="$(new_case 71a)"; plan "$d71a" "temp:x" agy
+run_d "$d71a" "$NOW" --tier medium "draft it" --out out/c71a.md --task C71A; st71a=$?
+d71b="$(new_case 71b)"; run_d "$d71b" "$NOW" --tier cheap-extract "extract" --out out/c71b.md --task C71B; st71b=$?
+d71c="$(new_case 71c)"; run_d "$d71c" "$NOW" --tier cheap-newcode "new screen" --out out/c71c.md --task C71C --edit --no-guard; st71c=$?
+d71d="$(new_case 71d)"; run_d "$d71d" "$NOW" --tier high "review" --out out/c71d.md --task C71D --review-of agy-sonnet; st71d=$?
+d71e="$(new_case 71e)"; run_d "$d71e" "$NOW" --tier medium "x" --out out/c71e.md --task C71E --fallback "claude"; st71e=$?
+d71f="$(new_case 71f)"; run_d "$d71f" "$NOW" --tier huge "x" --out out/c71f.md --task C71F; st71f=$?
+head -c 160000 /dev/zero | tr '\0' 'a' > "$SB/repo/big71.md"
+d71g="$(new_case 71g)"; run_d "$d71g" "$NOW" --tier cheap "verify" --out out/c71g.md --task C71G --in big71.md --timeout 1200; st71g=$?
+d71h="$(new_case 71h)"; run_d "$d71h" "$NOW" --tier medium "verify" --out out/c71h.md --task C71H --in big71.md --timeout 600; st71h=$?
+d71i="$(new_case 71i)"; run_d "$d71i" "$NOW" --tier medium "verify" --out out/c71i.md --task C71I --in big71.md --timeout 1200; st71i=$?
+d71j="$(new_case 71j)"; run_d "$d71j" "$NOW" glm-flash "verify" --out out/c71j.md --task C71J --in big71.md --timeout 1200; st71j=$?
+begin_case 71 "PIPE-088: --tier chains, specialist tiers, --review-of, Big-input refusal"
+ck "medium: agy fails, next in chain runs" "agy agy agy-neon" "$(calls_of "$d71a")"
+ck "medium exit 0" 0 "$st71a"
+ck "cheap-extract leads with luna-oc" "luna-oc" "$(calls_of "$d71b")"
+ck "cheap-newcode edit leads with ds-flash" "ds-flash" "$(calls_of "$d71c")"
+ck "--review-of agy-sonnet drops the Claude family (agy-neon runs)" "agy-neon" "$(calls_of "$d71d")"
+ck "--tier with --fallback refused" 1 "$st71e"
+ck "unknown tier refused" 1 "$st71f"
+ck "Big inputs + cheap tier refused, no model ran" "1 " "$st71g $(calls_of "$d71g")"
+ck_has "refusal says split" "Split the step" "$(cat "$d71g/stderr")"
+ck "Big inputs + short --timeout refused" 1 "$st71h"
+ck "Big inputs + medium + 1200 runs" "0 agy" "$st71i $(calls_of "$d71i")"
+ck "Big inputs + bare cheap alias refused" 1 "$st71j"
+end_case
+
 say ""
 say "=== results ==="
 cat "$ROWS"

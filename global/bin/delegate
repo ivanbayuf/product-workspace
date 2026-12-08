@@ -37,7 +37,7 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
+usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--task id] [--role r] [--in file]... [--edit] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
@@ -48,14 +48,17 @@ Without it, a failure still stops the step. --star marks a ★ step (claude-opus
 --timeout (default ${DELEGATE_TIMEOUT}s) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
-a="$1"; shift || usage
-is_alias "$a" || usage
+# --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
+tier=""
+if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
+  case "$tier" in cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
+else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
-out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0
+review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -76,6 +79,7 @@ while [ $# -gt 0 ]; do
     --allow-existing) allow_existing=1; shift ;;
     --force-round) force_round=1; shift ;;
     --inline)    inline=1; shift ;;
+    --review-of) [ $# -ge 2 ] || die "$1 requires a value"; is_alias "$2" || die "--review-of: unknown alias '$2'"; review_of="$2"; shift 2 ;;
     --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="${skl:-} $2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
@@ -84,6 +88,30 @@ done
 case "$tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
 # --timeout covers the whole call, fallbacks included, so the caller's shell timeout is one number: --timeout + 60 (PIPE-071).
 deadline=""  # set when the first model starts
+if [ -n "$tier" ]; then
+  [ -z "$fbl" ] || die "--tier picks the whole chain; drop --fallback (or name one alias with --fallback instead of --tier)"
+  [ "$tier" = star ] && star=1
+  tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
+  chain="$(eval "echo \${$tv:-}")"; [ -n "$chain" ] || die "$tv is not set in models.env"
+  set -- $chain; a="$1"; shift; fbl="$*"
+fi
+# --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
+family() { case "$1" in agy-sonnet|agy-opus|claude|claude-opus) echo claude ;; agy|agy-med|agy-neon|gem-app) echo gemini ;; luna-oc|codex) echo gpt ;;
+  glm-flash|glm|codex-glm) echo glm ;; ds-flash|codex-ds) echo deepseek ;; hy4-flash) echo hy4 ;; *) echo "$1" ;; esac; }
+if [ -n "$review_of" ]; then
+  fam="$(family "$review_of")"; keep=""
+  for m in $a $fbl; do [ "$(family "$m")" = "$fam" ] || keep="$keep $m"; done
+  set -- $keep; [ $# -gt 0 ] || die "--review-of $review_of: every model in the chain is the author's family ($fam); pick another tier or alias"
+  a="$1"; shift; fbl="$*"
+fi
+# Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in times out on Cheap models or short limits. Refuse before any model runs.
+in_bytes=0
+for f in $ins; do [ -f "$f" ] && in_bytes=$((in_bytes + $(wc -c < "$f"))); done  # files only: folders are checked by their own guard
+if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
+  big_cheap=""; for m in $a $fbl; do case " ${CHEAP_MODELS:-ds-flash glm-flash hy4-flash luna-oc} " in *" $m "*) big_cheap="$big_cheap $m" ;; esac; done
+  [ -z "$big_cheap" ] || die "inputs are $((in_bytes / 1024)) KB (Big) and the chain has Cheap models ($(echo $big_cheap)). Split the step into parts under ~100 KB and run them in parallel, or use --tier medium/high with --timeout 1200 in the background."
+  [ "$tmo" -ge 900 ] || die "inputs are $((in_bytes / 1024)) KB (Big): use --timeout 1200 and run it in the background, or split the step into parts under ~100 KB."
+fi
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
