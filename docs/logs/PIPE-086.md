@@ -11,3 +11,8 @@
 ## 2026-12-08 · dev · claude-opus-5-5 · principle 4 simplified
 - Decided: Ivan agreed (2026-12-08) to keep only the two no-risk rules: OLD text appears exactly once in the fresh export; no overlapping edits (merge). Whole-section replacement dropped (risk: lost comments/block links/synced blocks, overwriting Ivan's later Notion edits). Push applies small edits batched per page.
 - Status: in review
+
+## 2026-12-08 11:51 · dev · claude-opus-5-5 · merged
+- Did: PR #93 merged on Ivan's "merge"; Mac main pulled; soulgen --platform orca + --check OK (7). Hermes pulls itself.
+- Next: none.
+- Status: done
