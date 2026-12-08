@@ -20,3 +20,8 @@
 - Open for Dec 12: parallel parts falling back together (agy pool quota), concurrent writes to model-blocks.env.
 - Next: Ivan says "merge".
 - Status: in review
+
+## 2026-12-08 13:06 · dev · claude-opus-5-5 · merged
+- Did: PR #95 merged on Ivan's "merge"; Mac main pulled; soulgen --platform orca + --check OK. Hermes pulls itself.
+- Next: Dec 12 benchmark (Hermes 3-at-once test, parallel fallbacks, block-file writes).
+- Status: done
