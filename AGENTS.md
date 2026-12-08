@@ -24,9 +24,9 @@ Main checkout (`~/code/product-workspace`) stays on `main`; new work branches st
 
 ## Changing product-workspace (Dev triage)
 
-Moved from SKILL.md §8 (PIPE-040).
+Moved from SKILL.md (PIPE-040).
 - Any change to `product-workspace` (pipeline rules, skills, `global/bots/`, `global/scripts/`, `global/bin/`, `AGENTS.md`) routes through Dev triage and runs `--edit` in a separate git worktree off `main` (verify `git branch --show-current` is not `main` and `git rev-parse --git-dir` != `git rev-parse --git-common-dir`, per `AGENTS.md` "Checkout and worktrees").
-- Tier mapping, steps, reviewers: SKILL.md §8 'product-workspace routing'.
+- Steps and models: SKILL.md 'Changing product-workspace' playbook and Model menu.
 - Narrow exemptions (routine state/ops only): `docs/logs/<task-id>.md` (per `task-logs.md`), `indexes/todos.md` (only via `todo.py --sync`), `.pipeline/` generated outputs via `pipeline-log.py` / `pending/` diff capture (never hand-edit `state.json`, `runs.jsonl`, or review diffs).
 
 ## Rules
@@ -40,6 +40,6 @@ Moved from SKILL.md §8 (PIPE-040).
 7. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, DeepSeek, Hy4, GLM, all `agy*` Google AI Pro models, and `gem-app` with Gemini Apps Activity off). Every pipeline model is paid; do not add a free model without updating this rule.
 8. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
 9. **To-Do requests:** To view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return `todo.py digest` verbatim (no custom Markdown headings/lists) so Orca and Hermes match.
-10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Standing Rules #9 & #11 and §8 'Bug triage' only (no copy here, prevents drift). Never use `ds-flash` for fixes on existing files. Same no-direct-edit / Dev-triage rule applies to `product-workspace` changes (see "Changing product-workspace" and "Checkout and worktrees").
+10. **No direct source edits (Orca & Hermes):** Follow `global/skills/multi-model-pipeline/SKILL.md` Guardrail G4, Judgment and the 'Bug fixes' playbook only (no copy here, prevents drift). Never use `ds-flash` for fixes on existing files. Same no-direct-edit / Dev-triage rule applies to `product-workspace` changes (see "Changing product-workspace" and "Checkout and worktrees").
 11. **Reply style (all bots):** Follow `global/standards/replies.md`: short, direct, plain words, no jargon/filler; 1–2 line confirmations.
 12. A chat started directly by the user (an Orca chat with no role bot, or any Hermes bot) is the orchestrator; only a step handed over by `delegate` is a worker.

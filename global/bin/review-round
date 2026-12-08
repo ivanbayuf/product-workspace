@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # review-round <draft> --critique <failed critique> --fixer <alias> --task <id> [--role r] [--fallback "a b"] [--in file]...
 #
-# Round 2 of a review in one call (SKILL.md §6 #12: a round-1 fail runs round 2 without asking):
+# Round 2 of a review in one call (SKILL.md Tools, critique: a round-1 fail runs round 2 without asking):
 #   1. the fixer edits <draft> to fix ONLY the [BLOCKING] items in the critique (delegate --edit);
 #   2. critique re-reviews <draft> with --prev <critique>.
 # Prints the fix summary and the new verdicts. Stops after this round; a second fail goes back to the
-# orchestrator (escalate per §6 #12 / round limit). For single-file drafts; Dev diffs stay manual.
+# orchestrator (escalate per SKILL.md Tools / round limit). For single-file drafts; Dev diffs stay manual.
 . "$(dirname "$0")/orca-kit-lib.sh"
 draft="${1:-}"; shift || true
 [ -n "$draft" ] && [ -f "$draft" ] || die 'usage: review-round <draft> --critique <file> --fixer <alias> --task <id> [--role r] [--fallback "a b"] [--in file]...'
@@ -29,6 +29,6 @@ fixout=".pipeline/review-round/$id-$(date +%Y%m%d-%H%M%S)-fix.md"
 echo "▶ round 2: $fixer fixes $nblock [BLOCKING] item(s) in $draft"
 "$bin/delegate" "$fixer" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
   --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || {
-  echo "✗ round 2 fix failed: escalate per SKILL.md §6 #12 (next model or ask Ivan)"; exit 1; }
+  echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
 echo "▶ re-review"
 "$bin/critique" "$draft" --task "$id" --prev "$crit" ${role:+--role "$role"}

@@ -1,6 +1,6 @@
 # Run log: file formats and staleness
 
-Moved verbatim from SKILL.md §7. Read before running `pipeline-log.py` by hand, changing it, or reasoning about `.pipeline/` state or staleness.
+Moved from SKILL.md (old §7; now Guardrail G8). Read before running `pipeline-log.py` by hand, changing it, or reasoning about `.pipeline/` state or staleness.
 
 Script & subcommands: `~/code/product-workspace/global/skills/multi-model-pipeline/pipeline-log.py` (`global/skills/multi-model-pipeline/pipeline-log.py` inside `product-workspace`; subcommands: `append-run`, `set-state`, `park`, `resume`, `status`). See `references/invoking-workers.md` for calling worker CLIs and passing JSON args.
 

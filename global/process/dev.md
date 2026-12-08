@@ -6,14 +6,14 @@ Goal: turn approved PRD, flows, UI handoff into working, tested, releasable prod
 
 **Overall order:** technical plan → project setup → (UX test builds, as needed) → build core flow → build–test loop with UX/UI → rest of v1 → release.
 
-Defines **what** Dev does and **when it's done**; step models: `global/skills/multi-model-pipeline/SKILL.md` §3 (`global/config/models.env`).
+Defines **what** Dev does and **when it's done**; step models: `global/skills/multi-model-pipeline/SKILL.md` Model menu and Dev playbook (`global/config/models.env`).
 
 **Logging:** per `task-logs.md` (Dev entries); step not done until logged.
 
 ## 0. Sizing
 - **New product:** all phases.
 - **New feature:** phases 2 (light), 4–6, 8.
-- **Bug fix / small change:** per `SKILL.md §8 'Bug triage'` (reproduce → fix → verify → review); record skips/reasons.
+- **Bug fix / small change:** per the SKILL.md 'Bug fixes' playbook (reproduce → fix → verify → review); record skips/reasons.
 
 ## 1. Principles
 1. Build what was approved; route product/flow/design changes to owner, never decide in code.
@@ -83,7 +83,7 @@ Parallel with UI Phase 3 (screens).
 
 ## Phase 5: Review cascade
 
-**Goal:** catch defects cheaply before expensive polish (new builds + contributor branches). Existing-file bug fixes/tweaks follow `SKILL.md §8 'Bug triage'` (no polish unless Critical ★).
+**Goal:** catch defects cheaply before expensive polish (new builds + contributor branches). Existing-file bug fixes/tweaks follow the SKILL.md 'Bug fixes' playbook (no polish unless Critical ★).
 
 1. **Review:** security, quality, patterns, defects; fix findings.
 2. **Architecture review (optional):** structure + testability.
