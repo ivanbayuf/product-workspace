@@ -61,7 +61,8 @@ class SoulgenTest(unittest.TestCase):
             encoding="utf-8"
         )
         for phrase in ("never drop below Opus", "Default chains", "Size: <light | normal | heavy>",
-                       "No model critique on UI", "Open decisions", "agy-neon` is read-only"):
+                       "No model critique on UI", "Open decisions", "agy-neon` is read-only",
+                       '"no critique: <why>"'):
             self.assertIn(phrase, skill_text)
         lessons = skill_text.split("## 7. Lessons", 1)[1].split("\n## ", 1)[0]
         self.assertLessEqual(len([l for l in lessons.splitlines() if l[:1].isdigit()]), 20, "lessons capped at 20")
@@ -79,6 +80,16 @@ class SoulgenTest(unittest.TestCase):
             else:
                 if entry["name"] in ("to-do", "todo"):
                     self.assertIn("never create another digest job", text, entry["name"])
+
+    def test_app_agents_keeps_notion_principles_and_no_stale_wording(self):
+        app = (soulgen.ROOT / "global" / "standards" / "app-AGENTS.md").read_text(encoding="utf-8")
+        for phrase in ('Nothing reaches Notion before "push"', "Git is a read-only copy of Notion",
+                       "Git never blocks or touches Notion", "notion-update-page", "## Log",
+                       "merge approval for this docs-only PR"):
+            self.assertIn(phrase, app)
+        souls = soulgen.MANIFEST_PATH.read_text(encoding="utf-8") + soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
+        for stale in ("Rule #11", "small-task path", "primary alias", "Dev triage", "take the recommended option"):
+            self.assertNotIn(stale, app + souls)
 
     def test_reordered_shared_headings_raise(self):
         with self.assertRaises(ValueError):

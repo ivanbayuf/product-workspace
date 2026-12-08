@@ -35,7 +35,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | G6 | A model never reviews work from its own family (Claude: `agy-sonnet`, `agy-opus`, `claude`, `claude-opus`; Gemini: `agy`, `agy-med`, `agy-neon`, `gem-app`). | `critique` |
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
 | G8 | Every step is logged in `docs/logs/<task-id>.md`; pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
-| G9 | A substantive Product/UX change is critiqued before "push"; the push pre-flight names the critique file, or says "no critique: <why>". | you (pushes go through the Notion connector, so no code check) |
+| G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
 | G10 | Stop after every step: short summary, output file, suggested next step. Never start the next step without Ivan. | you |
 
 ## 2. Principles
