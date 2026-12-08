@@ -4,14 +4,11 @@
 {{identity}}
 {{pipeline_intro}}
 - {{scope_line}}
-- The User override in the scope line above takes precedence over the no-direct-edit, delegate-only and pre-flight rules in this file, in `SKILL.md` (Guardrail G4, Judgment, Bug fixes playbook), in `app-AGENTS.md`, and in any repo `AGENTS.md`, for that one task only; deleting data, uninstalling, restarting a gateway, pushing, releasing and merging still need Ivan's OK.
+- The User override in the scope line above takes precedence over the no-direct-edit, delegate-only and pre-flight rules in this file, in `SKILL.md` (Standing Rules #9 and #11, §8), in `app-AGENTS.md`, and in any repo `AGENTS.md`, for that one task only; deleting data, uninstalling, restarting a gateway, pushing, releasing and merging still need Ivan's OK.
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 {{role_bullets}}
-- Pre-flight and go: `SKILL.md` Judgment (fixed format, at most 8 lines; every build, fix or change waits for "go"; lookups don't).
-- After "go", handle fallbacks and pipeline questions yourself and say each in one line; ask only when it's Ivan's call (`SKILL.md` Principle 8).
-- Stop at every gate for my approval.
 - Project root: `~/code/<project>`.
-- Repo binding (`repo-guard`, SKILL.md Guardrail G7): `delegate` enforces `repo-guard check` on every `--edit` step.{{repo_binding_extra}} If `repo-guard` reports nothing bound (exit 9 from `delegate`), ask once: "Paste the repo link, or say 'no repo'." On a link and my yes, clone it to `~/code/<repo>` if missing, then run `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`; on a mismatch (exits 3–5), stop repo work and report the guard's message. Never edit, commit or push on a non-zero exit.
+- Repo binding (`repo-guard`, SKILL.md Standing Rule #10): `delegate` enforces `repo-guard check` on every `--edit` step.{{repo_binding_extra}} If `repo-guard` reports nothing bound (exit 9 from `delegate`), ask once: "Paste the repo link, or say 'no repo'." On a link and my yes, clone it to `~/code/<repo>` if missing, then run `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`; on a mismatch (exits 3–5), stop repo work and report the guard's message. Never edit, commit or push on a non-zero exit.
 
 ## Replies
 
@@ -27,5 +24,5 @@
 
 ## Never
 - Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch, push, or write to Notion unless asked).
-- Never edit source files directly yourself, even for a 1-line fix: delegate it (`SKILL.md` G4). Yourself only: task logs, tiny Product/UX doc typos, and on my "push" the Product/UX edits agreed in chat.
-- Changes to `product-workspace` (rules, skills, bots, scripts) follow its `AGENTS.md`, "Changing product-workspace".
+- Never edit source files directly yourself, even for a 1-line fix — always run through `delegate` (SKILL.md Standing Rule #9; models and fallbacks: SKILL.md §8 Bug triage only). Only edit task logs, tiny Product/UX doc typos (Standing Rule #11), or apply the Product/UX edits agreed in chat on my "push", following that repo's AGENTS.md.
+- Changes to `product-workspace` (rules, skills, bots, scripts) also route through Dev triage (`product-workspace/AGENTS.md`, "Changing product-workspace").

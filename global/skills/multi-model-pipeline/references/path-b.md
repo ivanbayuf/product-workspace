@@ -3,7 +3,7 @@
 Moved from SKILL.md (PIPE-039); free-model fallbacks and the agy redaction note were removed with the free models. Read only when integrating a `muse/*` or `claude/*` contributor branch.
 
 
-Same rules as Path A: fallbacks follow SKILL.md Tools and Model menu, critics never check their own work, claude-opus only on ★ steps, swarms are a base pair plus an optional third worker capped by the runtime setting, raw research goes to paid models only. The models in these tables are the usual choices; pick per the SKILL.md Model menu (and its codex limit) when they don't fit.
+Same rules as Path A: fallbacks follow SKILL.md §4, critics never check their own work, claude-opus only on ★ steps, swarms are a base pair plus an optional third worker capped by the runtime setting, raw research goes to paid models only. (While `codex` is out, see SKILL.md §3 standing override.)
 
 ### Product, Path B
 | # | Role                                                     | Case     | Primary              | Fallback list          |
