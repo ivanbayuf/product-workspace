@@ -8,7 +8,7 @@ Draft companion to `PIPE-082-framework-draft.md`. Rows marked **Removed** are ju
 |---|---|---|
 | §2 Case priority tiers (Medium/High/Critical per step) | fixed tier per step | Principle 1 (cheapest that fits) + ★ guardrail G3 |
 | §3 per-step model tables (Product, UX, UI, Dev) | fixed primary model per step | Model menu + playbooks; the bot picks and explains |
-| §3 per-step fallback lists | fixed order per step | the bot writes `--fallback` in the pre-flight |
+| §3 per-step fallback lists | fixed order per step | 4 default chains per tier (read-only / edit) in the model menu; the bot picks the tier |
 | §1 Value Score order | ranking prose | menu "Tier" + "Good at" columns |
 | §3 swarm worker counts, UI #6 one worker | fixed | bot's choice |
 | UX size criteria small/normal/big (PIPE-080) | 3 fixed definitions | Principle 4 (light/normal/heavy), downgrade flag kept |

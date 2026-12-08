@@ -92,6 +92,15 @@ Options: <allowed models> · wait for reset · skip · type a model
 
 Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet, agy-opus) block together; current blocks are in `~/.config/orca-kit/model-blocks.env`.
 
+**Default chains:** pick the tier and use its chain. Pick a different chain only when the task needs it (e.g. a critic must avoid the author's family, or a pool is blocked), and say why in the pre-flight. `gem-app` is added by `delegate` itself (shown here so it isn't forgotten; never type it).
+
+| Tier | Read-only steps | Edit steps |
+|---|---|---|
+| Cheap | glm-flash → agy → (gem-app) → claude | glm-flash → agy → claude |
+| Medium | agy → agy-sonnet → (gem-app) → claude | agy → agy-sonnet → claude |
+| High | agy-sonnet → agy-neon → (gem-app) → claude | agy-sonnet → agy → claude |
+| ★ | agy-opus → claude-opus | agy-opus → claude-opus |
+
 ## 5. Tools
 
 - `delegate <alias> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--star] [--web --redacted] [--skill s] [--fallback "a b c"] [--timeout s]`. One `--in` per file. Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
