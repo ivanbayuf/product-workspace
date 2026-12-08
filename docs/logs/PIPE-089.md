@@ -16,3 +16,10 @@
 - Later: Ivan started one shared Mac server (:9300); claude CLI, opencode and agy now point at it (backups kept). Read steps may also call figma_enable_toolsets (lists tools only; figma_call stays blocked).
 - Next: Ivan: new Figma token for the Mac; "merge".
 - Status: in review
+
+## 2026-12-08 15:21 · dev · claude-opus-5-5 · Figma: plugin reads only, Orca only
+- Found: Ivan's new Figma token works (/v1/me 200), but the account is on the Starter plan: after the test reads, GET file returns 429 with retry-after 101190 s (~28 h). REST file reads can't carry pipeline work.
+- Did (machine config): new token in ~/.config/figma-console/env (600) and the Claude desktop config; Mac shared server (:9300) now runs from ~/.config/figma-console/run.sh with FIGMA_TOOLSETS=inspect (nohup; not restarted on reboot).
+- Did (git): read steps no longer pre-approve figma_get_file_data (test 14b updated); SKILL Lesson 14: Figma reads need Figma desktop + Desktop Bridge plugin, Orca only, never whole-file API reads. Ivan "go" (2026-12-08). Fallback suite all pass; test_soulgen 10 passed.
+- Next: Ivan says "merge".
+- Status: in review

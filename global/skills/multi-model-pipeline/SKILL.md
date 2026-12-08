@@ -169,6 +169,7 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 11. Dry runs are observation-only: log mismatches, change nothing until the run ends.
 12. Same-file items run one after another, never two writers at once.
 13. Claude runs at normal effort, never max.
+14. Figma reads need Figma desktop open with the Desktop Bridge plugin, so Figma steps run on Orca only. Never read whole files over the Figma API: the Starter plan allowance runs out after a few reads (429 for about a day).
 
 ## 8. References and maintenance
 

@@ -473,9 +473,10 @@ EOF_INS
   fi
   # Pre-approve Notion MCP for claude -p (no permission prompt in background runs); Mac server name, then VPS "Workers"
   ct="mcp__claude_ai_Notion,mcp__Workers"
-  # Figma (figma-console, PIPE-089): read steps get its read tools only; edit steps get the whole server.
+  # Figma (figma-console, PIPE-089): read steps get its plugin read tools only; edit steps get the whole server.
+  # No figma_get_file_data: on the Starter plan a few REST file reads use up the allowance (429 for about a day).
   if [ "$mode" = edit ]; then ct="$ct,mcp__figma-console"
-  else for ft in get_status list_open_files get_file_data get_selection take_screenshot capture_screenshot get_component get_component_details \
+  else for ft in get_status list_open_files get_selection take_screenshot capture_screenshot get_component get_component_details \
       get_component_image enable_toolsets get_variables get_styles get_text_styles get_comments get_annotations search_components get_design_system_summary get_token_values; do
     ct="$ct,mcp__figma-console__figma_$ft"; done
   fi
