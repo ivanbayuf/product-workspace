@@ -7,3 +7,8 @@
 - Decided: Ivan: Notion/git "must be principle"; "push" = option A (no extra line at push; G9 moves to the draft in chat); "go" (2026-12-08).
 - Next: Ivan reviews the draft PR; on "merge": merge, pull, soulgen --platform orca + --check; Hermes pulls and regenerates itself.
 - Status: in review
+
+## 2026-12-08 10:33 · dev · claude-opus-5-5 · merged
+- Did: PR #89 merged on Ivan's "merge"; Mac main pulled; soulgen --platform orca + --check OK (7 files). No skills-vendor change. Hermes pulls and regenerates itself. Rollback: tag `souls-app-agents-backup-2026-12-08`.
+- Next: none.
+- Status: done
