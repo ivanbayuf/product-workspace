@@ -8,3 +8,9 @@
 - Found (verify): global/bin/tests all 7 suites pass (fallback 410/0); test_soulgen 10 passed. Dry-run bench re-run on the new rules (hy4-flash, agy): 9/9 each after one wording fix (hy4 had parked on a quota failure).
 - Next: Ivan says "merge"; then soulgen --platform orca + --check.
 - Status: in review
+
+## 2026-12-08 11:25 · dev · claude-opus-5-5 · gem-app false 7-day block
+- Found: gem-app was blocked until 2026-12-15 after "[NATIVE_TURN_ABORTED] Native response failed verification" (a temporary reply error). delegate's account-warning pattern contained "verif", which matched "verification".
+- Did: pattern now matches only "verify it's you" / "verify your identity|account"; new test case (failed verification → no 7-day block); fallback suite 411/0. Cleared the live gem-app block on the Mac (block_clear) at Ivan's question.
+- Next: Ivan says "merge" (PR #92).
+- Status: in review

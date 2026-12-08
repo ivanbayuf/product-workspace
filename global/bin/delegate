@@ -829,7 +829,8 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
 
     # gem-app warning signs (sign-in, terms, unusual activity): stop using it for 7 days and say so loudly.
-    if [ "$m" = gem-app ] && [ "$A_CLASS" != skip ] && printf '%s' "$A_ERR" | grep -qiE 'not signed in|precondition|terms of service|unusual|captcha|verif|suspend|disabled|unauthenticated|permission_denied|invalid_grant|reauth|sign in again'; then
+    # Not plain 'verification': '[NATIVE_TURN_ABORTED] Native response failed verification' is a temporary reply error.
+    if [ "$m" = gem-app ] && [ "$A_CLASS" != skip ] && printf '%s' "$A_ERR" | grep -qiE 'not signed in|precondition|terms of service|unusual|captcha|verify (it.?s|that it.?s) you|verify your (identity|account)|suspend|disabled|unauthenticated|permission_denied|invalid_grant|reauth|sign in again'; then
       block_set gem-app "$(( $(date +%s) + 7 * 86400 ))" none
       echo "⚠ gem-app got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
       A_FAIL="gem-app account warning; blocked 7 days"; A_CLASS=skip

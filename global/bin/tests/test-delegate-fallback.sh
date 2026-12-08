@@ -1474,6 +1474,9 @@ gem_run "$d69n" "$NOW" agy-neon "review it" --out out/c69n.md --task C69N --in i
 b69n="$(block_epoch "$d69n" gem-app)"
 d69o="$(new_case 69o)"; plan "$d69o" "temp:x" agy-sonnet
 gem_run "$d69o" "$NOW" agy-sonnet "review it" --out out/c69o.md --task C69O --in in69.md --fallback "claude"
+d69p="$(new_case 69p)"; plan "$d69p" "temp:x" agy-neon; plan "$d69p" "temp:Error: [NATIVE_TURN_ABORTED] Native response failed verification" gem-app
+gem_run "$d69p" "$NOW" agy-neon "review it" --out out/c69p.md --task C69P --in in69.md --fallback "claude"
+b69p="$(block_epoch "$d69p" gem-app)"
 d69f="$(new_case 69f)"; plan "$d69f" "temp:x" agy-neon; plan "$d69f" "temp:Error: Not signed in to Google Gemini." gem-app
 gem_run "$d69f" "$NOW" agy-neon "review it" --out out/c69f.md --task C69F --in in69.md --fallback "claude"
 b69f="$(block_epoch "$d69f" gem-app)"
@@ -1498,6 +1501,7 @@ ck "Claude-only chain (agy-sonnet): no gem-app (G6)" "agy-sonnet agy-sonnet clau
 ck "gem-app quota: claude runs next" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69n")"
 ck "gem-app quota blocks past 30m (5h when unreadable)" 1 "$([ -n "$b69n" ] && [ "$b69n" -gt $(( $(date +%s) + 4 * 3600 )) ] && echo 1 || echo 0)"
 ck "warning: gem-app not retried, claude runs" "agy-neon agy-neon gem-app claude" "$(calls_of "$d69f")"
+ck "failed verification (reply error) is not an account warning: no 7-day block" 1 "$([ -z "$b69p" ] || [ "$b69p" -lt $(( $(date +%s) + 86400 )) ] && echo 1 || echo 0)"
 ck "warning blocks ~7 days" 1 "$([ -n "$b69f" ] && [ "$b69f" -gt $(( $(date +%s) + 6 * 86400 )) ] && echo 1 || echo 0)"
 ck_has "warning is reported" "account warning" "$(cat "$d69f/stderr")"
 ck_has "png attached as image" "-i '$SB/repo/in69.png'" "$cmd69"
