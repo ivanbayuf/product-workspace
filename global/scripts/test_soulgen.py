@@ -60,7 +60,7 @@ class SoulgenTest(unittest.TestCase):
         skill_text = (soulgen.ROOT / "global" / "skills" / "multi-model-pipeline" / "SKILL.md").read_text(
             encoding="utf-8"
         )
-        for phrase in ("never drop below Opus", "Default chains", "Score = Hard × Critical × Big", "(H<n>×C<n>×B<n>=<score>)",
+        for phrase in ("never drop below Opus", "Pick a tier, never a model", "Any `delegate` step needs \"go\"", "Score = Hard × Critical × Big", "(H<n>×C<n>×B<n>=<score>)",
                        "No model critique on UI", "Open decisions", "agy-neon` is read-only",
                        '"no critique: <why>"'):
             self.assertIn(phrase, skill_text)
