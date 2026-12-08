@@ -11,3 +11,7 @@
 - Did: SKILL.md replaced by v2 (guardrails, principles, judgment, model menu with default chains per tier, tools, playbooks, 13 lessons); draft file removed, removal map kept in docs/dev/PIPE-082-removal-map.md. Old section pointers (§1/§3/§4/§6/§7/§8, Standing Rules #9–#12, Bug triage) updated in souls.json, soul-template.md, AGENTS.md, app-AGENTS.md, commits.md, delegate/review-round/swarm/repo-guard messages, models.env comments, references/*.md (bug-fix-pipeline reviewer table → "other family" rule) and process/dev.md. test_soulgen.py checks the new sections, key phrases and the 20-lesson cap.
 - Found: G9 (critique before push) can't be a code check: Notion pushes go through the connector, not notion-update-page. Kept as a written guardrail (the push pre-flight names the critique file).
 - Status: in review
+
+## 2026-12-08 · dev · claude-opus-5-5 · merged
+- Did: PR #88 merged on Ivan's "switch straight away"; Mac main pulled; soulgen --platform orca + --check OK (7 files). No skills-vendor change. Hermes pulls and regenerates itself. Rollback: tag `pipeline-v1-backup-2026-12-08`.
+- Status: done
