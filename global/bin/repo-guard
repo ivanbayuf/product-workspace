@@ -1198,7 +1198,7 @@ def cmd_check(argv):
             raise GuardError(EXIT_ENV, "unknown option for check: %s" % arg)
     profile = resolve_profile(profile_arg)
     result = do_check(profile, project_arg, workdir, scan_roots or None)
-    # Same skip as delegate (SKILL.md Standing Rule #10), but only for "nothing bound":
+    # Same skip as delegate (SKILL.md Guardrail G7), but only for "nothing bound":
     # a bound checkout that mismatches (exits 3/4/5) still fails inside Orca.
     if result["code"] == EXIT_NO_BINDING and os.environ.get("ORCA_AGENT_SESSION_ID"):
         note = (

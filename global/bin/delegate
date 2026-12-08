@@ -39,7 +39,7 @@
 
 usage() { die "usage: delegate <alias> \"<instructions>\" --out <file> [--task id] [--role r] [--in file]... [--edit] [--redacted] [--web] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline] [--skill name]...
 aliases: $ALIASES
---fallback is the caller-supplied ordered list (from the step's §3 table); delegate never invents one.
+--fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (claude-opus is never auto-dropped).
 --allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
@@ -458,10 +458,10 @@ if [ -n "$id" ]; then
         "round limit overridden with --force-round ($rounds_failed failed rounds on $a)" "—" "run continues" "in progress"
     else
       echo "✗ ROUND LIMIT: $rounds_failed failed review rounds on $a for $id. No model ran."
-      echo "  Escalate one tier and say so in one line (SKILL.md Standing Rule #12); ask only for Critical ★."
+      echo "  Escalate one tier and say so in one line (SKILL.md Tools: critique); ask only for Critical ★."
       append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
         "blocked: round limit ($rounds_failed failed review rounds on $a); no model ran" "—" \
-        "escalate one tier and report one line (SKILL.md Standing Rule #12); only Critical ★ asks" "blocked"
+        "escalate one tier and report one line (SKILL.md Tools: critique); only Critical ★ asks" "blocked"
       exit 10
     fi
   fi
@@ -741,7 +741,7 @@ if [ -z "$fbl" ]; then
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
     echo "  Try: delegate with another alias."
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \
-      "retry with another alias (see the step's SKILL.md §3 fallback list)" "failed"
+      "retry with another alias (see the tier chains in SKILL.md Model menu)" "failed"
     exit 1
   fi
   exit 0

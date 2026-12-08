@@ -1,6 +1,6 @@
 # PIPE-082: what happens to each current rule
 
-Draft companion to `PIPE-082-framework-draft.md`. Rows marked **Removed** are judgment calls that move to the orchestrator; review those first.
+Companion to the v2 `global/skills/multi-model-pipeline/SKILL.md` (PIPE-082). Rows marked **Removed** are judgment calls that move to the orchestrator; review those first.
 
 ## Removed (the orchestrator decides instead)
 
@@ -76,7 +76,7 @@ Parking format (kept, shortened), parking/resume details → `references/run-log
 | OpenCode 5-skill list note (PIPE-077) | `--skill` covers it |
 | `agy-neon` piped-via-tail exit-code note | `delegate` mechanics; stays in `invoking-workers.md` |
 
-## Work needed at switch (not done in this draft)
+## Updated at switch
 
 The live SKILL.md section numbers are referenced from about 20 files. At switch, these need updating:
 - `global/bots/souls.json` (§3/§4/§8, Standing Rule #11 references), `global/bots/soul-template.md`, then soulgen on Mac (Hermes regenerates itself).
@@ -84,4 +84,4 @@ The live SKILL.md section numbers are referenced from about 20 files. At switch,
 - `global/scripts/test_soulgen.py` (expects `#### Product/UX/UI/Dev rules` headings and key phrases).
 - Script messages in `global/bin/delegate` (§3, Standing Rule #12), `review-round` (§6), `swarm` (§3), `repo-guard` (Standing Rule #10), `global/config/models.env` comments.
 - `references/*.md` and `global/process/*.md` pointers to old section numbers.
-- G9 push check (new code, small).
+- G9: written guardrail (Notion pushes go through the connector, so there is no script to check in).

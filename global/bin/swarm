@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--min 2]
 #
-# Runs one read-only swarm step (SKILL.md §3 Product #1 / UX #2) in one call: the same instructions and
+# Runs one read-only swarm step (SKILL.md Product/UX playbooks) in one call: the same instructions and
 # inputs go to every alias in parallel via delegate; each answer lands in <out-stem>-<alias>.md, and
 # <merged.md> gets all successful answers under "## Source: <alias>" headings for the next step.
 # A failed alias is reported and skipped; the step fails (exit 1) if fewer than --min (default 2) succeed.
@@ -44,7 +44,7 @@ for a in $aliases; do
   fi
 done
 if [ "$ok" -lt "$min" ]; then
-  echo "✗ swarm: only $ok of $(echo $aliases | wc -w | tr -d ' ') succeeded (need $min). Rerun the failed ones with their §3 fallback."
+  echo "✗ swarm: only $ok of $(echo $aliases | wc -w | tr -d ' ') succeeded (need $min). Rerun the failed ones with their tier chain."
   exit 1
 fi
 echo "✓ swarm: $ok answers merged → $out"
