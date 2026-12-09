@@ -7,7 +7,7 @@
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
 #   agy, agy-med, agy-neon, and agy-sonnet are allowed on --edit or read; agy-opus may --edit only on ★ steps (--star);
-#   gem-app stays read-only.
+#   gem-app proposes controlled patches only with --edit --edit-files and --edit-test, when enabled.
 #   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds
 #   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
 #   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
@@ -63,6 +63,7 @@ instr="$1"; shift || usage
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
 review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
+edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -71,6 +72,10 @@ while [ $# -gt 0 ]; do
     --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; ins_nl="${ins_nl:+$ins_nl
 }$2"; shift 2 ;;
     --edit)      mode=edit; shift ;;
+    --edit-files) [ $# -ge 2 ] || usage; edit_files="$2"; shift 2 ;;
+    --edit-test) [ $# -ge 2 ] || usage; edit_test="$2"; shift 2 ;;
+    --edit-patch) [ $# -ge 2 ] || usage; edit_patch="$2"; shift 2 ;;
+    --edit-approve) [ $# -ge 2 ] || usage; edit_approval="$2"; shift 2 ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
     --notion)    notion=1; shift ;;
@@ -104,6 +109,31 @@ if [ -n "$tier" ]; then
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
   chain="$(eval "echo \${$tv:-}")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
+fi
+if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
+  [ "${CONSUMER_EDIT_ENABLED:-0}" = 1 ] && [ "${GEM_APP_OFF:-0}" != 1 ] ||
+    die "Controlled consumer editing is disabled"
+  [ "$a" = gem-app ] && [ "$mode" = edit ] && [ -z "$tier$fbl$review_of$ins_nl${skl:-}" ] &&
+    [ "$star$web$notion$figma$allow_existing$no_guard$force_round" = 0000000 ] ||
+    die "Controlled edits require explicit gem-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
+  [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
+    [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
+    die "Controlled edits require --task, --edit-files and --edit-test"
+  if [ -n "$edit_patch$edit_approval" ]; then
+    [ -n "$edit_patch" ] && [[ "$edit_approval" =~ ^[0-9a-f]{64}$ ]] ||
+      die "Applying requires --edit-patch and the user-approved --edit-approve digest"
+    case "$edit_patch" in /*) ;; *) edit_patch="$(pwd -P)/$edit_patch" ;; esac
+  fi
+  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-claude}"
+  case "$controlled_reviewer" in
+    codex|claude) ;;
+    agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
+      die "Controlled review requires a verified Claude model for agy-sonnet" ;;
+    *) die "Controlled review requires claude, codex or verified agy-sonnet" ;;
+  esac
+  [ "$(family "$controlled_reviewer")" != "$(family gem-app)" ] &&
+    profile_allows_alias "$controlled_reviewer" || die "Independent reviewer is unavailable"
+  controlled_edit=1
 fi
 case " $a $fbl $review_of " in
   *" muse-app "*)
@@ -152,6 +182,7 @@ if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     case "$mchk" in
       gem-app)
+        [ "$controlled_edit" -eq 1 ] && continue
         die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
       agy-opus)
         [ "$star" -eq 1 ] || die "agy-opus may --edit only on ★ steps (pass --star)" ;;
@@ -186,7 +217,7 @@ fi
 gem_ok=1; gem_why=""
 command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not installed"; }
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
-[ "$mode" = read ] || { gem_ok=0; gem_why="edit step"; }
+{ [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ]; } || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
 [ "$notion" -eq 1 ] && { gem_ok=0; gem_why="--notion step (gem-app cannot read Notion)"; }
 [ "$figma" -eq 1 ] && { gem_ok=0; gem_why="--figma step (gem-app cannot read Figma)"; }
@@ -208,7 +239,7 @@ gem_web=0
 if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse (the )?(web|internet)'; then
   gem_web=1
 else
-  [ "$gem_in" -eq 1 ] || { gem_ok=0; gem_why="no --in files"; }
+  { [ "$gem_in" -eq 1 ] || [ "$controlled_edit" -eq 1 ]; } || { gem_ok=0; gem_why="no --in files"; }
 fi
 [ -z "$gem_bad" ] || { gem_ok=0; gem_why="input it cannot attach ($gem_bad)"; }
 [ "$gem_n" -le 16 ] || { gem_ok=0; gem_why="more than 16 files (gemini-app limit)"; }
@@ -234,6 +265,10 @@ fi
 
 root="$(repo_root)"
 case "$out" in /*) outabs="$out" ;; *) outabs="$root/$out" ;; esac
+if [ "$controlled_edit" -eq 1 ]; then
+  [ -d "$(dirname "$outabs")" ] && [ ! -e "$outabs" ] && [ ! -L "$outabs" ] ||
+    die "Controlled editing requires a fresh output in an existing external directory"
+fi
 mkdir -p "$(dirname "$outabs")"
 
 # --out must never be one of the inputs (with --edit it would be overwritten by the model's chat reply).
@@ -560,6 +595,18 @@ if [ -n "$id" ]; then
       exit 10
     fi
   fi
+fi
+
+if [ "$controlled_edit" -eq 1 ]; then
+  prompt_input="$(mktemp)" || exit 1
+  chmod 600 "$prompt_input" || exit 1
+  printf '%s' "$instr" > "$prompt_input"
+  self="$(readlink -f "$0")"
+  CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$outabs" \
+    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$edit_patch" "$edit_approval"
+  status=$?
+  rm -f "$prompt_input"
+  exit "$status"
 fi
 
 # Create the task log before the worker runs: the prompt tells it to read the log (a missing one caused false failures).

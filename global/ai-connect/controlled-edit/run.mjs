@@ -1,0 +1,182 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import { constants } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { parseSearchReplacePatch, normalizeAuthorizedPath, resolveContainedFilePath,
+  applyPatchTransactional } from './patch-engine.mjs';
+import { enforceEditProviderPolicy } from './provider-policy.mjs';
+import { assertIsolatedWorktree } from './worktree.mjs';
+import { runIsolatedTest } from './sandbox.mjs';
+
+const exec = promisify(execFile);
+const lockTool = fileURLToPath(new URL('../../scripts/tasklock.py', import.meta.url));
+const [, , delegate, rootArg, out, task, promptFile, testArg, fileList, seconds, patchFile, approval] = process.argv;
+const timeout = Number(seconds);
+const editor = 'gem-app';
+const reviewer = process.env.CONTROLLED_REVIEWER_ALIAS;
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+const encode = (document) => JSON.stringify(document, null, 2) + '\n';
+const inside = (parent, destination) => destination === parent || destination.startsWith(parent + path.sep);
+const options = { timeout: timeout * 1000 + 5000, maxBuffer: 4 * 1024 * 1024 };
+const sizeLimit = 160 * 1024;
+
+async function readText(file) {
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.size > sizeLimit) throw new Error('Expected a small regular input file.');
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await fs.readFile(file));
+}
+
+async function run() {
+  if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('Expected a positive timeout.');
+  if (!['claude', 'codex', 'agy-sonnet'].includes(reviewer)) throw new Error('Select an eligible independent native reviewer.');
+  const root = await fs.realpath(rootArg);
+  const { branch } = await assertIsolatedWorktree(root);
+  const git = async (args, cwd = root) => (await exec('git', args, { cwd, ...options })).stdout.trim();
+  const common = await fs.realpath(await git(['rev-parse', '--path-format=absolute', '--git-common-dir']));
+  const output = path.join(await fs.realpath(path.dirname(out)), path.basename(out));
+  if (inside(root, output) || inside(common, output)) throw new Error('Place controlled-edit outputs outside the checkout and Git metadata.');
+  const files = [...new Set(fileList.split(',').map(normalizeAuthorizedPath))].sort();
+  const test = normalizeAuthorizedPath(testArg);
+  if (files.some((file) => file.startsWith('docs/logs/'))) throw new Error('Task logs are managed by the pipeline.');
+  const base = await git(['rev-parse', 'HEAD']);
+  const tree = (await git(['ls-tree', '-rz', base])).split('\0').filter(Boolean);
+  const tracked = new Set();
+  for (const entry of tree) {
+    const delimiter = entry.indexOf('\t');
+    if (!/^100(644|755) blob [0-9a-f]+$/.test(entry.slice(0, delimiter))) {
+      throw new Error('Controlled editing requires a snapshot without symlinks or submodules.');
+    }
+    tracked.add(entry.slice(delimiter + 1));
+  }
+  if (![test, ...files].every((file) => tracked.has(file))) throw new Error('Only tracked files can be approved.');
+  const readFiles = async (dir) => Object.fromEntries(await Promise.all(files.map(async (file) =>
+    [file, await readText((await resolveContainedFilePath(dir, file)).absPath)])));
+  const contents = await readFiles(root);
+  const verifyBase = async () => {
+    const current = await assertIsolatedWorktree(root);
+    if (current.branch !== branch || await git(['rev-parse', 'HEAD']) !== base ||
+        encode(await readFiles(root)) !== encode(contents)) throw new Error('Worktree changed during the edit session.');
+  };
+  const prompt = await readText(promptFile);
+  const policy = (text) => enforceEditProviderPolicy({
+    authorizedFiles: files, prompt: text, fileContents: contents,
+  });
+  policy(prompt);
+  const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'controlled-edit-')));
+  const lockId = `CONTROLLED-${process.pid}-${path.basename(scratch)}`;
+  const lockArgs = [...files, `docs/logs/${task}.md`].flatMap((file) => ['--file', file]);
+  let claimed = false;
+  const taskLog = `docs/logs/${task}.md`;
+  try {
+    if (approval) {
+      await exec('python3', [lockTool, 'claim', lockId, '--owner', 'controlled-edit', ...lockArgs], { cwd: root });
+      claimed = true;
+    }
+    const snapshot = path.join(scratch, 'snapshot');
+    const messages = path.join(scratch, 'messages');
+    await fs.mkdir(snapshot, { mode: 0o700 });
+    await fs.mkdir(messages, { mode: 0o700 });
+    const archive = path.join(scratch, 'base.tar');
+    await git(['archive', '--format=tar', '--output', archive, base]);
+    await exec('/usr/bin/tar', ['-xf', archive, '-C', snapshot], options);
+    const readTest = async (dir) => readText((await resolveContainedFilePath(dir, test)).absPath);
+    if (await readTest(snapshot) !== await readTest(root)) throw new Error('Test file differs from the base snapshot.');
+    if (encode(await readFiles(snapshot)) !== encode(contents)) throw new Error('Snapshot differs from the approved source.');
+    await git(['init', '-q'], messages);
+    const contract = [
+      'Return only structured patch blocks, then the completion marker required by delegate.',
+      '<<<EDIT_PATCH>>>', 'FILE: relative/path', '<<<SEARCH>>>', 'exact old text',
+      '===REPLACE===', 'exact replacement', '<<<END_BLOCK>>>', '<<<END_PATCH>>>',
+    ].join('\n');
+    const ask = async (alias, instructions, data, reviewOf = []) => {
+      const input = path.join(messages, `${alias}-input.txt`);
+      const answer = path.join(messages, `${alias}-answer.txt`);
+      await fs.writeFile(input, data, { mode: 0o600, flag: 'wx' });
+      const { stdout } = await exec(delegate, [alias, instructions, '--in', input, '--inline',
+        '--out', answer, '--task', 'CONTROLLED-WORKER', '--role', 'dev', '--timeout', seconds,
+        ...reviewOf], { cwd: messages, ...options }).catch(() => {
+        throw new Error(`Delegated ${alias} worker did not complete.`);
+      });
+      const success = stdout.split('\n').find((line) => line.startsWith(`✓ ${alias} done in `));
+      const model = success?.match(/\[model: ([^\]]+)\]$/)?.[1];
+      const expected = {
+        'gem-app': /^gemini app \(/,
+        codex: /^codex \(gpt-[a-z0-9.-]+\)$/i,
+        claude: /^claude (?:claude-)?(?:sonnet|opus|haiku)[a-z0-9.-]*$/i,
+        'agy-sonnet': /^antigravity \(claude-sonnet-5-5-medium\)$/,
+      };
+      if (!model || !expected[alias].test(model)) throw new Error('Delegate did not attest a verified worker family.');
+      return { text: await readText(answer), model };
+    };
+    const approvedFile = approval ? await readText(patchFile) : null;
+    if (approvedFile && sha256(approvedFile) !== approval) throw new Error('Approval does not match the proposal digest.');
+    const patch = approvedFile ? JSON.parse(approvedFile).patch : (await ask(editor,
+      'Propose a patch using only the attached files and format. Do not use tools or search.',
+      encode({ task: prompt, files: contents, format: contract }))).text;
+    const blocks = parseSearchReplacePatch(patch);
+    const preview = await applyPatchTransactional({ worktreeRoot: snapshot, authorizedFiles: files, blocks });
+    if (!preview.modifiedFiles.length) throw new Error('The patch is empty.');
+    const proposal = encode({ root, branch, base, task, editor, reviewer, files, test, taskHash: sha256(prompt),
+      patch, diff: preview.diff });
+    if (Buffer.byteLength(proposal) > sizeLimit) throw new Error('Proposal exceeds the safe size limit.');
+    if (!approval) {
+      await verifyBase();
+      await fs.writeFile(output, proposal, { mode: 0o600, flag: 'wx' });
+      console.log(`Approval required for SHA-256 ${sha256(proposal)}.`);
+      return;
+    }
+    if (approvedFile !== proposal) throw new Error('Proposal does not match the current base and exact patch.');
+    policy(encode(preview.diff));
+    await runIsolatedTest(snapshot, test, timeout);
+    const { text: verdict, model: reviewModel } = await ask(reviewer, 'Review the attached patch for correctness and security. End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
+      encode({ task: prompt, diff: preview.diff }), ['--review-of', editor]);
+    if (verdict.match(/^VERDICT: .*$/gm)?.length !== 1 || !/^VERDICT: pass$/m.test(verdict) ||
+        verdict.includes('[BLOCKING]')) throw new Error('Independent native review did not pass.');
+    await verifyBase();
+    const applied = await applyPatchTransactional({ worktreeRoot: root, authorizedFiles: files, blocks, expectedDiff: preview.diff });
+    let published = false;
+    try {
+      if (encode(applied.diff) !== encode(preview.diff)) throw new Error('Applied diff changed after approval.');
+      await fs.writeFile(output, `Applied approved patch ${approval}. Isolated tests and ${reviewer} review passed.\n`, {
+        flag: 'wx', mode: 0o600,
+      });
+      published = true;
+      for (const dir of ['docs', 'docs/logs']) {
+        const absolute = path.join(root, dir);
+        await fs.mkdir(absolute, { mode: 0o700 }).catch((error) => {
+          if (error.code !== 'EEXIST') throw error;
+        });
+        if (!(await fs.lstat(absolute)).isDirectory()) throw new Error('Task log directory is aliased.');
+      }
+      const handle = await fs.open(path.join(root, taskLog),
+        constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.nlink !== 1) throw new Error('Task log is not a regular file.');
+        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · gem-app · controlled edit\n- Did: Applied approved patch ${approval} to base ${base}.\n- Found: Isolated Node tests and independent ${reviewModel} review passed.\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
+      } finally { await handle.close(); }
+    } catch (error) {
+      try {
+        await applied.rollback();
+      } finally {
+        if (published) await fs.unlink(output);
+      }
+      throw error;
+    }
+  } finally {
+    if (claimed) await exec('python3', [lockTool, 'release', lockId], { cwd: root });
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
+}
+
+try {
+  await run();
+} catch (error) {
+  const message = error.cmd ? 'A local command or delegated worker failed.' : error.message;
+  console.error(`Controlled edit stopped. ${message}`);
+  process.exitCode = 1;
+}
