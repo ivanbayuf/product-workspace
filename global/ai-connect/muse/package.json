@@ -1,0 +1,13 @@
+{
+  "name": "ai-connect-muse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "verify": "node scripts/verify-pinned-install.mjs",
+    "test": "node --test tests/muse-adapter.test.mjs"
+  }
+}

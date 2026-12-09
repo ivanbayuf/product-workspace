@@ -1,0 +1,142 @@
+diff --git a/native/macos/PairingHelper.swift b/native/macos/PairingHelper.swift
+index 3579542..2941748 100644
+--- a/native/macos/PairingHelper.swift
++++ b/native/macos/PairingHelper.swift
+@@ -16,7 +16,15 @@ final class PairingHelper: NSObject, NSApplicationDelegate, CBPeripheralManagerD
+     var stopping = false
+     var completed = false
+     var completionScheduled = false
++    var advTimer: Timer?
++    var advPhase = 0
+     var statusItem: NSStatusItem!
++    var window: NSWindow?
++
++    func diag(_ msg: String) {
++        guard let data = "[MusePair BLE] \(msg)\n".data(using: .utf8) else { return }
++        try? FileHandle.standardError.write(contentsOf: data)
++    }
+ 
+     func emit(_ value: [String: Any]) {
+         guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
+@@ -25,6 +33,12 @@ final class PairingHelper: NSObject, NSApplicationDelegate, CBPeripheralManagerD
+     func fail(_ message: String) { emit(["event": "error", "message": message]); quit() }
+ 
+     func applicationDidFinishLaunching(_ notification: Notification) {
++        let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 380, height: 90),
++                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
++        win.title = "Muse Pair (Foreground BLE)"
++        win.makeKeyAndOrderFront(nil)
++        NSApp.activate(ignoringOtherApps: true)
++        window = win
+         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+         statusItem.button?.title = "Muse Pair"
+         let menu = NSMenu()
+@@ -92,22 +106,41 @@ final class PairingHelper: NSObject, NSApplicationDelegate, CBPeripheralManagerD
+         tx = notify; service.characteristics = [rx, notify]
+         peripheral.add(service)
+     }
++    func stopAdvAlternation(_ reason: String) {
++        guard advTimer != nil else { return }
++        advTimer?.invalidate(); advTimer = nil
++        diag("stopped adv alternation (\(reason))")
++    }
++    func advertiseNext() {
++        guard !stopping, central == nil, let manager else { return }
++        manager.stopAdvertising()
++        if advPhase % 2 == 0 {
++            manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [serviceID]])
++        } else {
++            manager.startAdvertising([CBAdvertisementDataLocalNameKey: name])
++        }
++        advPhase += 1
++    }
+     func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+         if let error { fail("GATT registration failed: \(error.localizedDescription)"); return }
+-        // Name-only advertising was verified with Muse iOS. The GATT service
+-        // remains published; adding its UUID to advertising can hide the name.
+-        peripheral.startAdvertising([CBAdvertisementDataLocalNameKey: name])
++        diag("GATT service added; starting foreground alternating adv for \(name)")
++        advertiseNext()
++        advTimer?.invalidate()
++        advTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in self?.advertiseNext() }
+     }
+     func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
+         if let error { fail("Advertising failed: \(error.localizedDescription)"); return }
+-        emit(["event": "advertising", "name": name])
++        if advPhase <= 1 { emit(["event": "advertising", "name": name]) }
+     }
+     func peripheralManager(_ peripheral: CBPeripheralManager, central peer: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
+         guard central == nil || central?.identifier == peer.identifier else { return }
+-        central = peer; emit(["event": "subscribed"]); flush()
++        central = peer; stopAdvAlternation("subscribed")
++        diag("central subscribed (maxNotify=\(peer.maximumUpdateValueLength))")
++        emit(["event": "subscribed"]); flush()
+     }
+     func peripheralManager(_ peripheral: CBPeripheralManager, central peer: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
+         guard central?.identifier == peer.identifier else { return }
++        diag("central unsubscribed (completed=\(completed))")
+         if !completed { emit(["event": "disconnected"]) }
+         quit()
+     }
+@@ -115,9 +148,12 @@ final class PairingHelper: NSObject, NSApplicationDelegate, CBPeripheralManagerD
+         guard let first = requests.first else { return }
+         guard !completed, requests.allSatisfy({ $0.characteristic.uuid == rxID && $0.offset == 0 && $0.value != nil &&
+             $0.central.identifier == first.central.identifier && (central == nil || central?.identifier == $0.central.identifier) }) else {
++            diag("rejected RX write (completed=\(completed), count=\(requests.count))")
+             peripheral.respond(to: first, withResult: .writeNotPermitted); return
+         }
+-        central = first.central
++        central = first.central; stopAdvAlternation("rx_write")
++        let bytes = requests.reduce(0) { $0 + ($1.value?.count ?? 0) }
++        diag("RX write: \(requests.count) req(s), \(bytes) byte(s)")
+         for request in requests { emit(["event": "write", "data": request.value!.base64EncodedString()]) }
+         peripheral.respond(to: first, withResult: .success)
+     }
+@@ -125,6 +161,7 @@ final class PairingHelper: NSObject, NSApplicationDelegate, CBPeripheralManagerD
+         guard request.characteristic.uuid == txID, central == nil || central?.identifier == request.central.identifier else {
+             peripheral.respond(to: request, withResult: .readNotPermitted); return
+         }
++        stopAdvAlternation("tx_read")
+         guard request.offset <= lastValue.count else { peripheral.respond(to: request, withResult: .invalidOffset); return }
+         request.value = lastValue.subdata(in: request.offset..<lastValue.count)
+         peripheral.respond(to: request, withResult: .success)
+@@ -146,15 +183,16 @@ final class PairingHelper: NSObject, NSApplicationDelegate, CBPeripheralManagerD
+     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) { flush() }
+     @objc func quit() {
+         guard !stopping else { return }
+-        stopping = true; manager?.stopAdvertising(); manager?.removeAllServices()
++        stopping = true; advTimer?.invalidate(); advTimer = nil
++        manager?.stopAdvertising(); manager?.removeAllServices()
+         emit(["event": "stopped", "completed": completed])
+         NSApplication.shared.terminate(nil)
+     }
+-    func applicationWillTerminate(_ notification: Notification) { manager?.stopAdvertising() }
++    func applicationWillTerminate(_ notification: Notification) { advTimer?.invalidate(); advTimer = nil; manager?.stopAdvertising() }
+ }
+ 
+ let app = NSApplication.shared
+ let delegate = PairingHelper()
+ app.delegate = delegate
+-app.setActivationPolicy(.accessory)
++app.setActivationPolicy(.regular)
+ app.run()
+diff --git a/src/pairing.ts b/src/pairing.ts
+index ca927c0..b98f0b7 100644
+--- a/src/pairing.ts
++++ b/src/pairing.ts
+@@ -156,8 +156,13 @@ export async function pairMacOS(options: PairMacOSOptions = {}): Promise<DeviceC
+       options.signal?.addEventListener('abort', aborted, { once: true });
+       if (options.signal?.aborted) { aborted(); return; }
+       child.stdin.on('error', () => finish(new MuseError('Bluetooth helper input closed')));
+-      // Drain system diagnostics, never forward raw IPC or credential material.
+-      child.stderr.resume();
++      // Forward only sanitized BLE stage diagnostics, never raw IPC or credentials.
++      child.stderr.setEncoding('utf8');
++      child.stderr.on('data', (chunk: string) => {
++        for (const line of chunk.split('\n')) {
++          if (line.startsWith('[MusePair BLE] ')) progress(line);
++        }
++      });
+       child.on('error', () => finish(new MuseError('Could not start Bluetooth helper')));
+       child.on('close', () => finish(completed ? undefined : new MuseError('Bluetooth helper closed before pairing completed')));
+       child.stdout.setEncoding('utf8');

@@ -31,6 +31,9 @@ while [ $# -gt 0 ]; do
     *) die "unknown option $1" ;;
   esac
 done
+case " $only $swap $fbl_opt $review_of " in
+  *" muse-app "*) die "Muse cannot participate in critiques until its model family is verified" ;;
+esac
 case "$c_tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
 for f in $fbl_opt; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 for f in $only $swap $fbl_opt; do [ -z "$f" ] || profile_allows_alias "$f" || die "$f is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"; done
@@ -181,6 +184,9 @@ fb_pool=""
 if [ -n "$fbl_opt" ]; then fb_pool="$fbl_opt"
 elif [ -z "$only" ]; then fb_pool="$def_fb"
 fi
+case " $critics $fb_pool " in
+  *" muse-app "*) die "Muse cannot participate in critiques until its model family is verified" ;;
+esac
 auth_fam=""
 fb_auth_fam=""
 if [ -n "$review_of" ]; then
