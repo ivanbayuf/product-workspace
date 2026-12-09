@@ -29,6 +29,84 @@ pin_check gemini-app-cli "${PIN_GEMINI_APP_CLI:-}" gemini-app --version
 pin_check graphify "${PIN_GRAPHIFY:-}" graphify --version
 dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done  # called via ~/.local/bin
 if sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; then ok "worker skills linked to global/skills-vendor"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
+nm_state=""
+for nm_cfg in "$HOME/.gemini/config/mcp_config.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc"; do
+  [ -f "$nm_cfg" ] || continue
+  if nm_hit="$(python3 - "$nm_cfg" <<'EOPY' 2>/dev/null
+import json, sys
+
+def strip_jsonc(text):
+    out, i, quoted, escaped = [], 0, False, False
+    while i < len(text):
+        ch = text[i]
+        if quoted:
+            out.append(ch)
+            if escaped: escaped = False
+            elif ch == "\\": escaped = True
+            elif ch == '"': quoted = False
+            i += 1
+        elif ch == '"':
+            quoted = True; out.append(ch); i += 1
+        elif text.startswith("//", i):
+            while i < len(text) and text[i] not in "\r\n": i += 1
+        elif text.startswith("/*", i):
+            i += 2
+            while i < len(text) and not text.startswith("*/", i):
+                if text[i] in "\r\n": out.append(text[i])
+                i += 1
+            i += 2 if i < len(text) else 0
+        else:
+            out.append(ch); i += 1
+    clean = "".join(out)
+    out, i, quoted, escaped = [], 0, False, False
+    while i < len(clean):
+        ch = clean[i]
+        if quoted:
+            out.append(ch)
+            if escaped: escaped = False
+            elif ch == "\\": escaped = True
+            elif ch == '"': quoted = False
+            i += 1
+        elif ch == '"':
+            quoted = True; out.append(ch); i += 1
+        elif ch == ",":
+            j = i + 1
+            while j < len(clean) and clean[j].isspace(): j += 1
+            if j < len(clean) and clean[j] in "]}": i += 1
+            else: out.append(ch); i += 1
+        else:
+            out.append(ch); i += 1
+    return "".join(out)
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    config = json.loads(strip_jsonc(fh.read()))
+state = ""
+for section in ("mcpServers", "mcp"):
+    servers = config.get(section) if isinstance(config, dict) else None
+    if not isinstance(servers, dict): continue
+    for server in servers.values():
+        if not isinstance(server, dict): continue
+        command, args = server.get("command"), server.get("args", [])
+        parts = command if isinstance(command, list) else [command]
+        if isinstance(args, list): parts += args
+        if not any(isinstance(p, str) and "notion-mcp-server" in p for p in parts): continue
+        if any(isinstance(p, str) and (p == "npx" or p.endswith("/npx")) for p in parts):
+            state = "npx"; break
+        state = "direct"
+    if state == "npx": break
+print(state)
+EOPY
+)"; then
+    case "$nm_hit" in
+      npx) nm_state="npx"; break ;;
+      direct) [ -z "$nm_state" ] && nm_state="direct" ;;
+    esac
+  fi
+done
+case "$nm_state" in
+  npx)    warn "notion MCP runs via npx (slow startup): run 'npm i -g @notionhq/notion-mcp-server' and point config to the binary" ;;
+  direct) ok "notion MCP uses direct binary (not npx)" ;;
+esac
 
 echo "Keys (names only)"
 for k in OPENCODE_API_KEY; do
