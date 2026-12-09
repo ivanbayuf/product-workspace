@@ -31,3 +31,8 @@
 - Decided: Submit an opt-in Muse-only PR. Keep Ubuntu live access disabled to prevent cross-host credential refresh. Model identity and quota attribution remain unverified.
 - Next: Await Ivan's explicit merge approval.
 - Status: in review
+
+## 2026-12-09 21:46 · dev · codex · deployed
+- Did: Merged PR #102 at 19d9773 and fast-forwarded Orca and Hermes.
+- Found: Installed Orca delegate returned OK from live Muse in 11s with explicit personal opt-in. Hermes returned HOST_DISABLED.
+- Status: done
