@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -328,4 +329,34 @@ test('muse-app [BLOCKER: local permitted usage & cross-platform macOS/Ubuntu pat
   await assertCredentialPermissions(dir);
 
   assert.doesNotMatch(redactMuseSecrets('accessToken="secret_abc"'), /secret_abc/);
+});
+
+test('gateway transports prompts through stdin after local usage checks', async (t) => {
+  const dir = await mkTempDir('muse-ssh-');
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, 'ssh'),
+    '#!/bin/sh\nprintf "%s\\n" "$@" >&2\ncat\n', { mode: 0o700 });
+  const cli = fileURLToPath(new URL('../bin/muse-app.mjs', import.meta.url));
+  const invoke = (scope, host = 'private-vps', ...flags) => spawnSync(process.execPath, [cli, '--usage', scope, ...flags],
+    { input: 'Synthetic message.', encoding: 'utf8', timeout: 3000,
+      env: { PATH: `${dir}:${process.env.PATH}`, MUSE_APP_ENABLED: '1', MUSE_GATEWAY_SSH: host } });
+  const passed = invoke('personal');
+  assert.equal(passed.status, 0);
+  assert.equal(passed.stdout, 'Synthetic message.');
+  assert.equal(invoke('commercial').status, 77);
+  const incomplete = invoke('personal', 'private-vps', '--pipeline-output');
+  assert.equal(incomplete.status, 1);
+  assert.equal(incomplete.stdout, '');
+  assert.match(incomplete.stderr, /INCOMPLETE_RESPONSE/);
+  const malformed = invoke('personal', 'private-vps', '--json');
+  assert.equal(malformed.stdout, '');
+  assert.match(malformed.stderr, /INCOMPLETE_RESPONSE/);
+  assert.doesNotMatch(malformed.stderr, /Synthetic message/);
+  assert.equal(invoke('personal', '-oProxyCommand=something').status, 2);
+});
+
+test('direct Muse is disabled without a configured Linux credential owner', async () => {
+  await assert.rejects(runMusePrompt({
+    prompt: 'Synthetic probe', usageScope: 'personal', env: { MUSE_APP_ENABLED: '1' },
+  }), { code: 'HOST_DISABLED' });
 });

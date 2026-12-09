@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
+import { execFile } from 'node:child_process';
+import { enforcePermittedUsage, isMuseEnabled, parseTimeoutMs, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
 
 function parseArgs(argv) {
   const out = {
@@ -30,7 +31,12 @@ function parseArgs(argv) {
 async function readStdinIfPiped() {
   if (process.stdin.isTTY) return '';
   const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > 1024 * 1024) throw new MuseAdapterError('INPUT_TOO_LARGE', 'Prompt exceeds 1 MiB.', 2);
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks).toString('utf8');
 }
 
@@ -48,8 +54,6 @@ if (args.help) {
   process.exit(0);
 }
 
-const stdinText = await readStdinIfPiped();
-const prompt = [args.promptParts.join(' ').trim(), stdinText.trim()].filter(Boolean).join('\n\n');
 
 const controller = new AbortController();
 const onSignal = () => controller.abort();
@@ -58,25 +62,77 @@ process.on('SIGTERM', onSignal);
 process.on('SIGHUP', onSignal);
 
 try {
-  const res = await runMusePrompt({
-    prompt,
-    timeoutSec: args.timeoutSec,
-    sessionId: args.sessionId,
-    taskTier: args.taskTier,
-    usageScope: args.usageScope,
-    sensitive: args.sensitive,
-    signal: controller.signal,
-  });
-  if (/(?:^|\n)\s*===FAILED===\s*$/.test(res.text)) {
-    throw new MuseAdapterError('WORKER_REFUSED', 'Muse could not complete the request.');
+  const stdinText = await readStdinIfPiped();
+  const prompt = [args.promptParts.join(' ').trim(), stdinText.trim()].filter(Boolean).join('\n\n');
+  if (!prompt || Buffer.byteLength(prompt) > 1024 * 1024) {
+    throw new MuseAdapterError('INVALID_INPUT', 'Expected a nonempty prompt up to 1 MiB.', 2);
   }
-  if (args.pipelineOutput && !/(?:^|\n)===END===\s*$/.test(res.text)) {
-    throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Muse response omitted its completion marker.');
-  }
-  if (args.json) {
-    process.stdout.write(`${JSON.stringify(res)}\n`);
+  const checkResponse = (text) => {
+    if (typeof text !== 'string' || !text.trim() || /(?:^|\n)\s*===FAILED===\s*$/.test(text)) {
+      throw new MuseAdapterError('WORKER_REFUSED', 'Muse could not complete the request.');
+    }
+    if (args.pipelineOutput && !/(?:^|\n)===END===\s*$/.test(text)) {
+      throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Muse response omitted its completion marker.');
+    }
+  };
+  const options = { prompt, taskTier: args.taskTier, usageScope: args.usageScope, sensitive: args.sensitive };
+  const gateway = process.env.MUSE_GATEWAY_SSH;
+  if (gateway) {
+    if (!isMuseEnabled()) throw new MuseAdapterError('PROVIDER_DISABLED', 'Muse is disabled.', 78);
+    enforcePermittedUsage(options);
+    const destination = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:@[A-Za-z0-9][A-Za-z0-9_.-]*)?$/;
+    if (!destination.test(gateway) || args.sessionId || process.env.MUSE_GATEWAY_OWNER === '1') {
+      throw new MuseAdapterError('INVALID_CONFIG', 'Expected a trusted SSH destination and a fresh session.', 2);
+    }
+    const timeout = parseTimeoutMs(args.timeoutSec);
+    const command = ['~/.local/bin/muse-gateway', '--usage', 'personal', '--timeout', String(timeout / 1000)];
+    if (args.pipelineOutput) command.push('--pipeline-output');
+    if (args.json) command.push('--json');
+    const response = await new Promise((resolve, reject) => {
+      const child = execFile('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
+        '-oConnectTimeout=8', '-oForwardAgent=no', '-oForwardX11=no', '-oClearAllForwardings=yes',
+        '-oPermitLocalCommand=no', '-oControlMaster=no', '-oControlPath=none',
+        '-oServerAliveInterval=5', '-oServerAliveCountMax=2', '--', gateway, ...command], {
+        signal: controller.signal, timeout: timeout + 8000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024,
+      }, (error, stdout) => {
+        if (!error) resolve(stdout);
+        else if (controller.signal.aborted) reject(new MuseAdapterError('CANCELLED', 'Gateway call cancelled.', 130));
+        else if (error.code === 124 || error.killed) reject(new MuseAdapterError('TIMEOUT', 'Gateway deadline exceeded.', 124));
+        else if (error.code === 255 || error.code === 'ENOENT') reject(new MuseAdapterError('GATEWAY_UNAVAILABLE', 'SSH failed.', 78));
+        else reject(new MuseAdapterError('GATEWAY_FAILED', 'Gateway call failed.', 1));
+      });
+      child.stdin.on('error', () => {});
+      child.stdin.end(prompt);
+    });
+    let answer = response;
+    if (args.json) {
+      let item;
+      try { item = JSON.parse(response); } catch {
+        throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Invalid gateway response.');
+      }
+      if (item?.ok !== true || item?.provider !== 'muse-app') {
+        throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Invalid gateway response.');
+      }
+      answer = item.text;
+    }
+    checkResponse(answer);
+    process.stdout.write(response);
   } else {
-    process.stdout.write(`${res.text}\n`);
+    const res = await runMusePrompt({
+      prompt,
+      timeoutSec: args.timeoutSec,
+      sessionId: args.sessionId,
+      taskTier: args.taskTier,
+      usageScope: args.usageScope,
+      sensitive: args.sensitive,
+      signal: controller.signal,
+    });
+    checkResponse(res.text);
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify(res)}\n`);
+    } else {
+      process.stdout.write(`${res.text}\n`);
+    }
   }
 } catch (err) {
   const code = err instanceof MuseAdapterError ? err.code : 'UNKNOWN_ERROR';
