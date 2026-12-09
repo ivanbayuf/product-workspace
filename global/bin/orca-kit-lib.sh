@@ -231,12 +231,12 @@ block_clear() {
 }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app muse-app"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 profile_allows_alias() {
   [ "$MODEL_PROFILE" = legacy ] && return 0
-  case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app) return 0 ;; esac
+  case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app|muse-app) return 0 ;; esac
   return 1
 }
 
@@ -246,6 +246,7 @@ family() {
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app)           echo gemini ;;
     luna-oc|codex)                          echo gpt ;;
+    muse-app)                              echo unverified ;;
     glm-flash|glm|codex-glm)                echo glm ;;
     ds-flash|codex-ds)                      echo deepseek ;;
     hy4-flash)                              echo hy4 ;;
@@ -300,6 +301,7 @@ alias_model() {
     agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
     agy-sonnet)  echo "antigravity (${M_AGY_SONNET:-claude-sonnet-5-5-medium})" ;;
     agy-opus)    echo "antigravity (${M_AGY_OPUS:-claude-opus-5-5-medium})" ;;
+    muse-app)    echo "Muse consumer (model and quota unverified)" ;;
     gem-app)     echo "gemini app (${M_GEM_APP:-gemini-neon}, bot account)" ;;
     *)           echo "$1" ;;
   esac
@@ -764,6 +766,9 @@ EOF_INS
     agy-neon)    echo "agy --model ${M_AGY_NEON:-gemini-4-neon-high} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
+    muse-app)
+      echo "'$(sq "$KIT_LIB_DIR/muse-app")' --pipeline-output < '$q_pf' > '$q_out'"
+      ;;
     gem-app)
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).

@@ -1,0 +1,442 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const PINNED_MUSE_CLIENT_DIST_DIR = path.resolve(__dirname, '../vendor/muse-client/dist');
+
+export const DEFAULT_TIMEOUT_MS = 120_000;
+export const MAX_TIMEOUT_MS = 300_000;
+export const PHASE1_MAX_CONCURRENT = 1; // Multi-process concurrency (up to 5 sessions) deferred to Phase 4
+export const SIDE_CHAT_INIT_DELAY_MS = 2_500;
+
+const MUSE_SECRET_PATTERNS = [
+  /Bearer\s+[A-Za-z0-9._~+/-]+=*/gi,
+  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+  /(accessToken|access_token|refreshToken|refresh_token|sdkToken|sdk_token|authToken|auth_token|privateKey|private_key)["']?\s*[:=]\s*["']?[^\s"',}]+/gi,
+];
+
+const PROMPT_SECRET_BLOCK_PATTERNS = [
+  { label: 'private_key_block', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  { label: 'aws_access_key', re: /\bAKIA[0-9A-Z]{16}\b/ },
+  { label: 'github_pat', re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
+  { label: 'openai_api_key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/ },
+  { label: 'google_oauth_token', re: /\bya29\.[A-Za-z0-9._-]{12,}\b/ },
+  { label: 'slack_token', re: /\bxox[baprs]-[A-Za-z0-9-]{12,}\b/ },
+  { label: 'bearer_token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*\b/i },
+];
+
+export function redactMuseSecrets(input) {
+  let out = String(input ?? '');
+  for (const re of MUSE_SECRET_PATTERNS) {
+    out = out.replace(re, '[REDACTED]');
+  }
+  return out;
+}
+
+export class MuseAdapterError extends Error {
+  constructor(code, message, exitCode = 1) {
+    super(redactMuseSecrets(message));
+    this.name = 'MuseAdapterError';
+    this.code = code;
+    this.exitCode = exitCode;
+  }
+}
+
+export function isMuseEnabled(env = process.env) {
+  return String(env.MUSE_APP_ENABLED ?? '').trim() === '1';
+}
+
+export function parseTimeoutMs(timeoutSec) {
+  if (timeoutSec === undefined || timeoutSec === null || timeoutSec === '') {
+    return DEFAULT_TIMEOUT_MS;
+  }
+  const parsed = Number(timeoutSec);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new MuseAdapterError('INVALID_CONFIG', 'Timeout must be a positive number of seconds', 2);
+  }
+  return Math.min(Math.round(parsed * 1000), MAX_TIMEOUT_MS);
+}
+
+/**
+ * Cross-platform host-specific credentials directory resolution (Orca macOS + Hermes Ubuntu Linux).
+ */
+export function resolveCredentialsDir({
+  credDir,
+  env = process.env,
+  platform = process.platform,
+  homeDir = os.homedir(),
+} = {}) {
+  if (credDir && String(credDir).trim()) return path.resolve(String(credDir).trim());
+  if (env.MUSE_CREDENTIALS_DIR && String(env.MUSE_CREDENTIALS_DIR).trim()) {
+    return path.resolve(String(env.MUSE_CREDENTIALS_DIR).trim());
+  }
+  if (env.MUSEGADGET_STATE_DIR && String(env.MUSEGADGET_STATE_DIR).trim()) {
+    return path.resolve(String(env.MUSEGADGET_STATE_DIR).trim());
+  }
+  if (platform === 'darwin') {
+    return path.join(homeDir, 'Library', 'Application Support', 'MuseGadgetPair');
+  }
+  const xdgState = env.XDG_STATE_HOME && String(env.XDG_STATE_HOME).trim()
+    ? String(env.XDG_STATE_HOME).trim()
+    : path.join(homeDir, '.local', 'state');
+  return path.join(xdgState, 'muse-gadget');
+}
+
+/**
+ * Cross-platform per-UID lock directory resolution (prefers XDG_RUNTIME_DIR on Ubuntu systemd).
+ */
+export function resolveLockDir({ homeDir = os.homedir() } = {}) {
+  return path.join(homeDir, '.muse-phase1-lock');
+}
+
+/**
+ * Local permitted-usage enforcement gate (Meta Gadget SDK Terms + PIPE-082 G2).
+ */
+export function enforcePermittedUsage({
+  prompt,
+  taskTier,
+  usageScope,
+  sensitive = false,
+  env = process.env,
+}) {
+  const resolvedScope = String(usageScope ?? env.MUSE_USAGE_SCOPE ?? '').trim().toLowerCase();
+  if (resolvedScope !== 'personal') {
+    throw new MuseAdapterError(
+      'USAGE_POLICY_REJECTED',
+      `Muse usage scope "${resolvedScope}" is prohibited. Meta Gadget SDK tokens permit personal, non-commercial use only.`,
+      77,
+    );
+  }
+
+  const resolvedTier = String(taskTier ?? env.MUSE_TASK_TIER ?? 'standard').trim().toLowerCase();
+  if (resolvedTier === 'critical' || resolvedTier === 'star' || resolvedTier.includes('★')) {
+    throw new MuseAdapterError(
+      'USAGE_POLICY_REJECTED',
+      'Muse consumer worker is prohibited for critical (★) tasks.',
+      77,
+    );
+  }
+
+  const isSensitive = Boolean(sensitive) || String(env.MUSE_SENSITIVE_DATA ?? '').trim() === '1';
+  if (isSensitive) {
+    throw new MuseAdapterError(
+      'USAGE_POLICY_REJECTED',
+      'Muse consumer worker is prohibited for sensitive or private data.',
+      77,
+    );
+  }
+
+  const text = String(prompt ?? '');
+  for (const { label, re } of PROMPT_SECRET_BLOCK_PATTERNS) {
+    if (re.test(text)) {
+      throw new MuseAdapterError(
+        'USAGE_POLICY_REJECTED',
+        `Prompt blocked by local secret-hygiene policy (matched ${label}). Never send raw credentials to Muse.`,
+        77,
+      );
+    }
+  }
+}
+
+export function abortableSleep(ms, signal) {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) {
+    return Promise.reject(new MuseAdapterError('CANCELLED', 'Muse operation cancelled.', 130));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new MuseAdapterError('CANCELLED', 'Muse operation cancelled.', 130));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export function defaultIsPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/**
+ * Verify POSIX permissions, UID ownership, and non-symlink status on credential directory
+ * and files (`pairing.json`, `identity.json`, optional `sdk_token`) on macOS & Ubuntu Linux.
+ */
+export async function assertCredentialPermissions(credDir) {
+  if (!credDir) return;
+  const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+  let dirStat;
+  try {
+    dirStat = await fs.lstat(credDir);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw new MuseAdapterError('CREDENTIALS_MISSING', `Muse credentials directory not found: ${credDir}`, 1);
+    }
+    throw err;
+  }
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+    throw new MuseAdapterError('INSECURE_CREDENTIALS_PERMISSIONS', `Muse credentials path must be a real directory: ${credDir}`, 1);
+  }
+  if (currentUid !== null && dirStat.uid !== currentUid) {
+    throw new MuseAdapterError('INSECURE_CREDENTIALS_PERMISSIONS', `Muse credentials directory must be owned by current user: ${credDir}`, 1);
+  }
+  if ((dirStat.mode & 0o077) !== 0) {
+    throw new MuseAdapterError(
+      'INSECURE_CREDENTIALS_PERMISSIONS',
+      `Muse credentials directory ${credDir} must be mode 0700 (no group/other access).`,
+      1,
+    );
+  }
+
+  for (const filename of ['pairing.json', 'identity.json', 'sdk_token']) {
+    const filePath = path.join(credDir, filename);
+    try {
+      const fileStat = await fs.lstat(filePath);
+      if (!fileStat.isFile()) {
+        throw new MuseAdapterError('INSECURE_CREDENTIALS_PERMISSIONS', `Muse credential file must be a regular file: ${filePath}`, 1);
+      }
+      if (currentUid !== null && fileStat.uid !== currentUid) {
+        throw new MuseAdapterError('INSECURE_CREDENTIALS_PERMISSIONS', `Muse credential file must be owned by current user: ${filePath}`, 1);
+      }
+      if ((fileStat.mode & 0o077) !== 0) {
+        throw new MuseAdapterError(
+          'INSECURE_CREDENTIALS_PERMISSIONS',
+          `Muse credential file ${filePath} must be mode 0600 (no group/other access).`,
+          1,
+        );
+      }
+    } catch (err) {
+      if (err instanceof MuseAdapterError) throw err;
+      if (err && err.code !== 'ENOENT') throw err;
+    }
+  }
+}
+
+export async function acquireHostLock({ lockDir = resolveLockDir() } = {}) {
+  const keeper = spawn('python3', [path.join(__dirname, 'host-lock.py'), lockDir],
+    { stdio: ['pipe', 'pipe', 'ignore'] });
+  keeper.stdin.on('error', () => {});
+  const closed = new Promise((resolve) => keeper.once('close', resolve));
+  await new Promise((resolve, reject) => {
+    keeper.once('error', () => reject(new MuseAdapterError('LOCK_UNAVAILABLE', 'Muse lock helper could not start.', 78)));
+    keeper.once('close', (code) => reject(new MuseAdapterError(
+      code === 75 ? 'HOST_BUSY' : 'LOCK_UNAVAILABLE',
+      code === 75 ? 'Another Muse request owns this host lock.' : 'Muse host lock is unavailable.',
+      code === 75 ? 75 : 78,
+    )));
+    keeper.stdout.once('data', () => resolve());
+  });
+  return {
+    async release() {
+      keeper.stdin.end();
+      await closed;
+      return true;
+    },
+  };
+}
+
+/**
+ * Execute a single isolated Muse prompt turn.
+ * Entire lifecycle (load credentials -> connect -> side chat -> stream -> credential refresh)
+ * is serialized under the single per-host lock.
+ */
+export async function runMusePrompt({
+  prompt,
+  env = process.env,
+  timeoutSec,
+  sessionId,
+  credDir,
+  lockDir,
+  taskTier,
+  usageScope,
+  sensitive = false,
+  signal: externalSignal,
+  initDelayMs = SIDE_CHAT_INIT_DELAY_MS,
+  isPidAlive = defaultIsPidAlive,
+  deps = null,
+}) {
+  if (!isMuseEnabled(env)) {
+    throw new MuseAdapterError(
+      'PROVIDER_DISABLED',
+      'Muse consumer provider is disabled by default. Set MUSE_APP_ENABLED=1 after Orca review to enable.',
+      78,
+    );
+  }
+
+  if (!deps && process.platform !== 'darwin') {
+    throw new MuseAdapterError('HOST_DISABLED', 'Muse live access is limited to Orca on macOS in Phase 1.', 78);
+  }
+
+  const trimmedPrompt = String(prompt ?? '').trim();
+  if (!trimmedPrompt) {
+    throw new MuseAdapterError('EMPTY_PROMPT', 'Prompt must be non-empty.', 2);
+  }
+
+  enforcePermittedUsage({ prompt: trimmedPrompt, taskTier, usageScope, sensitive, env });
+
+  const timeoutMs = parseTimeoutMs(timeoutSec);
+  const resolvedCredDir = resolveCredentialsDir({ credDir, env });
+  const resolvedLockDir = deps && lockDir ? lockDir : resolveLockDir();
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  let client;
+  let refreshed = false;
+  let refreshQueue = Promise.resolve();
+  let acceptingRefresh = true;
+  let refreshError;
+  const closeClient = () => {
+    const current = client;
+    client = undefined;
+    try { current?.close(); } catch { /* Transport already closed. */ }
+  };
+  const cancel = (error) => {
+    controller.abort(error);
+    closeClient();
+  };
+  const externalAbort = () => cancel(new MuseAdapterError('CANCELLED', 'Muse request cancelled.', 130));
+  const timer = setTimeout(() => cancel(new MuseAdapterError('TIMEOUT', 'Muse request exceeded its deadline.', 124)), timeoutMs);
+  externalSignal?.addEventListener('abort', externalAbort, { once: true });
+  const stopped = new Promise((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+  });
+  const check = () => controller.signal.throwIfAborted();
+  const work = (async () => {
+    let lock;
+    try {
+      if (externalSignal?.aborted) externalAbort();
+      check();
+      lock = await acquireHostLock({ lockDir: resolvedLockDir });
+      check();
+      if (!deps?.skipPermCheck) await assertCredentialPermissions(resolvedCredDir);
+      check();
+      const runtime = deps || (await loadDefaultMuseRuntime());
+      check();
+      const credentials = await runtime.loadCredentials(resolvedCredDir);
+      check();
+      client = await runtime.connectClient({
+        credentials,
+        onWarning: () => {},
+        onCredentials(next) {
+          if (!acceptingRefresh) throw new MuseAdapterError('LATE_REFRESH', 'Muse transport has closed.');
+          const save = refreshQueue.then(async () => {
+            await runtime.saveCredentials(next, resolvedCredDir);
+            refreshed = true;
+          });
+          refreshQueue = save.catch((error) => { refreshError ??= error; });
+          return save;
+        },
+      });
+      check();
+
+      let activeSessionId = sessionId;
+      let createdFreshSideChat = false;
+
+      if (!activeSessionId) {
+        activeSessionId = randomUUID();
+        createdFreshSideChat = true;
+        await client.sendMessage('Initialize isolated worker side chat. Reply OK.', {
+          sessionId: activeSessionId,
+          signal: controller.signal,
+        });
+        check();
+        if (initDelayMs > 0) {
+          if (runtime.sleep) {
+            await runtime.sleep(initDelayMs, controller.signal);
+          } else {
+            await abortableSleep(initDelayMs, controller.signal);
+          }
+        }
+      }
+
+      check();
+      let finalDoneText = '';
+      let sawBoundReply = false;
+      let sawBoundDone = false;
+      let sawTaskFinished = false;
+
+      for await (const ev of client.chat(trimmedPrompt, {
+        sessionId: activeSessionId,
+        ownsChat: true,
+        timeoutMs,
+        signal: controller.signal,
+      })) {
+        check();
+        if (ev.type === 'reply') {
+          if (ev.bound !== true) continue;
+          sawBoundReply = true;
+          if (ev.done === true && typeof ev.text === 'string' && ev.text.trim()) {
+            sawBoundDone = true;
+            finalDoneText = ev.text.trim();
+          }
+        } else if (ev.type === 'task-finished') {
+          sawTaskFinished = true;
+        }
+      }
+
+      await refreshQueue;
+      if (refreshError) throw refreshError;
+      check();
+
+      if (!sawBoundReply || !sawBoundDone || !sawTaskFinished || !finalDoneText) {
+        throw new MuseAdapterError(
+          'INCOMPLETE_RESPONSE',
+          `Muse turn failed closed (bound=${sawBoundReply}, done=${sawBoundDone}, taskFinished=${sawTaskFinished}, textLen=${finalDoneText.length}).`,
+          1,
+        );
+      }
+
+      return {
+        ok: true,
+        provider: 'muse-app',
+        family: 'unverified',
+        platform: process.platform,
+        maxConcurrent: PHASE1_MAX_CONCURRENT,
+        modelIdentity: 'unverified',
+        quotaAttribution: 'unverified',
+        sessionId: activeSessionId,
+        isolatedSideChat: createdFreshSideChat,
+        ownsChat: true,
+        refreshedCredentials: refreshed,
+        elapsedMs: Date.now() - startedAt,
+        text: finalDoneText,
+      };
+    } finally {
+      acceptingRefresh = false;
+      closeClient();
+      try { await refreshQueue; } finally { await lock?.release(); }
+    }
+  })();
+  try {
+    return await Promise.race([work, stopped]);
+  } catch (error) {
+    if (error instanceof MuseAdapterError) throw error;
+    throw new MuseAdapterError('TRANSPORT_ERROR', 'Muse transport failed.', 1);
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', externalAbort);
+  }
+}
+
+async function loadDefaultMuseRuntime() {
+  const distDir = PINNED_MUSE_CLIENT_DIST_DIR;
+  const indexMod = await import(pathToFileURL(path.join(distDir, 'index.mjs')).href);
+  const credMod = await import(pathToFileURL(path.join(distDir, 'credentials.mjs')).href);
+  return {
+    loadCredentials: (dir) => credMod.loadCredentials(dir),
+    saveCredentials: (creds, dir) => credMod.saveCredentials(creds, dir),
+    connectClient: (opts) => indexMod.MuseClient.connect(opts),
+    sleep: (ms, signal) => abortableSleep(ms, signal),
+  };
+}

@@ -1,0 +1,28 @@
+{
+  "package": "muse-client",
+  "version": "0.4.0",
+  "license": "Apache-2.0",
+  "pinnedAt": "2026-12-09T14:19:56.297Z",
+  "runtimeDependencies": {
+    "ws": "^8.22.0"
+  },
+  "patches": [
+    {
+      "file": "patches/muse-client-fg-alt.patch",
+      "sha256": "8787626fa41527e31cf02ea280ffb9c2f7c0f65ac5cbf21a72daf71acf4a7c23"
+    },
+    {
+      "file": "patches/muse-client-turn-debug.patch",
+      "sha256": "d4d4961b69fa676a467d55a2261d0bde8dca5903338398e29827f33b477da9c3"
+    }
+  ],
+  "artifacts": {
+    "dist/index.mjs": "ad78138e16fe5b219c7f1f24292ba769a0d859c97580510590bd295cd1bcb569",
+    "dist/credentials.mjs": "0bfd7fcd9f8a36451c2606ed4f346cac7614284a828aecd3e5b1cf13844886cc",
+    "package-lock.json": "bc8c0661c033fc7060ed4c5d6dcd1086fee376df66c7cee88172d3f3717130c7",
+    "node_modules/ws/package.json": "7e86832df7a87ed86b4359211597b5fc517eba99ea5a4105f87e6fac4b2ac335"
+  },
+  "pinnedRuntimeDependencies": {
+    "ws": "8.23.1"
+  }
+}

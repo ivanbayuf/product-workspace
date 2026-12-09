@@ -1,0 +1,54 @@
+diff --git a/examples/cli.ts b/examples/cli.ts
+index 9a00d2a..ca0232d 100644
+--- a/examples/cli.ts
++++ b/examples/cli.ts
+@@ -69,6 +69,7 @@ function printReply(reply: Reply, seen: Map<string, string>, finished: Set<strin
+ async function main(): Promise<void> {
+   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+     credentials: { type: 'string' }, vm: { type: 'string' }, session: { type: 'string' },
++    'owns-chat': { type: 'boolean' },
+     'sdk-token-file': { type: 'string' }, probe: { type: 'boolean' },
+     json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+   } });
+@@ -125,7 +126,7 @@ async function main(): Promise<void> {
+         if (text === '/quit') break;
+         const seen = new Map<string, string>(), finished = new Set<string>();
+         try {
+-          for await (const event of client.chat(text, { sessionId, signal: controller.signal })) {
++          for await (const event of client.chat(text, { sessionId, ownsChat: Boolean(values['owns-chat']), signal: controller.signal })) {
+             if (values.json) console.log(JSON.stringify(event));
+             else if (event.type === 'reply') printReply(event, seen, finished);
+             else if (event.type === 'agent-status' && event.activityText) console.error(event.activityText);
+diff --git a/src/turn-stream.ts b/src/turn-stream.ts
+index ec468bd..1de39ad 100644
+--- a/src/turn-stream.ts
++++ b/src/turn-stream.ts
+@@ -53,14 +53,25 @@ export async function* followTurn(
+       const pending = turn.acknowledged ? next : Promise.race([next, ack]);
+       const result = await until(pending, turn.completionDelay(), signal);
+       if (result === undefined) return;
++      const debug = process.env.MUSE_DEBUG === '1';
+       let updates: TurnEvent[];
+-      if (result.kind === 'ack') updates = turn.acknowledge(result.value);
+-      else {
++      if (result.kind === 'ack') {
++        if (debug) {
++          const r = (result.value.raw.result ?? result.value.raw) as Record<string, unknown>;
++          console.error(`[MuseTurn] ack msg=${result.value.messageId} replyTo=${result.value.replyToMessageId ?? '-'} session=${String(r.session_id ?? '-')} is_thread=${String(r.is_thread ?? '-')}`);
++        }
++        updates = turn.acknowledge(result.value);
++      } else {
+         if (result.value.done) {
+           if (turn.complete()) return;
+           throw new MuseError('Muse subscription ended before the reply completed');
+         }
+-        updates = turn.feed(result.value.value);
++        const ev = result.value.value;
++        updates = turn.feed(ev);
++        if (debug) {
++          const p = ev.payload;
++          console.error(`[MuseTurn] ev=${ev.event} session=${String(p.session_id ?? ev.raw.session_id ?? '-')} msg=${String(p.message_id ?? ev.raw.message_id ?? p.id ?? '-')} parent=${String(p.reply_to_message_id ?? p.parent_message_id ?? '-')} updates=${updates.map((u) => u.type === 'reply' ? `reply(bound=${u.bound},done=${u.done},len=${u.text.length})` : u.type).join(',') || 'none'}`);
++        }
+         next = iterator.next().then((value) => ({ kind: 'event' as const, value }));
+         void next.catch(() => {});
+       }
