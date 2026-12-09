@@ -544,12 +544,11 @@ if isinstance(c.get("mcp"), dict):
         if not isinstance(v, dict):
             continue
         kl = k.lower()
-        on = bool(v.get("enabled", True))
         allow = (
             (want_notion == "1" and ("notion" in kl or "workers" in kl))
             or (want_figma == "1" and "figma" in kl and "figcraft" not in kl)
         )
-        v["enabled"] = bool(on and allow)
+        v["enabled"] = bool(allow)
 with open(out_p, "w", encoding="utf-8") as fh:
     json.dump(c, fh, indent=2)
 EOPY
@@ -558,6 +557,69 @@ EOPY
 }
 
 nopony_xdg() { DELEGATE_NO_PONYTAIL=1 headless_xdg; }
+
+# Cached, parallel-safe CLI flag check: cli_has_flag <bin> <flag>.
+# Refreshes cache when filesystem identity metadata or resolved path/target changes.
+cli_has_flag() {
+  local chf_bin chf_flag chf_path chf_dir chf_key chf_cache chf_stat chf_tgt chf_meta chf_need chf_have chf_src chf_tmp
+  chf_bin="$1"; chf_flag="$2"
+  [ -n "$chf_bin" ] && [ -n "$chf_flag" ] || return 1
+  chf_path="$(command -v "$chf_bin" 2>/dev/null)" || return 1
+  [ -e "$chf_path" ] || return 1
+  chf_dir="$KIT_HOME/cli-flags"
+  chf_key="$(printf '%s' "$chf_bin" | sed 's/[^A-Za-z0-9._-]/_/g')"
+  chf_cache="$chf_dir/$chf_key.txt"
+  chf_stat="$(stat -L -f '%d:%i:%z:%m:%c' "$chf_path" 2>/dev/null)" || chf_stat=""
+  case "$chf_stat" in *[!0-9:]*|:*|*:) chf_stat="" ;; esac
+  if [ -z "$chf_stat" ]; then
+    chf_stat="$(stat -L -c '%d:%i:%s:%Y:%Z' "$chf_path" 2>/dev/null)" || chf_stat=""
+    case "$chf_stat" in *[!0-9:]*|:*|*:) chf_stat="" ;; esac
+  fi
+  chf_tgt="$(readlink "$chf_path" 2>/dev/null || true)"
+  chf_meta=""
+  [ -n "$chf_stat" ] && chf_meta="#cli-flags-meta:path=$chf_path|stat=$chf_stat|target=$chf_tgt"
+  chf_need=1
+  if [ -n "$chf_meta" ] && [ -f "$chf_cache" ]; then
+    IFS= read -r chf_have < "$chf_cache" 2>/dev/null || chf_have=""
+    [ "$chf_have" = "$chf_meta" ] && chf_need=0
+  fi
+  chf_src=""
+  [ -n "$chf_meta" ] && chf_src="$chf_cache"
+  if [ "$chf_need" -eq 1 ] && [ -n "$chf_meta" ]; then
+    if mkdir -p "$chf_dir" 2>/dev/null; then
+      chf_tmp="$(mktemp "$chf_cache.tmp.XXXXXX" 2>/dev/null || printf '%s.tmp.%s.%s' "$chf_cache" "$$" "$RANDOM")"
+      if { printf '%s\n' "$chf_meta"; "$chf_path" --help </dev/null 2>&1 || true; } > "$chf_tmp" 2>/dev/null && mv "$chf_tmp" "$chf_cache" 2>/dev/null; then
+        chf_need=0
+      else
+        rm -f "$chf_tmp" 2>/dev/null
+        chf_src=""
+      fi
+    else
+      chf_src=""
+    fi
+  fi
+  if [ -n "$chf_src" ] && [ "$chf_need" -eq 0 ]; then
+    awk -v f="$chf_flag" 'NR > 1 {
+      s = $0
+      while ((i = index(s, f)) > 0) {
+        b = (i == 1) ? "" : substr(s, i - 1, 1)
+        a = substr(s, i + length(f), 1)
+        if (b !~ /[A-Za-z0-9_-]/ && a !~ /[A-Za-z0-9_-]/) { ok = 1; exit 0 }
+        s = substr(s, i + 1)
+      }
+    } END { exit (ok ? 0 : 1) }' "$chf_src"
+  else
+    { "$chf_path" --help </dev/null 2>&1 || true; } | awk -v f="$chf_flag" '{
+      s = $0
+      while ((i = index(s, f)) > 0) {
+        b = (i == 1) ? "" : substr(s, i - 1, 1)
+        a = substr(s, i + length(f), 1)
+        if (b !~ /[A-Za-z0-9_-]/ && a !~ /[A-Za-z0-9_-]/) { ok = 1; exit 0 }
+        s = substr(s, i + 1)
+      }
+    } END { exit (ok ? 0 : 1) }'
+  fi
+}
 
 headless_cmd() {
   a="$1"; pf="$2"; out="$3"; mode="${4:-read}"; rl="${5:-/dev/null}"; ins_arg="${6:-}"
@@ -623,6 +685,15 @@ EOF_INS
   case "$a" in
     luna-oc|ds-flash|hy4-flash|glm-flash|glm)
       oxd="$(headless_xdg 2>/dev/null)" && oxe="XDG_CONFIG_HOME='$(sq "$oxd")' " ;;
+  esac
+  case "$a" in
+    claude|claude-opus)
+      for cl_f in --disable-slash-commands --no-session-persistence --no-chrome; do
+        cli_has_flag claude "$cl_f" && cl="$cl $cl_f"
+      done
+      if [ "${DELEGATE_NOTION:-1}" != 1 ] && { [ "${DELEGATE_FIGMA:-1}" != 1 ] || is_hermes_runtime; }; then
+        cli_has_flag claude --strict-mcp-config && cl="$cl --strict-mcp-config"
+      fi ;;
   esac
   ce=""; for v in $KIT_KEY_VARS; do ce="$ce -u $v"; done; [ -n "$ce" ] && ce="env$ce "
   # When a bot that is itself a Codex session runs `codex exec`, the child inherits CODEX_* variables

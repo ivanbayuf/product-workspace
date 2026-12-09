@@ -262,8 +262,8 @@ d="$(new_case 14b)"
 mkdir -p "$d/bin" "$d/kit"; printf 'FAKE_SECRET=s3cr3t\n' > "$d/kit/keys.env"
 printf '#!/bin/sh\nprintf "%%s\\n" "${FAKE_SECRET:-unset}"\n' > "$d/bin/claude"; chmod +x "$d/bin/claude"
 printf 'x\n' > "$d/pf.txt"
-h_edit="$(env -u DELEGATE_WEB DELEGATE_FORCE_ORCA=1 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md edit')"
-h_read="$(env -u DELEGATE_WEB DELEGATE_FORCE_ORCA=1 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+h_edit="$(env -u DELEGATE_WEB -u DELEGATE_NOTION -u DELEGATE_FIGMA DELEGATE_FORCE_ORCA=1 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md edit')"
+h_read="$(env -u DELEGATE_WEB -u DELEGATE_NOTION -u DELEGATE_FIGMA DELEGATE_FORCE_ORCA=1 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 h_hermes="$(env -u DELEGATE_WEB DELEGATE_FORCE_HERMES=1 DELEGATE_NOTION=0 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 tools_of() { printf '%s' "$1" | sed -nE "s/.*--allowedTools '([^']*)'.*/\1/p"; }
 begin_case 14b "headless_cmd exact --allowedTools per mode; Hermes/DELEGATE_NOTION gating; keys.env not inherited by claude"
@@ -1718,6 +1718,135 @@ ck_has "--tier cheap honors explicit --timeout 900" "900s left of 900s" "$(cat "
 ck "critique falls back past 429 hy4-flash and exits 0" 0 "$st73c"
 ck_has "critique skips luna-oc (--review-of) and falls back to agy-neon" "fallback: hy4-flash -> agy-neon" "$out73c"
 ck "critique records quota block for hy4-flash" 0 "$(block_has "$d73c" hy4-flash; echo $?)"
+end_case
+
+# 74 PIPE-093: headless_xdg re-enables requested MCPs even when source has enabled:false;
+#    cli_has_flag gates claude speedup flags across Orca & Hermes and invalidates same-size replacements;
+#    agy* never gets --disable-slash-commands (it breaks --print and disables --mode plan).
+d74="$(new_case 74)"
+mkdir -p "$SB/h74/.config/opencode" "$d74/bin_new" "$d74/bin_old"
+cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
+{
+  "mcp": {
+    "notion": {"type": "local", "enabled": false},
+    "Workers": {"type": "local", "enabled": false},
+    "figma-console": {"type": "remote", "enabled": false},
+    "figcraft": {"type": "local", "enabled": false},
+    "drive": {"type": "local", "enabled": true}
+  }
+}
+EOF
+HOME="$SB/h74" XDG_CONFIG_HOME= KIT_HOME="$d74/kit" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+HOME="$SB/h74" XDG_CONFIG_HOME= KIT_HOME="$d74/kit" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_HERMES=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+HOME="$SB/h74" XDG_CONFIG_HOME= KIT_HOME="$d74/kit" DELEGATE_NOTION=0 DELEGATE_FIGMA=0 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
+m74_orca="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"],m["drive"]["enabled"])' "$d74/kit/headless-xdg/p1-n1-f1/opencode/opencode.json")"
+m74_hermes="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"],m["drive"]["enabled"])' "$d74/kit/headless-xdg/p1-n1-f0/opencode/opencode.json")"
+m74_off="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"],m["drive"]["enabled"])' "$d74/kit/headless-xdg/p1-n0-f0/opencode/opencode.json")"
+
+cat > "$d74/bin_new/claude" <<'EOS'
+#!/bin/sh
+cat <<'EOF'
+Usage: claude [options] [prompt]
+  --disable-slash-commands
+  --no-session-persistence
+  --no-chrome
+  --strict-mcp-config
+EOF
+EOS
+cat > "$d74/bin_old/claude" <<'EOS'
+#!/bin/sh
+cat <<'EOF'
+Usage: claude [options] [prompt]
+  --permission-mode
+  --no-chrome-extension
+EOF
+EOS
+chmod +x "$d74/bin_new/claude" "$d74/bin_old/claude"
+
+# Same-size replacement with preserved mtime must invalidate cached help via inode/ctime metadata.
+cat > "$d74/bin_old/cachecli" <<'EOS'
+#!/bin/sh
+echo 'Usage: cachecli --old-flag'
+EOS
+cat > "$d74/bin_new/cachecli" <<'EOS'
+#!/bin/sh
+echo 'Usage: cachecli --new-flag'
+EOS
+chmod +x "$d74/bin_old/cachecli" "$d74/bin_new/cachecli"
+cp "$d74/bin_old/cachecli" "$d74/cachecli"
+cache74_old="$(PATH="$d74:$PATH" KIT_HOME="$d74/kit" bash -c '. "'"$LIB"'"; cli_has_flag cachecli --old-flag && echo old')"
+cp "$d74/bin_new/cachecli" "$d74/cachecli.new"
+touch -r "$d74/cachecli" "$d74/cachecli.new"
+mv "$d74/cachecli.new" "$d74/cachecli"
+cache74_new="$(PATH="$d74:$PATH" KIT_HOME="$d74/kit" bash -c '. "'"$LIB"'"; cli_has_flag cachecli --new-flag && echo new; cli_has_flag cachecli --old-flag || echo old-absent')"
+
+# Symlink identity stays in the cache key while target metadata tracks replacements.
+ln -s "$d74/bin_old/cachecli" "$d74/cache-link"
+cache74_link_old="$(PATH="$d74:$PATH" KIT_HOME="$d74/kit" bash -c '. "'"$LIB"'"; cli_has_flag cache-link --old-flag && echo old')"
+cp "$d74/bin_new/cachecli" "$d74/bin_old/cachecli.new"
+touch -r "$d74/bin_old/cachecli" "$d74/bin_old/cachecli.new"
+mv "$d74/bin_old/cachecli.new" "$d74/bin_old/cachecli"
+cache74_link_new="$(PATH="$d74:$PATH" KIT_HOME="$d74/kit" bash -c '. "'"$LIB"'"; cli_has_flag cache-link --new-flag && echo new; cli_has_flag cache-link --old-flag || echo old-absent')"
+
+c74_off="$(PATH="$d74/bin_new:$PATH" KIT_HOME="$d74/kit" DELEGATE_FORCE_ORCA=1 DELEGATE_NOTION=0 DELEGATE_FIGMA=0 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+c74_hermes="$(PATH="$d74/bin_new:$PATH" KIT_HOME="$d74/kit" DELEGATE_FORCE_HERMES=1 DELEGATE_NOTION=0 DELEGATE_FIGMA=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+c74_not="$(PATH="$d74/bin_new:$PATH" KIT_HOME="$d74/kit" DELEGATE_FORCE_ORCA=1 DELEGATE_NOTION=1 DELEGATE_FIGMA=0 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+c74_fig="$(PATH="$d74/bin_new:$PATH" KIT_HOME="$d74/kit" DELEGATE_FORCE_ORCA=1 DELEGATE_NOTION=0 DELEGATE_FIGMA=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+c74_def="$(PATH="$d74/bin_new:$PATH" KIT_HOME="$d74/kit" env -u DELEGATE_NOTION -u DELEGATE_FIGMA DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+c74_old="$(PATH="$d74/bin_old:$PATH" KIT_HOME="$d74/kit" DELEGATE_FORCE_ORCA=1 DELEGATE_NOTION=0 DELEGATE_FIGMA=0 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+
+agy74="$(KIT_HOME="$d74/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-neon /tmp/pf.txt /tmp/out.md read')"
+
+# JSONC strings may contain comment markers, while comments may mention npx without configuring it.
+mkdir -p "$SB/h74/.gemini/config"
+cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
+{
+  // npx mention in comment is not a command
+  "mcp": {
+    "unrelated": {"command": "node", "args": ["npx", "unrelated-package"]},
+    "other": {"command": "node", "args": ["--url", "https://example.test/a//b", "/* not a comment */"]},
+  },
+}
+EOF
+doctor74_false="$(env -u OPENCODE_API_KEY HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
+{
+  "mcp": {
+    "notion": {"command": "npx", "args": ["-y", "@notionhq/notion-mcp-server"],},
+    "other": {"command": "node", "args": ["https://example.test/a/*b*/c"],},
+  },
+}
+EOF
+doctor74_npx="$(env -u OPENCODE_API_KEY HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+
+begin_case 74 "PIPE-093: headless_xdg re-enables requested MCPs; cli_has_flag gates claude flags + refreshes on PATH swap; agy never gets --disable-slash-commands"
+ck "Orca --notion --figma enables notion/Workers/figma-console from false, keeps figcraft/drive false" "True True True False False" "$m74_orca"
+ck "Hermes --notion --figma enables notion/Workers from false, keeps figma-console/figcraft/drive false" "True True False False False" "$m74_hermes"
+ck "Default (no --notion/--figma) keeps all MCPs false" "False False False False False" "$m74_off"
+ck_has "claude (Orca, notion=0 figma=0) adds --strict-mcp-config" "--strict-mcp-config" "$c74_off"
+ck_has "claude (Orca, notion=0 figma=0) adds --disable-slash-commands" "--disable-slash-commands" "$c74_off"
+ck_has "claude (Orca, notion=0 figma=0) adds --no-session-persistence" "--no-session-persistence" "$c74_off"
+ck_has "claude (Orca, notion=0 figma=0) adds --no-chrome" "--no-chrome" "$c74_off"
+ck_has "claude (Hermes, notion=0 figma=1) adds --strict-mcp-config" "--strict-mcp-config" "$c74_hermes"
+ck_no "claude (DELEGATE_NOTION=1) omits --strict-mcp-config" "--strict-mcp-config" "$c74_not"
+ck_has "claude (DELEGATE_NOTION=1) still adds --disable-slash-commands" "--disable-slash-commands" "$c74_not"
+ck_no "claude (Orca, DELEGATE_FIGMA=1) omits --strict-mcp-config" "--strict-mcp-config" "$c74_fig"
+ck_no "claude (default unset env) omits --strict-mcp-config" "--strict-mcp-config" "$c74_def"
+ck_no "older claude stub (PATH swap) omits --strict-mcp-config" "--strict-mcp-config" "$c74_old"
+ck_no "older claude stub omits --disable-slash-commands" "--disable-slash-commands" "$c74_old"
+ck_no "older claude stub omits --no-session-persistence" "--no-session-persistence" "$c74_old"
+ck_no "older claude stub omits --no-chrome (even with --no-chrome-extension)" "--no-chrome" "$c74_old"
+ck_no "agy-neon read never passes --disable-slash-commands" "--disable-slash-commands" "$agy74"
+ck_has "agy-neon read keeps --mode plan --dangerously-skip-permissions --print" "--mode plan --dangerously-skip-permissions --print" "$agy74"
+ck "initial cachecli help exposes old flag" old "$cache74_old"
+ck "same-size cachecli replacement with preserved mtime exposes new help and drops old flag" "new
+old-absent" "$cache74_new"
+ck "same-target symlink cache follows executable upgrade" "old
+new
+old-absent" "$cache74_link_old
+$cache74_link_new"
+ck_no "doctor does not warn on unrelated npx or comment markers inside JSONC strings" "notion MCP runs via npx" "$doctor74_false"
+ck_has "doctor recognizes npx in confirmed Notion command from JSONC with trailing commas" "notion MCP runs via npx" "$doctor74_npx"
 end_case
 
 say ""
