@@ -263,3 +263,11 @@
 - Decided: Submit the reviewed patch as a PR and hand its shared files to the Codex migration branch only.
 - Next: Ivan reviews and explicitly approves the merge. Prepare the dependent migration in its separate worktree.
 - Status: in review
+
+## 2026-12-09 15:30 · dev · orchestrator · merged
+- Read: PR #100 and reviewed head f0ab826.
+- Did: Merged on Ivan's approval, pulled main fast-forward, and verified merge cd27b3d.
+- Found: Three source and test files landed. No bot regeneration or vendored skill refresh required.
+- Decided: Use the approved PIPE-093 baseline for the subscription migration.
+- Next: None.
+- Status: done
