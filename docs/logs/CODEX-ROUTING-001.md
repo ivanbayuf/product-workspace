@@ -531,3 +531,11 @@
 - Decided: Submit the two-profile migration for approval without activating it. Preserve Muse as a separate experiment.
 - Next: User approves merge before deployment. Hermes chat defaults require visible credentials.
 - Status: in review
+
+## 2026-12-09 21:02 · dev · orchestrator · merged and deployed
+- Read: PR #101, merged commit dcee204, and live launcher configuration on Orca and Hermes.
+- Did: Merged after Ivan's explicit approval. Verified installed delegate, critique, and swarm resolve to the merged checkout on both hosts. Verified subscriptions is active and rejects a legacy specialist. Verified the legacy override restores the OpenCode chain without changing the default or making model calls.
+- Found: AI Connect known issue. The nested live Gemini App Dev review reached Gemini but failed with MODEL_DOWNGRADE_REJECTED during response verification. The nested route passed with a stubbed provider, including attachments, verdict and task logging. A direct live Gemini App review passed earlier.
+- Decided: Preserve current Gemini App behavior and leave AI Connect separate. Gemini consumer owns research, planning, patches, and tests in isolation. Orca owns independent review and verification.
+- Next: None for the merged worker migration.
+- Status: done
