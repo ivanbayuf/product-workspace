@@ -13,6 +13,7 @@ DELEGATE="$WT/global/bin/delegate"
 LIB="$WT/global/bin/orca-kit-lib.sh"
 SB="$WT/.scratch/pipe007-tests"
 export GEM_APP_OFF=1  # gem-app (PIPE-074) only where a case turns it on
+export ORCA_KIT_PROFILE=legacy  # this suite's fixtures exercise the legacy OpenCode aliases
 cleanup() { rm -rf "$SB" "${PLAIN_DIR:-}"; }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -1477,6 +1478,8 @@ end_case
 mkdir -p "$SB/gbin"; printf '#!/bin/sh\nexit 0\n' > "$SB/gbin/gemini-app"; chmod +x "$SB/gbin/gemini-app"
 printf 'input\n' > "$SB/repo/in69.md"; printf 'png\n' > "$SB/repo/in69.png"
 gem_run() { PATH="$SB/gbin:$PATH" GEM_APP_OFF=0 run_d "$@"; }
+run_sub_d() { ORCA_KIT_PROFILE=subscriptions run_d "$@"; }
+gem_sub_run() { ORCA_KIT_PROFILE=subscriptions gem_run "$@"; }
 d69a="$(new_case 69a)"; plan "$d69a" "temp:overloaded" agy-neon
 gem_run "$d69a" "$NOW" agy-neon "review it" --out out/c69a.md --task C69A --in in69.md --fallback "claude"; st69a=$?
 calls69a="$(calls_of "$d69a")"
@@ -1526,6 +1529,7 @@ ck "folder input: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69k")"
 ck "'browser' is not a web step (image still attached)" "agy-neon agy-neon gem-app" "$(calls_of "$d69l")"
 ck "web step with image: gem-app runs (ask takes images)" "agy-neon agy-neon gem-app" "$(calls_of "$d69j")"
 ck_has "gem-app always uses ask with files attached" "-f '$SB/repo/in69.md'" "$cmd69s"
+ck_no "gem-app review command has no edit mode" "--edit" "$cmd69s"
 ck_has "span citation markers stripped" "(start|end)_span" "$cmd69s"
 ck "web step over 16 KB: gem-app runs (no search limit)" "agy-neon agy-neon gem-app" "$(calls_of "$d69e")"
 ck "ux web step without --redacted: gem-app runs" "agy-neon agy-neon gem-app" "$(calls_of "$d69m")"
@@ -1720,6 +1724,26 @@ ck_has "critique skips luna-oc (--review-of) and falls back to agy-neon" "fallba
 ck "critique records quota block for hy4-flash" 0 "$(block_has "$d73c" hy4-flash; echo $?)"
 end_case
 
+# 75 PIPE-092: subscription profile refuses legacy aliases, accepts native tiers and explicit gem-app reviews.
+d75a="$(new_case 75a)"
+run_sub_d "$d75a" "$NOW" hy4-flash "legacy alias" --out out/c75a.md --task C75A; st75a=$?
+d75b="$(new_case 75b)"
+ORCA_KIT_PROFILE=legacy run_d "$d75b" "$NOW" hy4-flash "legacy alias" --out out/c75b.md --task C75B; st75b=$?
+d75c="$(new_case 75c)"; plan "$d75c" ok codex
+run_sub_d "$d75c" "$NOW" --tier cheap "subscription tier" --out out/c75c.md --task C75C; st75c=$?
+d75d="$(new_case 75d)"; plan "$d75d" ok gem-app
+gem_sub_run "$d75d" "$NOW" gem-app "inspect attached evidence" --out out/c75d.md --task C75D --review-of codex --in in69.md; st75d=$?
+d75e="$(new_case 75e)"; plan "$d75e" ok gem-app
+gem_sub_run "$d75e" "$NOW" gem-app "inspect attached evidence" --out out/c75e.md --task C75E --review-of agy-neon --in in69.md; st75e=$?
+begin_case 75 "PIPE-092: subscription routing and explicit gem-app review eligibility"
+ck "legacy-only alias refused in subscriptions before worker" 1 "$([ "$st75a" -ne 0 ] && [ -z "$(calls_of "$d75a")" ] && echo 1 || echo 0)"
+ck_has "legacy alias refusal explains profile switch" "unavailable in the subscriptions profile" "$(cat "$d75a/stderr")"
+ck "switch to legacy restores alias" "0 hy4-flash" "$st75b $(calls_of "$d75b")"
+ck "subscription cheap tier uses native Codex" "0 codex" "$st75c $(calls_of "$d75c")"
+ck "gem-app review of Codex runs with attached input" "0 gem-app" "$st75d $(calls_of "$d75d")"
+ck "gem-app review of agy-neon refused before worker" 1 "$([ "$st75e" -ne 0 ] && [ -z "$(calls_of "$d75e")" ] && echo 1 || echo 0)"
+end_case
+
 # 74 PIPE-093: headless_xdg re-enables requested MCPs even when source has enabled:false;
 #    cli_has_flag gates claude speedup flags across Orca & Hermes and invalidates same-size replacements;
 #    agy* never gets --disable-slash-commands (it breaks --print and disables --mode plan).
@@ -1808,7 +1832,7 @@ cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
   },
 }
 EOF
-doctor74_false="$(env -u OPENCODE_API_KEY HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+doctor74_false="$(env -u OPENCODE_API_KEY -u ORCA_KIT_PROFILE HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
 cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
 {
   "mcp": {
@@ -1817,7 +1841,8 @@ cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
   },
 }
 EOF
-doctor74_npx="$(env -u OPENCODE_API_KEY HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+doctor74_npx="$(env -u OPENCODE_API_KEY -u ORCA_KIT_PROFILE HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
+doctor74_legacy="$(env -u OPENCODE_API_KEY HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_KIT_PROFILE=legacy ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
 
 begin_case 74 "PIPE-093: headless_xdg re-enables requested MCPs; cli_has_flag gates claude flags + refreshes on PATH swap; agy never gets --disable-slash-commands"
 ck "Orca --notion --figma enables notion/Workers/figma-console from false, keeps figcraft/drive false" "True True True False False" "$m74_orca"
@@ -1846,6 +1871,11 @@ new
 old-absent" "$cache74_link_old
 $cache74_link_new"
 ck_no "doctor does not warn on unrelated npx or comment markers inside JSONC strings" "notion MCP runs via npx" "$doctor74_false"
+ck_no "subscription doctor does not require OpenCode Go, its key, or legacy profiles" "OpenCode Go model IDs" "$doctor74_false"
+ck_no "subscription doctor does not require OpenCode binary or Codex profiles" "opencode not found" "$doctor74_false"
+ck_no "subscription doctor does not require legacy Codex profile files" "profile ds-flash missing" "$doctor74_false"
+ck_has "legacy doctor preserves OpenCode Go checks" "OpenCode Go model IDs" "$doctor74_legacy"
+ck_has "legacy doctor preserves OpenCode key check" "OPENCODE_API_KEY missing" "$doctor74_legacy"
 ck_has "doctor recognizes npx in confirmed Notion command from JSONC with trailing commas" "notion MCP runs via npx" "$doctor74_npx"
 end_case
 

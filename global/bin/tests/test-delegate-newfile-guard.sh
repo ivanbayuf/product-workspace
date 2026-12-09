@@ -6,6 +6,7 @@
 #
 # Run: bash global/bin/tests/test-delegate-newfile-guard.sh
 set -u
+export ORCA_KIT_PROFILE=legacy  # existing new-file guard fixtures use ds-flash
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WT="$(cd "$HERE/../../.." && pwd)"

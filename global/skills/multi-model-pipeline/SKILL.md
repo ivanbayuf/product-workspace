@@ -32,7 +32,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | G3 | ★ (critical) steps run Opus first (`agy-opus`, `claude-opus`), with `agy-neon` as the only fallback below Opus. If none is left, ask. | `delegate --star` |
 | G4 | Orchestrators never do the work themselves (research, writing substance, design, code, diagnosis, review): they delegate. Workers never re-delegate. Exception: Ivan says "fix it yourself" for one task. | `app-AGENTS.md` scope line |
 | G5 | All model calls go through `delegate`, `critique` or `swarm`. Fallbacks run inside `delegate` (the `--tier` chain), never by calling another model by hand. | `delegate` |
-| G6 | A model never reviews work from its own family. Families: Claude (`agy-sonnet`, `agy-opus`, `claude`, `claude-opus`); Gemini (`agy`, `agy-med`, `agy-neon`, `gem-app`); GPT (`luna-oc`, `codex`); GLM (`glm-flash`); DeepSeek (`ds-flash`); Hy4 (`hy4-flash`). | `critique` (Product/UX critics are GLM + Hy4); you for Dev reviews (default critic `agy-neon` is Gemini: on Gemini-written code pass `--only` with another family; `delegate` reviews use `--review-of`) |
+| G6 | A model never reviews work from its own family. Families are Claude, Gemini, GPT, GLM, DeepSeek and Hy4; aliases and available models depend on the selected profile. | `critique` (Product/UX critics use profile-configured critics); Dev reviews use an available cross-family reviewer. For attached-input Dev code review, `gem-app` is allowed only when its family differs from the author. `delegate` reviews use `--review-of`. |
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
 | G8 | Every step is logged in `docs/logs/<task-id>.md` (a Product/UX "push" logs in the Notion page `## Log` until the mirror copies it); pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
@@ -102,40 +102,31 @@ Options: <allowed models> · wait for reset · skip · type a model
 
 ## 4. Model menu (tiers)
 
-**Pick a tier, never a model.** `delegate --tier <tier>` runs that tier's chain from `models.env`, skips blocked models, and adds `gem-app` on read-only steps. Name a single model (`delegate <alias>`) only for a reason you state in the pre-flight.
+**Pick a tier, never a model.** `delegate --tier <tier>` resolves that tier through `models.env` for the active profile, skips blocked models, and adds `gem-app` only in the permitted read-only cases below. `MODEL_PROFILE` in `models.env` selects `subscriptions` or `legacy`; `ORCA_KIT_PROFILE` overrides it for one invocation. Name a single model only for an allowed exception stated in the pre-flight.
 
-Standing rule (Ivan, 2026-12-08): for non-★ synthesis steps — research or coding drafts — name `gem-app` and attach the inputs with `--in`; the draft goes to `--out`, never `--edit`. This preserves the agy Gemini quota. Edits stay on `agy-sonnet`/GLM; reviews use non-Gemini models; ★ steps keep the Opus-first gate (G3).
+For the `subscriptions` profile, default tiers use native Codex, Claude and agy models. `gem-app` is an additional explicit option for existing noncritical read-only synthesis, and for read-only Dev code reviews only when all inputs are attached with `--in` and its family differs from the code author. It cannot edit, run ★ steps, or critique Product/UX work. No model selection changes the orchestrator or war-room debate defaults. The `legacy` profile retains specialist and OpenCode routing. ★ steps keep the Opus-first gate (G3) in every profile.
 
 | Tier | Use for | Read-only chain | Edit chain |
 |---|---|---|---|
-| `cheap` | Light steps, mechanical parts | glm-flash → hy4-flash → agy | glm-flash → agy → claude |
-| `cheap-extract` | extraction, raw-data parts, doc edits | luna-oc → glm-flash → agy | luna-oc → glm-flash → agy |
-| `cheap-newcode` | brand-new code only | (as cheap) | ds-flash → glm-flash → agy |
-| `medium` | Normal steps, merges | agy → agy-neon → claude | agy → agy-sonnet → claude |
-| `high` | Heavy steps, judgment | agy-sonnet → agy-neon → claude | agy-sonnet → agy-neon → claude |
-| `star` | ★ steps (G3) | agy-opus → claude-opus → agy-neon | agy-opus → claude-opus → agy-neon |
+| `cheap` | Light steps, mechanical parts | `models.env` profile chain | `models.env` profile chain |
+| `cheap-extract` | extraction, raw-data parts, doc edits | `models.env` profile chain | `models.env` profile chain |
+| `cheap-newcode` | brand-new code only | `models.env` profile chain | `models.env` profile chain |
+| `medium` | Normal steps, merges | `models.env` profile chain | `models.env` profile chain |
+| `high` | Heavy steps, judgment | `models.env` profile chain | `models.env` profile chain |
+| `star` | ★ steps (G3) | Opus first; profile-configured fallback chain | Opus first; profile-configured fallback chain |
 
-Reviews through `delegate` add `--review-of <author model>`: it drops the author's family from the chain (G6). Chains change only in `models.env`.
+The active profile's chains are defined in `models.env`. Reviews through `delegate` add `--review-of <author model>` to drop the author's family from the chain (G6). Do not replace profile-aware tiers with hardcoded specialist aliases in worker instructions.
 
 Model reference (for reading reports; specialists are reached through their tiers):
 
-| Alias | Model | Tier | Good at | Limits |
-|---|---|---|---|---|
-| ds-flash | DeepSeek V4.1 Flash | Cheap | new code, diff reviews | edits: new code only, never fixes to existing files |
-| glm-flash | GLM-5.3-Flash | Cheap | tests, small fixes, critiques | |
-| hy4-flash | Hy4 Flash | Cheap | Product/UX swarms, critiques | |
-| luna-oc | GPT-6 Luna (OpenCode) | Cheap | extraction, raw swarms, doc edits | weak on deep synthesis |
-| agy-med | Gemini 4 Hydrogen medium | Medium | UI fixes, light research | |
-| agy | Gemini 4 Hydrogen high | Medium | building, research, UI | |
-| agy-neon | Gemini 4 Neon high | Medium+ | merges, reviews, research, High/★ edits | |
-| gem-app | Gemini 4 Neon (Gemini app) | Medium+ | synthesis default for non-★ drafts, read-only fallback, searches by itself | added by `delegate` after the last agy model; never edit, ★ or critique; listed by hand only for non-★ synthesis per the standing rule |
-| codex | GPT-6 Luna (Codex) | Medium | doc edits, reviews | quota-blocked until ~2026-12-15 (use luna-oc / agy-neon) |
-| agy-sonnet | Claude Sonnet 5.5 (Antigravity) | High | drafts, design, edits | |
-| claude | Claude Sonnet | High | anything; last non-★ fallback | |
-| agy-opus | Claude Opus 5.5 (Antigravity) | Highest ★ | polish, hard problems | ★ only |
-| claude-opus | Claude Opus | Highest ★ | polish, heavy research | ★ and heavy research only |
+| Alias | Profile | Role / limits |
+|---|---|---|
+| Native Codex, Claude, agy aliases | `subscriptions` | Default tier members, as configured in `models.env`; use tiers rather than naming aliases. |
+| Specialist aliases, including OpenCode models | `legacy` | Retained for legacy tier routing; use tiers rather than naming aliases. |
+| `gem-app` | `subscriptions` | Explicit attached-input read-only synthesis or cross-family Dev code review only; never edit, ★ or Product/UX critique. |
+| Opus aliases | Both | ★ steps only, Opus first (G3); fallback follows the active profile's star chain. |
 
-Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet, agy-opus) block together; current blocks are in `~/.config/orca-kit/model-blocks.env`.
+Quota and blocked-model handling are managed by the routing configuration; check the active profile and model-block settings when a tier is exhausted.
 
 ## 5. Tools
 
@@ -160,7 +151,7 @@ Quota pools: `agy-gemini` (agy, agy-med, agy-neon) and `agy-claude` (agy-sonnet,
 
 1. Pass every cited source with `--in` on `critique` and review steps (read inputs auto-inline up to 90 KB; omitting `--in` forces slow repo searches).
 2. `ds-flash` only for brand-new code, never fixes to existing files.
-3. `gem-app` can't edit files or read Notion (its CLI only reads attached files); it searches the web by itself. Steps whose worker reads Notion pass `--notion`.
+3. `gem-app` can only perform the permitted read-only attached-input work; it cannot edit files or read Notion. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
 6. One `critique` call per draft runs both critics; a second call on the same unchanged draft is refused (round 2 critiques the revised draft).

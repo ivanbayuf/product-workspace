@@ -35,7 +35,7 @@ v2 rules (Ivan, 2026-11-26):
   keep a mode-600 token file (VPS integration token vs Mac token are per-machine); the token
   is a capability, never an approval anchor, so no approval trust flows through it.
 """
-import argparse, difflib, hashlib, json, os, re, subprocess, sys, urllib.request
+import argparse, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 from datetime import datetime, timezone
 
 NV = "2022-06-28"
@@ -398,6 +398,66 @@ def call_writer(model, prompt):
     return json.loads(txt)
 
 
+def pipeline_profile():
+    """Resolve this command's writer profile using the shared shell runtime."""
+    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orca-kit-lib.sh")
+    try:
+        resolved = subprocess.run(
+            ["bash", "-c", '. "$1" >/dev/null; printf "%s\\n" "$MODEL_PROFILE"', "notion-profile", lib],
+            check=True, capture_output=True, text=True)
+    except (OSError, subprocess.CalledProcessError):
+        die("could not resolve the shared model profile")
+    profile = resolved.stdout.strip()
+    if profile not in ("subscriptions", "legacy"):
+        die("shared runtime returned an invalid model profile")
+    return profile
+
+
+def call_subscription_writer(prompt):
+    """Run the planning prompt via the shared delegate; keep prompt files private."""
+    sibling_delegate = os.path.join(os.path.dirname(os.path.realpath(__file__)), "delegate")
+    delegate = sibling_delegate if os.path.isfile(sibling_delegate) and os.access(
+        sibling_delegate, os.X_OK) else shutil.which("delegate")
+    if not delegate:
+        die("shared delegate was not found")
+    with tempfile.TemporaryDirectory(prefix="notion-writer-") as td:
+        os.chmod(td, 0o700)
+        prompt_path = os.path.join(td, "prompt.md")
+        # Delegate/codexrun can write only to the caller's checkout on Hermes.
+        # Keep the handoff file private while placing it in that writable area.
+        repo_root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.realpath(__file__))))
+        fd, result_path = tempfile.mkstemp(prefix=".notion-plan-", suffix=".json",
+                                           dir=repo_root)
+        os.close(fd)
+        os.chmod(result_path, 0o600)
+        fd = os.open(prompt_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(prompt)
+        command = [delegate, "codex", "@" + prompt_path, "--out", result_path,
+                   "--fallback", "claude agy", "--no-marker"]
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+            with open(result_path, encoding="utf-8") as stream:
+                txt = stream.read().strip()
+        except (OSError, subprocess.CalledProcessError):
+            die("subscription planning delegate failed")
+        finally:
+            try:
+                os.unlink(result_path)
+            except OSError:
+                pass
+    if txt.startswith("```"):
+        txt = txt.split("\n", 1)[1].rsplit("```", 1)[0]
+    try:
+        result = json.loads(txt)
+    except (ValueError, TypeError):
+        die("subscription planner returned invalid JSON")
+    if not isinstance(result, dict):
+        die("subscription planner JSON must be an object")
+    return result
+
+
 # ---------------------------------------------------------------- main flow
 def load_project(project):
     cfg_path = os.path.join(project, ".notion-update.json")
@@ -478,6 +538,8 @@ def build_plan(cfg, p, request, cur_lines, dr_lines, diff):
               .replace("@BLOCKS@", blocks_txt)
               .replace("@EXAMPLES@", "\n".join("- " + e for e in changelog_examples(cfg, p)))
               .replace("@REQUEST@", request))
+    if pipeline_profile() == "subscriptions":
+        return call_subscription_writer(prompt)
     try:
         return call_writer(WRITER_PRIMARY, prompt)
     except Exception as e:

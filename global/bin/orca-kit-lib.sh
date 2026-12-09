@@ -3,8 +3,42 @@
 
 # A caller-provided KIT_HOME wins (the tests point it inside the worktree).
 KIT_HOME="${KIT_HOME:-${ORCA_KIT_HOME:-$HOME/.config/orca-kit}}"
+KIT_ENV_MODEL_PROFILE="${MODEL_PROFILE:-}"
+# Repo defaults bootstrap older local configs; local values still override ordinary settings.
+KIT_LIB_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$KIT_LIB_DIR/../config/models.env" ] && . "$KIT_LIB_DIR/../config/models.env"
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
+MODEL_PROFILE="${ORCA_KIT_PROFILE:-${KIT_ENV_MODEL_PROFILE:-${MODEL_PROFILE:-subscriptions}}}"
+case "$MODEL_PROFILE" in
+  subscriptions)
+    ROLE_PRODUCT=claude ROLE_UX=agy-sonnet ROLE_UI=claude ROLE_DEV=codex
+    CODEX_FALLBACK=agy-neon
+    TIER_CHEAP_READ='codex agy claude' TIER_CHEAP_EDIT='codex claude agy'
+    TIER_CHEAP_EXTRACT_READ='codex agy claude' TIER_CHEAP_EXTRACT_EDIT='codex claude agy'
+    TIER_CHEAP_NEWCODE_READ='codex agy claude' TIER_CHEAP_NEWCODE_EDIT='codex claude agy'
+    TIER_MEDIUM_READ='claude agy-sonnet codex' TIER_MEDIUM_EDIT='claude agy-sonnet codex'
+    TIER_HIGH_READ='claude agy-neon codex' TIER_HIGH_EDIT='claude agy-neon codex'
+    TIER_STAR_READ='agy-opus claude-opus agy-neon' TIER_STAR_EDIT='agy-opus claude-opus agy-neon'
+    CHEAP_MODELS=''
+    CRITICS_PRODUCT='claude agy-neon' CRITICS_UX='claude agy-neon' CRITICS_DEV='claude agy-neon'
+    CRITIC_FALLBACK_PRODUCT='codex agy-neon claude' CRITIC_FALLBACK_UX='codex agy-neon claude'
+    CRITIC_FALLBACK_DEV='agy-neon codex gem-app' ;;
+  legacy)
+    ROLE_PRODUCT=ds-flash ROLE_UX=claude ROLE_UI=claude ROLE_DEV=ds-flash
+    CODEX_FALLBACK=agy-neon
+    TIER_CHEAP_READ='glm-flash hy4-flash agy' TIER_CHEAP_EDIT='glm-flash agy claude'
+    TIER_CHEAP_EXTRACT_READ='luna-oc glm-flash agy' TIER_CHEAP_EXTRACT_EDIT='luna-oc glm-flash agy'
+    TIER_CHEAP_NEWCODE_READ='glm-flash hy4-flash agy' TIER_CHEAP_NEWCODE_EDIT='ds-flash glm-flash agy'
+    TIER_MEDIUM_READ='agy agy-neon claude' TIER_MEDIUM_EDIT='agy agy-sonnet claude'
+    TIER_HIGH_READ='agy-sonnet agy-neon claude' TIER_HIGH_EDIT='agy-sonnet agy-neon claude'
+    TIER_STAR_READ='agy-opus claude-opus agy-neon' TIER_STAR_EDIT='agy-opus claude-opus agy-neon'
+    CHEAP_MODELS='ds-flash glm-flash hy4-flash luna-oc'
+    CRITICS_PRODUCT='hy4-flash glm-flash' CRITICS_UX='hy4-flash glm-flash' CRITICS_DEV=agy-neon
+    CRITIC_FALLBACK_PRODUCT='luna-oc agy-neon claude' CRITIC_FALLBACK_UX='luna-oc agy-neon claude'
+    CRITIC_FALLBACK_DEV='glm-flash hy4-flash claude' ;;
+  *) echo "error: MODEL_PROFILE must be subscriptions or legacy (got '$MODEL_PROFILE')" >&2; exit 2 ;;
+esac
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/keys.env" ] && { set -a; . "$KIT_HOME/keys.env"; set +a; }
 # Names exported from keys.env; headless claude runs start without them (they never need them).
@@ -200,6 +234,11 @@ block_clear() {
 ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
+profile_allows_alias() {
+  [ "$MODEL_PROFILE" = legacy ] && return 0
+  case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app) return 0 ;; esac
+  return 1
+}
 
 # Model family for cross-family review checks (G6).
 family() {
@@ -248,7 +287,7 @@ alias_model() {
   case "$1" in
     claude-opus) echo "claude $CLAUDE_OPUS_MODEL" ;;
     claude)      echo "claude $CLAUDE_MODEL" ;;
-    codex)       echo "codex (ChatGPT Go default)" ;;
+    codex)       echo "Codex subscription" ;;
     codex-ds)    echo "codex + $CODEX_DS_MODEL (OpenCode Go)" ;;
     codex-glm)   echo "codex + $CODEX_GLM_MODEL (OpenCode Go)" ;;
     luna-oc)     echo "$M_LUNA" ;;
@@ -701,11 +740,21 @@ EOF_INS
   # without opening any file). Start the child clean. Set DELEGATE_KEEP_CODEX_ENV=1 to keep them.
   sc='for v in $(env | cut -d= -f1 | grep "^CODEX_"); do unset "$v"; done; '
   [ "${DELEGATE_KEEP_CODEX_ENV:-0}" = 1 ] && sc=""
-  # Opt-in only (never PATH detection): the Hermes VPS sets DELEGATE_CODEX_EXEC=pipeline-codex.
+  # Legacy Codex keeps the original `codex exec` invocation. Subscription
+  # workers use native Luna and ignore user MCP config; detect the bundled Mac CLI.
   cxe="${DELEGATE_CODEX_EXEC:-codex exec}"
+  cx_isolation=""
+  cx_model=""
+  if [ "$MODEL_PROFILE" = subscriptions ]; then
+    if [ -z "${DELEGATE_CODEX_EXEC:-}" ] && ! command -v codex >/dev/null 2>&1 && [ -x /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex ]; then
+      cxe='/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex exec'
+    fi
+    cx_isolation="--ignore-user-config"
+    cx_model="${M_CODEX:-gpt-6-luna}"
+  fi
   # codex: --sandbox read-only (not --add-dir) enforces read-only for read steps.
   case "$a" in
-    codex)       echo "${sc}$cxe $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'} $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-ds)    echo "${sc}$cxe $cx$add_dirs --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-glm)   echo "${sc}$cxe $cx$add_dirs --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl$add_dirs -p $p > '$q_out'" ;;

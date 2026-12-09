@@ -43,12 +43,28 @@ def settings():
     fb = dict(re.findall(r"([\w-]+)\s*->\s*([\w-]+)", s.get("fallbacks", "")))
     return {
         "a": first(s["debater_a"]), "b": first(s["debater_b"]), "synth": first(s["synthesizer"]),
+        "legacy_synth": first(s.get("legacy_synthesizer", s["synthesizer"])),
         "deep_a": deep.get("debater_a"), "deep_b": deep.get("debater_b"),
         "max_words": s.get("internal_answer_max_words", "600"),
         "reply_words": s.get("round_reply_words", "400-600"),
         "solution_words": s.get("solution_words", "700-900"),
         "fallbacks": fb,
     }
+
+
+def pipeline_profile():
+    """Resolve this command's model profile using the shared shell runtime."""
+    lib = Path(__file__).resolve().with_name("orca-kit-lib.sh")
+    try:
+        resolved = subprocess.run(
+            ["bash", "-c", '. "$1" >/dev/null; printf "%s\\n" "$MODEL_PROFILE"', "war-room-profile", str(lib)],
+            check=True, capture_output=True, text=True)
+    except (OSError, subprocess.CalledProcessError):
+        die("could not resolve the shared model profile")
+    profile = resolved.stdout.strip()
+    if profile not in ("subscriptions", "legacy"):
+        die("shared runtime returned an invalid model profile")
+    return profile
 
 
 CRITICAL = """Rules:
@@ -136,7 +152,7 @@ def main(argv):
     fb = cfg["fallbacks"]
     a = over.get("a") or (cfg["deep_a"] if flags["--deep"] else cfg["a"])
     b = over.get("b") or (cfg["deep_b"] if flags["--deep"] else cfg["b"])
-    synth = over.get("synth") or cfg["synth"]
+    synth = over.get("synth") or (cfg["legacy_synth"] if pipeline_profile() == "legacy" else cfg["synth"])
 
     # Scratch git repo so delegate logs stay here, never in a real repo.
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -496,6 +496,7 @@ def test_formatting_fidelity_is_deterministic(mod):
 
 # ------------------------------------------------------------------ 2. preview + Go gate
 def test_preview_asks_go_and_writes_nothing(mod, scratch, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
     env = build_env(mod, scratch / "go-gate")
     monkeypatch.setattr(mod, "call_writer",
                         lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
@@ -508,6 +509,7 @@ def test_preview_asks_go_and_writes_nothing(mod, scratch, monkeypatch):
 
 # ------------------------------------------------------------------ 3. dry-run
 def test_dry_run_writes_nothing(mod, scratch, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
     env = build_env(mod, scratch / "dryrun")
     monkeypatch.setattr(mod, "call_writer",
                         lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
@@ -521,6 +523,7 @@ def test_dry_run_writes_nothing(mod, scratch, monkeypatch):
 
 # ------------------------------------------------------------------ 4. publish
 def test_publish_applies_verifies_and_pushes(mod, scratch, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
     env = build_env(mod, scratch / "publish-ok")
     monkeypatch.setattr(mod, "call_writer",
                         lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
@@ -545,6 +548,7 @@ def test_publish_applies_verifies_and_pushes(mod, scratch, monkeypatch):
 
 # ------------------------------------------------------------------ 6. staleness
 def test_stale_page_refused(mod, scratch, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
     env = build_env(mod, scratch / "stale")
     monkeypatch.setattr(mod, "call_writer",
                         lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
@@ -559,6 +563,7 @@ def test_stale_page_refused(mod, scratch, monkeypatch):
 
 # ------------------------------------------------------------------ 7. rollback
 def test_readback_failure_rolls_back_notion_and_git(mod, scratch, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
     env = build_env(mod, scratch / "rollback", simple=True)
     monkeypatch.setattr(mod, "call_writer",
                         lambda model, prompt: copy.deepcopy(update_plan(env["fake"])))
@@ -703,6 +708,63 @@ def test_opencode_key_env_then_file(mod, scratch, monkeypatch):
         mod.opencode_key()
 
 
+def test_writer_profile_explicit_override_and_shared_default(mod, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "subscriptions")
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **kw: type(
+        "Result", (), {"stdout": "subscriptions\n"})())
+    assert mod.pipeline_profile() == "subscriptions"
+
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **kw: type(
+        "Result", (), {"stdout": "legacy\n"})())
+    assert mod.pipeline_profile() == "legacy"
+
+
+def test_private_pipeline_profile_is_ignored(mod, monkeypatch):
+    monkeypatch.delenv("ORCA_KIT_PROFILE", raising=False)
+    monkeypatch.delenv("MODEL_PROFILE", raising=False)
+    monkeypatch.setenv("PIPELINE_PROFILE", "legacy")
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **kw: type(
+        "Result", (), {"stdout": "subscriptions\n"})())
+    assert mod.pipeline_profile() == "subscriptions"
+
+
+def test_subscription_writer_uses_delegate_and_private_prompt_file(mod, monkeypatch):
+    called = {}
+    monkeypatch.setattr(mod.shutil, "which", lambda _name: "/fake/delegate")
+
+    def fake_run(command, **kwargs):
+        called["command"] = command
+        prompt_path = command[2][1:]
+        called["mode"] = os.stat(prompt_path).st_mode & 0o777
+        called["prompt"] = open(prompt_path, encoding="utf-8").read()
+        result_path = command[command.index("--out") + 1]
+        with open(result_path, "w", encoding="utf-8") as stream:
+            stream.write('{"ops": [], "confidence": "clear"}')
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    assert mod.call_subscription_writer("private page prompt") == {
+        "ops": [], "confidence": "clear"}
+    assert called["mode"] == 0o600
+    assert called["prompt"] == "private page prompt"
+    assert called["command"][1] == "codex"
+    assert called["command"][0] == str(ENGINE.parent / "delegate")
+    assert called["command"][called["command"].index("--fallback") + 1] == "claude agy"
+    assert not os.path.exists(called["command"][called["command"].index("--out") + 1])
+
+
+def test_subscription_writer_requires_json_object(mod, monkeypatch):
+    monkeypatch.setattr(mod.shutil, "which", lambda _name: "/fake/delegate")
+
+    def fake_run(command, **kwargs):
+        with open(command[command.index("--out") + 1], "w", encoding="utf-8") as stream:
+            stream.write('["not", "an", "object"]')
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit):
+        mod.call_subscription_writer("private page prompt")
+
+
 # ------------------------------------------------------------------ 10. narrow batch-2 fixes
 def test_md_inline_unclosed_link_does_not_crash(mod):
     runs = mod.md_inline("see [broken](https://example.com")
@@ -761,6 +823,7 @@ def test_rollback_notion_chunks_by_100(mod, scratch, monkeypatch):
 
 
 def test_apply_insert_after_and_cmd_update_rollback(mod, scratch, monkeypatch):
+    monkeypatch.setenv("ORCA_KIT_PROFILE", "legacy")
     env1 = build_env(mod, scratch / "apply-insert", simple=True)
     _, rendered = mod.fetch_page("tok", "pg1")
     para_id = rendered[1]["id"]

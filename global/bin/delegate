@@ -54,6 +54,9 @@ tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
   case "$tier" in cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
 else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
+if [ -z "$tier" ]; then
+  profile_allows_alias "$a" || die "$a is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"
+fi
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
@@ -109,12 +112,13 @@ if [ -n "$review_of" ]; then
   set -- $keep; [ $# -gt 0 ] || die "--review-of $review_of: every model in the chain is the author's family ($fam); pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
+for mchk in "$a" $fbl; do profile_allows_alias "$mchk" || die "$mchk is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"; done
 # --notion (PIPE-089): the worker fetches Notion pages itself, so drop models that can't: gem-app (no tools)
 # and agy models where agy has no Notion MCP server configured (any server name: the VPS calls it "Workers").
 if [ "$notion" -eq 1 ]; then
   [ "$inline_explicit" -eq 0 ] || die "--notion needs the worker to run tools; --inline tells it not to. Drop --inline."
   agy_notion=0; grep -qi 'notion' "${AGY_MCP_CONFIG:-$HOME/.gemini/config/mcp_config.json}" 2>/dev/null && agy_notion=1
-  keep=""; for m in $a $fbl; do case "$m" in gem-app) ;; agy*) [ "$agy_notion" -eq 0 ] || keep="$keep $m" ;; *) keep="$keep $m" ;; esac; done
+  keep=""; for m in $a $fbl; do case "$m" in gem-app|codex) ;; agy*) [ "$agy_notion" -eq 0 ] || keep="$keep $m" ;; *) keep="$keep $m" ;; esac; done
   set -- $keep; [ $# -gt 0 ] || die "--notion: no model in the chain can read Notion here; attach a fresh export with --in instead"
   a="$1"; shift; fbl="$*"
 fi
@@ -122,7 +126,7 @@ fi
 if [ "$figma" -eq 1 ]; then
   is_hermes_runtime && die "--figma: Figma is unavailable on Hermes (run Figma steps on Orca Mac)"
   [ "$inline_explicit" -eq 0 ] || die "--figma needs the worker to run tools; --inline tells it not to. Drop --inline."
-  keep=""; for m in $a $fbl; do [ "$m" = gem-app ] || keep="$keep $m"; done
+  keep=""; for m in $a $fbl; do case "$m" in gem-app|codex) ;; *) keep="$keep $m" ;; esac; done
   set -- $keep; [ $# -gt 0 ] || die "--figma: gem-app cannot run Figma tools; pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
@@ -300,6 +304,7 @@ if [ "$mode" = edit ] && [ -n "$pw_main" ] && [ "$(git -C "$pw_main" branch --sh
   pw_before="$(pw_dirty)"
   pw_check() {
     st=$?
+    [ -n "${delegate_tmp:-}" ] && rm -f "$delegate_tmp"
     if [ "$(pw_dirty)" != "$pw_before" ]; then
       echo "✗ this step changed files in the product-workspace main checkout ($pw_main) on main. Move them to a worktree (git stash -u, worktree add, stash pop); never edit main directly." >&2
       [ "$st" -eq 0 ] && st=1
@@ -618,7 +623,24 @@ attempt_run() {
     A_FAIL="${ar_perm_msg:-no output}"
     [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
   else
-    info="$("$(dirname "$0")/orca-kit-clean" "$ar_out")"
+    # Worker output can be owned by a different account (Hermes pipeline-codex).
+    # Clean a caller-owned sibling copy before replacing the worker file.
+    ar_clean_tmp="$(umask 077; mktemp "${ar_out}.clean.XXXXXX" 2>/dev/null)"
+    if [ -z "$ar_clean_tmp" ] || ! cp "$ar_out" "$ar_clean_tmp" 2>/dev/null; then
+      [ -n "$ar_clean_tmp" ] && rm -f "$ar_clean_tmp"
+      A_FAIL="could not make caller-owned output copy for cleanup"; A_CLASS=temporary; A_PARTIAL=1
+    else
+      ar_out_mode="$(stat -c '%a' "$ar_out" 2>/dev/null)"
+      [ -n "$ar_out_mode" ] || ar_out_mode="$(stat -f '%Lp' "$ar_out" 2>/dev/null)"
+      if ! info="$("$(dirname "$0")/orca-kit-clean" "$ar_clean_tmp" 2>&1)"; then
+        rm -f "$ar_clean_tmp"
+        A_FAIL="output cleaner failed: $info"; A_CLASS=temporary; A_PARTIAL=1
+      elif [ -z "$ar_out_mode" ] || ! chmod "$ar_out_mode" "$ar_clean_tmp" 2>/dev/null || ! mv -f "$ar_clean_tmp" "$ar_out"; then
+        rm -f "$ar_clean_tmp"
+        A_FAIL="could not publish cleaned output"; A_CLASS=temporary; A_PARTIAL=1
+      fi
+    fi
+    if [ -z "$A_FAIL" ]; then
     bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"
     mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"
     A_HEADING="$(printf '%s\n' "$info" | sed -n 's/^heading=//p')"
@@ -635,6 +657,7 @@ attempt_run() {
     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
       A_PARTIAL=1; [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
       A_FAIL="${ar_perm_msg:-the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)}"
+    fi
     fi
   fi
   # Policy post-check: only for ds-flash builds without --allow-existing, regardless
@@ -789,7 +812,7 @@ if [ -z "$fbl" ]; then
       "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
       "$r owner reviews $rel and continues the pipeline" "done"
-    [ -n "$id" ] && round_mark "$log" "$a"
+    [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$a"
     [ -n "$bu_s" ] && block_clear "$a"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
@@ -857,7 +880,14 @@ while [ "$i" -lt "${#models[@]}" ]; do
     [ "$i" -lt "${#models[@]}" ] || park_die "$m" "every remaining model in the fallback list is pool-blocked (until $(iso_utc "$bu_loop"))"
     continue
   fi
-  tmp="$KIT_HOME/runs/$(date +%Y%m%d-%H%M%S)-$$-$i.out"
+  # Stage beside the destination so a worker running as another account can write it.
+  tmp="$(umask 077; mktemp "${outabs}.worker.XXXXXX" 2>/dev/null)"
+  delegate_tmp="$tmp"
+  if [ -z "$tmp" ]; then
+    echo "✗ cannot stage worker output beside $rel: directory is not writable or does not support temporary files" >&2
+    park_die "$m" "unsupported directory access for shared output staging"
+  fi
+  rm -f "$tmp" || park_die "$m" "unsupported directory access for shared output staging"
   tries=0
   while :; do
     tries=$((tries + 1))
@@ -872,7 +902,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && round_mark "$log" "$m"
+      [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$m"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"
