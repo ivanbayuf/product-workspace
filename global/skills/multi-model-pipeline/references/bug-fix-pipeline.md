@@ -34,7 +34,7 @@ Worker reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes outpu
 
 ## Stage 5: Review (every fix, light ones included)
 
-Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, picked by `--tier` from the fix's size with `--review-of <author>` (light fixes: a cheap model chained in the fix call, e.g. `critique <diff> --only ds-flash --role dev`). UI: user Design QA is the real review. ★: review, then user approval.
+Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, picked by the profile-aware `--tier` for the fix's size with `--review-of <author>`. A `gem-app` Dev code review is allowed only when the diff and required context are attached with `--in`, and its family differs from the author. UI: user Design QA is the real review. ★: review, then user approval.
 
 Reviewer fails any pass without pasted verification output (`[BLOCKING]`). Rounds, `[FOLLOW-UP]` to-dos, and escalations follow SKILL.md Tools (critique).
 

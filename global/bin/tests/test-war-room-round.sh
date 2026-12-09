@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline test for war-room-round: stub models via DELEGATE_TEST_RUN, no network.
 set -u
+export ORCA_KIT_PROFILE=legacy  # existing war-room fixtures exercise legacy aliases
 WT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
 PASS=0; FAIL=0

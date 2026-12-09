@@ -8,7 +8,8 @@ Read `~/code/product-workspace/global/bots/war-room.md` (this file) as the autho
 debater_a: claude (Sonnet)
 debater_b: agy-med
 deep_mode: debater_a = claude-opus, debater_b = agy-neon   # on "deep mode" / "Opus mode", off on "normal mode"
-synthesizer: luna-oc
+synthesizer: codex
+legacy_synthesizer: luna-oc
 ivan: challenger (his points are tested, not accepted; nobody judges)
 rounds: until Ivan says "solution"
 internal_answer_max_words: 600        # tell debaters; never re-ask or shorten if over
@@ -16,7 +17,7 @@ round_reply_words: 400-600
 solution_words: 700-900
 timeout_seconds: 60
 retry_before_fallback: 1
-fallbacks: claude -> agy-sonnet, claude-opus -> agy-opus, agy-med -> agy, agy-neon -> agy, luna-oc -> hy4-flash
+fallbacks: claude -> agy-sonnet, claude-opus -> agy-opus, agy-med -> agy, agy-neon -> agy, codex -> claude, luna-oc -> hy4-flash
 ```
 
 All models in settings are paid. If a free model is ever swapped in, no interview or raw research data may be used.

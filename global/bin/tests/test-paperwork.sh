@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline tests for PIPE-067/068/069: delegate summary block + READ FULL, critique READ FULL, swarm, review-round, notion-md.
 set -u
+export ORCA_KIT_PROFILE=legacy  # existing paperwork fixtures use legacy critics and fixers
 WT="$(cd "$(dirname "$0")/../../.." && pwd)"; BIN="$WT/global/bin"
 SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
 PASS=0; FAIL=0
@@ -47,7 +48,7 @@ echo critfail > "$SB/plan/hy4-flash"
 o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
 has "fail -> READ FULL: yes" "READ FULL: yes (blocking issues)" "$o"
 o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 --swap gem-app 2>&1)"
-has "critique refuses gem-app" "skip critic gem-app" "$o"
+has "critique refuses gem-app for UX" "gem-app is only available for Dev critiques" "$o"
 
 echo "swarm"
 rm -f "$SB/plan/"*; echo fail > "$SB/plan/glm-flash"

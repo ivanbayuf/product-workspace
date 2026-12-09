@@ -11,9 +11,14 @@ warn() { printf "  ! %s\n" "$*"; }
 issues=0
 
 echo "Tools"
-for t in git node perl orca-kit-clean "$ORCA_BIN" claude codex opencode agy rtk graphify; do
+tools="git node perl orca-kit-clean $ORCA_BIN claude codex agy rtk graphify"
+[ "$MODEL_PROFILE" = legacy ] && tools="$tools opencode"
+for t in $tools; do
   if command -v "$t" >/dev/null 2>&1; then ok "$t"; else bad "$t not found"; fi
 done
+if [ "$MODEL_PROFILE" = subscriptions ]; then
+  command -v gemini-app >/dev/null 2>&1 && ok "gemini-app (optional gem-app fallback)" || warn "gemini-app not found (optional gem-app fallback unavailable)"
+fi
 "$ORCA_BIN" status --json >/dev/null 2>&1 && ok "Orca running" || warn "Orca not running (open the app)"
 
 echo "Same setup as the other machine (PIPE-075; warns only, never installs)"
@@ -25,7 +30,9 @@ pin_check() { # <name> <pinned> <version command...>
   case "$have" in *"$pv"*) ok "$pn $pv" ;; *) warn "$pn is '${have:-unknown}', pinned $pv in models.env" ;; esac
 }
 pin_check rtk "${PIN_RTK:-}" rtk --version
-pin_check gemini-app-cli "${PIN_GEMINI_APP_CLI:-}" gemini-app --version
+if [ "$MODEL_PROFILE" = legacy ]; then
+  pin_check gemini-app-cli "${PIN_GEMINI_APP_CLI:-}" gemini-app --version
+fi
 pin_check graphify "${PIN_GRAPHIFY:-}" graphify --version
 dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done  # called via ~/.local/bin
 if sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; then ok "worker skills linked to global/skills-vendor"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
@@ -108,29 +115,31 @@ case "$nm_state" in
   direct) ok "notion MCP uses direct binary (not npx)" ;;
 esac
 
-echo "Keys (names only)"
-for k in OPENCODE_API_KEY; do
-  eval "v=\${$k}"; [ -n "$v" ] && ok "$k set" || bad "$k missing in $KIT_HOME/keys.env"
-done
+if [ "$MODEL_PROFILE" = legacy ]; then
+  echo "Keys (names only)"
+  for k in OPENCODE_API_KEY; do
+    eval "v=\${$k}"; [ -n "$v" ] && ok "$k set" || bad "$k missing in $KIT_HOME/keys.env"
+  done
 
-echo "OpenCode Go model IDs"
-if [ -n "$OPENCODE_API_KEY" ] && command -v curl >/dev/null; then
-  list="$(curl -fsS https://opencode.ai/zen/go/v1/models -H "Authorization: Bearer $OPENCODE_API_KEY" 2>/dev/null)"
-  if [ -n "$list" ]; then
-    for m in "$M_DS_FLASH" "${M_HY4_FLASH:-opencode-go/hy4-flash}" "$M_GLM_FLASH" "$M_GLM" "$M_LUNA" "opencode-go/$CODEX_DS_MODEL" "opencode-go/$CODEX_GLM_MODEL"; do
-      id="${m#opencode-go/}"
-      echo "$list" | grep -q "\"$id\"" && ok "$id" || bad "$id not offered: run 'opencode models' and fix models.env"
-    done
-  else warn "couldn't fetch the model list (key or network)"; fi
+  echo "OpenCode Go model IDs"
+  if [ -n "$OPENCODE_API_KEY" ] && command -v curl >/dev/null; then
+    list="$(curl -fsS https://opencode.ai/zen/go/v1/models -H "Authorization: Bearer $OPENCODE_API_KEY" 2>/dev/null)"
+    if [ -n "$list" ]; then
+      for m in "$M_DS_FLASH" "${M_HY4_FLASH:-opencode-go/hy4-flash}" "$M_GLM_FLASH" "$M_GLM" "$M_LUNA" "opencode-go/$CODEX_DS_MODEL" "opencode-go/$CODEX_GLM_MODEL"; do
+        id="${m#opencode-go/}"
+        echo "$list" | grep -q "\"$id\"" && ok "$id" || bad "$id not offered: run 'opencode models' and fix models.env"
+      done
+    else warn "couldn't fetch the model list (key or network)"; fi
+  fi
+
+  echo "Codex profiles"
+  cfg="$HOME/.codex/config.toml"
+  for p in mimo ds-flash glm-flash; do
+    [ -f "$HOME/.codex/$p.config.toml" ] && ok "profile $p" || bad "profile $p missing: $HOME/.codex/$p.config.toml"
+  done
+  grep -q "^\[profiles\." "$cfg" 2>/dev/null && bad "config.toml still has old [profiles.*] tables (newer Codex refuses them)"
+  grep -q 'wire_api = "chat"' "$cfg" 2>/dev/null && bad 'config.toml has wire_api = "chat" (newer Codex needs "responses")'
 fi
-
-echo "Codex profiles"
-cfg="$HOME/.codex/config.toml"
-for p in mimo ds-flash glm-flash; do
-  [ -f "$HOME/.codex/$p.config.toml" ] && ok "profile $p" || bad "profile $p missing: $HOME/.codex/$p.config.toml"
-done
-grep -q "^\[profiles\." "$cfg" 2>/dev/null && bad "config.toml still has old [profiles.*] tables (newer Codex refuses them)"
-grep -q 'wire_api = "chat"' "$cfg" 2>/dev/null && bad 'config.toml has wire_api = "chat" (newer Codex needs "responses")'
 
 echo "Process docs"
 root="$(repo_root)"
@@ -188,13 +197,15 @@ fi
 if [ "$live" -eq 1 ]; then
   echo "Live checks (a few tokens each)"
   try() { name="$1"; shift; out="$("$@" 2>&1 | tail -n 5)"; echo "$out" | grep -qi "OK" && ok "$name" || bad "$name: $(echo "$out" | tail -n 1)"; }
-  try "codex"           codex exec --sandbox read-only "Reply with exactly: OK"
-  try "codex ds-flash"  codex exec --sandbox read-only --profile ds-flash "Reply with exactly: OK"
-  try "codex glm-flash" codex exec --sandbox read-only --profile glm-flash "Reply with exactly: OK"
-  try "codex mimo"      codex exec --sandbox read-only --profile mimo "Reply with exactly: OK"
-  for m in "$M_DS_FLASH" "$M_GLM_FLASH"; do
-    try "opencode $m" opencode run --model "$m" "Reply with exactly: OK"
-  done
+  try "codex" codex exec --sandbox read-only "Reply with exactly: OK"
+  if [ "$MODEL_PROFILE" = legacy ]; then
+    try "codex ds-flash"  codex exec --sandbox read-only --profile ds-flash "Reply with exactly: OK"
+    try "codex glm-flash" codex exec --sandbox read-only --profile glm-flash "Reply with exactly: OK"
+    try "codex mimo"      codex exec --sandbox read-only --profile mimo "Reply with exactly: OK"
+    for m in "$M_DS_FLASH" "$M_GLM_FLASH"; do
+      try "opencode $m" opencode run --model "$m" "Reply with exactly: OK"
+    done
+  fi
   try "agy" agy --print "Reply with exactly: OK"
   try "claude" claude --model "$CLAUDE_MODEL" -p "Reply with exactly: OK"
 fi

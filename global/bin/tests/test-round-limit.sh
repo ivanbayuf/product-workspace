@@ -3,6 +3,7 @@
 # No model calls: DELEGATE_TEST_RUN points both tools at a stub. Everything lives in .scratch/ inside the worktree.
 # Run: bash global/bin/tests/test-round-limit.sh
 set -u
+export ORCA_KIT_PROFILE=legacy  # existing round-limit fixtures use specialist aliases
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WT="$(cd "$HERE/../../.." && pwd)"
 BIN="$WT/global/bin"
@@ -120,6 +121,18 @@ ck "claude limited directly" 10 "$(work claude T13)"
 rm -f "$SB/kit/model-blocks.env"
 fb glm-flash T13 claude >/dev/null
 has "limited fallback skipped" "skipping claude (round limit" "$(cat "$SB/o")"
+
+echo "case 14: subscription profile excludes Go aliases; legacy switch restores routes"
+profile_probe() { env -u ORCA_KIT_HOME -u MODEL_PROFILE ORCA_KIT_PROFILE="${1:-subscriptions}" KIT_HOME="$SB/kit" bash -c '. "$1"; printf "%s|%s|%s|%s|%s" "$MODEL_PROFILE" "$(profile_allows_alias ds-flash; echo $?)" "$TIER_CHEAP_NEWCODE_READ" "$TIER_CHEAP_NEWCODE_EDIT" "$(family codex):$(family luna-oc)"' _ "$BIN/orca-kit-lib.sh"; }
+profile_sub="$(profile_probe subscriptions)"
+profile_legacy="$(profile_probe legacy)"
+ck "default profile excludes Go aliases and keeps Codex routes" "subscriptions|1|codex agy claude|codex claude agy|gpt:gpt" "$profile_sub"
+ck "legacy switch restores Go aliases and old code routes" "legacy|0|glm-flash hy4-flash agy|ds-flash glm-flash agy|gpt:gpt" "$profile_legacy"
+
+echo "case 15: --review-of removes same-family aliases through another provider"
+same_family_out="$( ( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/kit" DELEGATE_TEST_RUN="$SB/stub.sh" STUB_PLAN="$SB/plan" DELEGATE_TIMEOUT=10 "$BIN/delegate" codex "review" --out docs/dev/same-family.md --task T15 --review-of luna-oc ) 2>&1 )"; same_family_st=$?
+ck "cross-provider same-family chain is refused" 1 "$same_family_st"
+has "refusal identifies the shared family" "every model in the chain is the author's family (gpt)" "$same_family_out"
 
 echo; echo "pass: $PASS  fail: $FAIL"
 [ "$FAIL" -eq 0 ]
