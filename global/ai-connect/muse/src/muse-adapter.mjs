@@ -275,8 +275,9 @@ export async function runMusePrompt({
     );
   }
 
-  if (!deps && process.platform !== 'darwin') {
-    throw new MuseAdapterError('HOST_DISABLED', 'Muse live access is limited to Orca on macOS in Phase 1.', 78);
+  if (!deps && !(process.platform === 'linux' && env.MUSE_GATEWAY_OWNER === '1' &&
+      !env.MUSE_GATEWAY_SSH && String(env.MUSE_CREDENTIALS_DIR ?? '').trim())) {
+    throw new MuseAdapterError('HOST_DISABLED', 'Muse live access requires the configured credential owner.', 78);
   }
 
   const trimmedPrompt = String(prompt ?? '').trim();
@@ -288,6 +289,9 @@ export async function runMusePrompt({
 
   const timeoutMs = parseTimeoutMs(timeoutSec);
   const resolvedCredDir = resolveCredentialsDir({ credDir, env });
+  if (!deps && resolvedCredDir !== path.join(os.homedir(), '.local', 'state', 'muse-gateway')) {
+    throw new MuseAdapterError('INVALID_CONFIG', 'Use the gateway owner state directory.', 78);
+  }
   const resolvedLockDir = deps && lockDir ? lockDir : resolveLockDir();
   const startedAt = Date.now();
   const controller = new AbortController();
@@ -320,6 +324,9 @@ export async function runMusePrompt({
       lock = await acquireHostLock({ lockDir: resolvedLockDir });
       check();
       if (!deps?.skipPermCheck) await assertCredentialPermissions(resolvedCredDir);
+      if (!deps && await fs.realpath(resolvedCredDir) !== resolvedCredDir) {
+        throw new MuseAdapterError('INSECURE_CREDENTIALS_PERMISSIONS', 'The gateway state path must not be aliased.', 78);
+      }
       check();
       const runtime = deps || (await loadDefaultMuseRuntime());
       check();
