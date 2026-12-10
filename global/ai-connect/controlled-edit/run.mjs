@@ -16,7 +16,7 @@ const exec = promisify(execFile);
 const lockTool = fileURLToPath(new URL('../../scripts/tasklock.py', import.meta.url));
 const [, , delegate, rootArg, out, task, promptFile, testArg, fileList, seconds, patchFile, approval] = process.argv;
 const timeout = Number(seconds);
-const editor = 'gem-app';
+const editor = process.env.CONTROLLED_EDITOR_ALIAS || 'gem-app';
 const reviewer = process.env.CONTROLLED_REVIEWER_ALIAS;
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const encode = (document) => JSON.stringify(document, null, 2) + '\n';
@@ -32,6 +32,7 @@ async function readText(file) {
 
 async function run() {
   if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('Expected a positive timeout.');
+  if (!['gem-app', 'muse-app'].includes(editor)) throw new Error('Select an eligible controlled consumer editor.');
   if (!['claude', 'codex', 'agy-sonnet'].includes(reviewer)) throw new Error('Select an eligible independent native reviewer.');
   const root = await fs.realpath(rootArg);
   const { branch } = await assertIsolatedWorktree(root);
@@ -63,6 +64,10 @@ async function run() {
   };
   const prompt = await readText(promptFile);
   const policy = (text) => enforceEditProviderPolicy({
+    provider: editor,
+    usageScope: process.env.MUSE_USAGE_SCOPE,
+    noThirdPartyData: process.env.MUSE_NO_THIRD_PARTY_DATA,
+    sensitive: process.env.MUSE_SENSITIVE_DATA === '1',
     authorizedFiles: files, prompt: text, fileContents: contents,
   });
   policy(prompt);
@@ -105,6 +110,7 @@ async function run() {
       const model = success?.match(/\[model: ([^\]]+)\]$/)?.[1];
       const expected = {
         'gem-app': /^gemini app \(/,
+        'muse-app': /^Muse consumer \(model and quota unverified\)$/,
         codex: /^codex \(gpt-[a-z0-9.-]+\)$/i,
         claude: /^claude (?:claude-)?(?:sonnet|opus|haiku)[a-z0-9.-]*$/i,
         'agy-sonnet': /^antigravity \(claude-sonnet-5-5-medium\)$/,
@@ -157,7 +163,7 @@ async function run() {
       try {
         const info = await handle.stat();
         if (!info.isFile() || info.nlink !== 1) throw new Error('Task log is not a regular file.');
-        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · gem-app · controlled edit\n- Did: Applied approved patch ${approval} to base ${base}.\n- Found: Isolated Node tests and independent ${reviewModel} review passed.\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
+        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${editor} · controlled edit\n- Did: Applied approved patch ${approval} to base ${base}.\n- Found: Isolated Node tests and independent ${reviewModel} review passed.\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
       } finally { await handle.close(); }
     } catch (error) {
       try {

@@ -1,12 +1,18 @@
 # Controlled consumer edits
 
-Gemini can propose structured edits with `delegate --edit` when the operator opts in with
-`CONSUMER_EDIT_ENABLED=1`. Muse stays read-only. ChatGPT SIWC stays disabled. Native edits and
-both model profiles use their existing routes.
+Gemini (`gem-app`) and Muse (`muse-app`) can propose structured edits (controlled code writing
+and bug fixing) with `delegate --edit` when the operator opts in with `CONSUMER_EDIT_ENABLED=1`.
+Muse additionally requires `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`
+(explicit personal, non-commercial use and caller attestation of no unauthorized third-party or
+proprietary data; `MUSE_SENSITIVE_DATA=1` is rejected at preflight; Hermes remains the sole Muse
+credential owner). ChatGPT SIWC stays disabled. Native edits and both model profiles use their
+existing routes. Note: Apache 2.0 licensing on the vendored Muse client code is separate from
+Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](https://gadgets.muse.ai/sdk-terms).
 
 1. Start with a clean linked worktree. Select the tracked files and an existing Node test file.
    Call `delegate gem-app "<task>" --edit --edit-files file.mjs --edit-test file.test.mjs
-   --task TASK-ID --out /private/path/proposal.json`.
+   --task TASK-ID --out /private/path/proposal.json` (or `delegate muse-app ...` with
+   `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`).
 2. Inspect the proposal and its exact before/after content. After the user approves the proposal
    and base commit, repeat the call with a new external `--out` and add `--edit-patch <proposal.json>
    --edit-approve <approved SHA-256>`. An orchestrator must wait for the user's approval.
@@ -14,10 +20,13 @@ both model profiles use their existing routes.
    environment. The only test runner in this release is Node's built-in runner. Linux needs
    Bubblewrap with unprivileged user namespaces. macOS needs `sandbox-exec`. The step fails
    if the sandbox or tests fail.
-4. An independent `delegate --review-of gem-app` call must pass before writes to the real
+4. An independent `delegate --review-of <editor>` call must pass before writes to the real
    checkout. The operator can pin `CONSUMER_EDIT_REVIEWER` to `claude` (default), `codex`, or
-   `agy-sonnet` when it is routed to verified Claude Sonnet. This review runs with no fallback.
-   A new proposal requires a new approval after any rejection or base change.
+   `agy-sonnet` when it is routed to verified Claude Sonnet. Muse cannot serve as a formal G6
+   reviewer (`--review-of` / `critique` / `CONSUMER_EDIT_REVIEWER`) until its model identity is
+   verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>` for
+   non-blocking advisory code review. This review runs with no fallback. A new proposal requires
+   a new approval after any rejection or base change.
 
 This path supports existing UTF-8 files in clean linked worktrees. It rejects symlinks and
 submodules, explicit capabilities and fallbacks, and critical work. The proposal and result
