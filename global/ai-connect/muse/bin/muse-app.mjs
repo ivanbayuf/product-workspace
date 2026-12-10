@@ -72,7 +72,7 @@ try {
       throw new MuseAdapterError('WORKER_REFUSED', 'Muse could not complete the request.');
     }
     if (args.pipelineOutput && !/(?:^|\n)===END===\s*$/.test(text)) {
-      throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Muse response omitted its completion marker.');
+      throw new MuseAdapterError('MISSING_COMPLETION_MARKER', 'Muse response omitted its completion marker.');
     }
   };
   const options = { prompt, taskTier: args.taskTier, usageScope: args.usageScope, sensitive: args.sensitive };
