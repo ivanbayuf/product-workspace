@@ -23,3 +23,11 @@
 - Decided: —
 - Next: Ivan reviews and approves merge.
 - Status: in review
+
+## 2026-12-10 · dev · Codex · post-merge deployment verification
+- Read: PR #105 merge commit `9249c8f107aa32bac771d25c8f9df6d4e3061435`; Hermes and Orca deployed checkouts; Muse guardrails and gateway target.
+- Did: Hermes auto-pull received the merge first; Orca main checkout synced second. Both hosts verified at the merge commit.
+- Found: Both hosts pass syntax checks and suites 12/12 adapter, 4/4 Phase 3, 3/3 sandbox. Gateway SSH target, owner-only 0700 launcher, explicit personal opt-ins, third-party attestation, sensitive-data blocks, and controlled-edit opt-in verified. Gateway SHA-256 baseline: `b7e02e34c8d7bba1a0adb606e78394612e771dbd7c5919985eead8c948649d67`.
+- Decided: Phase 3 complete; no Phase 4 or 5 work started.
+- Next: Ivan approval before Phase 4 or Phase 5.
+- Status: done
