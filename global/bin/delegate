@@ -433,6 +433,7 @@ case " $a $fbl " in
     if [ "$advisory_review" -eq 1 ]; then
       muse_hdr="Perform a read-only, non-blocking advisory code review for this personal, non-commercial request using only the text below. This is advisory feedback only (not a formal G6 cross-family review). Do not invent facts or claim tool/file access. Structure findings clearly with severity (note/suggestion/risk) and end with ===END=== on success or ===FAILED=== if the evidence is insufficient."
     fi
+    muse_hdr="$muse_hdr Put the marker on its own final line, even when the request specifies an exact answer. Exact-answer constraints apply to the answer above the marker."
     ( umask 077; printf '%s\n\n%s\n\n%s\n' "$muse_hdr" "$instr" "${body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
     if [ "$controlled_edit" -eq 0 ]; then
       _muse_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"

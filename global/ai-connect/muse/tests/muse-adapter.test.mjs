@@ -337,22 +337,27 @@ test('gateway transports prompts through stdin after local usage checks', async 
   await fs.writeFile(path.join(dir, 'ssh'),
     '#!/bin/sh\nprintf "%s\\n" "$@" >&2\ncat\n', { mode: 0o700 });
   const cli = fileURLToPath(new URL('../bin/muse-app.mjs', import.meta.url));
-  const invoke = (scope, host = 'private-vps', ...flags) => spawnSync(process.execPath, [cli, '--usage', scope, ...flags],
-    { input: 'Synthetic message.', encoding: 'utf8', timeout: 3000,
-      env: { PATH: `${dir}:${process.env.PATH}`, MUSE_APP_ENABLED: '1', MUSE_GATEWAY_SSH: host } });
+  const invoke = (scope, { host = 'private-vps', flags = [], input = 'Synthetic message.' } = {}) =>
+    spawnSync(process.execPath, [cli, '--usage', scope, ...flags],
+      { input, encoding: 'utf8', timeout: 3000,
+        env: { PATH: `${dir}:${process.env.PATH}`, MUSE_APP_ENABLED: '1', MUSE_GATEWAY_SSH: host } });
   const passed = invoke('personal');
   assert.equal(passed.status, 0);
   assert.equal(passed.stdout, 'Synthetic message.');
   assert.equal(invoke('commercial').status, 77);
-  const incomplete = invoke('personal', 'private-vps', '--pipeline-output');
+  const incomplete = invoke('personal', { flags: ['--pipeline-output'] });
   assert.equal(incomplete.status, 1);
   assert.equal(incomplete.stdout, '');
-  assert.match(incomplete.stderr, /INCOMPLETE_RESPONSE/);
-  const malformed = invoke('personal', 'private-vps', '--json');
+  assert.match(incomplete.stderr, /\[muse-app:MISSING_COMPLETION_MARKER\]/);
+  assert.doesNotMatch(incomplete.stderr, /Synthetic message/);
+  const complete = invoke('personal', { flags: ['--pipeline-output'], input: 'ok\n===END===\n' });
+  assert.equal(complete.status, 0);
+  assert.equal(complete.stdout, 'ok\n===END===');
+  const malformed = invoke('personal', { flags: ['--json'] });
   assert.equal(malformed.stdout, '');
   assert.match(malformed.stderr, /INCOMPLETE_RESPONSE/);
   assert.doesNotMatch(malformed.stderr, /Synthetic message/);
-  assert.equal(invoke('personal', '-oProxyCommand=something').status, 2);
+  assert.equal(invoke('personal', { host: '-oProxyCommand=something' }).status, 2);
 });
 
 test('direct Muse is disabled without a configured Linux credential owner', async () => {
@@ -417,6 +422,13 @@ test('gateway preserves anchored sanitized error classifications and numeric exi
       stderr: '[muse-app:INCOMPLETE_RESPONSE] Muse request failed. See the status code.',
       exit: 1,
       expectCode: 'INCOMPLETE_RESPONSE',
+      expectExit: 1,
+    },
+    {
+      name: 'anchored response without a marker preserves MISSING_COMPLETION_MARKER',
+      stderr: '[muse-app:MISSING_COMPLETION_MARKER] Muse request failed. See the status code.',
+      exit: 1,
+      expectCode: 'MISSING_COMPLETION_MARKER',
       expectExit: 1,
     },
     {
