@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { enforcePermittedUsage, isMuseEnabled, parseTimeoutMs, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
+import { enforcePermittedUsage, isMuseEnabled, normalizeMuseExitCode, parseGatewayStderrCode, parseTimeoutMs, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
 
 function parseArgs(argv) {
   const out = {
@@ -94,12 +94,16 @@ try {
         '-oPermitLocalCommand=no', '-oControlMaster=no', '-oControlPath=none',
         '-oServerAliveInterval=5', '-oServerAliveCountMax=2', '--', gateway, ...command], {
         signal: controller.signal, timeout: timeout + 8000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024,
-      }, (error, stdout) => {
+      }, (error, stdout, stderr) => {
         if (!error) resolve(stdout);
         else if (controller.signal.aborted) reject(new MuseAdapterError('CANCELLED', 'Gateway call cancelled.', 130));
         else if (error.code === 124 || error.killed) reject(new MuseAdapterError('TIMEOUT', 'Gateway deadline exceeded.', 124));
         else if (error.code === 255 || error.code === 'ENOENT') reject(new MuseAdapterError('GATEWAY_UNAVAILABLE', 'SSH failed.', 78));
-        else reject(new MuseAdapterError('GATEWAY_FAILED', 'Gateway call failed.', 1));
+        else {
+          const numericExit = normalizeMuseExitCode(error.code, 1);
+          const gatewayCode = parseGatewayStderrCode(stderr) || 'GATEWAY_FAILED';
+          reject(new MuseAdapterError(gatewayCode, 'Gateway call failed.', numericExit));
+        }
       });
       child.stdin.on('error', () => {});
       child.stdin.end(prompt);

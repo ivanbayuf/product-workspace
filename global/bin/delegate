@@ -7,7 +7,8 @@
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
 #   agy, agy-med, agy-neon, and agy-sonnet are allowed on --edit or read; agy-opus may --edit only on ★ steps (--star);
-#   gem-app proposes controlled patches only with --edit --edit-files and --edit-test, when enabled.
+#   gem-app and muse-app propose controlled patches only with --edit --edit-files and --edit-test, when enabled;
+#   muse-app also supports read-only, non-blocking --advisory-review (explicitly non-G6) on personal, non-sensitive inputs.
 #   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds
 #   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
 #   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
@@ -37,7 +38,7 @@
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -62,7 +63,7 @@ instr="$1"; shift || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
-review_of=""; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
+review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
 edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -72,6 +73,7 @@ while [ $# -gt 0 ]; do
     --in)        [ $# -ge 2 ] || die "$1 requires a value"; ins="$ins $2"; ins_nl="${ins_nl:+$ins_nl
 }$2"; shift 2 ;;
     --edit)      mode=edit; shift ;;
+    --advisory-review) advisory_review=1; shift ;;
     --edit-files) [ $# -ge 2 ] || usage; edit_files="$2"; shift 2 ;;
     --edit-test) [ $# -ge 2 ] || usage; edit_test="$2"; shift 2 ;;
     --edit-patch) [ $# -ge 2 ] || usage; edit_patch="$2"; shift 2 ;;
@@ -111,11 +113,25 @@ if [ -n "$tier" ]; then
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
-  [ "${CONSUMER_EDIT_ENABLED:-0}" = 1 ] && [ "${GEM_APP_OFF:-0}" != 1 ] ||
+  [ "${CONSUMER_EDIT_ENABLED:-0}" = 1 ] ||
     die "Controlled consumer editing is disabled"
-  [ "$a" = gem-app ] && [ "$mode" = edit ] && [ -z "$tier$fbl$review_of$ins_nl${skl:-}" ] &&
-    [ "$star$web$notion$figma$allow_existing$no_guard$force_round" = 0000000 ] ||
-    die "Controlled edits require explicit gem-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
+  case "$a" in
+    gem-app)
+      [ "${GEM_APP_OFF:-0}" != 1 ] || die "Controlled consumer editing is disabled"
+      ;;
+    muse-app)
+      [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] ||
+        die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
+      [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
+        die "Muse controlled edits require MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1"
+      ;;
+    *)
+      die "Controlled edits require explicit gem-app or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
+      ;;
+  esac
+  [ "$mode" = edit ] && [ -z "$tier$fbl$review_of$ins_nl${skl:-}" ] &&
+    [ "$advisory_review$star$web$notion$figma$allow_existing$no_guard$force_round" = 00000000 ] ||
+    die "Controlled edits require explicit gem-app or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
   [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
     die "Controlled edits require --task, --edit-files and --edit-test"
@@ -131,19 +147,26 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
       die "Controlled review requires a verified Claude model for agy-sonnet" ;;
     *) die "Controlled review requires claude, codex or verified agy-sonnet" ;;
   esac
-  [ "$(family "$controlled_reviewer")" != "$(family gem-app)" ] &&
+  [ "$(family "$controlled_reviewer")" != "$(family "$a")" ] &&
     profile_allows_alias "$controlled_reviewer" || die "Independent reviewer is unavailable"
   controlled_edit=1
 fi
-case " $a $fbl $review_of " in
+case " $a $fbl " in
   *" muse-app "*)
-    [ -z "$review_of" ] || die "Muse cannot participate in reviews until its model family is verified"
-    [ "$mode" = read ] && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] ||
-      die "Muse supports only non-critical read-only requests without web or MCP tools"
-    [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] ||
-      die "Muse requires MUSE_APP_ENABLED=1 and explicit MUSE_USAGE_SCOPE=personal for non-commercial inputs"
+    [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"
+    [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
+    { [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] ||
+      die "Muse supports only non-critical read-only, advisory review, or controlled-edit requests without web or MCP tools"
+    [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
+      die "Muse requires MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1 for non-commercial inputs"
     ;;
 esac
+if [ "$advisory_review" -eq 1 ]; then
+  [ "$a" = muse-app ] && [ "$mode" = read ] && [ "$controlled_edit" -eq 0 ] &&
+    [ -z "$tier$fbl$review_of${skl:-}" ] && [ -n "$ins_nl" ] &&
+    [ "$star$web$notion$figma" = 0000 ] ||
+    die "--advisory-review requires explicit read-only muse-app with --in files and no --review-of, --edit, --star, --web, --notion, --figma, --tier, or --fallback"
+fi
 # --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
 if [ -n "$review_of" ]; then
   fam="$(family "$review_of")"; keep=""
@@ -181,7 +204,7 @@ for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'";
 if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     case "$mchk" in
-      gem-app)
+      gem-app|muse-app)
         [ "$controlled_edit" -eq 1 ] && continue
         die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
       agy-opus)
@@ -406,7 +429,39 @@ muse_pf=""
 case " $a $fbl " in
   *" muse-app "*)
     muse_pf="$pf.muse"
-    ( umask 077; printf '%s\n\n%s\n\n%s\n'       "Answer this personal, non-commercial request using only the text below. You have no tools or file access. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."       "$instr" "${body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
+    muse_hdr="Answer this personal, non-commercial request using only the text below. You have no tools or file access. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+    if [ "$advisory_review" -eq 1 ]; then
+      muse_hdr="Perform a read-only, non-blocking advisory code review for this personal, non-commercial request using only the text below. This is advisory feedback only (not a formal G6 cross-family review). Do not invent facts or claim tool/file access. Structure findings clearly with severity (note/suggestion/risk) and end with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+    fi
+    ( umask 077; printf '%s\n\n%s\n\n%s\n' "$muse_hdr" "$instr" "${body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
+    if [ "$controlled_edit" -eq 0 ]; then
+      _muse_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+      _muse_policy="$(dirname "$_muse_self")/../ai-connect/controlled-edit/provider-policy.mjs"
+      if ! MUSE_POLICY_MOD="$_muse_policy" MUSE_POLICY_FILES="$ins_nl" MUSE_POLICY_FILE="$muse_pf" node --input-type=module -e '
+        import fs from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const { enforceEditProviderPolicy } = await import(pathToFileURL(process.env.MUSE_POLICY_MOD).href);
+        const files = (process.env.MUSE_POLICY_FILES || "").split("\n").map((s) => s.trim()).filter(Boolean);
+        const text = fs.readFileSync(process.env.MUSE_POLICY_FILE, "utf8");
+        try {
+          enforceEditProviderPolicy({
+            provider: "muse-app",
+            usageScope: process.env.MUSE_USAGE_SCOPE,
+            noThirdPartyData: process.env.MUSE_NO_THIRD_PARTY_DATA,
+            sensitive: process.env.MUSE_SENSITIVE_DATA === "1",
+            taskTier: "standard",
+            authorizedFiles: files,
+            prompt: text,
+          });
+        } catch (err) {
+          console.error(err.message || String(err));
+          process.exit(1);
+        }
+      '; then
+        rm -f "$muse_pf"
+        die "Muse policy check rejected sensitive inputs or usage scope"
+      fi
+    fi
     ;;
 esac
 
@@ -602,7 +657,7 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$outabs" \
+  CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$outabs" \
     "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$edit_patch" "$edit_approval"
   status=$?
   rm -f "$prompt_input"
@@ -885,10 +940,10 @@ if [ -z "$fbl" ]; then
     echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
     summary_report "$outabs"
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
-      "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
+      "$( [ "$mode" = edit ] && echo "edited files; summary" || { [ "$advisory_review" -eq 1 ] && echo "wrote advisory review (non-G6)" || echo "wrote"; } ) → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
       "$r owner reviews $rel and continues the pipeline" "done"
-    [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$a"
+    [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a"
     [ -n "$bu_s" ] && block_clear "$a"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
@@ -994,6 +1049,17 @@ while [ "$i" -lt "${#models[@]}" ]; do
     if [ "$A_CLASS" = budget ]; then
       dispose_failed
       park_die "$m" "$A_FAIL"
+    fi
+
+    # Muse failures (quota, revocation, authorization, policy, or unknown provider/gateway errors)
+    # must fail closed immediately without automatic retry or fallback.
+    if [ "$m" = muse-app ]; then
+      dispose_failed
+      if [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] || [ "$A_ST" -eq 78 ] ||
+         printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|USAGE_POLICY_REJECTED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; then
+        park_die "$m" "Muse authorization, revocation, quota, or policy failure (stopped without retry or fallback): $A_FAIL"
+      fi
+      park_die "$m" "Muse provider or gateway failure (failed closed without retry or fallback): $A_FAIL"
     fi
 
     # gem-app warning signs (sign-in, terms, unusual activity): stop using it for 7 days and say so loudly.

@@ -27,6 +27,7 @@ const PROMPT_SECRET_BLOCK_PATTERNS = [
   { label: 'google_oauth_token', re: /\bya29\.[A-Za-z0-9._-]{12,}\b/ },
   { label: 'slack_token', re: /\bxox[baprs]-[A-Za-z0-9-]{12,}\b/ },
   { label: 'bearer_token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*\b/i },
+  { label: 'jwt_token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/ },
 ];
 
 export function redactMuseSecrets(input) {
@@ -35,6 +36,117 @@ export function redactMuseSecrets(input) {
     out = out.replace(re, '[REDACTED]');
   }
   return out;
+}
+
+export const ALLOWED_MUSE_ERROR_CODES = new Set([
+  'AUTH_FAILED',
+  'CANCELLED',
+  'CREDENTIALS_MISSING',
+  'EMPTY_PROMPT',
+  'GATEWAY_FAILED',
+  'GATEWAY_UNAVAILABLE',
+  'HOST_BUSY',
+  'HOST_DISABLED',
+  'INCOMPLETE_RESPONSE',
+  'INPUT_TOO_LARGE',
+  'INSECURE_CREDENTIALS_PERMISSIONS',
+  'INVALID_ARGS',
+  'INVALID_CONFIG',
+  'INVALID_INPUT',
+  'LATE_REFRESH',
+  'LOCK_UNAVAILABLE',
+  'PROVIDER_DISABLED',
+  'QUOTA_EXCEEDED',
+  'TIMEOUT',
+  'TOKEN_REVOKED',
+  'TRANSPORT_ERROR',
+  'USAGE_POLICY_REJECTED',
+  'WORKER_REFUSED',
+]);
+
+const GATEWAY_TEXT_ENVELOPE_RE = /^\[muse-app:([A-Z0-9_]+)\] Muse request failed\. See the status code\.$/;
+
+// High-priority stop codes that must never be silently overridden by another envelope.
+const GATEWAY_PRIORITY_STOP_CODES = [
+  'TOKEN_REVOKED',
+  'AUTH_FAILED',
+  'QUOTA_EXCEEDED',
+  'USAGE_POLICY_REJECTED',
+  'PROVIDER_DISABLED',
+  'HOST_DISABLED',
+  'CREDENTIALS_MISSING',
+  'INSECURE_CREDENTIALS_PERMISSIONS',
+];
+
+export function normalizeMuseExitCode(exitCode, fallback = 1) {
+  if (Number.isInteger(exitCode) && exitCode >= 1 && exitCode <= 254) return exitCode;
+  return Number.isInteger(fallback) && fallback >= 1 && fallback <= 254 ? fallback : 1;
+}
+
+/**
+ * Extract a sanitized Muse error code ONLY from an exact anchored muse-app error envelope
+ * emitted by the remote gateway. Untrusted SSH banners, MOTDs, or free-form stderr text
+ * are ignored. If multiple conflicting envelopes appear, never let a revocation, auth,
+ * quota, or policy failure be overridden; otherwise fail closed (null -> GATEWAY_FAILED).
+ */
+export function parseGatewayStderrCode(stderr) {
+  const lines = String(stderr ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const found = new Set();
+  for (const line of lines) {
+    const textMatch = line.match(GATEWAY_TEXT_ENVELOPE_RE);
+    if (textMatch && ALLOWED_MUSE_ERROR_CODES.has(textMatch[1])) {
+      found.add(textMatch[1]);
+      continue;
+    }
+    if (line.startsWith('{') && line.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(line);
+        if (
+          parsed &&
+          parsed.ok === false &&
+          parsed.provider === 'muse-app' &&
+          typeof parsed.code === 'string' &&
+          ALLOWED_MUSE_ERROR_CODES.has(parsed.code)
+        ) {
+          found.add(parsed.code);
+        }
+      } catch {
+        // Ignore non-JSON stderr lines.
+      }
+    }
+  }
+  if (found.size === 0) return null;
+  if (found.size === 1) return [...found][0];
+  for (const priorityCode of GATEWAY_PRIORITY_STOP_CODES) {
+    if (found.has(priorityCode)) return priorityCode;
+  }
+  return null;
+}
+
+/**
+ * Classify raw SDK transport exceptions inside the gateway owner into strict allowlisted
+ * error codes and exit codes without ever exposing raw error text or credentials.
+ */
+export function classifyMuseTransportError(error) {
+  const text = [error?.code, error?.message, error?.status, error?.statusCode]
+    .filter((v) => v !== undefined && v !== null && v !== '')
+    .join(' ');
+  if (/quota|rate[_ -]?limit|too many requests|\b429\b|usage[_ -]?limit|insufficient[_ -]?balance|limit[_ -]?reached/i.test(text)) {
+    return { code: 'QUOTA_EXCEEDED', exitCode: 1 };
+  }
+  if (/revok|token[_ -]?revoked/i.test(text)) {
+    return { code: 'TOKEN_REVOKED', exitCode: 77 };
+  }
+  if (/unauthori[sz]ed|forbidden|invalid[_ -]?token|token[_ -]?expired|auth[_ -]?fail|\b401\b|\b403\b/i.test(text)) {
+    return { code: 'AUTH_FAILED', exitCode: 77 };
+  }
+  if (/timed?\s*out|\btimeout\b|ETIMEDOUT|deadline/i.test(text)) {
+    return { code: 'TIMEOUT', exitCode: 124 };
+  }
+  if (/incomplete[_ -]?response|omitted its completion marker|unexpected end of json/i.test(text)) {
+    return { code: 'INCOMPLETE_RESPONSE', exitCode: 1 };
+  }
+  return { code: 'TRANSPORT_ERROR', exitCode: 1 };
 }
 
 export class MuseAdapterError extends Error {
@@ -429,7 +541,8 @@ export async function runMusePrompt({
     return await Promise.race([work, stopped]);
   } catch (error) {
     if (error instanceof MuseAdapterError) throw error;
-    throw new MuseAdapterError('TRANSPORT_ERROR', 'Muse transport failed.', 1);
+    const classified = classifyMuseTransportError(error);
+    throw new MuseAdapterError(classified.code, 'Muse transport failed.', classified.exitCode);
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', externalAbort);

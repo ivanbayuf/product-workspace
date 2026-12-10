@@ -360,3 +360,191 @@ test('direct Muse is disabled without a configured Linux credential owner', asyn
     prompt: 'Synthetic probe', usageScope: 'personal', env: { MUSE_APP_ENABLED: '1' },
   }), { code: 'HOST_DISABLED' });
 });
+
+test('gateway preserves anchored sanitized error classifications and numeric exit codes while rejecting untrusted stderr spoofing', async (t) => {
+  const dir = await mkTempDir('muse-ssh-diag-');
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(
+    path.join(dir, 'ssh'),
+    '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "$MOCK_SSH_STDERR" >&2\nexit "${MOCK_SSH_EXIT:-1}"\n',
+    { mode: 0o700 },
+  );
+  const cli = fileURLToPath(new URL('../bin/muse-app.mjs', import.meta.url));
+  const secretJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzZWNyZXQtdXNlciJ9.signature123456';
+  const promptBody = 'PRIVATE_PROMPT_SENTINEL_12345';
+
+  const runCase = (mockStderr, mockExit, extraFlags = []) => spawnSync(
+    process.execPath,
+    [cli, '--usage', 'personal', ...extraFlags],
+    {
+      input: promptBody,
+      encoding: 'utf8',
+      timeout: 3000,
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        MUSE_APP_ENABLED: '1',
+        MUSE_GATEWAY_SSH: 'private-vps',
+        MOCK_SSH_STDERR: mockStderr,
+        MOCK_SSH_EXIT: String(mockExit),
+      },
+    },
+  );
+
+  const cases = [
+    {
+      name: 'anchored text quota envelope after SSH warning preserves code and exit status',
+      stderr: `Warning: MOTD ${secretJwt} ${promptBody}\n[muse-app:QUOTA_EXCEEDED] Muse request failed. See the status code.`,
+      exit: 75,
+      expectCode: 'QUOTA_EXCEEDED',
+      expectExit: 75,
+    },
+    {
+      name: 'anchored JSON auth envelope preserves code and exit 77',
+      stderr: JSON.stringify({ ok: false, provider: 'muse-app', code: 'AUTH_FAILED', message: `accessToken=raw_secret ${secretJwt}` }),
+      exit: 77,
+      expectCode: 'AUTH_FAILED',
+      expectExit: 77,
+    },
+    {
+      name: 'anchored token revocation envelope preserves TOKEN_REVOKED and exit 77',
+      stderr: '[muse-app:TOKEN_REVOKED] Muse request failed. See the status code.',
+      exit: 77,
+      expectCode: 'TOKEN_REVOKED',
+      expectExit: 77,
+    },
+    {
+      name: 'anchored incomplete response envelope preserves INCOMPLETE_RESPONSE',
+      stderr: '[muse-app:INCOMPLETE_RESPONSE] Muse request failed. See the status code.',
+      exit: 1,
+      expectCode: 'INCOMPLETE_RESPONSE',
+      expectExit: 1,
+    },
+    {
+      name: 'anchored host busy envelope preserves HOST_BUSY and exit 75',
+      stderr: '[muse-app:HOST_BUSY] Muse request failed. See the status code.',
+      exit: 75,
+      expectCode: 'HOST_BUSY',
+      expectExit: 75,
+    },
+    {
+      name: 'local timeout exit 124 cannot be overridden by remote stderr envelope',
+      stderr: '[muse-app:HOST_BUSY] Muse request failed. See the status code.',
+      exit: 124,
+      expectCode: 'TIMEOUT',
+      expectExit: 124,
+    },
+    {
+      name: 'local SSH transport exit 255 cannot be overridden by remote stderr envelope',
+      stderr: '[muse-app:QUOTA_EXCEEDED] Muse request failed. See the status code.',
+      exit: 255,
+      expectCode: 'GATEWAY_UNAVAILABLE',
+      expectExit: 78,
+    },
+    {
+      name: 'untrusted free-form stderr mentioning quota/401/timeout cannot override GATEWAY_FAILED',
+      stderr: `SSH banner: 429 quota exceeded 401 unauthorized timeout ${secretJwt} ${promptBody}`,
+      exit: 42,
+      expectCode: 'GATEWAY_FAILED',
+      expectExit: 42,
+    },
+    {
+      name: 'unanchored spoofed tag or JSON without provider=muse-app cannot override GATEWAY_FAILED',
+      stderr: `spoof [muse-app:HOST_BUSY] extra\n${JSON.stringify({ ok: false, provider: 'other', code: 'QUOTA_EXCEEDED' })}`,
+      exit: 19,
+      expectCode: 'GATEWAY_FAILED',
+      expectExit: 19,
+    },
+    {
+      name: 'unallowlisted code inside anchored envelope is rejected to GATEWAY_FAILED',
+      stderr: `[muse-app:INJECTED_CUSTOM_CODE] Muse request failed. See the status code.`,
+      exit: 23,
+      expectCode: 'GATEWAY_FAILED',
+      expectExit: 23,
+    },
+    {
+      name: 'conflicting envelopes cannot let HOST_BUSY override earlier QUOTA_EXCEEDED',
+      stderr: '[muse-app:QUOTA_EXCEEDED] Muse request failed. See the status code.\n[muse-app:HOST_BUSY] Muse request failed. See the status code.',
+      exit: 75,
+      expectCode: 'QUOTA_EXCEEDED',
+      expectExit: 75,
+    },
+    {
+      name: 'conflicting envelopes cannot let INCOMPLETE_RESPONSE override earlier AUTH_FAILED',
+      stderr: '[muse-app:AUTH_FAILED] Muse request failed. See the status code.\n[muse-app:INCOMPLETE_RESPONSE] Muse request failed. See the status code.',
+      exit: 77,
+      expectCode: 'AUTH_FAILED',
+      expectExit: 77,
+    },
+    {
+      name: 'conflicting envelopes cannot let TRANSPORT_ERROR override earlier TOKEN_REVOKED',
+      stderr: '[muse-app:TOKEN_REVOKED] Muse request failed. See the status code.\n[muse-app:TRANSPORT_ERROR] Muse request failed. See the status code.',
+      exit: 77,
+      expectCode: 'TOKEN_REVOKED',
+      expectExit: 77,
+    },
+    {
+      name: 'conflicting non-priority envelopes fail closed conservatively to GATEWAY_FAILED',
+      stderr: '[muse-app:HOST_BUSY] Muse request failed. See the status code.\n[muse-app:INCOMPLETE_RESPONSE] Muse request failed. See the status code.',
+      exit: 1,
+      expectCode: 'GATEWAY_FAILED',
+      expectExit: 1,
+    },
+  ];
+
+  for (const c of cases) {
+    const res = runCase(c.stderr, c.exit);
+    assert.equal(res.status, c.expectExit, `${c.name}: exit code`);
+    assert.equal(res.stdout, '', `${c.name}: stdout must be empty on failure`);
+    assert.match(res.stderr, new RegExp(`\\[muse-app:${c.expectCode}\\]`), `${c.name}: error code`);
+    assert.doesNotMatch(res.stderr, /secret_tok|raw_secret|eyJhbGciOiJIUzI1NiJ9|PRIVATE_PROMPT_SENTINEL_12345|SSH banner|INJECTED_CUSTOM_CODE/, `${c.name}: must not leak raw stderr/secrets/prompt`);
+  }
+
+  // JSON mode preserves anchored sanitized code and numeric exit without leaking secrets
+  const jsonRes = runCase(
+    `MOTD ${secretJwt}\n${JSON.stringify({ ok: false, provider: 'muse-app', code: 'QUOTA_EXCEEDED', message: 'Muse request failed. See the status code.' })}`,
+    75,
+    ['--json'],
+  );
+  assert.equal(jsonRes.status, 75);
+  const parsed = JSON.parse(jsonRes.stderr.trim());
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.code, 'QUOTA_EXCEEDED');
+  assert.doesNotMatch(jsonRes.stderr, /eyJhbGciOiJIUzI1NiJ9|MOTD|PRIVATE_PROMPT_SENTINEL_12345/);
+});
+
+test('runMusePrompt classifies raw transport quota, auth, revocation, and timeout errors fail-closed without leaking secrets', async () => {
+  const lockDir = await mkTempDir('muse-classify-');
+  const secretJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzZWNyZXQifQ.sig987654321';
+  const cases = [
+    { err: new Error(`HTTP 429 rate limit exceeded token=${secretJwt}`), code: 'QUOTA_EXCEEDED', exitCode: 1 },
+    { err: new Error(`401 Unauthorized Bearer ${secretJwt}`), code: 'AUTH_FAILED', exitCode: 77 },
+    { err: new Error(`Token revoked for ${secretJwt}`), code: 'TOKEN_REVOKED', exitCode: 77 },
+    { err: Object.assign(new Error(`socket timed out ${secretJwt}`), { code: 'ETIMEDOUT' }), code: 'TIMEOUT', exitCode: 124 },
+    { err: new Error(`opaque crash ${secretJwt}`), code: 'TRANSPORT_ERROR', exitCode: 1 },
+  ];
+
+  for (const c of cases) {
+    await assert.rejects(
+      () => runMusePrompt({
+        prompt: 'Synthetic probe',
+        usageScope: 'personal',
+        env: { MUSE_APP_ENABLED: '1' },
+        lockDir,
+        initDelayMs: 0,
+        deps: {
+          skipPermCheck: true,
+          loadCredentials: async () => ({ accessToken: 'tok', savedAt: 1 }),
+          saveCredentials: async () => {},
+          connectClient: async () => { throw c.err; },
+        },
+      }),
+      (err) => {
+        assert.ok(err instanceof MuseAdapterError);
+        assert.equal(err.code, c.code);
+        assert.equal(err.exitCode, c.exitCode);
+        assert.doesNotMatch(err.message, /eyJhbGciOiJIUzI1NiJ9|opaque crash|429|401/);
+        return true;
+      },
+    );
+  }
+});
