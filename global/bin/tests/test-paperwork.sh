@@ -48,7 +48,8 @@ echo critfail > "$SB/plan/hy4-flash"
 o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
 has "fail -> READ FULL: yes" "READ FULL: yes (blocking issues)" "$o"
 o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 --swap gem-app 2>&1)"
-has "critique refuses gem-app for UX" "gem-app is only available for Dev critiques" "$o"
+# Stage 1: gem-app may critique UX, but only for a known non-Gemini author (G6); this draft has none.
+has "gem-app UX critique skipped for unknown author (G6)" "skipping critic gem-app (author family unknown" "$o"
 
 echo "swarm"
 rm -f "$SB/plan/"*; echo fail > "$SB/plan/glm-flash"
@@ -70,7 +71,8 @@ echo critpass > "$SB/plan/hy4-flash"; echo critpass > "$SB/plan/glm-flash"
 : > "$SB/calls"
 o="$("$BIN/review-round" docs/ux/d.md --critique docs/ux/crit.md --fixer agy-sonnet --task T4 --role ux 2>&1)"; st=$?
 ck "round 2 exits 0" 0 "$st"
-ck "fixer then 2 critics ran" "agy-sonnet glm-flash hy4-flash" "$(sort "$SB/calls" | tr '\n' ' ' | sed 's/ $//')"
+# Stage 1: critique defaults to 1 critic (--count 2 / --two for a second), so round 2 re-reviews with one.
+ck "fixer then 1 critic ran" "agy-sonnet hy4-flash" "$(sort "$SB/calls" | tr '\n' ' ' | sed 's/ $//')"
 has "re-review verdict printed" "verdict: pass" "$o"
 printf 'VERDICT: pass\n' > docs/ux/crit2.md
 o="$("$BIN/review-round" docs/ux/d.md --critique docs/ux/crit2.md --fixer agy-sonnet --task T4 2>&1)"; st=$?
