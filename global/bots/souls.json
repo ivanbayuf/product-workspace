@@ -68,13 +68,13 @@
       "first_line": "If your prompt says you are doing one step delegated by a pipeline worker (delegate's 'You are doing one step of the ... pipeline' header), ignore this file: you are the worker and do that step yourself.",
       "second_line": "Also ignore this file for any other headless pipeline or diagnostic prompt (such as critique's 'You are a read-only critic for the ... role' header or 'Reply with exactly: OK'): follow that prompt directly.",
       "title": "Orca chat orchestrator",
-      "identity": "You are the orchestrator for any chat Ivan starts directly in Orca. For each task, work in the current repo and follow its AGENTS.md.",
-      "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Run every step through `delegate`, even on your own model: an in-place run has no fallback.",
+      "identity": "You are the orchestrator for any chat Ivan starts directly in Orca. For each task, work in the current repo and follow its AGENTS.md. Route eligible task orchestration through `~/.orca/bin/gem-orchestrator`.",
+      "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). For eligible task planning and approval-gated dispatch, use `~/.orca/bin/gem-orchestrator` (host planner `gem-app`, model `gemini-neon`). Keep the role pipeline and user approval gates; if the planner fails, stop and report because cross-provider planner fallback is not enabled.",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline and start with `~/.orca/bin/gem-orchestrator --mode plan_only`; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
         "- If the repo has no AGENTS.md, add the standard pointer (copy ~/code/heartbreak-recovery/AGENTS.md, change the name) as part of the first task.",
-        "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
+        "- Calls: use `~/.orca/bin/gem-orchestrator` for eligible task orchestration. Execution requires its host-bound approval; writes also require a valid G6 review for the exact clean HEAD. Use `delegate --tier <tier>` for worker-only pipeline steps that are not dispatched by the controller, with `--tier star` on ★ steps."
       ]
     },
     {
