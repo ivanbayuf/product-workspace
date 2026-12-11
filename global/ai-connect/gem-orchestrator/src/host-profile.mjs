@@ -8,7 +8,7 @@ export const SUPPORTED_HOSTS = Object.freeze(['orca', 'hermes']);
 /**
  * Strict allowlist of non-sensitive baseline environment variables passed to child
  * processes (`gemini-app` and `delegate`). PATH is separately sanitized to safe,
- * non-writable absolute directories.
+ * non-writable absolute directories outside the workspace.
  */
 export const CHILD_ENV_ALLOWLIST = Object.freeze([
   'HOME',
@@ -28,7 +28,7 @@ export const CHILD_ENV_ALLOWLIST = Object.freeze([
   'SSL_CERT_DIR',
 ]);
 
-const DEFAULT_SAFE_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
+const FALLBACK_SAFE_PATH_DIRS = Object.freeze(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']);
 
 /**
  * Bind execution host strictly to the trusted OS platform:
@@ -59,65 +59,183 @@ export function canonicalizeWorkspace(workspaceRoot) {
   }
 }
 
+function isInsideAnyRoot(targetPath, roots = []) {
+  if (!Array.isArray(roots) || roots.length === 0) return false;
+  const canonicalTarget = canonicalizeWorkspace(targetPath);
+  return roots.some((r) => {
+    if (!r) return false;
+    const canonicalRoot = canonicalizeWorkspace(r);
+    return canonicalTarget === canonicalRoot || canonicalTarget.startsWith(canonicalRoot + path.sep);
+  });
+}
+
 /**
- * Sanitize PATH to absolute, existing, non-group/world-writable directories.
+ * Verify that ancestor directories (both lexical and resolved chains) are safe:
+ * - Rejects non-root-owned symlinks in the lexical ancestor chain (allows OS root symlinks
+ *   like macOS `/var -> /private/var` owned by uid 0).
+ * - Rejects any group-writable or world-writable ancestor directory unless it has the
+ *   sticky bit (`0o1000`, e.g. `/tmp`) and is owned by root or the current user.
  */
-export function sanitizePathEnv(rawPath) {
-  if (!rawPath || typeof rawPath !== 'string') return DEFAULT_SAFE_PATH;
+export function assertSafeAncestors(dirPath) {
+  const resolved = path.resolve(dirPath);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+
+  // 1. Check lexical ancestor chain for non-root symlinks and unsafe modes.
+  const parts = resolved.split(path.sep).filter(Boolean);
+  let lexical = path.parse(resolved).root || path.sep;
+  for (const part of parts) {
+    lexical = path.join(lexical, part);
+    let lst;
+    try {
+      lst = fs.lstatSync(lexical);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') break;
+      return { ok: false, reason: `Cannot inspect lexical ancestor directory: ${lexical}` };
+    }
+    if (lst.isSymbolicLink()) {
+      if (uid !== null && lst.uid !== 0) {
+        return { ok: false, reason: `Non-root symlink in ancestor path rejected: ${lexical}` };
+      }
+      continue;
+    }
+    if (!lst.isDirectory()) {
+      return { ok: false, reason: `Expected directory in ancestor path: ${lexical}` };
+    }
+    const groupOrWorldWritable = (lst.mode & 0o022) !== 0;
+    const sticky = (lst.mode & 0o1000) !== 0;
+    if (groupOrWorldWritable && !(sticky && (uid === null || lst.uid === 0 || lst.uid === uid))) {
+      return { ok: false, reason: `Unsafe group/world-writable ancestor directory: ${lexical}` };
+    }
+  }
+
+  // 2. Check resolved ancestor chain from deepest existing directory up to root.
+  let existing = resolved;
+  while (existing && !fs.existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+
+  let realCur;
+  try {
+    realCur = fs.realpathSync(existing);
+  } catch {
+    return { ok: false, reason: `Cannot resolve ancestor directory: ${existing}` };
+  }
+
+  while (true) {
+    let st;
+    try {
+      st = fs.lstatSync(realCur);
+    } catch {
+      return { ok: false, reason: `Cannot inspect resolved ancestor directory: ${realCur}` };
+    }
+    const groupOrWorldWritable = (st.mode & 0o022) !== 0;
+    const sticky = (st.mode & 0o1000) !== 0;
+    if (groupOrWorldWritable && !(sticky && (uid === null || st.uid === 0 || st.uid === uid))) {
+      return { ok: false, reason: `Unsafe group/world-writable ancestor directory: ${realCur}` };
+    }
+    const parent = path.dirname(realCur);
+    if (parent === realCur) break;
+    realCur = parent;
+  }
+
+  return { ok: true };
+}
+
+function filterSafePathDirs(entries, forbiddenRoots = []) {
   const safeEntries = [];
-  for (const entry of rawPath.split(path.delimiter)) {
-    const trimmed = entry.trim();
+  for (const raw of entries) {
+    const trimmed = String(raw ?? '').trim();
     if (!trimmed || !path.isAbsolute(trimmed)) continue;
     try {
-      const st = fs.statSync(trimmed);
+      const realDir = fs.realpathSync(trimmed);
+      if (isInsideAnyRoot(realDir, forbiddenRoots)) continue;
+      const st = fs.statSync(realDir);
       if (!st.isDirectory()) continue;
       if ((st.mode & 0o022) !== 0) continue;
-      if (!safeEntries.includes(trimmed)) safeEntries.push(trimmed);
+      if (!assertSafeAncestors(realDir).ok) continue;
+      if (!safeEntries.includes(realDir)) safeEntries.push(realDir);
     } catch {
       // Skip missing/unreadable entries.
     }
   }
-  return safeEntries.length ? safeEntries.join(path.delimiter) : DEFAULT_SAFE_PATH;
+  return safeEntries;
+}
+
+/**
+ * Sanitize PATH to absolute, existing, non-group/world-writable directories outside
+ * any forbidden roots (such as the active workspace). Fallback entries are validated
+ * through the exact same filter.
+ */
+export function sanitizePathEnv(rawPath, { forbiddenRoots = [] } = {}) {
+  const candidateEntries = typeof rawPath === 'string' && rawPath.trim()
+    ? rawPath.split(path.delimiter)
+    : [];
+  const safe = filterSafePathDirs(candidateEntries, forbiddenRoots);
+  if (safe.length > 0) return safe.join(path.delimiter);
+  const fallback = filterSafePathDirs(FALLBACK_SAFE_PATH_DIRS, forbiddenRoots);
+  return fallback.join(path.delimiter);
 }
 
 /**
  * Verify that an executable path is a trusted, non-world/group-writable executable
- * owned by the current host user (or root).
+ * owned by the current host user (or root), with safe ancestors, and outside any
+ * forbidden roots (e.g., workspace root).
  */
-export function assertTrustedExecutable(binPath) {
+export function assertTrustedExecutable(binPath, { forbiddenRoots = [] } = {}) {
   if (!binPath || typeof binPath !== 'string' || !path.isAbsolute(binPath)) {
-    return { ok: false, reason: 'Delegate binary must be an absolute path to a trusted host executable.' };
+    return { ok: false, reason: 'Executable must be an absolute path to a trusted host binary.' };
   }
   let realBin;
   try {
     realBin = fs.realpathSync(binPath);
   } catch {
-    return { ok: false, reason: `Delegate binary does not exist: ${binPath}` };
+    return { ok: false, reason: `Executable does not exist: ${binPath}` };
+  }
+  if (isInsideAnyRoot(realBin, forbiddenRoots)) {
+    return { ok: false, reason: 'Executable cannot reside inside the active workspace.' };
+  }
+  const ancestorCheck = assertSafeAncestors(path.dirname(realBin));
+  if (!ancestorCheck.ok) {
+    return { ok: false, reason: `Executable parent failed ancestor check: ${ancestorCheck.reason}` };
   }
   let stat;
   try {
     stat = fs.statSync(realBin);
   } catch {
-    return { ok: false, reason: `Cannot stat delegate binary: ${realBin}` };
+    return { ok: false, reason: `Cannot stat executable: ${realBin}` };
   }
   if (!stat.isFile()) {
-    return { ok: false, reason: 'Delegate binary must be a regular file.' };
+    return { ok: false, reason: 'Executable must be a regular file.' };
   }
   try {
     fs.accessSync(realBin, fs.constants.X_OK);
   } catch {
-    return { ok: false, reason: 'Delegate binary is not executable.' };
+    return { ok: false, reason: 'Binary is not executable.' };
   }
   if (typeof process.getuid === 'function') {
     const uid = process.getuid();
     if (stat.uid !== uid && stat.uid !== 0) {
-      return { ok: false, reason: 'Delegate binary must be owned by the current host user or root.' };
+      return { ok: false, reason: 'Executable must be owned by the current host user or root.' };
     }
   }
   if ((stat.mode & 0o022) !== 0) {
-    return { ok: false, reason: 'Delegate binary must not be group- or world-writable.' };
+    return { ok: false, reason: 'Executable must not be group- or world-writable.' };
   }
   return { ok: true, resolvedPath: realBin };
+}
+
+/**
+ * Resolve trusted system `git` binary from fixed system paths (never bare PATH lookup).
+ */
+export function resolveTrustedGitBin({ forbiddenRoots = [] } = {}) {
+  const candidates = ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'];
+  for (const candidate of candidates) {
+    const check = assertTrustedExecutable(candidate, { forbiddenRoots });
+    if (check.ok) return check.resolvedPath;
+  }
+  return null;
 }
 
 export function resolveHostProfile({
@@ -209,12 +327,11 @@ export function isWorkspaceAuthorized(workspaceRoot, authorizedWorkspaces, { req
 
 /**
  * Construct a minimal allowlisted environment for child processes (planner or delegated workers)
- * with sanitized PATH so child processes never inherit host signing keys, sender vars,
- * write gates, trojanized PATH entries, or loader hooks.
+ * with sanitized PATH (excluding workspace/writable dirs).
  */
-export function scrubChildEnv(env = process.env) {
+export function scrubChildEnv(env = process.env, { forbiddenRoots = [] } = {}) {
   const clean = {
-    PATH: sanitizePathEnv(env.PATH),
+    PATH: sanitizePathEnv(env.PATH, { forbiddenRoots }),
   };
   for (const key of CHILD_ENV_ALLOWLIST) {
     if (Object.prototype.hasOwnProperty.call(env, key) && env[key] !== undefined) {
@@ -247,42 +364,8 @@ export function assertPrivateFileSecurity(filePath) {
 }
 
 /**
- * Verify that ancestor directories above `baseDir` are not world-writable without sticky bit.
- */
-function assertSafeAncestors(dirPath) {
-  let realDir;
-  try {
-    realDir = fs.realpathSync(dirPath);
-  } catch {
-    const parent = path.dirname(dirPath);
-    if (parent && parent !== dirPath) return assertSafeAncestors(parent);
-    return { ok: true };
-  }
-
-  let cur = realDir;
-  while (true) {
-    let st;
-    try {
-      st = fs.lstatSync(cur);
-    } catch {
-      return { ok: false, reason: `Cannot inspect ancestor directory: ${cur}` };
-    }
-    // World-writable directories without sticky bit (0o1000) allow arbitrary swap/rename attacks.
-    const worldWritable = (st.mode & 0o002) !== 0;
-    const sticky = (st.mode & 0o1000) !== 0;
-    if (worldWritable && !sticky) {
-      return { ok: false, reason: `Unsafe world-writable ancestor directory without sticky bit: ${cur}` };
-    }
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
-  }
-  return { ok: true };
-}
-
-/**
  * Validate full symlink-free containment and strict 0700/0600 permissions of `targetPath`
- * inside `baseDir`, plus ancestor safety above `baseDir`.
+ * inside `baseDir`, plus lexical + resolved ancestor safety above `baseDir`.
  */
 export function assertContainedPrivatePath(targetPath, baseDir, { mustExist = true } = {}) {
   if (!targetPath || !baseDir) {
@@ -390,9 +473,17 @@ export function readPrivateFileStrict(targetPath, baseDir) {
 
 /**
  * Symlink-safe atomic 0600 write strictly inside `baseDir`.
+ * Validates ancestors BEFORE creating `baseDir` or any subdirectories.
  */
 export function writePrivateFileAtomic(targetPath, baseDir, content) {
   const resolvedBase = path.resolve(baseDir);
+
+  // Validate ancestors BEFORE creating any directories.
+  const preCheck = assertSafeAncestors(path.dirname(resolvedBase));
+  if (!preCheck.ok) {
+    throw new Error(`Private file write rejected: ${preCheck.reason}`);
+  }
+
   if (!fs.existsSync(resolvedBase)) {
     fs.mkdirSync(resolvedBase, { recursive: true, mode: 0o700 });
     try {
@@ -438,6 +529,17 @@ export function writePrivateFileAtomic(targetPath, baseDir, content) {
     fs.fchmodSync(fd, 0o600);
   } finally {
     fs.closeSync(fd);
+  }
+
+  // Final containment recheck before atomic rename.
+  const finalCheck = assertContainedPrivatePath(resolvedTarget, resolvedBase, { mustExist: false });
+  if (!finalCheck.ok) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors.
+    }
+    throw new Error(`Private file write rejected before rename: ${finalCheck.reason}`);
   }
 
   fs.renameSync(tmpPath, resolvedTarget);

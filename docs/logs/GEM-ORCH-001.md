@@ -151,3 +151,27 @@
 - Decided: Do not enable guarded_write or mint write approvals.
 - Next: Await a corrected patch; any future write enablement requires a fresh review of the exact clean HEAD.
 - Status: paused
+
+## 2026-12-11 10:40 WIB · Dev · Git patch + Node · Latest security patch replacement start
+- Read: Latest 18-file patch and prior Sol Low blockers on clean branch `feat/gem-orchestrator-controller` at `cf20f34`.
+- Did: Confirmed all 18 patch targets match committed controller files; replacement begins only in the isolated worktree.
+- Found: Patch adds the six requested revisions for live Git checks, ordered operation digest, trusted tools, FD context checks, process cleanup, and private-path validation.
+- Decided: Replace exactly those 18 files, test, commit on this branch, then request a fresh Sol Low review.
+- Next: Apply the updated patch and run the requested Node test suite.
+- Status: in progress
+
+## 2026-12-11 10:41 WIB · Dev · Git patch + Node · Latest security patch replacement and tests
+- Read: Latest 18-file patch and prior Sol Low findings on `feat/gem-orchestrator-controller` at `cf20f34`.
+- Did: Replaced exactly the 18 controller files; `git apply --check` passed; `node --test global/ai-connect/gem-orchestrator/tests/*.test.mjs` passed 13/13.
+- Found: The expanded Phase 5 suite covers clean HEAD/revision, ordered operation digest, replay, delegate trust, context snapshots, process cleanup, and private paths.
+- Decided: Keep `guarded_write` disabled until the requested review passes.
+- Next: Commit the 18 controller files plus this task log, then request a fresh read-only Sol Low review.
+- Status: done
+
+## 2026-12-11 10:41 WIB · Dev · Git · Updated controller commit
+- Read: Test results and changed-path list in the isolated feature worktree.
+- Did: Preparing a branch-local commit of the 18 controller files and task log; no push.
+- Found: Only task-scoped controller files and this task log are changed.
+- Decided: Commit this reviewed-ready state without enabling write mode.
+- Next: Review the exact new HEAD with GPT-6.2 Sol Low.
+- Status: in progress

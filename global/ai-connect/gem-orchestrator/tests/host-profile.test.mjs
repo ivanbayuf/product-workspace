@@ -88,8 +88,9 @@ test('Host profiles: binds macOS strictly to orca and Linux strictly to hermes (
 
 test('Hermes (Ubuntu Linux) end-to-end read_only_pilot via HERMES_DELEGATE_BIN & HMAC approval', async () => {
   const tmpDir = makeTmpDir();
+  const hostBinDir = makeTmpDir('gem-hermes-bin-');
   const stateDir = path.join(tmpDir, 'hermes-state');
-  const hermesDelegate = path.join(tmpDir, 'hermes-delegate.sh');
+  const hermesDelegate = path.join(hostBinDir, 'hermes-delegate.sh');
   fs.writeFileSync(
     hermesDelegate,
     '#!/bin/sh\necho "HERMES_DELEGATE_OK worker=$1 hmac=${GEM_CONTROLLER_HMAC_KEY:-NONE}"\n',

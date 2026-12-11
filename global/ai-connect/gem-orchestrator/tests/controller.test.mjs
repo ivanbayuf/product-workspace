@@ -252,8 +252,24 @@ test('Phase 3: blocks sensitive files, symlinked parent dirs, loose stateDir per
     /0700/,
   );
 
+  // runViaDelegate refuses delegate binary inside workspaceRoot
+  const wsDelegate = path.join(tmpDir, 'ws-del.sh');
+  fs.writeFileSync(wsDelegate, '#!/bin/sh\necho bad\n', { mode: 0o755 });
+  await assert.rejects(
+    () =>
+      runViaDelegate({
+        delegateBin: wsDelegate,
+        worker: 'codex',
+        prompt: 'Inspect',
+        contextFiles: [],
+        workspaceRoot: tmpDir,
+      }),
+    /cannot reside inside the active workspace/,
+  );
+
   // runViaDelegate refuses raw contextFiles without validated contextSnapshots
-  const mockDelegate = path.join(tmpDir, 'mock-del.sh');
+  const hostBinDir = makeTmpDir('gem-host-bin-');
+  const mockDelegate = path.join(hostBinDir, 'mock-del.sh');
   fs.writeFileSync(mockDelegate, '#!/bin/sh\necho ok\n', { mode: 0o755 });
   await assert.rejects(
     () =>
@@ -436,22 +452,25 @@ test('Phase 5: fails closed on unset authorizedWorkspaces, identity, HMAC key, h
 
 test('Phase 5: read_only_pilot uses allowlisted child env, sanitized PATH, and materialized context snapshots', async () => {
   const tmpDir = makeTmpDir();
+  const hostBinDir = makeTmpDir('gem-host-bin-');
   fs.writeFileSync(path.join(tmpDir, 'doc.txt'), 'validated-snapshot-content\n');
 
+  const wsPathDir = path.join(tmpDir, 'ws-bin');
+  fs.mkdirSync(wsPathDir, { mode: 0o755 });
   const unsafePathDir = path.join(tmpDir, 'unsafe-bin');
   fs.mkdirSync(unsafePathDir, { mode: 0o777 });
   fs.chmodSync(unsafePathDir, 0o777);
 
   const env = {
     ...setupVerifiedEnv(tmpDir),
-    PATH: `${unsafePathDir}:${process.env.PATH || '/usr/bin:/bin'}`,
+    PATH: `${wsPathDir}:${unsafePathDir}:${process.env.PATH || '/usr/bin:/bin'}`,
     GEM_CONTROLLER_HMAC_KEY: TEST_HMAC_KEY,
     ORCA_AUTHENTICATED_SENDER: 'ivan-host-uid-501',
     NODE_OPTIONS: '--require /tmp/evil.js',
     DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib',
   };
 
-  const mockDelegate = path.join(tmpDir, 'mock-delegate.sh');
+  const mockDelegate = path.join(hostBinDir, 'mock-delegate.sh');
   fs.writeFileSync(
     mockDelegate,
     [
@@ -513,6 +532,7 @@ test('Phase 5: read_only_pilot uses allowlisted child env, sanitized PATH, and m
   assert.equal(res.status, 'completed');
   assert.match(res.steps[0].output, /hmac=NONE nodeopts=NONE dyld=NONE/);
   assert.equal(res.steps[0].output.includes(unsafePathDir), false);
+  assert.equal(res.steps[0].output.includes(wsPathDir), false);
   assert.match(res.steps[0].output, /content=validated-snapshot-content/);
   assert.match(res.steps[0].output, /in=.*gem-ctrl-del-.*context\/doc\.txt/);
 });
@@ -594,6 +614,23 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
     reason: 'Implement change',
   });
 
+  // Verify computeOperationDigest is order-sensitive on contextFiles
+  const dOrderA = computeOperationDigest({
+    worker: 'codex',
+    mode: 'write',
+    prompt: 'p',
+    contextFiles: ['a.txt', 'b.txt'],
+    contextContents: { 'a.txt': '1', 'b.txt': '2' },
+  });
+  const dOrderB = computeOperationDigest({
+    worker: 'codex',
+    mode: 'write',
+    prompt: 'p',
+    contextFiles: ['b.txt', 'a.txt'],
+    contextContents: { 'a.txt': '1', 'b.txt': '2' },
+  });
+  assert.notEqual(dOrderA, dOrderB);
+
   const opDigest = computeOperationDigest({
     worker: 'codex',
     mode: 'write',
@@ -639,7 +676,8 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   assert.equal(disabled.status, 'stopped');
   assert.equal(disabled.stopReason, 'WRITE_MODE_DISABLED');
 
-  // Dirty worktree fails closed at dispatch time (WORKTREE_DIRTY_FOR_WRITE)
+  // Dirty worktree fails closed even when repo git config tries to hide untracked files
+  execFileSync('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repoDir });
   fs.writeFileSync(path.join(repoDir, 'untracked.txt'), 'dirty\n');
   const dirtyBlocked = await runOrchestrator({
     taskId: 't-write',

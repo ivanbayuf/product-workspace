@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   assertContainedPrivatePath,
+  assertSafeAncestors,
   canonicalizeWorkspace,
   readPrivateFileStrict,
   SUPPORTED_HOSTS,
@@ -36,24 +37,23 @@ function timingSafeHexEqual(a, b) {
 }
 
 /**
- * Deterministic SHA-256 digest of a specific delegated operation, covering
- * worker, mode, prompt, AND the SHA-256 content hashes of every validated context file.
+ * Deterministic SHA-256 digest of a specific delegated operation, preserving exact
+ * `contextFiles` order and covering the SHA-256 content hash of every validated file.
  */
 export function computeOperationDigest({ worker, mode, prompt, contextFiles = [], contextContents = {} }) {
-  const sortedFiles = Array.isArray(contextFiles) ? [...contextFiles].sort() : [];
-  const fileHashes = {};
-  for (const rel of sortedFiles) {
+  const orderedFiles = Array.isArray(contextFiles) ? [...contextFiles] : [];
+  const orderedFileHashes = orderedFiles.map((rel) => {
     const body = Object.prototype.hasOwnProperty.call(contextContents, rel)
       ? String(contextContents[rel])
       : '';
-    fileHashes[rel] = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
-  }
+    return [rel, crypto.createHash('sha256').update(body, 'utf8').digest('hex')];
+  });
   const normalized = {
     worker: String(worker ?? '').trim(),
     mode: String(mode ?? '').trim(),
     prompt: String(prompt ?? '').trim(),
-    contextFiles: sortedFiles,
-    fileHashes,
+    contextFiles: orderedFiles,
+    orderedFileHashes,
   };
   return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
 }
@@ -201,6 +201,10 @@ export function loadApprovalFile(filePath, { stateDir }) {
 
 function acquireLedgerLock(lockPath, stateDir, timeoutMs = 2000) {
   const resolvedBase = path.resolve(stateDir);
+  const preCheck = assertSafeAncestors(path.dirname(resolvedBase));
+  if (!preCheck.ok) {
+    throw new Error(`Approval lock path rejected: ${preCheck.reason}`);
+  }
   if (!fs.existsSync(resolvedBase)) {
     fs.mkdirSync(resolvedBase, { recursive: true, mode: 0o700 });
     try {

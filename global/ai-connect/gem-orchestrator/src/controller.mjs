@@ -19,6 +19,7 @@ import {
   canonicalizeWorkspace,
   isWorkspaceAuthorized,
   resolveHostProfile,
+  resolveTrustedGitBin,
   scrubChildEnv,
 } from './host-profile.mjs';
 import { enforceWorkerPolicy, WorkerPolicyError } from './worker-policy.mjs';
@@ -75,18 +76,30 @@ function appendAuditLog(logFile, entry) {
 }
 
 /**
- * Inspect live git HEAD and worktree cleanliness directly from the canonical workspace
- * at dispatch time so G6 reviews always bind to the exact committed, clean tree.
+ * Inspect live git HEAD and worktree cleanliness using a trusted absolute system `git`
+ * binary with a clean git environment (ignoring GIT_DIR/GIT_CONFIG* overrides) and
+ * `-uall` so untracked files can never be suppressed by repo/user git config.
  */
-function resolveWorkspaceGitState(workspaceRoot) {
+function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
+  const gitBin = resolveTrustedGitBin({ forbiddenRoots: [workspaceRoot] });
+  if (!gitBin) {
+    return { revision: null, clean: false };
+  }
+  const gitEnv = {
+    ...scrubChildEnv(env, { forbiddenRoots: [workspaceRoot] }),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
   try {
-    const revision = execFileSync('git', ['rev-parse', 'HEAD'], {
+    const revision = execFileSync(gitBin, ['rev-parse', 'HEAD'], {
       cwd: workspaceRoot,
+      env: gitEnv,
       stdio: ['ignore', 'pipe', 'ignore'],
       encoding: 'utf8',
     }).trim();
-    const porcelain = execFileSync('git', ['status', '--porcelain'], {
+    const porcelain = execFileSync(gitBin, ['status', '--porcelain=v1', '-uall', '--no-renames'], {
       cwd: workspaceRoot,
+      env: gitEnv,
       stdio: ['ignore', 'pipe', 'ignore'],
       encoding: 'utf8',
     }).trim();
@@ -115,14 +128,14 @@ function killProcessTree(child, signal) {
 
 /**
  * Spawn a child process in its own process group (`detached: true`) with allowlisted env
- * and deterministic process-group termination on timeout (`SIGTERM` -> `SIGKILL`),
- * awaiting `close` before settling so descendants cannot survive into a retry.
+ * (excluding workspace dirs from PATH) and deterministic process-group termination on timeout
+ * (`SIGTERM` -> `SIGKILL`), ensuring any surviving group members are killed even if pipes close early.
  */
-function spawnAndWait({ bin, args, cwd, env, timeoutMs, label, killGraceMs = 1500 }) {
+function spawnAndWait({ bin, args, cwd, env, forbiddenRoots = [], timeoutMs, label, killGraceMs = 1500 }) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
-      env: scrubChildEnv(env),
+      env: scrubChildEnv(env, { forbiddenRoots }),
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -156,7 +169,6 @@ function spawnAndWait({ bin, args, cwd, env, timeoutMs, label, killGraceMs = 150
     });
     child.on('error', (errObj) => {
       spawnError = errObj;
-      // If spawn failed before creating a PID, no close event will fire; settle immediately.
       if (!child.pid && !settled) {
         settled = true;
         clearTimeout(timer);
@@ -164,7 +176,6 @@ function spawnAndWait({ bin, args, cwd, env, timeoutMs, label, killGraceMs = 150
         reject(new Error(`Failed to launch ${label}: ${errObj.message}`));
         return;
       }
-      // Otherwise keep escalation timer active and terminate the process group until close.
       triggerTermination();
     });
     child.on('close', (code) => {
@@ -172,6 +183,10 @@ function spawnAndWait({ bin, args, cwd, env, timeoutMs, label, killGraceMs = 150
       settled = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (timedOut || spawnError) {
+        // Ensure no surviving process-group descendant outlives early pipe closure.
+        killProcessTree(child, 'SIGKILL');
+      }
       if (timedOut) {
         reject(new Error(`${label} timed out after ${Math.ceil(timeoutMs / 1000)}s (process group terminated).`));
         return;
@@ -210,6 +225,7 @@ export async function runGemAppPlanner({
     args,
     cwd: workspaceRoot,
     env,
+    forbiddenRoots: [workspaceRoot],
     timeoutMs: timeoutMs + 5000,
     label: 'gemini-app',
   });
@@ -224,9 +240,10 @@ export async function runGemAppPlanner({
  * Default worker runner backed by trusted host `delegate`.
  *
  * Security:
- * - Verifies `delegateBin` is a trusted host executable before spawning.
+ * - Verifies `delegateBin` is a trusted host executable outside `workspaceRoot` with safe ancestors.
  * - Requires already-validated, sanitized `contextSnapshots` for every file in
  *   `contextFiles` (never passes raw workspace paths to `--in`).
+ * - Runs optional `preSpawnCheck` immediately before spawning (after snapshot setup).
  */
 export async function runViaDelegate({
   delegateBin,
@@ -235,12 +252,13 @@ export async function runViaDelegate({
   prompt,
   contextFiles = [],
   contextSnapshots = null,
+  preSpawnCheck = null,
   taskId = 'gem-ctrl',
   workspaceRoot,
   timeoutMs = 60_000,
   env = process.env,
 }) {
-  const binCheck = assertTrustedExecutable(delegateBin);
+  const binCheck = assertTrustedExecutable(delegateBin, { forbiddenRoots: [workspaceRoot] });
   if (!binCheck.ok) {
     throw new Error(`Untrusted delegate binary: ${binCheck.reason}`);
   }
@@ -294,11 +312,15 @@ export async function runViaDelegate({
   }
 
   try {
+    if (typeof preSpawnCheck === 'function') {
+      preSpawnCheck();
+    }
     const { stdout, stderr } = await spawnAndWait({
       bin: binCheck.resolvedPath,
       args,
       cwd: workspaceRoot,
       env,
+      forbiddenRoots: [workspaceRoot],
       timeoutMs: timeoutMs + 10_000,
       label: `delegate (${worker})`,
     });
@@ -434,7 +456,7 @@ export async function runOrchestrator({
 
   const invokeWorker =
     workerFn ||
-    (async ({ worker, mode: workerMode, prompt, contextFiles: workerFiles, contextSnapshots, timeoutMs }) => {
+    (async ({ worker, mode: workerMode, prompt, contextFiles: workerFiles, contextSnapshots, preSpawnCheck, timeoutMs }) => {
       return runViaDelegate({
         delegateBin: resolvedDelegateBin,
         worker,
@@ -442,6 +464,7 @@ export async function runOrchestrator({
         prompt,
         contextFiles: workerFiles,
         contextSnapshots,
+        preSpawnCheck,
         taskId,
         workspaceRoot: canonicalWorkspace,
         timeoutMs,
@@ -559,7 +582,7 @@ export async function runOrchestrator({
     const requiredAction = `delegate_worker:${proposal.mode}`;
 
     // Always validate worker policy (Muse personal-use, sensitive files, raw secrets,
-    // symlink-free parent + file containment, O_NOFOLLOW FD reads) even in plan_only.
+    // symlink-free parent + file containment, O_NOFOLLOW FD reads + post-open dev/ino check).
     let workerContextMap = {};
     try {
       workerContextMap = loadSanitizedContext({
@@ -616,7 +639,7 @@ export async function runOrchestrator({
       };
     }
 
-    // Content-hashed operation digest covers worker, mode, prompt, and validated file bytes.
+    // Order-preserving, content-hashed operation digest covers worker, mode, prompt, and validated file bytes.
     const opDigest = computeOperationDigest({
       worker: proposal.worker,
       mode: proposal.mode,
@@ -636,10 +659,10 @@ export async function runOrchestrator({
 
     for (let attempt = 0; attempt <= effectiveMaxRetries; attempt += 1) {
       const now = nowFn();
-      // Inspect live git HEAD + cleanliness immediately before dispatch for writes.
+      // Inspect live git HEAD + cleanliness using trusted system git before dispatch for writes.
       const gitState =
         proposal.mode === 'write'
-          ? resolveWorkspaceGitState(canonicalWorkspace)
+          ? resolveWorkspaceGitState(canonicalWorkspace, env)
           : { revision: null, clean: null };
 
       approvalCheck = verifyApproval({
@@ -708,12 +731,23 @@ export async function runOrchestrator({
       }
 
       try {
+        // Re-verify git HEAD + clean worktree immediately before spawn (after lock + snapshot setup).
+        const preSpawnCheck =
+          proposal.mode === 'write'
+            ? () => {
+                const live = resolveWorkspaceGitState(canonicalWorkspace, env);
+                if (!live.clean || !live.revision || live.revision !== gitState.revision) {
+                  throw new Error('Worktree or HEAD changed immediately before write dispatch; aborting.');
+                }
+              }
+            : null;
         workerResult = await invokeWorker({
           worker: proposal.worker,
           mode: proposal.mode,
           prompt: proposal.prompt,
           contextFiles: proposal.context_files,
           contextSnapshots: workerContextMap,
+          preSpawnCheck,
           timeoutMs: remaining,
         });
         lastError = null;
