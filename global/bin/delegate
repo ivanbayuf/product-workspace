@@ -171,13 +171,14 @@ if [ "$advisory_review" -eq 1 ]; then
     die "--advisory-review requires explicit read-only muse-app with --in files and no --review-of, --edit, --star, --web, --notion, --figma, --tier, or --fallback"
 fi
 # --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
-# Stage 2: in the subscriptions profile the task log's latest "Round: edit <alias>" mark is the actual
-# post-fallback author, so its family is dropped too when it differs from the --review-of alias.
+# Stage 2: in the subscriptions profile the task log's round mark for the --in file under review (else the latest
+# mark) is the actual post-fallback author, so its family is dropped too when it differs from the --review-of alias.
 if [ -n "$review_of" ]; then
   fam="$(family "$review_of")"; fams=" $fam "
   if [ -n "$id" ] && [ "$MODEL_PROFILE" = subscriptions ]; then
     rv_log="$(task_log "$id")"
-    rv_last="$( [ -f "$rv_log" ] && awk '/^- Round: edit / { a = $4 } END { print a }' "$rv_log")"
+    rv_files=""; for rv_f in $ins; do rv_files="$rv_files $(repo_rel "$rv_f")"; done
+    rv_last="$(post_author "$rv_log" $rv_files)"
     if [ -n "$rv_last" ] && [ "$(family "$rv_last")" != "$fam" ]; then
       fams="$fams$(family "$rv_last") "; fam="$fam+$(family "$rv_last")"
       echo "note: the task log shows the last edit by $rv_last (after fallback), so G6 also excludes the $(family "$rv_last") family"
@@ -217,8 +218,11 @@ fi
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 if [ "$mode" = edit ]; then
   # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names.
+  # gem-app and muse-app stay read-only whatever the metadata says (a custom MODEL_META can't widen them).
   for mchk in $a $fbl; do
-    case "$(model_meta "$mchk" edit 2>/dev/null)" in
+    mc_e="$(model_meta "$mchk" edit 2>/dev/null)"
+    case "$mchk" in gem-app|muse-app) mc_e=0 ;; esac
+    case "$mc_e" in
       0)
         [ "$controlled_edit" -eq 1 ] && continue
         die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
@@ -981,7 +985,7 @@ if [ -z "$fbl" ]; then
       "$( [ "$mode" = edit ] && echo "edited files; summary" || { [ "$advisory_review" -eq 1 ] && echo "wrote advisory review (non-G6)" || echo "wrote"; } ) → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
       "$r owner reviews $rel and continues the pipeline" "done"
-    [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a"
+    [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a" "$rel"
     [ -n "$bu_s" ] && block_clear "$a"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
@@ -1078,7 +1082,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$m"
+      [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$m" "$rel"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"

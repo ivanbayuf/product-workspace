@@ -1101,7 +1101,28 @@ round_fails() { # <logfile> <alias>
     /^- Found: verdict: pass/ { sp = 1 }
     END { flush(); print n + 0 }' "$1"
 }
-round_mark() { printf -- "- Round: edit %s\n" "$2" >> "$1"; } # <logfile> <alias>
+round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really ran, and (Stage 2) the file it wrote
+  if [ -n "${3:-}" ]; then printf -- "- Round: edit %s -> %s\n" "$2" "$3" >> "$1"
+  else printf -- "- Round: edit %s\n" "$2" >> "$1"; fi
+}
+# post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
+# The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
+# pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.
+post_author() {
+  pa_l="$1"; shift
+  [ -f "$pa_l" ] || return 0
+  pa_w=""; for pa_x in "$@"; do pa_w="$pa_w$pa_x
+"; done
+  PA_FILES="$pa_w" awk '
+    BEGIN { n = split(ENVIRON["PA_FILES"], w, "\n"); for (i = 1; i <= n; i++) if (w[i] != "") want[w[i]] = 1 }
+    /^- Round: edit / { last = $4; p = $0; if (sub(/^- Round: edit [^ ]+ -> /, "", p) && (p in want)) hit = $4 }
+    END { print (hit != "" ? hit : last) }' "$pa_l"
+}
+# repo_rel <path>: the path relative to the repo root (real paths), as delegate writes it in round marks.
+repo_rel() {
+  rr_r="$(repo_root 2>/dev/null)"; rr_a="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")"
+  case "$rr_a" in "$rr_r"/*) printf '%s\n' "${rr_a#$rr_r/}" ;; *) printf '%s\n' "$1" ;; esac
+}
 
 append_log() {
   # append_log <logfile> <role> <alias> <step> <read> <did> <found> <next> <status>

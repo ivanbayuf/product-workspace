@@ -11,14 +11,16 @@
 # cheap read chain. A worker that is unusable before the call (blocked pool, missing CLI, gem-app without --in
 # files, muse-app not opted in or busy) or that fails is replaced by the next candidate, preferring a model family
 # the swarm does not have yet. With --aliases the list is caller-exact: the listed aliases run and a failed one is
-# reported and skipped, unless --replace asks for replacements from the same candidates.
+# reported and skipped, unless --replace asks for replacements from the same candidates (gem-app and muse-app,
+# marked use=named, join an explicit swarm only when listed; one alias never fills two slots).
 #
 # Resume (slot-preserving): each slot's result is noted in $KIT_HOME/swarm/ (runtime state, not the repo).
 # Rerunning the same command (same instructions, workers, inputs and --out) keeps the slots that already succeeded
 # and runs only the missing or failed ones; the merged file is rebuilt with every successful slot. --fresh starts over.
 # muse-app (personal, non-commercial scope) never runs in parallel: its slot runs alone after the others, one Muse
 # call at a time across swarms ($KIT_HOME/locks/muse-app).
-# The step fails (exit 1) if fewer than --min (default 2, at most the worker count) succeed.
+# The step fails (exit 1) if fewer than --min (default 2, capped at the worker count, so a one-alias list can pass)
+# succeed.
 # Prints one ✓/✗ line per worker plus each worker's summary block (see delegate), then the merged path.
 . "$(dirname "$0")/orca-kit-lib.sh"
 sw_t0="$(date +%s)"
@@ -67,6 +69,8 @@ fi
 cands=""
 for a in ${SWARM_PREFERENCE:-gem-app muse-app codex} $(resolve_chain cheap read 2>/dev/null); do
   is_alias "$a" || continue
+  # With an explicit --aliases list, models marked use=named (gem-app, muse-app) join only when the caller named them.
+  if [ -n "$aliases" ] && [ "$(model_meta "$a" use 2>/dev/null)" = named ]; then continue; fi
   case " $cands " in *" $a "*) ;; *) cands="$cands $a" ;; esac
 done
 
@@ -140,6 +144,8 @@ save_manifest() {
 }
 
 used=""; j=0; while [ "$j" -lt "$workers" ]; do [ -n "${slot_alias[$j]}" ] && used="$used ${slot_alias[$j]}"; j=$((j + 1)); done
+# An explicit list reserves its own aliases, so a replacement never picks one that a later slot will run.
+[ "$mode_sw" = explicit ] && used="$used $aliases"
 tried=""     # aliases already tried or ruled out in this run (never twice)
 noted=""     # unusable candidates already reported
 # pick_alias: sets PICKED to the next eligible candidate, a family the swarm lacks first.
@@ -188,7 +194,15 @@ while :; do
       sa=""
       if [ "$mode_sw" = explicit ] && [ "$st" = todo ]; then
         set -- $aliases; shift "$j"; sa="$1"
-        if ! sw_eligible "$sa"; then
+        dup=""; k=0
+        while [ "$k" -lt "$workers" ]; do
+          [ "$k" -ne "$j" ] && [ "${slot_alias[$k]}" = "$sa" ] && [ "${slot_state[$k]}" != todo ] && dup="$((k + 1))"
+          k=$((k + 1))
+        done
+        if [ -n "$dup" ]; then
+          printf '✗ %s skipped: already runs in slot %s (one answer per model)\n' "$sa" "$dup"
+          slot_alias[$j]="$sa"; slot_state[$j]=failed; sa=""
+        elif ! sw_eligible "$sa"; then
           printf '✗ %s skipped: %s\n' "$sa" "$SW_WHY"
           tried="$tried $sa"; slot_alias[$j]="$sa"; slot_state[$j]=failed; sa=""
         fi

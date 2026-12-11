@@ -219,6 +219,9 @@ ck_has "edit=star metadata: agy-opus --edit needs --star" "agy-opus may --edit o
 d5e="$(new_case 5e)"; : > "$SB/repo/docs/ux/in5e.md"
 run_d "$d5e" gem-app "edit" --edit --out out/c5e.md --task C5E --no-guard --in docs/ux/in5e.md
 ck_has "edit=0 metadata: gem-app refused on --edit" "gem-app can only run read-only steps" "$(cat "$d5e/stderr")"
+d5f="$(new_case 5f)"; sed 's/^gem-app      gemini     2   high   bot      0  0 /gem-app      gemini     2   high   bot      0  1 /' "$d5b/kit/models.env" > "$d5f/kit/models.env"
+run_d "$d5f" gem-app "edit" --edit --out out/c5f.md --task C5F --no-guard --in docs/ux/in5e.md
+ck_has "a custom MODEL_META cannot give gem-app edit rights" "gem-app can only run read-only steps" "$(cat "$d5f/stderr")"
 
 # ---------------------------------------------------------------------------
 say ""
@@ -254,6 +257,16 @@ run_d "$d6d" claude "draft 2" --task S2Y --role ux --out docs/ux/flow2.md
 d6e="$(new_case 6e)"; for a in claude agy-neon codex; do plan "$d6e" pass "$a"; done
 crit "$d6e" docs/ux/flow2.md --role dev --task S2Y --review-of claude; st=$?
 ck "no fallback: agy-neon may review claude's draft" "0|agy-neon" "$st|$(calls_of "$d6e")"
+d6g="$(new_case 6g)"
+run_d "$d6g" codex "summarise the research" --task S2X --role ux --out out/c6g.md
+ck "a later step by codex is logged on the same task" "codex" "$(awk '/^- Round: edit / { a = $4 } END { print a }' "$SB/repo/docs/logs/S2X.md")"
+d6h="$(new_case 6h)"; for a in claude agy-neon codex gem-app; do plan "$d6h" pass "$a"; done
+crit "$d6h" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
+ck "G6 follows the file under review, not the log's latest line: agy-neon still excluded" "0|codex" "$st|$(calls_of "$d6h")"
+ck_has "round mark records the file written" "- Round: edit agy-neon -> docs/ux/flow.md" "$(cat "$SB/repo/docs/logs/S2X.md")"
+d6i="$(new_case 6i)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6i" ok "$a"; done
+run_d "$d6i" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow.md --out out/c6i.md; st=$?
+ck "delegate --review-of with --in also matches the file's real author" "0|codex" "$st|$(calls_of "$d6i")"
 d6f="$(new_case 6f)"; for a in hy4-flash glm-flash luna-oc agy-neon claude; do plan "$d6f" pass "$a"; done
 PROFILE=legacy crit "$d6f" docs/ux/flow.md --role ux --task S2X --review-of glm-flash; st=$?
 ck_no "legacy profile keeps its own author rule (no post-fallback note)" "last edit by" "$(cat "$d6f/out")"
@@ -354,6 +367,19 @@ d7i="$(new_case 7i)"; plan "$d7i" fail claude
 sw "$d7i" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7i.md --task S7I; st=$?
 ck "explicit list with --replace: failed claude replaced by another family" "0|codex agy" "$st|$(srcs docs/ux/s7i.md)"
 
+d7l="$(new_case 7l)"; note "$d7l" "$((NOW + 900))" codex none; note "$d7l" "$((NOW + 900))" agy-gemini none
+sw "$d7l" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7l.md --task S7L --in docs/ux/notes.md; st=$?
+ck "explicit --replace never runs one model in two slots" "0|agy-sonnet claude" "$st|$(srcs docs/ux/s7l.md)"
+ck_no "gem-app (named-only) is not pulled into an explicit swarm" "gem-app" "$(calls_of "$d7l")"
+d7m="$(new_case 7m)"
+sw "$d7m" "$SWB/swarm" "extract" --aliases "codex codex" --out docs/ux/s7m.md --task S7M; st=$?
+ck "a repeated alias fills one slot only (list deduplicated)" "0|codex" "$st|$(calls_of "$d7m")"
+d7n="$(new_case 7n)"; plan "$d7n" fail codex
+sw "$d7n" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7n.md --task S7N; : > "$d7n/calls"; rm -f "$d7n/plan/codex"
+# Rerun after a replacement: the explicit aliases stay reserved, so no model is run twice.
+sw "$d7n" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7n.md --task S7N; st=$?
+ck_no "resume never duplicates a kept replacement" "already runs in slot" "$(cat "$d7n/out")"
+ck "first run: codex replaced by a third model, claude kept in its own slot" "agy claude" "$(srcs docs/ux/s7n.md)"
 d7j="$(new_case 7j)"
 sw "$d7j" env SWARM_MAX_WORKERS=3 "$SWB/swarm" "extract" --workers 5 --out docs/ux/s7j.md --task S7J --in docs/ux/notes.md; st=$?
 ck "workers capped at SWARM_MAX_WORKERS; third worker a new family" "0|gem-app codex claude" "$st|$(srcs docs/ux/s7j.md)"

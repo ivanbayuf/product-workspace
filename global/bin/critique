@@ -214,8 +214,9 @@ esac
 auth_fam=""
 fb_auth_fam=""
 # Stage 2 (spec v1.1 §6): G6 is checked against the ACTUAL post-fallback author family. delegate writes
-# "- Round: edit <alias>" with the alias that really ran (after any fallback), in any role, so in the subscriptions
-# profile that family is excluded too when it differs from --review-of. auth_fams holds every excluded family.
+# "- Round: edit <alias> -> <file>" with the alias that really ran (after any fallback), in any role. In the
+# subscriptions profile the mark for the file under review (else the latest mark) names the post-fallback author,
+# whose family is excluded too when it differs from --review-of. auth_fams holds every excluded family.
 auth_fams=" "; post_ed=""
 auth_add() { case "$auth_fams" in *" $1 "*) ;; *) [ -n "$1" ] && auth_fams="$auth_fams$1 " ;; esac; }
 is_auth_fam() { case "$auth_fams" in *" $1 "*) return 0 ;; esac; return 1; }
@@ -223,15 +224,15 @@ if [ -n "$review_of" ]; then
   auth_fam="$(family "$review_of")"
   auth_add "$auth_fam"
   if [ "$MODEL_PROFILE" = subscriptions ] && [ -f "$log" ]; then
-    post_ed="$(awk '/^- Round: edit / { a = $4 } END { print a }' "$log")"
+    post_ed="$(post_author "$log" "$(repo_rel "$target")")"
     if [ -n "$post_ed" ] && [ "$(family "$post_ed")" != "$auth_fam" ]; then
       auth_add "$(family "$post_ed")"
-      echo "note: the task log shows the last edit by $post_ed (after fallback); G6 also excludes the $(family "$post_ed") family"
+      echo "note: the task log shows this work was last written by $post_ed (after fallback); G6 also excludes the $(family "$post_ed") family"
     fi
   fi
 elif [ -f "$log" ]; then
   # In subscriptions the latest edit author informs both routing stages (including --only, closing G6 bypass); legacy keeps it fallback-only.
-  last_ed="$(awk '/^- Round: edit / { a = $4 } END { print a }' "$log")"
+  last_ed="$(post_author "$log" "$(repo_rel "$target")")"
   if [ -n "$last_ed" ]; then
     if [ "$MODEL_PROFILE" = subscriptions ]; then
       review_of="$last_ed"
