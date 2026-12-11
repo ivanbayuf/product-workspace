@@ -255,3 +255,11 @@
 - Decided: Keep `guarded_write` disabled until this finding is fixed and an exact-HEAD review passes.
 - Next: Harden Git checks against `core.trustctime=false`, then rerun checks and review.
 - Status: returned for revision
+
+## 2026-12-11 13:54 WIB · Dev · gem-app controller + Codex delegate · Live read_only_pilot smoke
+- Read: `global/ai-connect/gem-orchestrator/README.md` at requested HEAD `b2d5b517d78908bdb09a3764c98ded8e888c9a77`; account verification status and trusted delegate check passed.
+- Did: First pilot returned `status=completed` / `FINAL_ANSWER`; immediate replay returned `APPROVAL_ALREADY_USED`; temporary 0700 state directory removed.
+- Found: No source changes. Delegate created `docs/logs/GEM-ORCH-001-PILOT.md`; the worktree was otherwise clean. The ephemeral key and raw account identifier were not logged.
+- Decided: `guarded_write` stayed disabled; no main or `~/.orca` changes and no push.
+- Next: Report smoke result; no further pilot action requested.
+- Status: done
