@@ -341,6 +341,21 @@ ck "--only gem-app without --review-of blocked by task-log Gemini author (G6)" 1
 ck_has "log-inferred G6 skip cites same family" "same family" "$out_7e"
 ck "gem-app was not invoked on log-inferred same-family review" 0 "$(wc -l < "$SB/calls-7e" | tr -d ' ')"
 
+# 7f. G6: gem-app (Gemini family) never reviews work whose author family is unknown
+# (no --review-of, no task-log edit author). Pre-Stage-1 critique required a known non-Gemini author.
+: > "$SB/calls-7f"
+out_7f="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7f" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7f" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --task S1UNK7F 2>&1)"; st_7f=$?
+ck "--only gem-app with unknown author is refused (G6)" 1 "$st_7f"
+ck_has "unknown-author skip says why" "author family unknown" "$out_7f"
+ck "gem-app was not invoked for unknown-author review" 0 "$(wc -l < "$SB/calls-7f" | tr -d ' ')"
+: > "$SB/calls-7f2"; mkdir -p "$SB/k7f2"; echo "claude=$(( $(date +%s) + 3600 ))|none" > "$SB/k7f2/model-blocks.env"
+out_7f2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7f2" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7f2" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only claude --fallback "gem-app" --task S1UNK7F2 2>&1)"
+ck_no "gem-app never joins a fallback chain when author family is unknown" "gem-app" "$(cat "$SB/calls-7f2")"
+
 say ""
 say "=== Stage 1 results: passed=$PASS, failed=$FAIL ==="
 [ "$FAIL" -eq 0 ]
