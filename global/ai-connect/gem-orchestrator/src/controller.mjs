@@ -85,6 +85,8 @@ const UNSAFE_REPO_GIT_CONFIG_PATTERNS = [
   /^core\.fsmonitor$/i,
   /^core\.hookspath$/i,
   /^core\.attributesfile$/i,
+  /^core\.trustctime$/i,
+  /^core\.checkstat$/i,
   /^include(?:\.|if\.)/i,
 ];
 
@@ -126,6 +128,8 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
     '--work-tree', canonicalWs,
     '-c', `core.worktree=${canonicalWs}`,
     '-c', 'core.ignoreStat=false',
+    '-c', 'core.trustctime=true',
+    '-c', 'core.checkStat=default',
     '-c', 'core.fsmonitor=false',
     '-c', 'core.untrackedCache=false',
     '-c', 'core.preloadIndex=false',
@@ -141,7 +145,7 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
   };
   try {
     // 1. Pure-read config audit BEFORE any worktree/diff operation (executes zero filters/hooks).
-    const rawConfig = execFileSync(gitBin, ['config', '--list', '--null'], execOpts);
+    const rawConfig = execFileSync(gitBin, ['--no-replace-objects', 'config', '--list', '--null'], execOpts);
     for (const record of rawConfig.split('\0')) {
       if (!record) continue;
       const nl = record.indexOf('\n');

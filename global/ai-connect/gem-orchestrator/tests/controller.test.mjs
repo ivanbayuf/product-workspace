@@ -892,6 +892,24 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   execFileSync('git', ['replace', '-d', origBlob], { cwd: repoDir });
   fs.writeFileSync(path.join(repoDir, 'other.txt'), 'clean\n');
 
+  // Repo-local core.trustctime=false or core.checkStat=minimal must fail closed
+  execFileSync('git', ['config', 'core.trustctime', 'false'], { cwd: repoDir });
+  const trustCtimeBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(trustCtimeBlocked.status, 'stopped');
+  assert.equal(trustCtimeBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  execFileSync('git', ['config', '--unset', 'core.trustctime'], { cwd: repoDir });
+
   // Content hash mismatch when file contents differ from approved operationDigest
   const staleContentApproval = createHostApproval({
     host: TEST_HOST,
