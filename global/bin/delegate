@@ -37,6 +37,7 @@
 #     --in docs/product/framing.md --in docs/product/critiques \
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
+tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
 usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
@@ -109,7 +110,9 @@ if [ -n "$tier" ]; then
     cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
   esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
-  chain="$(eval "echo \${$tv:-}")"; [ -n "$chain" ] || die "$tv is not set in models.env"
+  # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
+  # one qualified model per uncovered shared quota pool (cross-provider failover), from models.env metadata.
+  chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
@@ -168,9 +171,20 @@ if [ "$advisory_review" -eq 1 ]; then
     die "--advisory-review requires explicit read-only muse-app with --in files and no --review-of, --edit, --star, --web, --notion, --figma, --tier, or --fallback"
 fi
 # --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
+# Stage 2: in the subscriptions profile the task log's latest "Round: edit <alias>" mark is the actual
+# post-fallback author, so its family is dropped too when it differs from the --review-of alias.
 if [ -n "$review_of" ]; then
-  fam="$(family "$review_of")"; keep=""
-  for m in $a $fbl; do [ "$(family "$m")" = "$fam" ] || keep="$keep $m"; done
+  fam="$(family "$review_of")"; fams=" $fam "
+  if [ -n "$id" ] && [ "$MODEL_PROFILE" = subscriptions ]; then
+    rv_log="$(task_log "$id")"
+    rv_last="$( [ -f "$rv_log" ] && awk '/^- Round: edit / { a = $4 } END { print a }' "$rv_log")"
+    if [ -n "$rv_last" ] && [ "$(family "$rv_last")" != "$fam" ]; then
+      fams="$fams$(family "$rv_last") "; fam="$fam+$(family "$rv_last")"
+      echo "note: the task log shows the last edit by $rv_last (after fallback), so G6 also excludes the $(family "$rv_last") family"
+    fi
+  fi
+  keep=""
+  for m in $a $fbl; do case "$fams" in *" $(family "$m") "*) ;; *) keep="$keep $m" ;; esac; done
   set -- $keep; [ $# -gt 0 ] || die "--review-of $review_of: every model in the chain is the author's family ($fam); pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
@@ -202,13 +216,14 @@ if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
 fi
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 if [ "$mode" = edit ]; then
+  # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names.
   for mchk in $a $fbl; do
-    case "$mchk" in
-      gem-app|muse-app)
+    case "$(model_meta "$mchk" edit 2>/dev/null)" in
+      0)
         [ "$controlled_edit" -eq 1 ] && continue
         die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
-      agy-opus)
-        [ "$star" -eq 1 ] || die "agy-opus may --edit only on ★ steps (pass --star)" ;;
+      star)
+        [ "$star" -eq 1 ] || die "$mchk may --edit only on ★ steps (pass --star)" ;;
     esac
   done
 fi
@@ -873,7 +888,29 @@ dispose_failed() {
   else mv "$tmp" "$outabs"; fi
 }
 
+# Passive telemetry (Stage 2): one JSON line per run in $KIT_HOME/telemetry.jsonl (never the repo).
+# quota_status stays "unknown" unless this run saw a quota failure (exhausted:<pool>) or a blocked pool (blocked:<pool>).
+tel_tried=""; tel_quota=""; tel_blocked=""; tel_req=""
+tel_rework="$(awk '/^- Round: edit / { n++ } END { print n + 0 }' "$log" 2>/dev/null || echo 0)"
+tel_try() { case " $tel_tried " in *" $1 "*) ;; *) tel_tried="${tel_tried:+$tel_tried }$1" ;; esac; }
+tel_pool() { # <var> <alias>
+  tp_k="$(pool_key "$2")"; eval "tp_v=\${$1:-}"
+  case " $tp_v " in *" $tp_k "*) ;; *) eval "$1=\"\${$1:+\$$1 }$tp_k\"" ;; esac
+}
+tel_emit() { # <status> [final alias]
+  te_fin="${2:-}"; te_n=0; for te_x in $tel_tried; do te_n=$((te_n + 1)); done
+  te_hops=0; [ "$te_n" -gt 1 ] && te_hops=$((te_n - 1))
+  te_q=""
+  [ -n "$tel_quota" ] && te_q="exhausted:$(echo $tel_quota | tr ' ' ',')"
+  [ -n "$tel_blocked" ] && te_q="${te_q:+$te_q;}blocked:$(echo $tel_blocked | tr ' ' ',')"
+  telemetry_record ts="$(iso_utc "$(now_epoch)")" tool=delegate task="$id" role="$r" tier="$tier" mode="$mode" \
+    star_n="$star" requested="${tel_req:-$a}" final="$te_fin" final_family="$( [ -n "$te_fin" ] && family "$te_fin")" \
+    tried="$tel_tried" fallback_hops_n="$te_hops" status="$1" latency_secs_n="$(( $(date +%s) - tel_t0 ))" \
+    rework_rounds_n="$tel_rework" quota_status="${te_q:-unknown}"
+}
+
 park_die() {
+  tel_emit parked
   echo "✗ parked: $2"
   echo "  primary: $a; fallback list: ${fbl:-(none)}"
   echo "  Nothing was switched. Ask Ivan which model to run next."
@@ -924,6 +961,8 @@ if [ -z "$fbl" ]; then
   now_s="$(now_epoch)"
   bu_s="$(block_get "$a")"
   if ! aa_why="$(alias_available "$a" --reason "$now_s")"; then
+    case "$aa_why" in *"blocked until"*) tel_pool tel_blocked "$a" ;; esac
+    tel_emit skipped
     A_FAIL="$aa_why"
     echo "✗ $a skipped: $A_FAIL"
     echo "  Try: delegate --tier <tier> or another alias."
@@ -932,8 +971,10 @@ if [ -z "$fbl" ]; then
     exit 1
   fi
   attempt_run "$a" "$outabs"
+  tel_try "$a"; [ "$A_CLASS" = quota ] && tel_pool tel_quota "$a"
   export LOG_MODEL="$A_ACTUAL"
   if [ -z "$A_FAIL" ]; then
+    tel_emit done "$a"
     echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
     summary_report "$outabs"
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
@@ -945,6 +986,7 @@ if [ -z "$fbl" ]; then
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
+    tel_emit failed
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
     echo "  Try: delegate with another alias."
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \
@@ -959,8 +1001,11 @@ now="$(now_epoch)"
 origin_note="$(block_get "$a")"
 
 # Guard (b): on a ★ step, run Opus (agy-opus / claude-opus) first; agy-neon is the only allowed fallback below Opus (PIPE-091).
-is_opus_model() { case "$1" in agy-opus|claude-opus) return 0 ;; esac; return 1; }
-is_star_allowed() { case "$1" in agy-opus|claude-opus|agy-neon) return 0 ;; esac; return 1; }
+# Stage 2 (spec v1.1 §3/§7): G3 eligibility comes from models.env capability + security metadata, not names.
+# Opus = the ★-reserved models (use=star); is_star_allowed = model_g3_eligible (g3=1, cap=3, sec=full).
+is_opus_model() { model_star_reserved "$1" && model_g3_eligible "$1"; }
+is_star_allowed() { model_g3_eligible "$1"; }
+star_names="$(g3_models)"; star_names="$(echo $star_names)"
 if [ "$star" -eq 1 ] && is_star_allowed "$a" && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
   # Only allow switching if another allowed ★ model (Opus or agy-neon) is in the fallback list and unblocked.
   star_alt=0
@@ -971,7 +1016,7 @@ if [ "$star" -eq 1 ] && is_star_allowed "$a" && [ -n "$origin_note" ] && [ "$ori
     fi
   done
   if [ "$star_alt" -eq 0 ]; then
-    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) allows only Opus or agy-neon"
+    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) allows only G3-eligible models ($star_names)"
   fi
 fi
 
@@ -981,10 +1026,11 @@ allowed=""
 for m in $queue; do
   case " $allowed " in *" $m "*) continue ;; esac
   if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_star_allowed "$m"; then
-    echo "note: skipping $m (★ step allows only Opus or agy-neon)"
+    echo "note: skipping $m (★ step allows only G3-eligible models: $star_names)"
     continue
   fi
   if ! aa_why="$(alias_available "$m" --reason "$now")"; then
+    case "$aa_why" in *"blocked until"*) tel_pool tel_blocked "$m" ;; esac
     echo "note: skipping $m ($aa_why)"
     continue
   fi
@@ -997,6 +1043,7 @@ done
 [ -n "$allowed" ] || park_die "$a" "every model in the fallback list is blocked or excluded"
 
 models=($allowed)
+tel_req="${models[0]}"
 i=0
 while [ "$i" -lt "${#models[@]}" ]; do
   m="${models[$i]}"
@@ -1020,7 +1067,9 @@ while [ "$i" -lt "${#models[@]}" ]; do
     tries=$((tries + 1))
     AR_NEXT=0; [ -n "${models[$((i + 1))]:-}" ] && AR_NEXT=1
     attempt_run "$m" "$tmp"
+    tel_try "$m"; [ "$A_CLASS" = quota ] && tel_pool tel_quota "$m"
     if [ -z "$A_FAIL" ]; then
+      tel_emit done "$m"
       mv "$tmp" "$outabs"
       export LOG_MODEL="$A_ACTUAL"
       echo "✓ $m done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
@@ -1090,7 +1139,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         block_set "$m" "$reset" "${next:-none}"
         if [ -z "$next" ]; then
           dispose_failed
-          park_die "$m" "★ step: $m hit a quota limit; guard (b) allows only Opus or agy-neon (blocked until $iso)"
+          park_die "$m" "★ step: $m hit a quota limit; guard (b) allows only G3-eligible models ($star_names) (blocked until $iso)"
         fi
         echo "fallback: $m -> $next (quota, blocked until $iso$star_tag)"
         append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
@@ -1103,7 +1152,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       fi
       if [ -z "$next" ]; then
         dispose_failed
-        park_die "$m" "★ step: $m failed twice; guard (b) allows only Opus or agy-neon"
+        park_die "$m" "★ step: $m failed twice; guard (b) allows only G3-eligible models ($star_names)"
       fi
       echo "fallback: $m -> $next (temporary, no note$star_tag)"
       append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \

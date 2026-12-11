@@ -53,6 +53,28 @@ die() { echo "error: $*" >&2; exit 1; }
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
 INLINE_MAX="${INLINE_MAX:-90000}"
+# Model metadata (Stage 2): the same table as MODEL_META in global/config/models.env, used when that file is
+# not beside the scripts (a copied kit). Columns: alias family cap effort sec g3 edit use (see models.env).
+MODEL_META_DEFAULT="
+agy-med      gemini     1   medium full     0  1    any
+agy          gemini     2   high   full     0  1    any
+codex        gpt        3   medium full     0  1    any
+claude       claude     3   medium full     0  1    any
+agy-sonnet   claude     3   medium full     0  1    any
+agy-neon     gemini     3   high   full     1  1    any
+agy-opus     claude     3   medium full     1  star star
+claude-opus  claude     3   high   full     1  1    star
+gem-app      gemini     2   high   bot      0  0    named
+muse-app     unverified 2   medium personal 0  0    named
+luna-oc      gpt        1   low    full     0  1    any
+ds-flash     deepseek   1   low    full     0  1    any
+codex-ds     deepseek   1   low    full     0  1    any
+hy4-flash    hy4        1   low    full     0  1    any
+glm-flash    glm        1   low    full     0  1    any
+codex-glm    glm        1   low    full     0  1    any
+glm          glm        2   medium full     0  1    any
+"
+: "${MODEL_META:=$MODEL_META_DEFAULT}"
 # Tier chains (PIPE-088, PIPE-091): defaults when models.env doesn't set them; models.env is where Ivan changes them.
 : "${TIER_CHEAP_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_EDIT:=glm-flash agy claude}"
 : "${TIER_CHEAP_EXTRACT_READ:=luna-oc glm-flash agy}" "${TIER_CHEAP_EXTRACT_EDIT:=luna-oc glm-flash agy}"
@@ -301,8 +323,96 @@ alias_available() {
   return 0
 }
 
-# Model family for cross-family review checks (G6).
+# --- Model metadata (Stage 2, spec v1.1 §4/§7) ---
+# model_meta <alias> <field>: prints one MODEL_META column (family cap effort sec g3 edit use); 1 when unknown.
+model_meta() {
+  case "$2" in
+    family) mm_c=2 ;; cap) mm_c=3 ;; effort) mm_c=4 ;; sec) mm_c=5 ;; g3) mm_c=6 ;; edit) mm_c=7 ;; use) mm_c=8 ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$MODEL_META" | awk -v a="$1" -v c="$mm_c" '
+    $1 == a && NF >= 8 { print $c; f = 1; exit }
+    END { exit (f ? 0 : 1) }'
+}
+# Aliases that have a metadata row, in table order (the resolver's cost-efficient order).
+model_meta_aliases() { printf '%s\n' "$MODEL_META" | awk 'NF >= 8 && $1 !~ /^#/ { print $1 }'; }
+# G3 (★ steps): capability + security metadata, not model names. Needs g3=1, cap=3 and sec=full.
+model_g3_eligible() {
+  [ "$(model_meta "$1" g3 2>/dev/null)" = 1 ] && [ "$(model_meta "$1" cap 2>/dev/null)" = 3 ] &&
+    [ "$(model_meta "$1" sec 2>/dev/null)" = full ]
+}
+# ★-reserved models (use=star: the Opus aliases). G3 runs them first.
+model_star_reserved() { [ "$(model_meta "$1" use 2>/dev/null)" = star ]; }
+g3_models() { for gm_a in $(model_meta_aliases); do model_g3_eligible "$gm_a" && printf '%s ' "$gm_a"; done; echo; }
+tier_need() { case "$1" in cheap*) echo 1 ;; medium) echo 2 ;; *) echo 3 ;; esac; }
+
+# resolve_chain <tier> <read|edit> [--available]
+# The one availability-aware resolver for --tier steps. Keeps the tier's preference order (TIER_* in models.env),
+# then, in the subscriptions profile, adds one qualified model for each shared quota pool the chain does not cover,
+# taking the first available one in MODEL_META order. Qualified: profile allows it, use=any, sec=full, cap >= the
+# tier's need, may --edit on edit steps; on star only G3-eligible models. So an exhausted pool on one provider fails
+# over to another provider, with no model-to-model tables. ORCA_RESOLVE_EXTEND=0 keeps the preference list only.
+# With --available, models that are unavailable right now (blocked pool, missing CLI, profile) are left out.
+resolve_chain() {
+  rc_tier="$1"; rc_mode="${2:-read}"; rc_avail="${3:-}"
+  rc_tv="TIER_$(printf '%s' "$rc_tier" | tr a-z- A-Z_)_$( [ "$rc_mode" = edit ] && echo EDIT || echo READ)"
+  rc_pref="$(eval "echo \${$rc_tv:-}")"
+  [ -n "$rc_pref" ] || return 1
+  rc_out=""
+  for rc_m in $rc_pref; do case " $rc_out " in *" $rc_m "*) ;; *) rc_out="$rc_out $rc_m" ;; esac; done
+  if [ "$MODEL_PROFILE" = subscriptions ] && [ "${ORCA_RESOLVE_EXTEND:-1}" != 0 ]; then
+    rc_need="$(tier_need "$rc_tier")"; rc_pools=""
+    for rc_m in $rc_out; do rc_pools="$rc_pools $(pool_key "$rc_m")"; done
+    for rc_m in $(model_meta_aliases); do
+      case " $rc_out " in *" $rc_m "*) continue ;; esac
+      rc_pk="$(pool_key "$rc_m")"
+      case " $rc_pools " in *" $rc_pk "*) continue ;; esac
+      is_alias "$rc_m" && profile_allows_alias "$rc_m" || continue
+      if [ "$rc_tier" = star ]; then
+        model_g3_eligible "$rc_m" || continue
+      else
+        [ "$(model_meta "$rc_m" use)" = any ] && [ "$(model_meta "$rc_m" sec)" = full ] || continue
+        [ "$(model_meta "$rc_m" cap)" -ge "$rc_need" ] 2>/dev/null || continue
+      fi
+      if [ "$rc_mode" = edit ]; then
+        rc_e="$(model_meta "$rc_m" edit)"
+        [ "$rc_e" = 1 ] || { [ "$rc_e" = star ] && [ "$rc_tier" = star ]; } || continue
+      fi
+      alias_available "$rc_m" "" || continue
+      rc_out="$rc_out $rc_m"; rc_pools="$rc_pools $rc_pk"
+    done
+  fi
+  if [ "$rc_avail" = --available ]; then
+    rc_keep=""; for rc_m in $rc_out; do alias_available "$rc_m" "" && rc_keep="$rc_keep $rc_m"; done
+    rc_out="$rc_keep"
+  fi
+  echo $rc_out
+}
+
+# Passive telemetry (spec v1.1 §1, Stage 2): one JSON line per run in $KIT_HOME/telemetry.jsonl (runtime state,
+# never the repo). Arguments are key=value; a key ending in _n is written as a number (null when not a number).
+# ORCA_TELEMETRY=0 turns it off; ORCA_TELEMETRY_FILE moves it. A failed write never fails the step.
+telemetry_record() {
+  [ "${ORCA_TELEMETRY:-1}" = 0 ] && return 0
+  tr_f="${ORCA_TELEMETRY_FILE:-$KIT_HOME/telemetry.jsonl}"
+  tr_line="{"; tr_sep=""
+  for tr_kv in "$@"; do
+    tr_k="${tr_kv%%=*}"; tr_v="${tr_kv#*=}"
+    case "$tr_k" in
+      *_n) case "$tr_v" in ''|*[!0-9]*) tr_v=null ;; esac; tr_line="$tr_line$tr_sep\"${tr_k%_n}\":$tr_v" ;;
+      *)   if [ -z "$tr_v" ]; then tr_line="$tr_line$tr_sep\"$tr_k\":null"
+           else tr_line="$tr_line$tr_sep\"$tr_k\":\"$(json_esc "$tr_v")\""; fi ;;
+    esac
+    tr_sep=","
+  done
+  { mkdir -p "$(dirname "$tr_f")" && printf '%s}\n' "$tr_line" >> "$tr_f"; } 2>/dev/null || true
+  return 0
+}
+
+# Model family for cross-family review checks (G6). MODEL_META decides; the case list covers aliases without a row.
 family() {
+  fm_f="$(model_meta "$1" family 2>/dev/null || true)"
+  [ -n "$fm_f" ] && { echo "$fm_f"; return 0; }
   case "$1" in
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app)           echo gemini ;;

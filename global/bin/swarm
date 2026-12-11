@@ -1,58 +1,254 @@
 #!/usr/bin/env bash
-# swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--skill name]... [--timeout secs] [--min 2]
+# swarm "<instructions>" --out <merged.md> --task <id> [--aliases "a b c" [--replace]] [--workers N] [--role r]
+#       [--in file]... [--skill name]... [--timeout secs] [--min N] [--fresh]
 #
 # Runs one read-only swarm step (SKILL.md Product/UX playbooks) in one call: the same instructions and
-# inputs go to every alias in parallel via delegate; each answer lands in <out-stem>-<alias>.md, and
+# inputs go to every worker in parallel via delegate; each answer lands in <out-stem>-<alias>.md, and
 # <merged.md> gets all successful answers under "## Source: <alias>" headings for the next step.
-# A failed alias is reported and skipped; the step fails (exit 1) if fewer than --min (default 2) succeed.
-# Prints one ✓/✗ line per alias plus each worker's summary block (see delegate), then the merged path.
+#
+# Default profile (no --aliases; Stage 2, spec v1.1 §5): SWARM_WORKERS workers (default 2, at most
+# SWARM_MAX_WORKERS) taken from SWARM_PREFERENCE (default "gem-app muse-app codex"), then from the resolver's
+# cheap read chain. A worker that is unusable before the call (blocked pool, missing CLI, gem-app without --in
+# files, muse-app not opted in or busy) or that fails is replaced by the next candidate, preferring a model family
+# the swarm does not have yet. With --aliases the list is caller-exact: the listed aliases run and a failed one is
+# reported and skipped, unless --replace asks for replacements from the same candidates.
+#
+# Resume (slot-preserving): each slot's result is noted in $KIT_HOME/swarm/ (runtime state, not the repo).
+# Rerunning the same command (same instructions, workers, inputs and --out) keeps the slots that already succeeded
+# and runs only the missing or failed ones; the merged file is rebuilt with every successful slot. --fresh starts over.
+# muse-app (personal, non-commercial scope) never runs in parallel: its slot runs alone after the others, one Muse
+# call at a time across swarms ($KIT_HOME/locks/muse-app).
+# The step fails (exit 1) if fewer than --min (default 2, at most the worker count) succeed.
+# Prints one ✓/✗ line per worker plus each worker's summary block (see delegate), then the merged path.
 . "$(dirname "$0")/orca-kit-lib.sh"
+sw_t0="$(date +%s)"
+usage_sw='usage: swarm "<instructions>" --out <merged.md> --task <id> [--aliases "a b c" [--replace]] [--workers N] [--role r] [--in file]... [--skill name]... [--timeout secs] [--min N] [--fresh]'
 instr="${1:-}"; shift || true
-[ -n "$instr" ] || die 'usage: swarm "<instructions>" --aliases "a b c" --out <merged.md> --task <id> [--role r] [--in file]... [--skill name]... [--timeout secs] [--min 2]'
-aliases=""; out=""; id=""; role=""; min=2; tmo_arg=(); ins=()
+[ -n "$instr" ] || die "$usage_sw"
+aliases=""; out=""; id=""; role=""; min=""; workers=""; replace=0; fresh=0; tmo_arg=(); ins=(); in_files=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --aliases) [ $# -ge 2 ] || die "$1 requires a value"; aliases="$2"; shift 2 ;;
     --out)     [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
     --task)    [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
     --role)    [ $# -ge 2 ] || die "$1 requires a value"; role="$2"; shift 2 ;;
-    --in)      [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); shift 2 ;;
+    --in)      [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); in_files="${in_files:+$in_files
+}$2"; shift 2 ;;
     --skill)   [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--skill "$2"); shift 2 ;;  # passed to every worker (PIPE-075)
     --timeout) [ $# -ge 2 ] || die "$1 requires a value"; tmo_arg=(--timeout "$2"); shift 2 ;;
     --min)     [ $# -ge 2 ] || die "$1 requires a value"; min="$2"; shift 2 ;;
+    --workers) [ $# -ge 2 ] || die "$1 requires a value"; workers="$2"; shift 2 ;;
+    --replace) replace=1; shift ;;
+    --fresh)   fresh=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
-[ -n "$aliases" ] && [ -n "$out" ] && [ -n "$id" ] || die "--aliases, --out and --task are required"
+[ -n "$out" ] && [ -n "$id" ] || die "--out and --task are required"
+case "$min$workers" in *[!0-9]*) die "--min and --workers must be whole numbers" ;; esac
 for a in $aliases; do is_alias "$a" || die "unknown alias '$a'"; done
+
+sw_max="${SWARM_MAX_WORKERS:-2}"; case "$sw_max" in ''|*[!0-9]*|0) sw_max=2 ;; esac
+if [ -n "$(echo $aliases)" ]; then
+  # Caller-exact list: every listed alias gets a slot (a repeated alias once).
+  exp=""; for a in $aliases; do case " $exp " in *" $a "*) ;; *) exp="$exp $a" ;; esac; done
+  aliases="$(echo $exp)"
+  set -- $aliases; workers="$#"
+  mode_sw=explicit
+else
+  aliases=""; mode_sw=default; replace=1
+  [ -n "$workers" ] || workers="${SWARM_WORKERS:-2}"
+  case "$workers" in ''|*[!0-9]*|0) workers=2 ;; esac
+  if [ "$workers" -gt "$sw_max" ]; then echo "note: $workers workers is above SWARM_MAX_WORKERS=$sw_max; using $sw_max"; workers="$sw_max"; fi
+fi
+[ -n "$min" ] || min=2
+[ "$min" -gt "$workers" ] && min="$workers"
+
+# Candidates for default slots and replacements: SWARM_PREFERENCE, then the resolver's cheap read chain.
+cands=""
+for a in ${SWARM_PREFERENCE:-gem-app muse-app codex} $(resolve_chain cheap read 2>/dev/null); do
+  is_alias "$a" || continue
+  case " $cands " in *" $a "*) ;; *) cands="$cands $a" ;; esac
+done
+
+# Pre-call eligibility: profile, kill switch, shared pool, CLI (alias_available), plus each route's own needs.
+muse_lock_dir="$KIT_HOME/locks/muse-app"
+muse_busy() {
+  [ -d "$muse_lock_dir" ] || return 1
+  mb_pid="$(cat "$muse_lock_dir/pid" 2>/dev/null)"
+  [ -n "$mb_pid" ] && kill -0 "$mb_pid" 2>/dev/null && return 0
+  rm -rf "$muse_lock_dir"; return 1
+}
+sw_eligible() { # <alias>; sets SW_WHY when not eligible
+  SW_WHY=""
+  SW_WHY="$(alias_available "$1" --reason)" && SW_WHY="" || return 1
+  case "$1" in
+    gem-app)
+      [ -n "$in_files" ] || { SW_WHY="gem-app needs --in files"; return 1; }
+      se_n=0
+      while IFS= read -r se_f; do
+        [ -n "$se_f" ] || continue
+        { [ -f "$se_f" ] && [ ! -L "$se_f" ]; } || { SW_WHY="gem-app cannot attach $se_f"; return 1; }
+        se_n=$((se_n + 1))
+      done <<EOF_SW_IN
+$in_files
+EOF_SW_IN
+      [ "$se_n" -le 16 ] || { SW_WHY="gem-app takes at most 16 files"; return 1; } ;;
+    muse-app)
+      [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || { SW_WHY="Muse is prohibited when MUSE_SENSITIVE_DATA=1"; return 1; }
+      [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
+        { SW_WHY="not opted in (MUSE_APP_ENABLED=1, MUSE_USAGE_SCOPE=personal, MUSE_NO_THIRD_PARTY_DATA=1)"; return 1; }
+      muse_busy && { SW_WHY="busy (one Muse call at a time)"; return 1; } ;;
+  esac
+  return 0
+}
+
 stem="${out%.md}"; mkdir -p "$(dirname "$out")"
 dl="$(dirname "$0")/delegate"
-tmpd="$(mktemp -d)"; trap 'rm -rf "$tmpd"' EXIT
-now_sw="$(now_epoch)"
-for a in $aliases; do
-  bu_sw="$(block_get "$a")"
-  if [ -n "$bu_sw" ] && [ "$bu_sw" -gt "$now_sw" ]; then
-    printf '✗ %s skipped: pool %s is blocked until %s\n' "$a" "$(pool_key "$a")" "$(iso_utc "$bu_sw")" >"$tmpd/$a.log"
-    echo 1 >"$tmpd/$a.rc"
-    continue
-  fi
-  ( "$dl" "$a" "$instr" --out "$stem-$a.md" --task "$id" ${role:+--role "$role"} "${tmo_arg[@]}" "${ins[@]}" >"$tmpd/$a.log" 2>&1; echo $? >"$tmpd/$a.rc" ) &
-done
-wait
-ok=0; : > "$out"
-for a in $aliases; do
-  rc="$(cat "$tmpd/$a.rc" 2>/dev/null || echo 1)"
-  f="$(sed -n 's/^✓ .* → \(.*\)   \[model:.*/\1/p' "$tmpd/$a.log" | tail -1)"
-  if [ "$rc" -eq 0 ] && [ -n "$f" ]; then
-    case "$f" in /*) ;; *) f="$(repo_root)/$f" ;; esac
-    ok=$((ok+1)); printf '## Source: %s\n\n' "$a" >> "$out"; cat "$f" >> "$out"; printf '\n' >> "$out"
-    grep '^✓' "$tmpd/$a.log"; sed -n '/^SUMMARY:/,/^READ FULL:/p' "$tmpd/$a.log" | grep -v '^READ FULL:'
+tmpd="$(mktemp -d)"; muse_mine=0
+trap 'rm -rf "$tmpd"; [ "$muse_mine" -eq 1 ] && rm -rf "$muse_lock_dir"' EXIT
+
+# Slot manifest (resume). Fingerprint: instructions, worker spec, role, task, and each --in file's path + checksum.
+sw_fp="$( {
+  printf '%s\n%s\n%s\n%s\n' "$instr" "$mode_sw:${aliases:-$workers}" "$role" "$id"
+  while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s ' "$f"; cksum < "$f" 2>/dev/null || echo missing; done <<EOF_FP
+$in_files
+EOF_FP
+  printf '%s\n' "${ins[@]}"
+} | cksum | awk '{ print $1 }')"
+sw_key="$(printf '%s|%s|%s' "$(pwd -P)" "$out" "$id" | cksum | awk '{ print $1 }')"
+man_dir="$KIT_HOME/swarm"; man="$man_dir/$sw_key.slots"; mkdir -p "$man_dir"
+# Slot states: todo (never run), run, ok, failed (may be replaced), gave_up.
+slot_alias=(); slot_state=(); slot_file=()
+j=0; while [ "$j" -lt "$workers" ]; do slot_alias[$j]=""; slot_state[$j]=todo; slot_file[$j]=""; j=$((j + 1)); done
+kept=0
+if [ "$fresh" -eq 0 ] && [ -f "$man" ] && [ "$(sed -n 's/^fp //p' "$man" | head -n1)" = "$sw_fp" ]; then
+  while read -r k si sa ss sf; do
+    [ "$k" = slot ] || continue
+    case "$si" in ''|*[!0-9]*) continue ;; esac
+    [ "$si" -lt "$workers" ] || continue
+    if [ "$ss" = ok ] && [ -f "$sf" ]; then
+      slot_alias[$si]="$sa"; slot_state[$si]=ok; slot_file[$si]="$sf"; kept=$((kept + 1))
+    fi
+  done < "$man"
+  [ "$kept" -gt 0 ] && echo "note: resuming: kept $kept finished slot(s); running only the missing ones (--fresh starts over)"
+fi
+save_manifest() {
+  { printf 'fp %s\n' "$sw_fp"
+    sm=0; while [ "$sm" -lt "$workers" ]; do
+      printf 'slot %s %s %s %s\n' "$sm" "${slot_alias[$sm]:--}" "${slot_state[$sm]}" "${slot_file[$sm]:--}"; sm=$((sm + 1)); done
+  } > "$man.tmp.$$" && mv "$man.tmp.$$" "$man"
+}
+
+used=""; j=0; while [ "$j" -lt "$workers" ]; do [ -n "${slot_alias[$j]}" ] && used="$used ${slot_alias[$j]}"; j=$((j + 1)); done
+tried=""     # aliases already tried or ruled out in this run (never twice)
+noted=""     # unusable candidates already reported
+# pick_alias: sets PICKED to the next eligible candidate, a family the swarm lacks first.
+pick_alias() {
+  PICKED=""
+  pa_fams=" "; for pa_u in $used; do pa_fams="$pa_fams$(family "$pa_u") "; done
+  for pa_pass in distinct any; do
+    for pa_a in $cands; do
+      case " $used $tried " in *" $pa_a "*) continue ;; esac
+      if [ "$pa_pass" = distinct ]; then case "$pa_fams" in *" $(family "$pa_a") "*) continue ;; esac; fi
+      if ! sw_eligible "$pa_a"; then
+        case " $noted " in *" $pa_a "*) ;; *) echo "note: $pa_a unavailable for this swarm ($SW_WHY)"; noted="$noted $pa_a" ;; esac
+        tried="$tried $pa_a"; continue
+      fi
+      PICKED="$pa_a"; return 0
+    done
+  done
+  return 1
+}
+
+run_slot() { # <slot> <alias>
+  "$dl" "$2" "$instr" --out "$stem-$2.md" --task "$id" ${role:+--role "$role"} "${tmo_arg[@]}" "${ins[@]}" >"$tmpd/$1.log" 2>&1
+  echo $? >"$tmpd/$1.rc"
+}
+collect_slot() { # <slot>
+  cs_a="${slot_alias[$1]}"
+  cs_rc="$(cat "$tmpd/$1.rc" 2>/dev/null || echo 1)"
+  cs_f="$(sed -n 's/^✓ .* → \(.*\)   \[model:.*/\1/p' "$tmpd/$1.log" 2>/dev/null | tail -1)"
+  if [ "$cs_rc" -eq 0 ] && [ -n "$cs_f" ]; then
+    case "$cs_f" in /*) ;; *) cs_f="$(repo_root)/$cs_f" ;; esac
+    slot_state[$1]=ok; slot_file[$1]="$cs_f"
+    grep '^✓' "$tmpd/$1.log"; sed -n '/^SUMMARY:/,/^READ FULL:/p' "$tmpd/$1.log" | grep -v '^READ FULL:'
   else
-    echo "✗ $a: $(grep -E '^✗|error' "$tmpd/$a.log" | tail -1)"
+    slot_state[$1]=failed
+    echo "✗ $cs_a: $(grep -E '^✗|error' "$tmpd/$1.log" 2>/dev/null | tail -1)"
   fi
+}
+
+replaced=0; round=0
+while :; do
+  round=$((round + 1)); pending=""; muse_slot=""
+  j=0
+  while [ "$j" -lt "$workers" ]; do
+    st="${slot_state[$j]}"
+    if [ "$st" = todo ] || [ "$st" = failed ]; then
+      sa=""
+      if [ "$mode_sw" = explicit ] && [ "$st" = todo ]; then
+        set -- $aliases; shift "$j"; sa="$1"
+        if ! sw_eligible "$sa"; then
+          printf '✗ %s skipped: %s\n' "$sa" "$SW_WHY"
+          tried="$tried $sa"; slot_alias[$j]="$sa"; slot_state[$j]=failed; sa=""
+        fi
+      fi
+      if [ -z "$sa" ] && [ "$replace" -eq 1 ]; then
+        old_a="${slot_alias[$j]}"
+        if pick_alias; then
+          sa="$PICKED"
+          [ -n "$old_a" ] && { echo "replace: $old_a -> $sa (slot $((j + 1)))"; replaced=$((replaced + 1)); }
+        fi
+      fi
+      if [ -n "$sa" ]; then
+        slot_alias[$j]="$sa"; slot_state[$j]=run; used="$used $sa"; tried="$tried $sa"
+        if [ "$sa" = muse-app ]; then muse_slot="$j"; else pending="$pending $j"; fi
+      else
+        slot_state[$j]=gave_up
+      fi
+    fi
+    j=$((j + 1))
+  done
+  [ -n "$pending$muse_slot" ] || break
+  for j in $pending; do run_slot "$j" "${slot_alias[$j]}" & done
+  wait
+  for j in $pending; do collect_slot "$j"; done
+  # muse-app: alone, after the parallel batch, one Muse call at a time.
+  if [ -n "$muse_slot" ]; then
+    mkdir -p "$KIT_HOME/locks"
+    if mkdir "$muse_lock_dir" 2>/dev/null; then
+      echo $$ > "$muse_lock_dir/pid"; muse_mine=1
+      echo "note: muse-app runs alone, after the other workers (sequential guard)"
+      run_slot "$muse_slot" muse-app
+      rm -rf "$muse_lock_dir"; muse_mine=0
+      collect_slot "$muse_slot"
+    else
+      echo "✗ muse-app: busy (one Muse call at a time)"; slot_state[$muse_slot]=failed
+    fi
+  fi
+  save_manifest
+  [ "$replace" -eq 1 ] || break
+  [ "$round" -lt 6 ] || break
 done
+j=0; while [ "$j" -lt "$workers" ]; do [ "${slot_state[$j]}" = gave_up ] && slot_state[$j]=failed; j=$((j + 1)); done
+
+# Rebuild the merged file from every successful slot (kept ones included), in slot order.
+ok=0; names=""; mtmp="$out.tmp.$$"; : > "$mtmp"
+j=0
+while [ "$j" -lt "$workers" ]; do
+  if [ "${slot_state[$j]}" = ok ] && [ -f "${slot_file[$j]}" ]; then
+    ok=$((ok + 1)); names="$names ${slot_alias[$j]}"
+    printf '## Source: %s\n\n' "${slot_alias[$j]}" >> "$mtmp"; cat "${slot_file[$j]}" >> "$mtmp"; printf '\n' >> "$mtmp"
+  fi
+  j=$((j + 1))
+done
+mv "$mtmp" "$out"
+save_manifest
+telemetry_record ts="$(iso_utc "$(now_epoch)")" tool=swarm task="$id" role="$role" mode="$mode_sw" workers_n="$workers" \
+  ok_n="$ok" kept_n="$kept" replaced_n="$replaced" aliases="$(echo $names)" latency_secs_n="$(( $(date +%s) - sw_t0 ))" \
+  status="$( [ "$ok" -ge "$min" ] && echo done || echo failed )" quota_status=unknown
 if [ "$ok" -lt "$min" ]; then
-  echo "✗ swarm: only $ok of $(echo $aliases | wc -w | tr -d ' ') succeeded (need $min). Rerun the failed ones with their tier chain."
+  echo "✗ swarm: only $ok of $workers succeeded (need $min). Rerun the same command to retry only the missing slots."
   exit 1
 fi
 echo "✓ swarm: $ok answers merged → $out"

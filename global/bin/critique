@@ -213,15 +213,29 @@ case " $critics $fb_pool " in
 esac
 auth_fam=""
 fb_auth_fam=""
+# Stage 2 (spec v1.1 §6): G6 is checked against the ACTUAL post-fallback author family. delegate writes
+# "- Round: edit <alias>" with the alias that really ran (after any fallback), in any role, so in the subscriptions
+# profile that family is excluded too when it differs from --review-of. auth_fams holds every excluded family.
+auth_fams=" "; post_ed=""
+auth_add() { case "$auth_fams" in *" $1 "*) ;; *) [ -n "$1" ] && auth_fams="$auth_fams$1 " ;; esac; }
+is_auth_fam() { case "$auth_fams" in *" $1 "*) return 0 ;; esac; return 1; }
 if [ -n "$review_of" ]; then
   auth_fam="$(family "$review_of")"
+  auth_add "$auth_fam"
+  if [ "$MODEL_PROFILE" = subscriptions ] && [ -f "$log" ]; then
+    post_ed="$(awk '/^- Round: edit / { a = $4 } END { print a }' "$log")"
+    if [ -n "$post_ed" ] && [ "$(family "$post_ed")" != "$auth_fam" ]; then
+      auth_add "$(family "$post_ed")"
+      echo "note: the task log shows the last edit by $post_ed (after fallback); G6 also excludes the $(family "$post_ed") family"
+    fi
+  fi
 elif [ -f "$log" ]; then
   # In subscriptions the latest edit author informs both routing stages (including --only, closing G6 bypass); legacy keeps it fallback-only.
   last_ed="$(awk '/^- Round: edit / { a = $4 } END { print a }' "$log")"
   if [ -n "$last_ed" ]; then
     if [ "$MODEL_PROFILE" = subscriptions ]; then
       review_of="$last_ed"
-      auth_fam="$(family "$last_ed")"
+      auth_fam="$(family "$last_ed")"; auth_add "$auth_fam"
     elif [ -z "$only" ]; then
       fb_auth_fam="$(family "$last_ed")"
     fi
@@ -251,7 +265,7 @@ if [ -z "$auth_fam" ] && [ -z "$review_of" ] && [ -z "$only" ] && [ "$MODEL_PROF
     dev)     role_author="$ROLE_DEV" ;;
   esac
   if [ -n "$role_author" ]; then
-    auth_fam="$(family "$role_author")"
+    auth_fam="$(family "$role_author")"; auth_add "$auth_fam"
   fi
 fi
 
@@ -262,8 +276,10 @@ gem_author_fam="${auth_fam:-${fb_auth_fam:-}}"
 gem_g6_why=""
 if [ -z "$gem_author_fam" ]; then
   gem_g6_why="author family unknown; pass --review-of <author> (G6)"
-elif [ "$gem_author_fam" = gemini ]; then
+elif [ "$gem_author_fam" = gemini ] || is_auth_fam gemini || [ "${fb_auth_fam:-}" = gemini ]; then
   gem_g6_why="same family (gemini) as the author (G6)"
+elif is_auth_fam unverified || [ "${fb_auth_fam:-}" = unverified ]; then
+  gem_g6_why="author family unverified (muse-app); G6 cannot be shown"
 fi
 
 valid_primaries=()
@@ -289,9 +305,9 @@ while [ "$idx" -lt "$n_prim" ]; do
     if [ $# -ge 2 ]; then first_fb="$1"; shift; slot_fb="$* $first_fb"; fi
   fi
   chain=""; pk_why=""
-  if [ -n "$auth_fam" ] && [ "$(family "$pk")" = "$auth_fam" ]; then
-    echo "note: skipping critic $pk (same family as --review-of ${review_of:-$auth_fam})"
-    pk_why="same family ($auth_fam) as ${review_of:-$auth_fam}"
+  if is_auth_fam "$(family "$pk")"; then
+    echo "note: skipping critic $pk (same family ($(family "$pk")) as the author: ${review_of:-$auth_fam}${post_ed:+, last edit by $post_ed})"
+    pk_why="same family ($(family "$pk")) as the author"
   elif [ "$pk" = gem-app ] && [ -n "$gem_g6_why" ]; then
     echo "note: skipping critic $pk ($gem_g6_why)"
     pk_why="$gem_g6_why"
@@ -308,7 +324,7 @@ while [ "$idx" -lt "$n_prim" ]; do
     is_alias "$cand" || continue
     case " $chain " in *" $cand "*) continue ;; esac
     [ "$cand" = gem-app ] && { [ -n "$gem_g6_why" ] || [ "$gem_in_ok" -ne 1 ]; } && continue
-    [ -n "$auth_fam" ] && [ "$(family "$cand")" = "$auth_fam" ] && continue
+    is_auth_fam "$(family "$cand")" && continue
     [ -n "${fb_auth_fam:-}" ] && [ "$(family "$cand")" = "$fb_auth_fam" ] && continue
     [ -n "$other_p" ] && [ "$(family "$cand")" = "$(family "$other_p")" ] && continue
     # Don't lead slot 2 with the exact model already leading slot 1.
