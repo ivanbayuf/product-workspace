@@ -1,0 +1,99 @@
+diff --git a/global/bin/delegate b/global/bin/delegate
+index fc75d5b..c6e4ea7 100755
+--- a/global/bin/delegate
++++ b/global/bin/delegate
+@@ -681,19 +681,26 @@ attempt_run() {
+       [ -n "$am" ] && A_ACTUAL="$ar_alias ($am)" ;;
+   esac
+   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
+-  A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
++  A_FAIL=""; A_CLASS=""; A_FCLASS=""; A_RECOVERY=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
+   ar_perm_msg=""
+   case "$ar_alias" in
+     luna-oc|ds-flash|hy4-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
+   esac
+   if [ "$A_ST" -eq 142 ]; then
+-    A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models)"; A_CLASS=temporary
++    A_FCLASS="environment"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
++    A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=temporary
+   elif [ "$A_ST" -ne 0 ]; then
+-    A_CLASS="$(classify_err "$A_ERR")"
+-    if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then
+-      A_FAIL="$ar_perm_msg"; A_CLASS=skip
++    A_FCLASS="$(classify_failure "$A_ERR" "$A_ST")"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
++    if [ "$A_FCLASS" = quota ]; then
++      A_CLASS=quota
++      A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
++    elif [ -n "$ar_perm_msg" ]; then
++      A_FAIL="$ar_perm_msg [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
++    elif [ "$A_FCLASS" = security ] || [ "$A_FCLASS" = compatibility ]; then
++      A_FAIL="exit $A_ST [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
+     else
+-      A_FAIL="exit $A_ST (limit, login, or model ID)"
++      A_CLASS=temporary
++      A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
+     fi
+   elif [ ! -s "$ar_out" ]; then
+     A_FAIL="${ar_perm_msg:-no output}"
+@@ -820,18 +827,7 @@ park_die() {
+   exit 1
+ }
+ 
+-# gem-app: block until Google's own reset (no 30m cap), or retries would keep hitting an empty quota.
+-# Takes the latest reset of any used-up window, else the earliest; 5h when the quota can't be read.
+-gem_quota_reset() {
+-  gq="$(gemini-app quota --json 2>/dev/null | python3 -c '
+-import sys, json, re, datetime
+-rows = re.findall(r"(\d+)% remaining.*?resets: (\S+?Z)", json.load(sys.stdin).get("text", ""))
+-ts = [(int(p), datetime.datetime.fromisoformat(r.replace("Z", "+00:00")).timestamp()) for p, r in rows]
+-out = [t for p, t in ts if p == 0]
+-print(int(max(out) if out else min(t for _, t in ts)))' 2>/dev/null)"
+-  [ -n "$gq" ] && [ "$gq" -gt "$(now_epoch)" ] && { echo "$gq"; return; }
+-  echo $(( $(now_epoch) + 18000 ))
+-}
++# gem_quota_reset() and is_gem_account_warning() are provided by orca-kit-lib.sh.
+ 
+ # PIPE-067: cut the worker's ===SUMMARY=== block out of the deliverable and print it with a READ FULL flag.
+ # READ FULL: yes whenever the block is missing, STATUS isn't done, NEEDS IVAN isn't no, or OPEN isn't none.
+@@ -871,11 +867,11 @@ PYEOF
+ if [ -z "$fbl" ]; then
+   now_s="$(now_epoch)"
+   bu_s="$(block_get "$a")"
+-  if [ -n "$bu_s" ] && [ "$bu_s" -gt "$now_s" ]; then
+-    A_FAIL="pool $(pool_key "$a") is blocked until $(iso_utc "$bu_s")"
++  if ! aa_why="$(alias_available "$a" --reason "$now_s")"; then
++    A_FAIL="$aa_why"
+     echo "✗ $a skipped: $A_FAIL"
+     echo "  Try: delegate --tier <tier> or another alias."
+-    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "skipped (blocked until $(iso_utc "$bu_s")) → $rel" "$A_FAIL" \
++    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "skipped ($A_FAIL) → $rel" "$A_FAIL" \
+       "retry with --tier or another alias (see the tier chains in SKILL.md Model menu)" "failed"
+     exit 1
+   fi
+@@ -932,9 +928,8 @@ for m in $queue; do
+     echo "note: skipping $m (★ step allows only Opus or agy-neon)"
+     continue
+   fi
+-  bu="$(block_get "$m")"
+-  if [ -n "$bu" ] && [ "$bu" -gt "$now" ]; then
+-    echo "note: skipping $m (blocked until $(iso_utc "$bu"))"
++  if ! aa_why="$(alias_available "$m" --reason "$now")"; then
++    echo "note: skipping $m ($aa_why)"
+     continue
+   fi
+   if [ -n "$id" ] && [ "$m" != "$a" ] && [ "$force_round" -ne 1 ] && [ "$(round_fails "$log" "$m")" -ge "$ROUND_LIMIT" ]; then
+@@ -997,11 +992,10 @@ while [ "$i" -lt "${#models[@]}" ]; do
+     fi
+ 
+     # gem-app warning signs (sign-in, terms, unusual activity): stop using it for 7 days and say so loudly.
+-    # Not plain 'verification': '[NATIVE_TURN_ABORTED] Native response failed verification' is a temporary reply error.
+-    if [ "$m" = gem-app ] && [ "$A_CLASS" != skip ] && printf '%s' "$A_ERR" | grep -qiE 'not signed in|precondition|terms of service|unusual|captcha|verify (it.?s|that it.?s) you|verify your (identity|account)|suspend|disabled|unauthenticated|permission_denied|invalid_grant|reauth|sign in again'; then
+-      block_set gem-app "$(( $(date +%s) + 7 * 86400 ))" none
++    if [ "$m" = gem-app ] && [ -n "$A_ERR" ] && is_gem_account_warning "$A_ERR"; then
++      block_set gem-app "$(( $(now_epoch) + 7 * 86400 ))" none
+       echo "⚠ gem-app got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
+-      A_FAIL="gem-app account warning; blocked 7 days"; A_CLASS=skip
++      A_FAIL="gem-app account warning; blocked 7 days [security/stop-or-skip-no-retry]"; A_CLASS=skip
+     fi
+ 
+     # Policy failure (ds-flash broke the new-file rule) is never retried: the retry
