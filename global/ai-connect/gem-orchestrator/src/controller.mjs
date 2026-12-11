@@ -19,6 +19,7 @@ import {
   canonicalizeWorkspace,
   isWorkspaceAuthorized,
   resolveHostProfile,
+  resolveTrustedBinOnPath,
   resolveTrustedGitBin,
   scrubChildEnv,
 } from './host-profile.mjs';
@@ -96,6 +97,7 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
     '-c', 'core.fsmonitor=false',
     '-c', 'core.untrackedCache=false',
     '-c', 'core.preloadIndex=false',
+    '-c', 'core.filemode=true',
     '-c', 'status.showUntrackedFiles=all',
     '-c', 'diff.ignoreSubmodules=none',
   ];
@@ -110,9 +112,10 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
     if (!revision) {
       return { revision: null, clean: false };
     }
-    // Reject index flags (assume-unchanged `h`, skip-worktree `S`, etc.) that hide tracked edits.
+    // Require normal cached (`H `) entries only; rejects skip-worktree (`S`), assume-unchanged (`h`), etc.
     const lsFiles = execFileSync(gitBin, [...gitConfigFlags, 'ls-files', '-v'], execOpts);
-    if (/^[a-z]/m.test(lsFiles)) {
+    const lsLines = lsFiles.split('\n').filter(Boolean);
+    if (lsLines.some((line) => !line.startsWith('H '))) {
       return { revision, clean: false };
     }
     // Direct tree/index/worktree diff against HEAD.
@@ -241,11 +244,19 @@ export async function runGemAppPlanner({
   timeoutMs = 60_000,
   env = process.env,
 }) {
+  const binCheck = resolveTrustedBinOnPath(geminiAppBin, {
+    rawPath: env.PATH,
+    forbiddenRoots: [workspaceRoot],
+  });
+  if (!binCheck.ok) {
+    throw new Error(`Untrusted gemini-app binary: ${binCheck.reason}`);
+  }
+
   const timeoutSecs = Math.max(5, Math.ceil(timeoutMs / 1000));
   const args = ['ask', '-m', model, '--no-stream', '--timeout', String(timeoutSecs), prompt];
 
   const { stdout } = await spawnAndWait({
-    bin: geminiAppBin,
+    bin: binCheck.resolvedPath,
     args,
     cwd: workspaceRoot,
     env,

@@ -65,7 +65,9 @@ function isInsideAnyRoot(targetPath, roots = []) {
   return roots.some((r) => {
     if (!r) return false;
     const canonicalRoot = canonicalizeWorkspace(r);
-    return canonicalTarget === canonicalRoot || canonicalTarget.startsWith(canonicalRoot + path.sep);
+    if (canonicalTarget === canonicalRoot) return true;
+    const prefix = canonicalRoot.endsWith(path.sep) ? canonicalRoot : canonicalRoot + path.sep;
+    return canonicalTarget.startsWith(prefix);
   });
 }
 
@@ -197,7 +199,8 @@ function filterSafePathDirs(entries, forbiddenRoots = []) {
 /**
  * Sanitize PATH to absolute, existing, non-group/world-writable directories outside
  * any forbidden roots (such as the active workspace). Fallback entries are validated
- * through the exact same filter.
+ * through the exact same filter. Fails closed (throws) if no safe directories remain,
+ * preventing empty-PATH current-working-directory lookups.
  */
 export function sanitizePathEnv(rawPath, { forbiddenRoots = [] } = {}) {
   const candidateEntries = typeof rawPath === 'string' && rawPath.trim()
@@ -206,7 +209,39 @@ export function sanitizePathEnv(rawPath, { forbiddenRoots = [] } = {}) {
   const safe = filterSafePathDirs(candidateEntries, forbiddenRoots);
   if (safe.length > 0) return safe.join(path.delimiter);
   const fallback = filterSafePathDirs(FALLBACK_SAFE_PATH_DIRS, forbiddenRoots);
-  return fallback.join(path.delimiter);
+  if (fallback.length > 0) return fallback.join(path.delimiter);
+  throw new Error('No safe PATH directories remain after filtering unsafe or workspace roots.');
+}
+
+/**
+ * Resolve an executable (absolute path or bare command name) strictly to a verified
+ * host executable outside `forbiddenRoots`, using only sanitized PATH directories.
+ * Rejects relative paths (e.g. `./foo`) and fails closed if no trusted binary is found.
+ */
+export function resolveTrustedBinOnPath(binNameOrPath, { rawPath = '', forbiddenRoots = [] } = {}) {
+  const raw = String(binNameOrPath ?? '').trim();
+  if (!raw) {
+    return { ok: false, reason: 'Executable name or path is required.' };
+  }
+  if (path.isAbsolute(raw)) {
+    return assertTrustedExecutable(raw, { forbiddenRoots });
+  }
+  if (raw.includes('/') || raw.includes('\\')) {
+    return { ok: false, reason: 'Relative executable paths are not allowed.' };
+  }
+  let safePath;
+  try {
+    safePath = sanitizePathEnv(rawPath, { forbiddenRoots });
+  } catch (err) {
+    return { ok: false, reason: err.message };
+  }
+  for (const dir of safePath.split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, raw);
+    const check = assertTrustedExecutable(candidate, { forbiddenRoots });
+    if (check.ok) return check;
+  }
+  return { ok: false, reason: `Trusted executable "${raw}" not found in sanitized PATH.` };
 }
 
 /**

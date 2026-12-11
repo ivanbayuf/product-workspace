@@ -18,7 +18,7 @@ import {
   verifyApproval,
 } from '../src/approval-store.mjs';
 import { runOrchestrator, runViaDelegate } from '../src/controller.mjs';
-import { detectHost, writePrivateFileAtomic } from '../src/host-profile.mjs';
+import { detectHost, sanitizePathEnv, writePrivateFileAtomic } from '../src/host-profile.mjs';
 
 const TEST_HMAC_KEY = 'host-signing-key-at-least-16-bytes';
 const TEST_HOST = detectHost();
@@ -541,6 +541,9 @@ test('Phase 5: read_only_pilot uses allowlisted child env, sanitized PATH, and m
   assert.equal(res.steps[0].output.includes(symlinkPathDir), false);
   assert.match(res.steps[0].output, /content=validated-snapshot-content/);
   assert.match(res.steps[0].output, /in=.*gem-ctrl-del-.*context\/doc\.txt/);
+
+  // sanitizePathEnv fails closed when no safe PATH directories remain
+  assert.throws(() => sanitizePathEnv('', { forbiddenRoots: ['/'] }), /No safe PATH directories remain/);
 });
 
 test('Phase 5: rechecks approval expiry before retry and stops with APPROVAL_EXPIRED', async () => {
@@ -739,6 +742,46 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   assert.equal(ignoreStatBlocked.status, 'stopped');
   assert.equal(ignoreStatBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
   fs.writeFileSync(path.join(repoDir, 'other.txt'), 'clean\n');
+
+  // skip-worktree (`S`) index flag fails closed even when content matches or is edited
+  execFileSync('git', ['update-index', '--skip-worktree', 'other.txt'], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, 'other.txt'), 'hidden-by-skip-worktree\n');
+  const skipWorktreeBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(skipWorktreeBlocked.status, 'stopped');
+  assert.equal(skipWorktreeBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  execFileSync('git', ['update-index', '--no-skip-worktree', 'other.txt'], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, 'other.txt'), 'clean\n');
+
+  // Executable-bit changes hidden by repo-local core.filemode=false still fail closed
+  execFileSync('git', ['config', 'core.filemode', 'false'], { cwd: repoDir });
+  fs.chmodSync(path.join(repoDir, 'other.txt'), 0o755);
+  const filemodeBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(filemodeBlocked.status, 'stopped');
+  assert.equal(filemodeBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  fs.chmodSync(path.join(repoDir, 'other.txt'), 0o644);
+  execFileSync('git', ['config', 'core.filemode', 'true'], { cwd: repoDir });
 
   // Content hash mismatch when file contents differ from approved operationDigest
   const staleContentApproval = createHostApproval({
