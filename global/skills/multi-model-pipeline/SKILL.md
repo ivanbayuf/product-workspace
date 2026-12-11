@@ -29,10 +29,10 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 |---|---|---|
 | G1 | Ivan approves: "go" before any build, fix or change; "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Any `delegate` step needs "go", read-only included; only chat answers with no file skip it. | you + `repo-guard`, `delegate` |
 | G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` may get raw research (Ivan accepted its history and training setting staying on, 2026-12-08). Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
-| G3 | ★ (critical) steps run Opus first (`agy-opus`, `claude-opus`), with `agy-neon` as the only fallback below Opus. If none is left, ask. | `delegate --star` |
+| G3 | ★ (critical) steps run only G3-eligible models: `g3=1`, capability 3 and security `full` in the `models.env` metadata (`MODEL_META`), Opus first. Today that is `agy-opus → claude-opus → agy-neon`, so `agy-neon` is the only fallback below Opus. If none is left, ask. | `delegate --star` (reads the metadata) |
 | G4 | Orchestrators never do the work themselves (research, writing substance, design, code, diagnosis, review): they delegate. Workers never re-delegate. Exception: Ivan says "fix it yourself" for one task. | `app-AGENTS.md` scope line |
 | G5 | All model calls go through `delegate`, `critique` or `swarm`. Fallbacks run inside `delegate` (the `--tier` chain), never by calling another model by hand. | `delegate` |
-| G6 | A model never reviews work from its own family. Families are Claude, Gemini, GPT, GLM, DeepSeek and Hy4; aliases and available models depend on the selected profile. | `critique` (Product/UX critics use profile-configured critics); Dev reviews use an available cross-family reviewer. For attached-input Dev code review, `gem-app` is allowed only when its family differs from the author. `delegate` reviews use `--review-of`. |
+| G6 | A model never reviews work from its own family. Families are Claude, Gemini, GPT, GLM, DeepSeek and Hy4; aliases and available models depend on the selected profile. | `critique` (Product/UX critics use profile-configured critics); Dev reviews use an available cross-family reviewer. `gem-app` (Gemini) may critique Product, UX or Dev work with all inputs attached, only when the author is known and not Gemini. `delegate` reviews use `--review-of`. G6 is checked against the actual author after any fallback: the task log's `Round: edit <alias> -> <file>` mark for the file under review (else its latest mark), from any role. |
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
 | G8 | Every step is logged in `docs/logs/<task-id>.md` (a Product/UX "push" logs in the Notion page `## Log` until the mirror copies it); pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
@@ -40,7 +40,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 ## 2. Principles
 
-1. **Cheapest tier that does the job well.** The Sizing framework picks it; go up a tier only when the job needs it, and say why.
+1. **Cheapest capable model that does the job well.** Hard picks the tier (Sizing framework); go up one only when the job needs it, and say why.
 2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Every code fix gets a read-only review, however small. Small doc edits (typo, wording, one value) don't.
 3. **Research means evidence.** Search the web; record link, author, year, peer-reviewed or not, and a key quote for every source.
 4. **Size is scored, not guessed.** Score every step with the Sizing framework (Judgment) and let the score set the run. If you score lower than earlier for the same task, say so.
@@ -53,31 +53,21 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 ## 3. Judgment: pre-flight, run, report
 
-**Sizing framework.** Score each step on three factors, 1–3 each:
+**Sizing framework (decoupled triage).** Score each step on three factors, 1–3 each. Each factor sets its own part of the run:
 
-| Factor | 1 | 2 | 3 |
-|---|---|---|---|
-| **Hard** (thinking needed) | copy, extract, typo, one value | check, extend, align, known fix | new evidence, synthesis, rewrite conclusions, unknown cause |
-| **Critical** (cost if wrong) | scratch, internal draft | doc Ivan reviews, a screen, a normal bug or code change | changes approved decisions or Notion conclusions; crashes, data loss, security, payments |
-| **Big** (volume in + out) | one section or small file | one page or a few files | several full pages, many files, or ready-to-apply edits across pages |
+| Factor | 1 | 2 | 3 | Sets |
+|---|---|---|---|---|
+| **Hard** (thinking needed) | copy, extract, typo, one value | check, extend, align, known fix | new evidence, synthesis, rewrite conclusions, unknown cause | **Model capability and effort.** H1: `--tier cheap` (fast, low effort) or a deterministic tool; H2: `--tier medium`; H3: `--tier high` (high capability, more effort). |
+| **Critical** (cost if wrong) | scratch, internal draft | doc Ivan reviews, a screen, a normal bug or code change | changes approved decisions or Notion conclusions; crashes, data loss, security, payments | **Validation.** C1: deterministic checks (+ 1 read-only review for code); C2: 1 independent cross-family review (G6); C3: cross-family review + deterministic security checks, and a second critic (`--count 2`) only when the real risk calls for it. Ivan's "go" never replaces a missing check. |
+| **Big** (volume in + out) | one section or small file | one page or a few files | several full pages, many files, or ready-to-apply edits across pages | **Context and parallelism.** B1: one pass, inputs inlined; B2: name each input with `--in`; B3: split into parts under 100 KB, run independent parts in parallel, and score each part again. |
 
-**Score = Hard × Critical × Big**, and the score sets the run:
+**Score = Hard × Critical × Big** (1–27) only names the overall size: Light 1–3, Normal 4–8, Heavy 9–17, Heavy ★ 18–27. Size sets the timeout (Heavy: 1200, in the background) and when to stop for Ivan; ★ polish (G3) comes only from a Heavy ★ score. It no longer picks the tier: Hard does.
 
-| Score | Size | Tier | Check | Fallbacks | Timeout |
-|---|---|---|---|---|---|
-| 1–3 | Light | Cheap | none for docs; read-only review for code | tier chain | default (300) |
-| 4–8 | Normal | Medium | critique or review by another family | tier chain | default (research 1200) |
-| 9–17 | Heavy | High (never Cheap) | critique by another family | the tier chain (2) | 1200, in the background |
-| 18–27 | Heavy ★ | High, then ★ polish (G3) | critique, then Ivan | the tier chain (2) | 1200, in the background |
+**Minimum viable pipeline.** Run only the steps the factors call for; use deterministic tools for mechanical checks; one fallback per failure class (`quota`, `environment`, `syntax`, `quality`, `compatibility`, `security`), never blind retries; at most `ROUND_LIMIT=2` revision rounds and one justified escalation; park cleanly when no qualified model is left.
 
 Overrides:
-- **Big = 3: split, then run the parts in parallel.** Split per page, file or item group so each part's inputs stay under 100 KB, and score each part again:
-  - mechanical parts (Hard 1–2: extract, check quotes, apply a list) → Cheap whatever the part's score, up to 4 at once on Orca and 2 on Hermes (`delegate` calls in the background);
-  - judgment parts (Hard 3, or needs all inputs at once) → Medium/High, in parallel with the rest;
-  - join the results with one Medium merge step only when the parts must be combined.
-  `delegate` refuses one call with 100 KB+ of inputs on a Cheap model or with `--timeout` under 900.
-- Any factor at 3 never runs on Cheap (after a split, this applies per part).
-- Failed before (timed out, cut off, or failed critique twice): the re-run goes one size up, or splits if Big = 3. Heavy stays Heavy: ★ comes only from the score.
+- **Big = 3: split, then run the parts in parallel**, per page, file or item group, each part under 100 KB, up to 4 at once on Orca and 2 on Hermes. Join the results with one merge step only when the parts must be combined. `delegate` refuses one call with 100 KB+ of inputs on a Cheap model or with `--timeout` under 900.
+- Failed before (timed out, cut off, or failed critique twice): the re-run goes one tier up, or splits if Big = 3.
 - Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).
 - A step with raw interviews never uses `--web` (G2).
 
@@ -85,8 +75,8 @@ Overrides:
 ```
 Task: <one-line restatement>
 Size: <light | normal | heavy | heavy ★> (H<n>×C<n>×B<n>=<score>) — <why> [lower than earlier: <why>]
-Steps: <e.g. research → draft → critique>
-Tier: <step: tier, "∥ ×n" for parallel parts> — <why, one line>
+Steps: <e.g. research → draft → critique> (C sets the checks)
+Tier: <step: tier from H, "∥ ×n" for parallel parts (B)> — <why, one line>
 Asks: <anything that needs Ivan, or "none">
 ```
 
@@ -102,20 +92,16 @@ Options: <allowed models> · wait for reset · skip · type a model
 
 ## 4. Model menu (tiers)
 
-**Pick a tier, never a model.** `delegate --tier <tier>` resolves that tier through `models.env` for the active profile, skips blocked models, and adds `gem-app` only in the permitted read-only cases below. `MODEL_PROFILE` in `models.env` selects `subscriptions` or `legacy`; `ORCA_KIT_PROFILE` overrides it for one invocation. Name a single model only for an allowed exception stated in the pre-flight.
+**Pick a tier, never a model.** `delegate --tier <tier>` runs one availability-aware resolver (`resolve_chain` in `orca-kit-lib.sh`): the tier's preference order from `models.env` (`TIER_*`), then, in the `subscriptions` profile, one qualified model for each shared quota pool the order does not cover (capability, effort, security and edit rights from `MODEL_META`). Blocked pools (`model-blocks.env`) are skipped, so an exhausted pool on one provider fails over to another. `MODEL_PROFILE` in `models.env` selects `subscriptions` or `legacy`; `ORCA_KIT_PROFILE` overrides it for one invocation. Name a single model only for an allowed exception stated in the pre-flight.
 
-For the `subscriptions` profile, default tiers use native Codex, Claude and agy models. `gem-app` is an additional explicit option for existing noncritical read-only synthesis, and for read-only Dev code reviews only when all inputs are attached with `--in` and its family differs from the code author. It cannot edit, run ★ steps, or critique Product/UX work. No model selection changes the orchestrator or war-room debate defaults. The `legacy` profile retains specialist and OpenCode routing. ★ steps keep the Opus-first gate (G3) in every profile.
+| Tier | Hard | Use for |
+|---|---|---|
+| `cheap`, `cheap-extract`, `cheap-newcode` | H1 | mechanical steps and parts; extraction; brand-new code |
+| `medium` | H2 | standard steps, merges |
+| `high` | H3 | judgment, synthesis, unknown causes |
+| `star` | ★ (G3) | Heavy ★ polish: G3-eligible models only, Opus first |
 
-| Tier | Use for | Read-only chain | Edit chain |
-|---|---|---|---|
-| `cheap` | Light steps, mechanical parts | `models.env` profile chain | `models.env` profile chain |
-| `cheap-extract` | extraction, raw-data parts, doc edits | `models.env` profile chain | `models.env` profile chain |
-| `cheap-newcode` | brand-new code only | `models.env` profile chain | `models.env` profile chain |
-| `medium` | Normal steps, merges | `models.env` profile chain | `models.env` profile chain |
-| `high` | Heavy steps, judgment | `models.env` profile chain | `models.env` profile chain |
-| `star` | ★ steps (G3) | Opus first; profile-configured fallback chain | Opus first; profile-configured fallback chain |
-
-The active profile's chains are defined in `models.env`. Reviews through `delegate` add `--review-of <author model>` to drop the author's family from the chain (G6). Do not replace profile-aware tiers with hardcoded specialist aliases in worker instructions.
+`gem-app` (Gemini, a separate bot account) is added after the last Gemini `agy` model on read-only steps with attached inputs, and may be a formal G6 critic when the author is known and not Gemini. `muse-app` runs only when opted in (personal, non-commercial): when named, or as a default `swarm` worker; in a swarm it runs alone, after the other workers. Reviews through `delegate` add `--review-of <author model>` to drop the author's family (and the task log's post-fallback author family) from the chain (G6). No model selection changes the orchestrator or war-room debate defaults. The Gemini Neon orchestrator wiring in spec v1.1 is deferred: Stage 2 does not change the gem-orchestrator controller. `critique` refuses a draft whose author family is unverified (`muse-app`), for every critic family, because G6 cannot be shown; the Phase 3 controlled review (`delegate <verified model> --review-of muse-app`) still runs. `muse-app` runs one call at a time for every caller (`delegate` holds the lock), and a busy Muse fails closed.
 
 Model reference (for reading reports; specialists are reached through their tiers):
 
@@ -123,16 +109,19 @@ Model reference (for reading reports; specialists are reached through their tier
 |---|---|---|
 | Native Codex, Claude, agy aliases | `subscriptions` | Default tier members, as configured in `models.env`; use tiers rather than naming aliases. |
 | Specialist aliases, including OpenCode models | `legacy` | Retained for legacy tier routing; use tiers rather than naming aliases. |
-| `gem-app` | `subscriptions` | Explicit attached-input read-only synthesis or cross-family Dev code review only; never edit, ★ or Product/UX critique. |
+| `gem-app` | `subscriptions` | Attached-input read-only synthesis and cross-family G6 critiques (Product/UX/Dev); never `--edit` or ★. |
+| `muse-app` | `subscriptions` | Personal/non-commercial delegated workloads via `global/bin/muse-app`; ineligible for G6 critiques or ★ until verified. |
 | Opus aliases | Both | ★ steps only, Opus first (G3); fallback follows the active profile's star chain. |
 
 Quota and blocked-model handling are managed by the routing configuration; check the active profile and model-block settings when a tier is exhausted.
 
 ## 5. Tools
 
+- **Direct worker routes (Orca & Hermes):** Never search unrelated services or directories to locate workers. Reach `gem-app` directly via `delegate gem-app` or `critique` (backed by `gemini-app` CLI; read-only attached inputs and cross-family G6 reviews), and reach `muse-app` directly via `delegate muse-app` (backed by `global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified).
+- `orca-kit-doctor --preflight [--alias a] [--role r] [--edit] [--figma] [--notion]`: fast (<1s), deterministic, zero-network task-scoped prerequisite check (CLI presence, shared quota-pool block status, git branch, Hermes Figma guard).
 - `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--no-inline] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file; read steps auto-inline `--in` text up to 90 KB (`--no-inline` opts out). Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
-- `critique <file> --task <id> [--role r] [--in <source>]... [--review-of <author>] [--only alias] [--prev <critique>]`: runs both critics in one call with cross-family fallbacks (`--only`: single chosen critic, no fallback). Pass cited sources via `--in` so critics don't re-search the repo. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
-- `swarm "<instr>" --aliases "a b" --out <merged> --task <id> --in ...`: parallel workers; continues while at least 2 succeed.
+- `critique <file> --task <id> [--role r] [--count 1|2] [--two] [--criticality 1|2|3] [--in <source>]... [--review-of <author>] [--only alias] [--prev <critique>]`: defaults to 1 qualified independent cross-family critic with availability-aware fallbacks; pass `--count 2` or `--two` when risk warrants a second critic (`--only`: single chosen critic, no fallback). Pass cited sources via `--in` so critics don't re-search the repo. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
+- `swarm "<instr>" --out <merged> --task <id> --in ... [--workers 2]`: parallel read-only workers from the cost-efficient default (`SWARM_PREFERENCE`: `gem-app`, `muse-app`, `codex`; 2 workers, a 3rd only when it adds value), distinct families first; an unavailable or failed worker is replaced. Rerunning the same command keeps finished slots and reruns only the missing ones (`--fresh` starts over). `muse-app` runs alone, never in parallel. `--aliases "a b"` makes the list exact (`--replace` to allow replacements). Continues while at least 2 succeed.
 - `review-round`, `notion-md`, `pipeline-log.py`: see `references/invoking-workers.md` and `references/run-log.md`.
 - **Timeouts:** `--timeout` covers the whole fallback chain, and each model keeps back half the rest for the next one. If `--timeout` + 60 s is longer than your shell tool allows, run in the background and wait for the ✓/✗ line. If a call is cut off, re-run the same command.
 - **Results:** read the printed `SUMMARY`; `READ FULL: yes`, a step's stop, or Ivan asking means read the whole file.
@@ -154,7 +143,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 3. `gem-app` can only perform the permitted read-only attached-input work; it cannot edit files or read Notion. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
-6. One `critique` call per draft runs both critics; a second call on the same unchanged draft is refused (round 2 critiques the revised draft).
+6. One `critique` call per draft runs its critics (1 by default, 2 with `--count 2`/`--two`); a second call on the same unchanged draft is refused (round 2 critiques the revised draft).
 7. UI contrast ratios are computed by a script, never estimated; `tokens.json` records the font source.
 8. Tests change only with reviewer approval.
 9. Read Notion tool output with `notion-md`, never by hand.

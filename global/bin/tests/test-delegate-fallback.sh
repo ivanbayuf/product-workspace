@@ -204,7 +204,7 @@ st=$?
 begin_case 10 "blocked model skipped at call start"
 ck "exit 0" 0 "$st"
 ck "only luna ran (no failed codex attempt)" "luna-oc" "$(calls_of "$d")"
-ck_has "skip line" "skipping codex (blocked until" "$(cat "$d/stdout")"
+ck_has "skip line" "skipping codex (pool codex blocked until" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c10.md" ] && echo ok || echo missing )"
 end_case
 

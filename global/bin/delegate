@@ -37,6 +37,7 @@
 #     --in docs/product/framing.md --in docs/product/critiques \
 #     --out docs/product/analysis.md --task PRD-001
 . "$(dirname "$0")/orca-kit-lib.sh"
+tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
 usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
@@ -109,7 +110,9 @@ if [ -n "$tier" ]; then
     cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
   esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
-  chain="$(eval "echo \${$tv:-}")"; [ -n "$chain" ] || die "$tv is not set in models.env"
+  # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
+  # one qualified model per uncovered shared quota pool (cross-provider failover), from models.env metadata.
+  chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
@@ -168,9 +171,26 @@ if [ "$advisory_review" -eq 1 ]; then
     die "--advisory-review requires explicit read-only muse-app with --in files and no --review-of, --edit, --star, --web, --notion, --figma, --tier, or --fallback"
 fi
 # --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
+# Stage 2: in the subscriptions profile the task log's round mark for the --in file under review (else the latest
+# mark) is the actual post-fallback author, so its family is dropped too when it differs from the --review-of alias.
 if [ -n "$review_of" ]; then
-  fam="$(family "$review_of")"; keep=""
-  for m in $a $fbl; do [ "$(family "$m")" = "$fam" ] || keep="$keep $m"; done
+  fam="$(family "$review_of")"; fams=" $fam "
+  if [ -n "$id" ] && [ "$MODEL_PROFILE" = subscriptions ]; then
+    rv_log="$(task_log "$id")"
+    rv_files=""; for rv_f in $ins; do rv_files="$rv_files $(repo_rel "$rv_f")"; done
+    rv_last="$(post_author "$rv_log" $rv_files)"
+    rv_fam=""; [ -n "$rv_last" ] && rv_fam="$(family "$rv_last")"
+    if [ "$rv_fam" = unverified ]; then
+      # Muse's model family is unverified, so no reviewer can be shown to be from another family (no G6 claim).
+      fams="${fams}unverified "
+      echo "note: the task log shows the last edit by $rv_last, whose model family is unverified, so this review does not show G6 independence"
+    elif [ -n "$rv_fam" ] && [ "$rv_fam" != "$fam" ]; then
+      fams="$fams$rv_fam "; fam="$fam+$rv_fam"
+      echo "note: the task log shows the last edit by $rv_last (after fallback), so G6 also excludes the $rv_fam family"
+    fi
+  fi
+  keep=""
+  for m in $a $fbl; do case "$fams" in *" $(family "$m") "*) ;; *) keep="$keep $m" ;; esac; done
   set -- $keep; [ $# -gt 0 ] || die "--review-of $review_of: every model in the chain is the author's family ($fam); pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
@@ -202,14 +222,9 @@ if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
 fi
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 if [ "$mode" = edit ]; then
+  # Stage 2: edit rights come from models.env metadata and fail closed (edit_rights in orca-kit-lib.sh).
   for mchk in $a $fbl; do
-    case "$mchk" in
-      gem-app|gem-app-hydrogen|muse-app)
-        [ "$controlled_edit" -eq 1 ] && continue
-        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
-      agy-opus)
-        [ "$star" -eq 1 ] || die "agy-opus may --edit only on ★ steps (pass --star)" ;;
-    esac
+    er_why="$(edit_rights "$mchk" "$star" "$controlled_edit")" || die "$er_why"
   done
 fi
 if [ "$web" -eq 1 ]; then
@@ -308,7 +323,7 @@ $ins_nl
 EOF_IN_EXIST
 fi
 guard_in_paths "$ins_nl" "$a $fbl"
-rel="${outabs#$root/}"
+rel="${outabs#"$root/"}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
 if [ -z "$r" ]; then
@@ -324,7 +339,7 @@ if [ -e "$outabs" ]; then
   n=2; base="${outabs%.*}"; ext="${outabs##*.}"
   [ "$base" = "$outabs" ] && ext="" || ext=".$ext"
   while [ -e "$base-v$n$ext" ]; do n=$((n+1)); done
-  outabs="$base-v$n$ext"; rel="${outabs#$root/}"
+  outabs="$base-v$n$ext"; rel="${outabs#"$root/"}"
   echo "note: output exists; writing $rel instead"
 fi
 
@@ -335,7 +350,7 @@ for i in $ins; do inputs="$inputs
 - (none named: use AGENTS.md and the task log to find what you need)"
 muse_inline_ok=0
 # --inline / auto-inline (PIPE-068, PIPE-091): embed inputs up to INLINE_MAX so workers skip file-open round trips.
-taskline="Task log: ${log#$root/} (read its latest entry for context)."
+taskline="Task log: ${log#"$root/"} (read its latest entry for context)."
 readline="Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read."
 if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
   if [ "$inline_explicit" -eq 1 ]; then
@@ -343,7 +358,7 @@ if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
       muse_inline_ok=1
       inputs=" (full text below; do not open these files or the task log, everything you need is here)
 $body"
-      taskline="Task log: ${log#$root/} (not needed for this step)."
+      taskline="Task log: ${log#"$root/"} (not needed for this step)."
       readline="Base the answer only on the inputs above. Do not open files or run tools."
     else
       echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
@@ -353,7 +368,7 @@ $body"
       muse_inline_ok=1
       inputs=" (full text below; do not open these files again)
 $body"
-      taskline="Task log: ${log#$root/} (not needed unless context is unclear)."
+      taskline="Task log: ${log#"$root/"} (not needed unless context is unclear)."
       readline="Full text of every listed input is included above; do not re-open these files. Open another repo file only if something cited is missing above."
     fi
   fi
@@ -670,7 +685,7 @@ fi
 
 # gem-app (PIPE-074, PIPE-079): one call at a time; Google's own quota is the only volume limit.
 # Refusals are class "skip": no retry, the next model runs at once.
-gem_lock=""
+gem_lock=""; muse_lock=0
 gem_skip() { A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""; A_FAIL="$1"; A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; }
 gem_guard() {
   mkdir -p "$KIT_HOME/locks"
@@ -706,6 +721,12 @@ attempt_run() {
   fi
   # After the budget check, so a step out of time never uses up a gem-app call or its pacing slot.
   case "$ar_alias" in gem-app|gem-app-hydrogen) gem_guard || return 0 ;; esac
+  # muse-app: one Muse call at a time across every caller (direct delegate and swarm alike), Stage 2.
+  if [ "$ar_alias" = muse-app ]; then
+    if kit_lock_take muse-app; then muse_lock=1
+    else A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model muse-app)"; A_ERR=""; A_FAIL="muse-app busy (one Muse call at a time)"
+      A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return 0; fi
+  fi
   # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
   ar_lim=$ar_left
   if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
@@ -725,10 +746,11 @@ attempt_run() {
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
   ( cd "$root" && run_limited "$ar_lim" "$ar_cmd" "$ar_watch" ) 2>"$ar_errlog" &
   ar_pid=$!
-  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
+  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ "$muse_lock" -eq 1 ] && kit_lock_release muse-app; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
   wait "$ar_pid"; A_ST=$?
-  trap - TERM INT HUP
   [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
+  [ "$muse_lock" -eq 1 ] && { kit_lock_release muse-app; muse_lock=0; }
+  trap - TERM INT HUP # cleared only after the locks are released, so a kill in between can't leave the Muse lock held
   A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
   case "$ar_alias" in
@@ -737,19 +759,26 @@ attempt_run() {
       [ -n "$am" ] && A_ACTUAL="$ar_alias ($am)" ;;
   esac
   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
-  A_FAIL=""; A_CLASS=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
+  A_FAIL=""; A_CLASS=""; A_FCLASS=""; A_RECOVERY=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
   ar_perm_msg=""
   case "$ar_alias" in
     luna-oc|ds-flash|hy4-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
   esac
   if [ "$A_ST" -eq 142 ]; then
-    A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models)"; A_CLASS=temporary
+    A_FCLASS="environment"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
+    A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=temporary
   elif [ "$A_ST" -ne 0 ]; then
-    A_CLASS="$(classify_err "$A_ERR")"
-    if [ "$A_CLASS" != quota ] && [ -n "$ar_perm_msg" ]; then
-      A_FAIL="$ar_perm_msg"; A_CLASS=skip
+    A_FCLASS="$(classify_failure "$A_ERR" "$A_ST")"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
+    if [ "$A_FCLASS" = quota ]; then
+      A_CLASS=quota
+      A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
+    elif [ -n "$ar_perm_msg" ]; then
+      A_FAIL="$ar_perm_msg [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
+    elif [ "$A_FCLASS" = security ] || [ "$A_FCLASS" = compatibility ]; then
+      A_FAIL="exit $A_ST [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
     else
-      A_FAIL="exit $A_ST (limit, login, or model ID)"
+      A_CLASS=temporary
+      A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
     fi
   elif [ ! -s "$ar_out" ]; then
     A_FAIL="${ar_perm_msg:-no output}"
@@ -866,7 +895,29 @@ dispose_failed() {
   else mv "$tmp" "$outabs"; fi
 }
 
+# Passive telemetry (Stage 2): one JSON line per run in $KIT_HOME/telemetry.jsonl (never the repo).
+# quota_status stays "unknown" unless this run saw a quota failure (exhausted:<pool>) or a blocked pool (blocked:<pool>).
+tel_tried=""; tel_quota=""; tel_blocked=""; tel_req=""
+tel_rework="$(awk '/^- Round: edit / { n++ } END { print n + 0 }' "$log" 2>/dev/null || echo 0)"
+tel_try() { case " $tel_tried " in *" $1 "*) ;; *) tel_tried="${tel_tried:+$tel_tried }$1" ;; esac; }
+tel_pool() { # <var> <alias>
+  tp_k="$(pool_key "$2")"; eval "tp_v=\${$1:-}"
+  case " $tp_v " in *" $tp_k "*) ;; *) eval "$1=\"\${$1:+\$$1 }$tp_k\"" ;; esac
+}
+tel_emit() { # <status> [final alias]
+  te_fin="${2:-}"; te_n=0; for te_x in $tel_tried; do te_n=$((te_n + 1)); done
+  te_hops=0; [ "$te_n" -gt 1 ] && te_hops=$((te_n - 1))
+  te_q=""
+  [ -n "$tel_quota" ] && te_q="exhausted:$(echo $tel_quota | tr ' ' ',')"
+  [ -n "$tel_blocked" ] && te_q="${te_q:+$te_q;}blocked:$(echo $tel_blocked | tr ' ' ',')"
+  telemetry_record ts="$(iso_utc "$(now_epoch)")" tool=delegate task="$id" role="$r" tier="$tier" mode="$mode" \
+    star_n="$star" requested="${tel_req:-$a}" final="$te_fin" final_family="$( [ -n "$te_fin" ] && family "$te_fin")" \
+    tried="$tel_tried" fallback_hops_n="$te_hops" status="$1" latency_secs_n="$(( $(date +%s) - tel_t0 ))" \
+    rework_rounds_n="$tel_rework" quota_status="${te_q:-unknown}"
+}
+
 park_die() {
+  tel_emit parked
   echo "✗ parked: $2"
   echo "  primary: $a; fallback list: ${fbl:-(none)}"
   echo "  Nothing was switched. Ask Ivan which model to run next."
@@ -876,18 +927,7 @@ park_die() {
   exit 1
 }
 
-# gem-app: block until Google's own reset (no 30m cap), or retries would keep hitting an empty quota.
-# Takes the latest reset of any used-up window, else the earliest; 5h when the quota can't be read.
-gem_quota_reset() {
-  gq="$(gemini-app quota --json 2>/dev/null | python3 -c '
-import sys, json, re, datetime
-rows = re.findall(r"(\d+)% remaining.*?resets: (\S+?Z)", json.load(sys.stdin).get("text", ""))
-ts = [(int(p), datetime.datetime.fromisoformat(r.replace("Z", "+00:00")).timestamp()) for p, r in rows]
-out = [t for p, t in ts if p == 0]
-print(int(max(out) if out else min(t for _, t in ts)))' 2>/dev/null)"
-  [ -n "$gq" ] && [ "$gq" -gt "$(now_epoch)" ] && { echo "$gq"; return; }
-  echo $(( $(now_epoch) + 18000 ))
-}
+# gem_quota_reset() and is_gem_account_warning() are provided by orca-kit-lib.sh.
 
 # PIPE-067: cut the worker's ===SUMMARY=== block out of the deliverable and print it with a READ FULL flag.
 # READ FULL: yes whenever the block is missing, STATUS isn't done, NEEDS IVAN isn't no, or OPEN isn't none.
@@ -927,28 +967,33 @@ PYEOF
 if [ -z "$fbl" ]; then
   now_s="$(now_epoch)"
   bu_s="$(block_get "$a")"
-  if [ -n "$bu_s" ] && [ "$bu_s" -gt "$now_s" ]; then
-    A_FAIL="pool $(pool_key "$a") is blocked until $(iso_utc "$bu_s")"
+  if ! aa_why="$(alias_available "$a" --reason "$now_s")"; then
+    case "$aa_why" in *"blocked until"*) tel_pool tel_blocked "$a" ;; esac
+    tel_emit skipped
+    A_FAIL="$aa_why"
     echo "✗ $a skipped: $A_FAIL"
     echo "  Try: delegate --tier <tier> or another alias."
-    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "skipped (blocked until $(iso_utc "$bu_s")) → $rel" "$A_FAIL" \
+    append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "skipped ($A_FAIL) → $rel" "$A_FAIL" \
       "retry with --tier or another alias (see the tier chains in SKILL.md Model menu)" "failed"
     exit 1
   fi
   attempt_run "$a" "$outabs"
+  tel_try "$a"; [ "$A_CLASS" = quota ] && tel_pool tel_quota "$a"
   export LOG_MODEL="$A_ACTUAL"
   if [ -z "$A_FAIL" ]; then
+    tel_emit done "$a"
     echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
     summary_report "$outabs"
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
       "$( [ "$mode" = edit ] && echo "edited files; summary" || { [ "$advisory_review" -eq 1 ] && echo "wrote advisory review (non-G6)" || echo "wrote"; } ) → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
       "$r owner reviews $rel and continues the pipeline" "done"
-    [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a"
+    [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a" "$rel"
     [ -n "$bu_s" ] && block_clear "$a"
   else
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
+    tel_emit failed
     echo "✗ $a failed after ${A_SECS}s: $A_FAIL"
     echo "  Try: delegate with another alias."
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "failed after ${A_SECS}s → $rel" "$A_FAIL" \
@@ -963,8 +1008,11 @@ now="$(now_epoch)"
 origin_note="$(block_get "$a")"
 
 # Guard (b): on a ★ step, run Opus (agy-opus / claude-opus) first; agy-neon is the only allowed fallback below Opus (PIPE-091).
-is_opus_model() { case "$1" in agy-opus|claude-opus) return 0 ;; esac; return 1; }
-is_star_allowed() { case "$1" in agy-opus|claude-opus|agy-neon) return 0 ;; esac; return 1; }
+# Stage 2 (spec v1.1 §3/§7): G3 eligibility comes from models.env capability + security metadata, not names.
+# Opus = the ★-reserved models (use=star); is_star_allowed = model_g3_eligible (g3=1, cap=3, sec=full).
+is_opus_model() { model_star_reserved "$1" && model_g3_eligible "$1"; }
+is_star_allowed() { model_g3_eligible "$1"; }
+star_names="$(g3_models)"; star_names="$(echo $star_names)"
 if [ "$star" -eq 1 ] && is_star_allowed "$a" && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
   # Only allow switching if another allowed ★ model (Opus or agy-neon) is in the fallback list and unblocked.
   star_alt=0
@@ -975,7 +1023,7 @@ if [ "$star" -eq 1 ] && is_star_allowed "$a" && [ -n "$origin_note" ] && [ "$ori
     fi
   done
   if [ "$star_alt" -eq 0 ]; then
-    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) allows only Opus or agy-neon"
+    park_die "$a" "★ step: $a is blocked until $(iso_utc "$origin_note"); guard (b) allows only G3-eligible models ($star_names)"
   fi
 fi
 
@@ -985,12 +1033,12 @@ allowed=""
 for m in $queue; do
   case " $allowed " in *" $m "*) continue ;; esac
   if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_star_allowed "$m"; then
-    echo "note: skipping $m (★ step allows only Opus or agy-neon)"
+    echo "note: skipping $m (★ step allows only G3-eligible models: $star_names)"
     continue
   fi
-  bu="$(block_get "$m")"
-  if [ -n "$bu" ] && [ "$bu" -gt "$now" ]; then
-    echo "note: skipping $m (blocked until $(iso_utc "$bu"))"
+  if ! aa_why="$(alias_available "$m" --reason "$now")"; then
+    case "$aa_why" in *"blocked until"*) tel_pool tel_blocked "$m" ;; esac
+    echo "note: skipping $m ($aa_why)"
     continue
   fi
   if [ -n "$id" ] && [ "$m" != "$a" ] && [ "$force_round" -ne 1 ] && [ "$(round_fails "$log" "$m")" -ge "$ROUND_LIMIT" ]; then
@@ -1002,6 +1050,7 @@ done
 [ -n "$allowed" ] || park_die "$a" "every model in the fallback list is blocked or excluded"
 
 models=($allowed)
+tel_req="${models[0]}"
 i=0
 while [ "$i" -lt "${#models[@]}" ]; do
   m="${models[$i]}"
@@ -1025,7 +1074,9 @@ while [ "$i" -lt "${#models[@]}" ]; do
     tries=$((tries + 1))
     AR_NEXT=0; [ -n "${models[$((i + 1))]:-}" ] && AR_NEXT=1
     attempt_run "$m" "$tmp"
+    tel_try "$m"; [ "$A_CLASS" = quota ] && tel_pool tel_quota "$m"
     if [ -z "$A_FAIL" ]; then
+      tel_emit done "$m"
       mv "$tmp" "$outabs"
       export LOG_MODEL="$A_ACTUAL"
       echo "✓ $m done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
@@ -1034,7 +1085,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$m"
+      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$m" "$rel"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"
@@ -1064,11 +1115,10 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
 
     # gem-app warning signs (sign-in, terms, unusual activity): stop using it for 7 days and say so loudly.
-    # Not plain 'verification': '[NATIVE_TURN_ABORTED] Native response failed verification' is a temporary reply error.
-    if { [ "$m" = gem-app ] || [ "$m" = gem-app-hydrogen ]; } && [ "$A_CLASS" != skip ] && printf '%s' "$A_ERR" | grep -qiE 'not signed in|precondition|terms of service|unusual|captcha|verify (it.?s|that it.?s) you|verify your (identity|account)|suspend|disabled|unauthenticated|permission_denied|invalid_grant|reauth|sign in again'; then
-      block_set gem-app "$(( $(date +%s) + 7 * 86400 ))" none
+    if { [ "$m" = gem-app ] || [ "$m" = gem-app-hydrogen ]; } && [ -n "$A_ERR" ] && is_gem_account_warning "$A_ERR"; then
+      block_set gem-app "$(( $(now_epoch) + 7 * 86400 ))" none
       echo "⚠ $m got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
-      A_FAIL="$m account warning; blocked 7 days"; A_CLASS=skip
+      A_FAIL="$m account warning; blocked 7 days [security/stop-or-skip-no-retry]"; A_CLASS=skip
     fi
 
     # Policy failure (ds-flash broke the new-file rule) is never retried: the retry
@@ -1096,7 +1146,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         block_set "$m" "$reset" "${next:-none}"
         if [ -z "$next" ]; then
           dispose_failed
-          park_die "$m" "★ step: $m hit a quota limit; guard (b) allows only Opus or agy-neon (blocked until $iso)"
+          park_die "$m" "★ step: $m hit a quota limit; guard (b) allows only G3-eligible models ($star_names) (blocked until $iso)"
         fi
         echo "fallback: $m -> $next (quota, blocked until $iso$star_tag)"
         append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
@@ -1109,7 +1159,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       fi
       if [ -z "$next" ]; then
         dispose_failed
-        park_die "$m" "★ step: $m failed twice; guard (b) allows only Opus or agy-neon"
+        park_die "$m" "★ step: $m failed twice; guard (b) allows only G3-eligible models ($star_names)"
       fi
       echo "fallback: $m -> $next (temporary, no note$star_tag)"
       append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \

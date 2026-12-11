@@ -8,6 +8,7 @@
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 {{role_bullets}}
 - Pre-flight and go: `SKILL.md` Judgment (fixed format, at most 8 lines; every build, fix or change waits for "go"; lookups don't).
+- Direct worker routes: call `gem-app` via `delegate`/`critique` (`gemini-app` CLI; read-only attached inputs and cross-family G6 reviews) and `muse-app` via `delegate muse-app` (`global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified). Never search unrelated services to locate them; use `orca-kit-doctor --preflight` for fast task-scoped checks.
 - After "go", handle fallbacks and pipeline questions yourself and say each in one line; ask only when it's Ivan's call (`SKILL.md` Principle 8).
 - Stop at every gate for my approval.
 - Project root: `~/code/<project>`.

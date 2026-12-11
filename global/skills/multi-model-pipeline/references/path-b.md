@@ -10,7 +10,7 @@ Same rules as Path A: fallbacks follow SKILL.md Tools and the active profile's M
 |---|----------------------------------------------------------|----------|----------------|
 | 1 | Pin commit, create integration branch                    | Medium   | `medium` |
 | 2 | Check against approved direction and scope; flag changes | High     | `high` |
-| 3 | Critique ∥                                               | Medium   | Profile-configured critics; no `gem-app` Product critique |
+| 3 | Critique ∥                                               | Medium   | Profile-configured critics; `gem-app` only for a known non-Gemini author |
 | 4 | Revise, resolving critiques                              | High     | `high` |
 | 5 | Polish ★ (only if direction or scope changed)            | Critical | `star` (Opus first; G3) |
 | 6 | Approve                                                  |          | user |
@@ -21,7 +21,7 @@ Same rules as Path A: fallbacks follow SKILL.md Tools and the active profile's M
 | 1 | Brief: decision, questions, evidence pack. Add line: "Interview excerpts to Muse? Ivan's call." | High | `high` |
 | 2 | Contributors work on own branches on Ivan's Mac, each with a log entry. Agents do NOT run this step. | | Muse, Claude Code |
 | 3 | When user says ready: git fetch, record both commit hashes in log, create ux/<task>-integration | Medium | `medium` |
-| 4 | Critique both branches ∥ — check traceability, contradictions with approved framing, interpretations, overlooked users, accessibility and edge cases | Medium | Profile-configured UX critics; no `gem-app` Product/UX critique |
+| 4 | Critique both branches ∥ — check traceability, contradictions with approved framing, interpretations, overlooked users, accessibility and edge cases | Medium | Profile-configured UX critics; `gem-app` only for a known non-Gemini author |
 | 5 | Combine both branches; list where Muse and Claude disagree (optional if user combines) | High | `high` |
 | 6 | Finalize wording and structure only; compare findings before/after, flag any removed or changed | High | `high`; use `star` for ★ (Opus first, G3) |
 | 7 | Approve and decide disagreements | | user |

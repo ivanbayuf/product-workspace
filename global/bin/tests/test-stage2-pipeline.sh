@@ -1,0 +1,638 @@
+#!/usr/bin/env bash
+# Offline tests for Stage 2 — Framework Refinement (frozen proposal v1.1).
+# Covers: models.env metadata + the single availability-aware cross-provider resolver, metadata-driven G3,
+# delegate passive telemetry, swarm default profile / replacement / slot-preserving resume / muse-app sequential
+# guard, and post-fallback G6 author tracking in critique and delegate --review-of.
+# Zero live model calls, zero network, zero quota consumption (DELEGATE_TEST_RUN stubs and a fake delegate).
+#
+# Run: bash global/bin/tests/test-stage2-pipeline.sh
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+WT="$(cd "$HERE/../../.." && pwd)"
+LIB="$WT/global/bin/orca-kit-lib.sh"
+DELEGATE="$WT/global/bin/delegate"
+CRITIQUE="$WT/global/bin/critique"
+SWARM="$WT/global/bin/swarm"
+SB="$WT/.scratch/stage2-tests"
+
+HOLD_PIDS=""
+cleanup() { for hp in $HOLD_PIDS; do kill "$hp" 2>/dev/null; done; rm -rf "$SB"; }
+trap cleanup EXIT; [ -n "${KEEP_SB:-}" ] && trap - EXIT
+trap 'exit 130' INT TERM HUP
+hold_start() { sleep 300 & HOLD=$!; HOLD_PIDS="$HOLD_PIDS $HOLD"; }   # a live PID to hold a lock
+hold_stop()  { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
+
+PASS=0; FAIL=0
+say()  { printf '%s\n' "$*"; }
+fail() { FAIL=$((FAIL + 1)); say "  FAIL: $*"; }
+ck()   { if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); say "  ok   $1"
+         else fail "$1 (expected [$2], actual [$3])"; fi; }
+ck_has() { case "$3" in *"$2"*) PASS=$((PASS + 1)); say "  ok   $1" ;;
+           *) fail "$1 (missing '$2')" ;; esac; }
+ck_no()  { case "$3" in *"$2"*) fail "$1 (unexpected '$2')" ;;
+           *) PASS=$((PASS + 1)); say "  ok   $1" ;; esac; }
+
+rm -rf "$SB"; mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/ux" "$SB/repo/docs/dev" "$SB/repo/out" "$SB/bin"
+( cd "$SB/repo" && git init -q -b feat/test-branch && git config user.email t@t.test && git config user.name t && echo init > README.md && git add -A && git commit -qm init )
+NOW=1800000000
+
+# lib probe: runs a snippet with the lib loaded, subscriptions profile, test KIT_HOME.
+lib_sh() { # <kit> <snippet> [VAR=value ...]
+  k="$1"; sn="$2"; shift 2
+  env -u ORCA_KIT_HOME -u MODEL_PROFILE ORCA_KIT_PROFILE="${PROFILE:-subscriptions}" KIT_HOME="$k" DELEGATE_TEST_RUN=1 \
+    DELEGATE_NOW_EPOCH="$NOW" "$@" bash -c '. "$1"; '"$sn" _ "$LIB"
+}
+
+# Stub model for delegate (DELEGATE_TEST_RUN): plan file per alias = ok | quota:<msg> | temp:<msg>.
+STUB="$SB/stub.sh"
+cat > "$STUB" <<'EOS'
+#!/usr/bin/env bash
+alias_name="$1"; out="$2"
+printf '%s\n' "$alias_name" >> "$STUB_CALLS"
+mode="ok"
+[ -f "$STUB_PLAN/$alias_name" ] && IFS= read -r mode < "$STUB_PLAN/$alias_name"
+case "$mode" in
+  ok)      printf '# done\n\nThe step was completed by %s.\n\n===END===\n' "$alias_name" > "$out" ;;
+  pass)    printf '## Issues\nNone.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out" ;;
+  quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
+  temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+  *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
+esac
+EOS
+chmod +x "$STUB"
+
+new_case() { d="$SB/c$1"; rm -rf "$d"; mkdir -p "$d/plan" "$d/kit"; : > "$d/calls"; printf '%s\n' "$d"; }
+plan()  { printf '%s\n' "$2" > "$1/plan/$3"; }          # <dir> <mode> <alias>
+note()  { printf '%s=%s|%s\n' "$3" "$2" "$4" >> "$1/kit/model-blocks.env"; }  # <dir> <epoch> <pool> <taker>
+calls_of() { tr '\n' ' ' < "$1/calls" | sed 's/ *$//'; }
+run_d() { # <dir> <delegate args...>  (subscriptions profile unless PROFILE is set)
+  d="$1"; shift
+  ( cd "$SB/repo" &&
+    env -u ORCA_KIT_HOME -u MODEL_PROFILE -u HERMES_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+        ORCA_KIT_PROFILE="${PROFILE:-subscriptions}" KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
+        DELEGATE_TIMEOUT=30 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" \
+        HERMES_HOME="$SB/isolated-hermes" PATH="$SB/bin:$PATH" \
+        "$DELEGATE" "$@" ) > "$d/stdout" 2> "$d/stderr"
+}
+Q429='quota:429 Too Many Requests; resets in 20m'
+
+say "=== Stage 2 Framework Refinement Tests (offline) ==="
+
+# ---------------------------------------------------------------------------
+say ""
+say "1. models.env metadata"
+# ---------------------------------------------------------------------------
+meta_env="$(env -u ORCA_KIT_HOME KIT_HOME="$SB/k0" bash -c '. "$1"; printf "%s\n" "$MODEL_META"' _ "$LIB" | awk 'NF >= 8 && $1 !~ /^#/' | tr -s ' ')"
+meta_def="$(env -u ORCA_KIT_HOME KIT_HOME="$SB/k0" bash -c '. "$1"; printf "%s\n" "$MODEL_META_DEFAULT"' _ "$LIB" | awk 'NF >= 8 && $1 !~ /^#/' | tr -s ' ')"
+ck "models.env MODEL_META matches the lib's built-in default" "$meta_def" "$meta_env"
+ck "every alias has exactly one metadata row" "$(lib_sh "$SB/k0" 'for a in $ALIASES; do echo $a; done | sort | tr "\n" " "')" \
+  "$(printf '%s\n' "$meta_env" | awk '{ print $1 }' | sort | tr '\n' ' ')"
+ck "capability/effort/security read from metadata (agy-neon)" "gemini 3 high full" \
+  "$(lib_sh "$SB/k0" 'echo $(model_meta agy-neon family) $(model_meta agy-neon cap) $(model_meta agy-neon effort) $(model_meta agy-neon sec)')"
+ck "family() comes from metadata" "claude gemini gpt unverified deepseek" \
+  "$(lib_sh "$SB/k0" 'echo $(family agy-opus) $(family gem-app) $(family codex) $(family muse-app) $(family codex-ds)')"
+ck "unknown alias has no metadata (exit 1)" 1 "$(lib_sh "$SB/k0" 'model_meta nope cap >/dev/null; echo $?')"
+cons="$(lib_sh "$SB/k0" '
+  bad=""
+  for t in cheap cheap-extract cheap-newcode medium high; do
+    for md in READ EDIT; do
+      v="TIER_$(printf %s "$t" | tr a-z- A-Z_)_$md"; need="$(tier_need "$t")"
+      for m in $(eval "echo \${$v}"); do [ "$(model_meta "$m" cap)" -ge "$need" ] || bad="$bad $v:$m"; done
+    done
+  done
+  for m in $TIER_STAR_READ $TIER_STAR_EDIT; do model_g3_eligible "$m" || bad="$bad star:$m"; done
+  echo "${bad:-none}"')"
+ck "every subscriptions tier member is qualified by its metadata (cap >= tier need; star = G3)" "none" "$cons"
+
+# ---------------------------------------------------------------------------
+say ""
+say "2. Single availability-aware cross-provider resolver"
+# ---------------------------------------------------------------------------
+ck "cheap read: preference order + one model for the uncovered agy-claude pool" "codex agy claude agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain cheap read')"
+ck "medium read: adds the cheapest qualified agy-gemini model (cap >= 2)" "claude agy-sonnet codex agy" "$(lib_sh "$SB/k0" 'resolve_chain medium read')"
+ck "high read: adds agy-sonnet (cap 3) for the agy-claude pool" "claude agy-neon codex agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain high read')"
+ck "star: only G3-eligible models, nothing else added" "agy-opus claude-opus agy-neon" "$(lib_sh "$SB/k0" 'resolve_chain star read')"
+ck "edit chains never add a read-only model (gem-app, muse-app)" "codex claude agy agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain cheap edit')"
+ck "named-only models (gem-app, muse-app) are never auto-added" "" "$(lib_sh "$SB/k0" 'for t in cheap medium high star; do resolve_chain $t read; done | tr " " "\n" | grep -E "^(gem-app|muse-app)$"')"
+mkdir -p "$SB/k2a"; printf 'agy-claude=%s|none\n' "$((NOW + 900))" > "$SB/k2a/model-blocks.env"
+ck "a blocked pool is never the one added" "codex agy claude" "$(lib_sh "$SB/k2a" 'resolve_chain cheap read')"
+mkdir -p "$SB/k2b"; printf 'codex=%s|none\nclaude=%s|none\nagy-gemini=%s|none\n' "$((NOW + 900))" "$((NOW + 900))" "$((NOW + 900))" > "$SB/k2b/model-blocks.env"
+ck "codex, claude and agy-gemini pools exhausted: cheap fails over to another provider pool" "agy-sonnet" "$(lib_sh "$SB/k2b" 'resolve_chain cheap read --available')"
+ck "the same exhaustion on star leaves only agy-opus (G3 kept)" "agy-opus" "$(lib_sh "$SB/k2b" 'resolve_chain star read --available')"
+mkdir -p "$SB/k2c"; printf 'claude=%s|none\n' "$((NOW - 10))" > "$SB/k2c/model-blocks.env"
+ck "an expired block does not hide a model" "claude agy-neon codex agy-sonnet" "$(lib_sh "$SB/k2c" 'resolve_chain high read --available')"
+ck "ORCA_RESOLVE_EXTEND=0 keeps the preference order only" "codex agy claude" "$(lib_sh "$SB/k0" 'resolve_chain cheap read' ORCA_RESOLVE_EXTEND=0)"
+ck "legacy profile is never extended (Stage 4 keeps it as is)" "glm-flash hy4-flash agy" "$(PROFILE=legacy lib_sh "$SB/k0" 'resolve_chain cheap read')"
+ck "missing CLI counts as unavailable for the added model" "codex agy claude" \
+  "$(env -u ORCA_KIT_HOME -u MODEL_PROFILE -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k0" PATH=/usr/bin:/bin bash -c '. "$1"; resolve_chain cheap read' _ "$LIB")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "3. delegate uses the resolver (dynamic cross-provider fallback)"
+# ---------------------------------------------------------------------------
+d3a="$(new_case 3a)"; plan "$d3a" "$Q429" codex; plan "$d3a" "$Q429" agy; plan "$d3a" "$Q429" claude
+run_d "$d3a" --tier cheap "extract the list" --out out/c3a.md --task C3A; st=$?
+ck "cheap: three pools exhausted -> agy-sonnet (another provider) finishes" "0|codex agy claude agy-sonnet" "$st|$(calls_of "$d3a")"
+ck_has "fallback line names the cross-provider switch" "fallback: claude -> agy-sonnet (quota" "$(cat "$d3a/stdout")"
+ck "all three pools noted as blocked" 3 "$(grep -c '=' "$d3a/kit/model-blocks.env" | tr -d ' ')"
+d3b="$(new_case 3b)"; note "$d3b" "$((NOW + 900))" codex none; note "$d3b" "$((NOW + 900))" claude none
+run_d "$d3b" --tier medium "merge" --out out/c3b.md --task C3B; st=$?
+ck "medium: blocked codex/claude pools skipped before any call; agy-sonnet runs" "0|agy-sonnet" "$st|$(calls_of "$d3b")"
+d3c="$(new_case 3c)"; plan "$d3c" "$Q429" codex; plan "$d3c" "$Q429" agy; plan "$d3c" "$Q429" claude
+ORCA_RESOLVE_EXTEND=0 run_d "$d3c" --tier cheap "extract the list" --out out/c3c.md --task C3C; st=$?
+ck "ORCA_RESOLVE_EXTEND=0: same failures park (old behavior)" "1|codex agy claude" "$st|$(calls_of "$d3c")"
+d3d="$(new_case 3d)"; plan "$d3d" "$Q429" glm-flash; plan "$d3d" "$Q429" hy4-flash; plan "$d3d" "$Q429" agy
+PROFILE=legacy run_d "$d3d" --tier cheap "extract the list" --out out/c3d.md --task C3D; st=$?
+ck "legacy profile: chain not extended (parks after its own three)" "1|glm-flash hy4-flash agy" "$st|$(calls_of "$d3d")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "4. Passive telemetry"
+# ---------------------------------------------------------------------------
+tl="$(tail -n1 "$d3a/kit/telemetry.jsonl" 2>/dev/null)"
+ck "telemetry line is valid JSON" ok "$(printf '%s' "$tl" | python3 -c 'import json,sys; json.loads(sys.stdin.read()); print("ok")' 2>/dev/null)"
+tj() { printf '%s' "$1" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get(sys.argv[1]))' "$2" 2>/dev/null; }
+ck "final = post-fallback model" "agy-sonnet" "$(tj "$tl" final)"
+ck "final_family = post-fallback family" "claude" "$(tj "$tl" final_family)"
+ck "requested = first model of the chain" "codex" "$(tj "$tl" requested)"
+ck "fallback hops counted" "3" "$(tj "$tl" fallback_hops)"
+ck "observed quota exhaustion recorded by pool" "exhausted:codex,agy-gemini,claude" "$(tj "$tl" quota_status)"
+ck "status done, tier cheap, mode read" "done cheap read" "$(tj "$tl" status) $(tj "$tl" tier) $(tj "$tl" mode)"
+ck "latency is a whole number of seconds" "int" "$(printf '%s' "$tl" | python3 -c 'import json,sys; print(type(json.loads(sys.stdin.read())["latency_secs"]).__name__)')"
+ck "first pass: rework_rounds 0" "0" "$(tj "$tl" rework_rounds)"
+tl3b="$(tail -n1 "$d3b/kit/telemetry.jsonl" 2>/dev/null)"
+ck "pre-call blocked pools recorded (chain order)" "blocked:claude,codex" "$(tj "$tl3b" quota_status)"
+d4a="$(new_case 4a)"
+run_d "$d4a" codex "first pass" --out out/c4a.md --task C4A
+run_d "$d4a" codex "rework" --out out/c4a2.md --task C4A
+tl4="$(tail -n1 "$d4a/kit/telemetry.jsonl")"
+ck "quota status unknown when nothing was observed" "unknown" "$(tj "$tl4" quota_status)"
+ck "second round on the same task: rework_rounds 1" "1" "$(tj "$tl4" rework_rounds)"
+ck "no hops on a single model" "0" "$(tj "$tl4" fallback_hops)"
+tl3c="$(tail -n1 "$d3c/kit/telemetry.jsonl")"
+ck "a parked run is recorded with no final model" "parked None" "$(tj "$tl3c" status) $(tj "$tl3c" final)"
+d4b="$(new_case 4b)"
+ORCA_TELEMETRY=0 run_d "$d4b" codex "no telemetry" --out out/c4b.md --task C4B
+ck "ORCA_TELEMETRY=0 writes nothing" "no" "$([ -e "$d4b/kit/telemetry.jsonl" ] && echo yes || echo no)"
+ck "telemetry never lands in the repo" "" "$(cd "$SB/repo" && git status --porcelain --ignored 2>/dev/null | grep telemetry)"
+# Only the telemetry target is unwritable (its folder is a plain file), so this holds for root too; KIT_HOME stays
+# writable for delegate's own prompt and run files.
+d4c="$(new_case 4c)"; : > "$d4c/not-a-folder"
+ORCA_TELEMETRY_FILE="$d4c/not-a-folder/telemetry.jsonl" run_d "$d4c" codex "unwritable telemetry" --out out/c4c.md --task C4C; st=$?
+ck "an unwritable telemetry file never fails the step" "0|codex" "$st|$(calls_of "$d4c")"
+ck "nothing was written for the unwritable telemetry target" "no" "$([ -e "$d4c/not-a-folder/telemetry.jsonl" ] && echo yes || echo no)"
+
+# ---------------------------------------------------------------------------
+say ""
+say "5. Metadata-driven G3 (★)"
+# ---------------------------------------------------------------------------
+ck "G3-eligible set comes from metadata" "agy-neon agy-opus claude-opus" "$(lib_sh "$SB/k0" 'echo $(g3_models)')"
+ck "g3=1 alone is not enough (cap 2 / sec bot refused)" "no no yes" "$(lib_sh "$SB/k0" '
+  MODEL_META="x1 gpt 2 high full 1 1 any
+x2 gpt 3 high bot 1 1 any
+x3 gpt 3 high full 1 1 any"
+  for a in x1 x2 x3; do model_g3_eligible $a && printf "yes " || printf "no "; done' | sed 's/ $//')"
+d5a="$(new_case 5a)"; plan "$d5a" "$Q429" agy-opus; plan "$d5a" "$Q429" claude-opus
+run_d "$d5a" --tier star "polish" --out out/c5a.md --task C5A; st=$?
+ck "★: agy-opus -> claude-opus -> agy-neon (metadata G3)" "0|agy-opus claude-opus agy-neon" "$st|$(calls_of "$d5a")"
+ck_has "★ fallback below Opus is tagged" "★ fallback below Opus" "$(cat "$d5a/stdout")"
+d5b="$(new_case 5b)"; plan "$d5b" "$Q429" agy-opus; plan "$d5b" "$Q429" claude-opus
+cat > "$d5b/kit/models.env" <<'EOF'
+MODEL_META="
+agy-med      gemini     1   medium full     0  1    any
+agy          gemini     2   high   full     0  1    any
+codex        gpt        3   medium full     0  1    any
+claude       claude     3   medium full     0  1    any
+agy-sonnet   claude     3   medium full     0  1    any
+agy-neon     gemini     3   high   full     0  1    any
+agy-opus     claude     3   medium full     1  star star
+claude-opus  claude     3   high   full     1  1    star
+gem-app      gemini     2   high   bot      0  0    named
+muse-app     unverified 2   medium personal 0  0    named
+"
+EOF
+run_d "$d5b" --tier star "polish" --out out/c5b.md --task C5B; st=$?
+ck "metadata g3=0 on agy-neon: ★ parks instead of using it" "1|agy-opus claude-opus" "$st|$(calls_of "$d5b")"
+ck_has "skip names the metadata rule" "★ step allows only G3-eligible models: agy-opus claude-opus" "$(cat "$d5b/stdout")"
+d5c="$(new_case 5c)"; plan "$d5c" "$Q429" agy-opus
+sed 's/^codex        gpt        3   medium full     0/codex        gpt        3   medium full     1/' "$d5b/kit/models.env" > "$d5c/kit/models.env"
+run_d "$d5c" agy-opus "polish" --fallback "codex" --star --out out/c5c.md --task C5C; st=$?
+ck "metadata g3=1 on codex (cap 3, full): ★ may fall back to it, no code change" "0|agy-opus codex" "$st|$(calls_of "$d5c")"
+d5d="$(new_case 5d)"
+run_d "$d5d" agy-opus "edit" --edit --out out/c5d.md --task C5D --no-guard; st=$?
+ck_has "edit=star metadata: agy-opus --edit needs --star" "agy-opus may --edit only on ★ steps" "$(cat "$d5d/stderr")"
+d5e="$(new_case 5e)"; : > "$SB/repo/docs/ux/in5e.md"
+run_d "$d5e" gem-app "edit" --edit --out out/c5e.md --task C5E --no-guard --in docs/ux/in5e.md
+ck_has "edit=0 metadata: gem-app refused on --edit" "gem-app can only run read-only steps" "$(cat "$d5e/stderr")"
+d5f="$(new_case 5f)"; sed 's/^gem-app      gemini     2   high   bot      0  0 /gem-app      gemini     2   high   bot      0  1 /' "$d5b/kit/models.env" > "$d5f/kit/models.env"
+run_d "$d5f" gem-app "edit" --edit --out out/c5f.md --task C5F --no-guard --in docs/ux/in5e.md
+ck_has "a custom MODEL_META cannot give gem-app edit rights" "gem-app can only run read-only steps" "$(cat "$d5f/stderr")"
+d5g="$(new_case 5g)"; sed 's/^claude       claude     3   medium full     0  1 /claude       claude     3   medium full     0  yes /' "$d5b/kit/models.env" > "$d5g/kit/models.env"
+run_d "$d5g" claude "edit" --edit --out out/c5g.md --task C5G --no-guard; st=$?
+ck "invalid edit value: --edit refused (fails closed), no model call" "1|" "$st|$(calls_of "$d5g")"
+ck_has "invalid edit value is named" "claude has no valid edit rights in MODEL_META" "$(cat "$d5g/stderr")"
+d5h="$(new_case 5h)"; grep -v '^codex ' "$d5b/kit/models.env" > "$d5h/kit/models.env"
+run_d "$d5h" codex "edit" --edit --out out/c5h.md --task C5H --no-guard; st=$?
+ck "missing metadata row: --edit refused, no model call" "1|" "$st|$(calls_of "$d5h")"
+d5i="$(new_case 5i)"
+run_d "$d5i" claude "edit" --edit --out out/c5i.md --task C5I --no-guard; st=$?
+ck "edit=1 still edits" "0|claude" "$st|$(calls_of "$d5i")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "6. Post-fallback G6 in critique and delegate --review-of"
+# ---------------------------------------------------------------------------
+# A UX step asked for claude; claude hit its quota and agy-neon (Gemini) actually wrote the draft.
+d6="$(new_case 6)"; plan "$d6" "$Q429" claude
+run_d "$d6" claude "draft the flow" --fallback "agy-neon" --task S2X --role ux --out docs/ux/flow.md; st=$?
+ck "author step fell back claude -> agy-neon" "0|claude agy-neon" "$st|$(calls_of "$d6")"
+ck "task log marks the post-fallback author" "agy-neon" "$(awk '/^- Round: edit / { a = $4 } END { print a }' "$SB/repo/docs/logs/S2X.md")"
+crit() { # <dir> <critique args...>
+  d="$1"; shift
+  ( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE="${PROFILE:-subscriptions}" \
+      KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=30 \
+      STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" PATH="$SB/bin:$PATH" GEM_APP_OFF=0 "$CRITIQUE" "$@" ) > "$d/out" 2>&1
+}
+d6a="$(new_case 6a)"; for a in claude agy-neon codex gem-app; do plan "$d6a" pass "$a"; done
+crit "$d6a" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
+ck "dev critique of a claude-requested, agy-neon-written draft: claude and agy-neon both excluded" "0|codex" "$st|$(calls_of "$d6a")"
+ck_has "critique says why (post-fallback author)" "last edit by agy-neon" "$(cat "$d6a/out")"
+d6b="$(new_case 6b)"; plan "$d6b" pass gem-app
+printf '#!/bin/sh\nexit 0\n' > "$SB/bin/gemini-app"; chmod +x "$SB/bin/gemini-app"
+crit "$d6b" docs/ux/flow.md --role ux --task S2X --review-of claude --only gem-app; st=$?
+ck "gem-app cannot critique a draft whose post-fallback author is Gemini" "1|" "$st|$(calls_of "$d6b")"
+ck_has "gem-app skip names the same family" "same family (gemini)" "$(cat "$d6b/out")"
+d6c="$(new_case 6c)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6c" ok "$a"; done
+run_d "$d6c" --tier high "review the flow" --review-of claude --task S2X --role dev --out out/c6c.md; st=$?
+ck "delegate --review-of drops the post-fallback author family too" "0|codex" "$st|$(calls_of "$d6c")"
+ck_has "delegate says why" "last edit by agy-neon (after fallback)" "$(cat "$d6c/stdout")"
+# No fallback: the requested author is the real author, so only that family is excluded (no over-blocking).
+d6d="$(new_case 6d)"
+run_d "$d6d" claude "draft 2" --task S2Y --role ux --out docs/ux/flow2.md
+d6e="$(new_case 6e)"; for a in claude agy-neon codex; do plan "$d6e" pass "$a"; done
+crit "$d6e" docs/ux/flow2.md --role dev --task S2Y --review-of claude; st=$?
+ck "no fallback: agy-neon may review claude's draft" "0|agy-neon" "$st|$(calls_of "$d6e")"
+d6g="$(new_case 6g)"
+run_d "$d6g" codex "summarise the research" --task S2X --role ux --out out/c6g.md
+ck "a later step by codex is logged on the same task" "codex" "$(awk '/^- Round: edit / { a = $4 } END { print a }' "$SB/repo/docs/logs/S2X.md")"
+d6h="$(new_case 6h)"; for a in claude agy-neon codex gem-app; do plan "$d6h" pass "$a"; done
+crit "$d6h" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
+ck "G6 follows the file under review, not the log's latest line: agy-neon still excluded" "0|codex" "$st|$(calls_of "$d6h")"
+ck_has "round mark records the file written" "- Round: edit agy-neon -> docs/ux/flow.md" "$(cat "$SB/repo/docs/logs/S2X.md")"
+d6i="$(new_case 6i)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6i" ok "$a"; done
+run_d "$d6i" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow.md --out out/c6i.md; st=$?
+ck "delegate --review-of with --in also matches the file's real author" "0|codex" "$st|$(calls_of "$d6i")"
+d6j="$(new_case 6j)"; for a in claude agy-neon codex; do plan "$d6j" pass "$a"; done
+crit "$d6j" docs/ux/flow.md --role dev --task S2X --review-of muse-app; st=$?
+ck "critique of a Muse-authored draft is refused for every family (no critic runs)" "1|" "$st|$(calls_of "$d6j")"
+ck_has "refusal names Muse" "Muse cannot participate in critiques" "$(cat "$d6j/out")"
+printf -- '- Round: edit muse-app -> docs/ux/flow3.md\n' >> "$SB/repo/docs/logs/S2X.md"; : > "$SB/repo/docs/ux/flow3.md"
+d6k="$(new_case 6k)"; for a in claude agy-neon codex; do plan "$d6k" pass "$a"; done
+crit "$d6k" docs/ux/flow3.md --role dev --task S2X --review-of claude; st=$?
+ck "post-fallback author muse-app: critique refused too" "1|" "$st|$(calls_of "$d6k")"
+ck_has "refusal says G6 cannot be shown" "G6 cannot be shown: the author's model family is unverified" "$(cat "$d6k/out")"
+d6f="$(new_case 6f)"; for a in hy4-flash glm-flash luna-oc agy-neon claude; do plan "$d6f" pass "$a"; done
+PROFILE=legacy crit "$d6f" docs/ux/flow.md --role ux --task S2X --review-of glm-flash; st=$?
+ck_no "legacy profile keeps its own author rule (no post-fallback note)" "last edit by" "$(cat "$d6f/out")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "7. swarm: default profile, replacement, slot-preserving resume, muse-app guard"
+# ---------------------------------------------------------------------------
+# swarm runs a fake delegate beside a copy of the lib (no models.env beside it: the lib's defaults apply).
+SWB="$SB/swbin"; mkdir -p "$SWB"; cp "$SWARM" "$LIB" "$SWB/"
+cat > "$SWB/delegate" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; shift; shift; out=""
+while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
+printf '%s\n' "$a" >> "$FD_CALLS"
+mkdir -p "$FD_RUN"
+running="$(ls "$FD_RUN" 2>/dev/null | tr '\n' ' ')"
+if [ "$a" = muse-app ] && [ -n "$running" ]; then echo "muse-app started while: $running" >> "$FD_CALLS.overlap"; fi
+if [ "$a" != muse-app ] && [ -e "$FD_RUN/muse-app" ]; then echo "$a started while muse-app ran" >> "$FD_CALLS.overlap"; fi
+: > "$FD_RUN/$a"; sleep "${FD_SLEEP:-0}"; rm -f "$FD_RUN/$a"
+mode="$(cat "$FD_PLAN/$a" 2>/dev/null || echo ok)"
+[ "$mode" = fail ] && { echo "✗ $a failed after 0s: stub failure"; exit 1; }
+if [ -e "$out" ]; then n=2; while [ -e "${out%.md}-v$n.md" ]; do n=$((n + 1)); done; out="${out%.md}-v$n.md"; fi
+mkdir -p "$(dirname "$out")"; printf 'answer from %s (%s)\n' "$a" "${FD_TAG:-run}" > "$out"
+echo "✓ $a done in 0s → $out   [model: fake-$a]"
+EOS
+chmod +x "$SWB/delegate"
+sw() { # <case dir> <swarm args...>
+  d="$1"; shift
+  ( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA \
+      ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d/kit" DELEGATE_TEST_RUN=1 DELEGATE_NOW_EPOCH="$NOW" \
+      FD_CALLS="$d/calls" FD_PLAN="$d/plan" FD_RUN="$d/running" "$@" ) > "$d/out" 2>&1
+}
+srcs() { grep '^## Source:' "$SB/repo/$1" 2>/dev/null | sed 's/^## Source: //' | tr '\n' ' ' | sed 's/ $//'; }
+printf 'interview notes\n' > "$SB/repo/docs/ux/notes.md"
+
+d7a="$(new_case 7a)"
+sw "$d7a" "$SWB/swarm" "brainstorm" --out docs/ux/s7a.md --task S7A; st=$?
+ck "default, no --in: gem-app needs files, muse-app not opted in -> codex + a Gemini worker" "0|codex agy" "$st|$(srcs docs/ux/s7a.md)"
+ck_has "unusable defaults are named" "gem-app unavailable for this swarm (gem-app needs --in files)" "$(cat "$d7a/out")"
+ck "default worker count is 2" 2 "$(wc -l < "$d7a/calls" | tr -d ' ')"
+
+d7b="$(new_case 7b)"
+sw "$d7b" "$SWB/swarm" "extract" --out docs/ux/s7b.md --task S7B --in docs/ux/notes.md; st=$?
+ck "default with --in: preference gem-app + codex (distinct families)" "0|gem-app codex" "$st|$(srcs docs/ux/s7b.md)"
+
+d7c="$(new_case 7c)"; plan "$d7c" fail gem-app
+sw "$d7c" "$SWB/swarm" "extract" --out docs/ux/s7c.md --task S7C --in docs/ux/notes.md; st=$?
+ck "failed worker is replaced in its own slot, preferring a family the swarm lacks" "0|claude codex" "$st|$(srcs docs/ux/s7c.md)"
+ck_has "replacement is reported" "replace: gem-app -> claude (slot 1)" "$(cat "$d7c/out")"
+
+d7d="$(new_case 7d)"; note "$d7d" "$((NOW + 900))" codex none
+sw "$d7d" "$SWB/swarm" "extract" --out docs/ux/s7d.md --task S7D --in docs/ux/notes.md; st=$?
+ck "blocked pool: codex never called, another family fills the slot" "0|gem-app claude" "$st|$(srcs docs/ux/s7d.md)"
+ck_no "blocked codex was never launched" "codex" "$(calls_of "$d7d")"
+
+d7e="$(new_case 7e)"
+sw "$d7e" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 FD_SLEEP=1 \
+  "$SWB/swarm" "extract" --out docs/ux/s7e.md --task S7E --in docs/ux/notes.md; st=$?
+ck "opted-in muse-app joins the default pair" "0|gem-app muse-app" "$st|$(srcs docs/ux/s7e.md)"
+ck "muse-app runs after the other workers, never alongside (sequential guard)" "gem-app muse-app|none" \
+  "$(calls_of "$d7e")|$(cat "$d7e/calls.overlap" 2>/dev/null || echo none)"
+ck_has "sequential guard is announced" "muse-app runs alone" "$(cat "$d7e/out")"
+ck "no Muse lock left behind" "no" "$([ -L "$d7e/kit/locks/muse-app.lock" ] && echo yes || echo no)"
+
+d7f="$(new_case 7f)"; mkdir -p "$d7f/kit/locks"; hold_start; ln -s "$HOLD" "$d7f/kit/locks/muse-app.lock"
+sw "$d7f" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+  "$SWB/swarm" "extract" --out docs/ux/s7f.md --task S7F --in docs/ux/notes.md; st=$?
+hold_stop
+ck "muse-app busy elsewhere: not started, slot goes to the next candidate" "0|gem-app codex" "$st|$(srcs docs/ux/s7f.md)"
+ck_has "busy muse-app is named" "muse-app unavailable for this swarm (busy" "$(cat "$d7f/out")"
+
+d7g="$(new_case 7g)"; plan "$d7g" fail claude
+sw "$d7g" env FD_TAG=run1 "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s7g.md --task S7G; st=$?
+ck "explicit list stays caller-exact: failed claude not replaced" "1|claude codex" "$st|$(sort "$d7g/calls" | tr '\n' ' ' | sed 's/ $//')"
+rm -f "$d7g/plan/claude"; : > "$d7g/calls"
+sw "$d7g" env FD_TAG=run2 "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s7g.md --task S7G; st=$?
+ck "rerun runs only the missing slot" "0|claude" "$st|$(calls_of "$d7g")"
+ck_has "resume is announced" "kept 1 finished slot" "$(cat "$d7g/out")"
+m7g="$(cat "$SB/repo/docs/ux/s7g.md")"
+ck_has "merged file keeps the finished slot's first answer" "answer from codex (run1)" "$m7g"
+ck_has "merged file adds the rerun slot" "answer from claude (run2)" "$m7g"
+ck "merged sources in slot order" "codex claude" "$(srcs docs/ux/s7g.md)"
+: > "$d7g/calls"
+sw "$d7g" env FD_TAG=run3 "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s7g.md --task S7G; st=$?
+ck "a complete swarm reruns nothing" "0|" "$st|$(calls_of "$d7g")"
+: > "$d7g/calls"
+sw "$d7g" env FD_TAG=run4 "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s7g.md --task S7G --fresh; st=$?
+ck "--fresh runs every slot again" "0|claude codex" "$st|$(sort "$d7g/calls" | tr '\n' ' ' | sed 's/ $//')"
+
+d7h="$(new_case 7h)"
+sw "$d7h" "$SWB/swarm" "extract" --out docs/ux/s7h.md --task S7H --in docs/ux/notes.md; : > "$d7h/calls"
+printf 'interview notes, revised\n' > "$SB/repo/docs/ux/notes.md"
+sw "$d7h" "$SWB/swarm" "extract" --out docs/ux/s7h.md --task S7H --in docs/ux/notes.md; st=$?
+ck "changed input: finished slots are not reused" "0|codex gem-app" "$st|$(sort "$d7h/calls" | tr '\n' ' ' | sed 's/ $//')"
+
+d7i="$(new_case 7i)"; plan "$d7i" fail claude
+sw "$d7i" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7i.md --task S7I; st=$?
+ck "explicit list with --replace: failed claude replaced by another family" "0|codex agy" "$st|$(srcs docs/ux/s7i.md)"
+
+d7l="$(new_case 7l)"; note "$d7l" "$((NOW + 900))" codex none; note "$d7l" "$((NOW + 900))" agy-gemini none
+sw "$d7l" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7l.md --task S7L --in docs/ux/notes.md; st=$?
+ck "explicit --replace never runs one model in two slots" "0|agy-sonnet claude" "$st|$(srcs docs/ux/s7l.md)"
+ck_no "gem-app (named-only) is not pulled into an explicit swarm" "gem-app" "$(calls_of "$d7l")"
+d7m="$(new_case 7m)"
+sw "$d7m" "$SWB/swarm" "extract" --aliases "codex codex" --out docs/ux/s7m.md --task S7M; st=$?
+ck "a repeated alias fills one slot only (list deduplicated)" "0|codex" "$st|$(calls_of "$d7m")"
+d7n="$(new_case 7n)"; plan "$d7n" fail codex
+sw "$d7n" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7n.md --task S7N; : > "$d7n/calls"; rm -f "$d7n/plan/codex"
+# Rerun after a replacement: the explicit aliases stay reserved, so no model is run twice.
+sw "$d7n" "$SWB/swarm" "extract" --aliases "codex claude" --replace --out docs/ux/s7n.md --task S7N; st=$?
+ck_no "resume never duplicates a kept replacement" "already runs in slot" "$(cat "$d7n/out")"
+ck "first run: codex replaced by a third model, claude kept in its own slot" "agy claude" "$(srcs docs/ux/s7n.md)"
+d7j="$(new_case 7j)"
+sw "$d7j" env SWARM_MAX_WORKERS=3 "$SWB/swarm" "extract" --workers 5 --out docs/ux/s7j.md --task S7J --in docs/ux/notes.md; st=$?
+ck "workers capped at SWARM_MAX_WORKERS; third worker a new family" "0|gem-app codex claude" "$st|$(srcs docs/ux/s7j.md)"
+ck_has "cap is announced" "above SWARM_MAX_WORKERS=3" "$(cat "$d7j/out")"
+
+d7k="$(new_case 7k)"; for a in gem-app codex claude agy agy-sonnet agy-med agy-neon; do plan "$d7k" fail "$a"; done
+sw "$d7k" "$SWB/swarm" "extract" --out docs/ux/s7k.md --task S7K --in docs/ux/notes.md; st=$?
+ck "every candidate fails: swarm stops (exit 1) instead of looping" 1 "$st"
+ck_has "failure line offers the resume" "Rerun the same command to retry only the missing slots" "$(cat "$d7k/out")"
+ck "swarm state stays out of the repo" "" "$(cd "$SB/repo" && git status --porcelain 2>/dev/null | grep -E 'slots|swarm/')"
+tlsw="$(tail -n1 "$d7c/kit/telemetry.jsonl" 2>/dev/null)"
+ck "swarm records telemetry (workers, ok, replaced)" "2 2 1" "$(tj "$tlsw" workers) $(tj "$tlsw" ok) $(tj "$tlsw" replaced)"
+
+# Real delegate behind swarm (integration, stub model): default profile in a subscriptions run.
+d7z="$(new_case 7z)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7z/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7z/calls" STUB_PLAN="$d7z/plan" PATH="$SB/bin:$PATH" \
+    "$SWARM" "extract" --out docs/ux/s7z.md --task S7Z --in docs/ux/notes.md ) > "$d7z/out" 2>&1; st=$?
+ck "real delegate: default swarm (gem-app + codex) merges 2 answers" "0|gem-app codex" "$st|$(srcs docs/ux/s7z.md)"
+
+# ---------------------------------------------------------------------------
+say ""
+say "9. Muse lock (one call at a time, every caller) and swarm output safety"
+# ---------------------------------------------------------------------------
+lk() { # <kit> <snippet> [VAR=value ...]
+  k="$1"; sn="$2"; shift 2
+  env -u ORCA_KIT_HOME KIT_HOME="$k" "$@" bash -c '. "$1"; '"$sn" _ "$LIB"
+}
+K9="$SB/k9"; mkdir -p "$K9"
+ck "take a free lock" "0" "$(lk "$K9" 'kit_lock_take muse-app; echo $?' KIT_LOCK_PID=4242424)"
+ck "the lock names its holder the moment it exists (no PID-less window)" "4242424" "$(readlink "$K9/locks/muse-app.lock")"
+hold_start; rm -f "$K9/locks/muse-app.lock"; ln -s "$HOLD" "$K9/locks/muse-app.lock"
+ck "a live holder keeps it busy" "busy 1" "$(lk "$K9" 'kit_lock_busy muse-app && printf "busy "; kit_lock_take muse-app; echo $?')"
+ck "release never removes another holder's lock" "$HOLD" "$(lk "$K9" 'kit_lock_release muse-app'; readlink "$K9/locks/muse-app.lock")"
+hold_stop
+ck "a dead holder's lock is reclaimed" "0 7777777" "$(lk "$K9" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=7777777)"
+hold_start; ln -s "$HOLD" "$K9/locks/muse-app.lock.clean"; rm -f "$K9/locks/muse-app.lock"; ln -s 1 "$K9/locks/muse-app.lock.x"; rm -f "$K9/locks/muse-app.lock.x"
+ln -s 999999 "$K9/locks/muse-app.lock"
+ck "while another caller is clearing a stale lock, nobody else clears it" "1 999999" "$(lk "$K9" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=5555555)"
+hold_stop; rm -f "$K9/locks/muse-app.lock.clean"
+ck "release by the holder frees it" "free" "$(lk "$K9" 'kit_lock_take muse-app; kit_lock_release muse-app; kit_lock_busy muse-app && echo busy || echo free')"
+
+# Direct delegate muse-app (stub model): uses the same lock as swarm.
+: > "$SB/repo/docs/ux/m.md"
+d9a="$(new_case 9a)"; mkdir -p "$d9a/kit/locks"; hold_start; ln -s "$HOLD" "$d9a/kit/locks/muse-app.lock"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9a" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9b.md --task C9A ); st=$?
+hold_stop
+ck "direct delegate muse-app with the lock busy: no Muse call, fails closed (Muse never falls back)" "1|" "$st|$(calls_of "$d9a")"
+ck_has "busy Muse is named" "muse-app busy (one Muse call at a time)" "$(cat "$d9a/stdout")"
+d9c="$(new_case 9c)"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9c" muse-app "summarise" --in docs/ux/m.md --out out/c9c.md --task C9C ); st=$?
+ck "free lock: muse-app runs and the lock is released afterwards" "0|muse-app|no" "$st|$(calls_of "$d9c")|$([ -L "$d9c/kit/locks/muse-app.lock" ] && echo yes || echo no)"
+d9d="$(new_case 9d)"; plan "$d9d" "$Q429" codex
+cat > "$d9d/stub2.sh" <<EOS2
+#!/usr/bin/env bash
+[ "\$1" = muse-app ] && readlink "$d9d/kit/locks/muse-app.lock" > "$d9d/held"
+exec bash "$STUB" "\$@"
+EOS2
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1
+  cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d9d/kit" DELEGATE_TEST_RUN="$d9d/stub2.sh" \
+    DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d9d/calls" STUB_PLAN="$d9d/plan" PATH="$SB/bin:$PATH" \
+    "$DELEGATE" muse-app "summarise" --in docs/ux/m.md --out out/c9d.md --task C9D ) > "$d9d/stdout" 2>&1
+ck "the lock is held while Muse runs" "yes" "$([ -s "$d9d/held" ] && echo yes || echo no)"
+
+# Swarm --out guard and write-only-on-success.
+d9e="$(new_case 9e)"
+for bad in "docs/logs/x.md" "../escape.md" "/tmp/stage2-outside.md" ".git/x.md" "docs/ux/not-md.txt"; do
+  sw "$d9e" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S9E; st=$?
+  ck "swarm refuses --out $bad before any worker runs" "1|" "$st|$(calls_of "$d9e")"
+done
+ln -s ../../README.md "$SB/repo/docs/ux/link.md"
+sw "$d9e" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/link.md --task S9E; st=$?
+ck "swarm refuses a symlinked --out" "1|" "$st|$(calls_of "$d9e")"
+ck "the symlink target was not touched" "init" "$(cat "$SB/repo/README.md")"
+printf 'keep me\n' > "$SB/repo/docs/ux/s9f.md"
+d9f="$(new_case 9f)"; plan "$d9f" fail claude
+sw "$d9f" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9f.md --task S9F; st=$?
+ck "failed swarm leaves an existing --out untouched" "1|keep me" "$st|$(cat "$SB/repo/docs/ux/s9f.md")"
+ck_has "failure says the file was not changed" "docs/ux/s9f.md was not changed" "$(cat "$d9f/out")"
+rm -f "$d9f/plan/claude"
+sw "$d9f" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9f.md --task S9F; st=$?
+ck "a file the swarm did not write is never replaced; the merge goes to -v2" "0|keep me|codex claude" "$st|$(cat "$SB/repo/docs/ux/s9f.md")|$(srcs docs/ux/s9f-v2.md)"
+: > "$d9f/calls"
+sw "$d9f" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9f.md --task S9F --fresh; st=$?
+ck "a later run updates its own -v2 file, not a new copy" "0|no" "$st|$([ -e "$SB/repo/docs/ux/s9f-v3.md" ] && echo yes || echo no)"
+d9g="$(new_case 9g)"; for a in codex claude; do plan "$d9g" fail "$a"; done
+sw "$d9g" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9g.md --task S9G; st=$?
+ck "failed swarm with no earlier file creates none" "1|no" "$st|$([ -e "$SB/repo/docs/ux/s9g.md" ] && echo yes || echo no)"
+
+# ---------------------------------------------------------------------------
+say ""
+say "10. Second G6 pass fixes: --out checked before any folder is made, edit rights, lock cleanup, repo path, unverified note"
+# ---------------------------------------------------------------------------
+d10="$(new_case 10)"
+ln -s ../logs "$SB/repo/docs/ux/logslink"
+O10="$(mktemp -d)"; ln -s "$O10" "$SB/repo/docs/ux/outlink"
+for bad in "docs/logs/new10/deep/x.md" "Docs/Logs/new10c/x.md" "docs/ux/.md" ".md" "docs/./logs/y.md" \
+           "docs/ux/logslink/new10/z.md" "docs/ux/outlink/a10/b.md"; do
+  sw "$d10" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S10; st=$?
+  ck "swarm refuses --out $bad before any worker runs" "1|" "$st|$(calls_of "$d10")"
+done
+ck "refused nested paths created no folder (protected area, case variant, via symlink, outside the repo)" "no|no|no" \
+  "$([ -e "$SB/repo/docs/logs/new10" ] && echo yes || echo no)|$({ [ -e "$SB/repo/docs/logs/new10c" ] || [ -e "$SB/repo/Docs/Logs/new10c" ]; } && echo yes || echo no)|$([ -e "$O10/a10" ] && echo yes || echo no)"
+ck_has "empty file name is named" "--out needs a file name before .md" "$(sw "$d10" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/.md --task S10; cat "$d10/out")"
+rm -f "$SB/repo/docs/ux/logslink" "$SB/repo/docs/ux/outlink"; rm -rf "$O10"
+d10b="$(new_case 10b)"
+sw "$d10b" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/new10/deep/s10b.md --task S10B; st=$?
+ck "a new nested --out inside the repo is still created after it passes" "0|yes" "$st|$([ -s "$SB/repo/docs/ux/new10/deep/s10b.md" ] && echo yes || echo no)"
+
+# Edit rights (delegate's check now lives in edit_rights). The controlled-edit path can't reach an invalid value today
+# (it needs gem-app or muse-app, which are forced read-only), so the function is tested directly: it must fail closed.
+ck "edit_rights: an invalid edit value refuses even inside a controlled edit" \
+  "1|claude has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" \
+  "$(lib_sh "$d5g/kit" 'm="$(edit_rights claude 0 1)"; echo "$?|$m"')"
+ck "edit_rights: a missing metadata row refuses even inside a controlled edit" "1" "$(lib_sh "$d5h/kit" 'edit_rights codex 0 1 >/dev/null; echo $?')"
+ck "edit_rights: edit=0 is allowed only inside a controlled edit (gem-app)" "1 0" "$(lib_sh "$d5i/kit" 'edit_rights gem-app 0 0 >/dev/null; a=$?; edit_rights gem-app 0 1; echo "$a $?"')"
+ck "edit_rights: star needs a star step; edit=1 always edits" "1 0 0" "$(lib_sh "$d5i/kit" 'edit_rights agy-opus 0 0 >/dev/null; a=$?; edit_rights agy-opus 1 0; b=$?; edit_rights claude 0 0; echo "$a $b $?"')"
+
+# Lock cleanup: a guard left by a dead caller is cleared, and the guard is removed only by its owner.
+K10="$SB/k10"; mkdir -p "$K10/locks"; ln -s 999998 "$K10/locks/muse-app.lock.clean"; ln -s 999997 "$K10/locks/muse-app.lock"
+ck "a dead caller's guard and stale lock are reclaimed, then the guard is removed" "0 6666666 no" \
+  "$(lk "$K10" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock") $([ -L "$KIT_HOME/locks/muse-app.lock.clean" ] && echo yes || echo no)' KIT_LOCK_PID=6666666)"
+hold_start; rm -f "$K10/locks/muse-app.lock"; ln -s 999997 "$K10/locks/muse-app.lock"; ln -s "$HOLD" "$K10/locks/muse-app.lock.clean"
+ck "a live caller's guard is left alone (not removed, lock untouched)" "1 $HOLD 999997" \
+  "$(lk "$K10" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock.clean") $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=6666666)"
+hold_stop; rm -f "$K10/locks/muse-app.lock.clean" "$K10/locks/muse-app.lock"
+tr_rel="$(awk '/kit_lock_release muse-app; muse_lock=0/ { r = NR } /^  trap - TERM INT HUP/ { t = NR } END { print (r && t > r) ? "after" : "before" }' "$DELEGATE")"
+ck "delegate keeps its kill trap until the Muse lock is released" "after" "$tr_rel"
+
+# repo_rel through a symlinked path to the repo (like macOS /tmp -> /private/tmp).
+T10="$(mktemp -d)"; mkdir -p "$T10/real/sub"; : > "$T10/real/sub/f.md"; ln -s real "$T10/lnk"
+ck "repo_rel matches a file when the repo is reached through a symlink" "sub/f.md" \
+  "$(cd "$T10/lnk" && env -u ORCA_KIT_HOME KIT_HOME="$K10" GIT_CEILING_DIRECTORIES="$T10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$T10/lnk/sub/f.md")"
+rm -rf "$T10"
+
+# delegate --review-of when the file's real author is Muse (unverified family): no G6 claim.
+d10u="$(new_case 10u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d10u" ok "$a"; done
+run_d "$d10u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow3.md --out out/c10u.md; st=$?
+ck "delegate --review-of with a Muse-written file still runs (Phase 3 controlled review)" "0" "$st"
+ck_has "it says the author is unverified and G6 is not shown" "whose model family is unverified, so this review does not show G6 independence" "$(cat "$d10u/stdout")"
+ck_no "it does not claim G6 excludes the author's family" "G6 also excludes" "$(cat "$d10u/stdout")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "11. Third G6 pass fixes: glob characters in the repo path, symlinks and case in G6 matching, dash names"
+# ---------------------------------------------------------------------------
+R11="$SB/r[1]"; mkdir -p "$R11/docs/logs" "$R11/docs/ux"
+( cd "$R11" && git init -q && git config user.email t@t.test && git config user.name t && echo init > README.md && git add -A && git commit -qm init )
+sw11() { # <case dir> <swarm args...>: like sw, but in the repo whose path has [1]
+  d="$1"; shift
+  ( cd "$R11" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA \
+      ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d/kit" DELEGATE_TEST_RUN=1 DELEGATE_NOW_EPOCH="$NOW" \
+      FD_CALLS="$d/calls" FD_PLAN="$d/plan" FD_RUN="$d/running" "$@" ) > "$d/out" 2>&1
+}
+d11="$(new_case 11)"
+for bad in "docs/logs/x.md" "docs/logs/new11/x.md" ".git/x.md"; do
+  sw11 "$d11" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S11; st=$?
+  ck "repo path with [1]: swarm still refuses --out $bad" "1|" "$st|$(calls_of "$d11")"
+done
+ck "repo path with [1]: no protected folder was created" "no" "$([ -e "$R11/docs/logs/new11" ] && echo yes || echo no)"
+d11b="$(new_case 11b)"
+sw11 "$d11b" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s11.md --task S11B; st=$?
+ck "repo path with [1]: a normal --out is still written" "0|yes" "$st|$([ -s "$R11/docs/ux/s11.md" ] && echo yes || echo no)"
+: > "$R11/docs/ux/f.md"
+ck "repo path with [1]: repo_rel gives the path inside the repo" "docs/ux/f.md" \
+  "$(cd "$R11" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$R11/docs/ux/f.md")"
+rq="$(grep -nE '\$\{[A-Za-z_]+#\$(root|sw_root|rr_r)/\}' "$LIB" "$DELEGATE" "$SWARM" "$CRITIQUE")"
+ck "no unquoted repo-root prefix strips left in the Stage 2 scripts" "" "$rq"
+
+# G6 matching: an in-repo symlink or a case variant must still find the real author.
+ln -s flow3.md "$SB/repo/docs/ux/alias3.md"
+ck "repo_rel follows a final symlink to the real file" "docs/ux/flow3.md" \
+  "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel docs/ux/alias3.md' _ "$LIB")"
+d11u="$(new_case 11u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d11u" ok "$a"; done
+run_d "$d11u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/alias3.md --out out/c11u.md; st=$?
+ck_has "--in through a symlink to a Muse-written file still says G6 is not shown" "whose model family is unverified" "$(cat "$d11u/stdout")"
+rm -f "$SB/repo/docs/ux/alias3.md"
+: > "$SB/repo/docs/ux/CaseFile.md"
+if [ -e "$SB/repo/docs/ux/casefile.md" ]; then
+  ck "case-insensitive disk: repo_rel returns the file name as stored" "docs/ux/CaseFile.md" \
+    "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel docs/ux/casefile.md' _ "$LIB")"
+else
+  say "  skip repo_rel case-variant check: this disk is case-sensitive (runs on a default macOS disk)"
+fi
+d11d="$(new_case 11d)"
+sw "$d11d" "$SWB/swarm" "extract" --aliases "codex claude" --out -dash11.md --task S11D; st=$?
+ck "an --out name starting with '-' works (basename/dirname use --)" "0|yes" "$st|$([ -s "$SB/repo/-dash11.md" ] && echo yes || echo no)"
+ck "repo_rel handles a name starting with '-'" "-dash11.md" \
+  "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel -dash11.md' _ "$LIB")"
+ck_has "the protected-path check folds case with LC_ALL=C" "LC_ALL=C tr" "$(cat "$SWARM")"
+ck_has "delegate's kill trap also removes the gem-app lock" 'trap '"'"'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"' "$(cat "$DELEGATE")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "12. Final G6 pass fixes in repo_rel: physical '..', exact-case first, 40-hop cap failing closed"
+# ---------------------------------------------------------------------------
+rrel() { ( cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$1" ); }
+mkdir -p "$SB/repo/docs/a/b"; : > "$SB/repo/docs/a/flow5.md"; ln -s a/b "$SB/repo/docs/short"
+ln -s ../../ux/flow3.md "$SB/repo/docs/a/b/link5.md"
+ck "a folder symlink followed by '..' resolves physically" "docs/a/flow5.md" "$(rrel docs/short/../flow5.md)"
+ck "a symlink whose target has '..', inside a symlinked folder, resolves physically" "docs/ux/flow3.md" "$(rrel docs/short/link5.md)"
+if ln -s flow3.md "$SB/repo/docs/ux/FLOW3.md" 2>/dev/null; then
+  ck "case-sensitive disk: a case-variant symlink never replaces the exact name" "docs/ux/flow3.md" "$(rrel docs/ux/flow3.md)"
+  rm -f "$SB/repo/docs/ux/FLOW3.md"
+else
+  say "  skip case-variant symlink check: this disk is case-insensitive (runs on a case-sensitive disk)"
+fi
+mkdir -p "$SB/repo/docs/chain"; prev=../ux/flow3.md
+i=1; while [ "$i" -le 45 ]; do ln -s "$prev" "$SB/repo/docs/chain/l$i"; prev="l$i"; i=$((i + 1)); done
+ck "a 25-link chain still resolves (old cap was 20)" "docs/ux/flow3.md" "$(rrel docs/chain/l25)"
+ck "a chain longer than 40 links fails closed (unresolved marker)" "//unresolved//" "$(rrel docs/chain/l45)"
+ck "post_author reports an unresolved path as an unverified author" "unresolved-path|unverified" \
+  "$(lib_sh "$K10" 'a="$(post_author /no-such-log "$REPO_REL_UNRESOLVED")"; printf "%s|%s" "$a" "$(family "$a")"')"
+d12="$(new_case 12)"; for a in claude agy-neon codex agy-sonnet; do plan "$d12" ok "$a"; done
+run_d "$d12" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/chain/l45 --out out/c12.md; st=$?
+ck_has "delegate --review-of on an unresolvable --in says G6 is not shown" "whose model family is unverified" "$(cat "$d12/stdout")"
+rm -rf "$SB/repo/docs/chain" "$SB/repo/docs/short" "$SB/repo/docs/a"
+
+# ---------------------------------------------------------------------------
+say ""
+say "8. Bash 3.2 compatibility (static)"
+# ---------------------------------------------------------------------------
+b4="$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^)|&>>|\|&|coproc |local -n|declare -n|;;&' \
+  "$LIB" "$DELEGATE" "$SWARM" "$CRITIQUE" 2>/dev/null)"
+ck "no Bash 4+ only syntax in the Stage 2 scripts" "" "$b4"
+for f in "$LIB" "$DELEGATE" "$SWARM" "$CRITIQUE" "$0"; do bash -n "$f" || fail "syntax: $f"; done
+PASS=$((PASS + 1)); say "  ok   bash -n on every Stage 2 script"
+
+say ""
+say "=== Stage 2 results: passed=$PASS, failed=$FAIL ==="
+[ "$FAIL" -eq 0 ]

@@ -53,6 +53,29 @@ die() { echo "error: $*" >&2; exit 1; }
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
 INLINE_MAX="${INLINE_MAX:-90000}"
+# Model metadata (Stage 2): the same table as MODEL_META in global/config/models.env, used when that file is
+# not beside the scripts (a copied kit). Columns: alias family cap effort sec g3 edit use (see models.env).
+MODEL_META_DEFAULT="
+agy-med      gemini     1   medium full     0  1    any
+agy          gemini     2   high   full     0  1    any
+codex        gpt        3   medium full     0  1    any
+claude       claude     3   medium full     0  1    any
+agy-sonnet   claude     3   medium full     0  1    any
+agy-neon     gemini     3   high   full     1  1    any
+agy-opus     claude     3   medium full     1  star star
+claude-opus  claude     3   high   full     1  1    star
+gem-app      gemini     2   high   bot      0  0    named
+gem-app-hydrogen gemini  2   high   bot      0  0    named
+muse-app     unverified 2   medium personal 0  0    named
+luna-oc      gpt        1   low    full     0  1    any
+ds-flash     deepseek   1   low    full     0  1    any
+codex-ds     deepseek   1   low    full     0  1    any
+hy4-flash    hy4        1   low    full     0  1    any
+glm-flash    glm        1   low    full     0  1    any
+codex-glm    glm        1   low    full     0  1    any
+glm          glm        2   medium full     0  1    any
+"
+: "${MODEL_META:=$MODEL_META_DEFAULT}"
 # Tier chains (PIPE-088, PIPE-091): defaults when models.env doesn't set them; models.env is where Ivan changes them.
 : "${TIER_CHEAP_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_EDIT:=glm-flash agy claude}"
 : "${TIER_CHEAP_EXTRACT_READ:=luna-oc glm-flash agy}" "${TIER_CHEAP_EXTRACT_EDIT:=luna-oc glm-flash agy}"
@@ -197,13 +220,16 @@ parse_reset_epoch() {
   return 1
 }
 
-# Quota pool key: Antigravity Gemini and Antigravity Claude are tracked as two separate pools.
+# Quota pool key: aliases that share an underlying subscription quota pool are tracked together.
 pool_key() {
   case "$1" in
-    agy|agy-med|agy-neon) echo "agy-gemini" ;;
-    agy-sonnet|agy-opus)             echo "agy-claude" ;;
-    gem-app-hydrogen)                 echo "gem-app" ;;
-    *)                               echo "$1" ;;
+    claude|claude-opus)       echo "claude" ;;
+    codex|codex-med)          echo "codex" ;;
+    agy|agy-med|agy-neon)     echo "agy-gemini" ;;
+    agy-sonnet|agy-opus)      echo "agy-claude" ;;
+    gem-app|gem-app-hydrogen) echo "gem-app" ;;
+    muse-app)                 echo "muse-app" ;;
+    *)                        echo "$1" ;;
   esac
 }
 
@@ -241,13 +267,158 @@ profile_allows_alias() {
   return 1
 }
 
-# Model family for cross-family review checks (G6).
+# CLI binary required to run an alias headlessly.
+alias_cli_bin() {
+  case "$1" in
+    claude|claude-opus) echo "claude" ;;
+    codex|codex-ds|codex-glm) echo "codex" ;;
+    agy|agy-med|agy-neon|agy-sonnet|agy-opus) echo "agy" ;;
+    gem-app|gem-app-hydrogen) echo "gemini-app" ;;
+    muse-app) echo "$KIT_LIB_DIR/muse-app" ;;
+    luna-oc|ds-flash|hy4-flash|glm-flash|glm) echo "opencode" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Pre-call availability check: profile allowed, not kill-switched, shared pool unblocked, CLI present.
+# Returns 0 when available; prints a concise reason to stdout when unavailable if $2="--reason".
+alias_available() {
+  aa_a="$1"; aa_mode="${2:-}"; aa_now="${3:-$(now_epoch)}"
+  if ! is_alias "$aa_a"; then
+    [ "$aa_mode" = "--reason" ] && echo "unknown alias '$aa_a'"
+    return 1
+  fi
+  if ! profile_allows_alias "$aa_a"; then
+    [ "$aa_mode" = "--reason" ] && echo "unavailable in $MODEL_PROFILE profile"
+    return 1
+  fi
+  if { [ "$aa_a" = "gem-app" ] || [ "$aa_a" = "gem-app-hydrogen" ]; } && [ "${GEM_APP_OFF:-0}" = 1 ]; then
+    [ "$aa_mode" = "--reason" ] && echo "disabled by GEM_APP_OFF=1"
+    return 1
+  fi
+  aa_bu="$(block_get "$aa_a")"
+  if [ -n "$aa_bu" ] && [ "$aa_bu" -gt "$aa_now" ]; then
+    [ "$aa_mode" = "--reason" ] && echo "pool $(pool_key "$aa_a") blocked until $(iso_utc "$aa_bu")"
+    return 1
+  fi
+  if [ -z "${DELEGATE_TEST_RUN:-}" ]; then
+    aa_bin="$(alias_cli_bin "$aa_a" 2>/dev/null || true)"
+    case "$aa_a" in
+      codex)
+        if [ -n "${DELEGATE_CODEX_EXEC:-}" ]; then
+          aa_first="${DELEGATE_CODEX_EXEC%% *}"
+          command -v "$aa_first" >/dev/null 2>&1 || [ -x "$aa_first" ] || { [ "$aa_mode" = "--reason" ] && echo "CLI '$aa_first' not found"; return 1; }
+        elif ! command -v codex >/dev/null 2>&1 && [ ! -x /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex ]; then
+          [ "$aa_mode" = "--reason" ] && echo "CLI 'codex' not found"
+          return 1
+        fi ;;
+      muse-app)
+        [ -x "$aa_bin" ] || { [ "$aa_mode" = "--reason" ] && echo "CLI '$aa_bin' not executable"; return 1; } ;;
+      *)
+        if [ -n "$aa_bin" ] && ! command -v "$aa_bin" >/dev/null 2>&1; then
+          [ "$aa_mode" = "--reason" ] && echo "CLI '$aa_bin' not found"
+          return 1
+        fi ;;
+    esac
+  fi
+  return 0
+}
+
+# --- Model metadata (Stage 2, spec v1.1 §4/§7) ---
+# model_meta <alias> <field>: prints one MODEL_META column (family cap effort sec g3 edit use); 1 when unknown.
+model_meta() {
+  case "$2" in
+    family) mm_c=2 ;; cap) mm_c=3 ;; effort) mm_c=4 ;; sec) mm_c=5 ;; g3) mm_c=6 ;; edit) mm_c=7 ;; use) mm_c=8 ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$MODEL_META" | awk -v a="$1" -v c="$mm_c" '
+    $1 == a && NF >= 8 { print $c; f = 1; exit }
+    END { exit (f ? 0 : 1) }'
+}
+# Aliases that have a metadata row, in table order (the resolver's cost-efficient order).
+model_meta_aliases() { printf '%s\n' "$MODEL_META" | awk 'NF >= 8 && $1 !~ /^#/ { print $1 }'; }
+# G3 (★ steps): capability + security metadata, not model names. Needs g3=1, cap=3 and sec=full.
+model_g3_eligible() {
+  [ "$(model_meta "$1" g3 2>/dev/null)" = 1 ] && [ "$(model_meta "$1" cap 2>/dev/null)" = 3 ] &&
+    [ "$(model_meta "$1" sec 2>/dev/null)" = full ]
+}
+# ★-reserved models (use=star: the Opus aliases). G3 runs them first.
+model_star_reserved() { [ "$(model_meta "$1" use 2>/dev/null)" = star ]; }
+g3_models() { for gm_a in $(model_meta_aliases); do model_g3_eligible "$gm_a" && printf '%s ' "$gm_a"; done; echo; }
+tier_need() { case "$1" in cheap*) echo 1 ;; medium) echo 2 ;; *) echo 3 ;; esac; }
+
+# resolve_chain <tier> <read|edit> [--available]
+# The one availability-aware resolver for --tier steps. Keeps the tier's preference order (TIER_* in models.env),
+# then, in the subscriptions profile, adds one qualified model for each shared quota pool the chain does not cover,
+# taking the first available one in MODEL_META order. Qualified: profile allows it, use=any, sec=full, cap >= the
+# tier's need, may --edit on edit steps; on star only G3-eligible models. So an exhausted pool on one provider fails
+# over to another provider, with no model-to-model tables. ORCA_RESOLVE_EXTEND=0 keeps the preference list only.
+# With --available, models that are unavailable right now (blocked pool, missing CLI, profile) are left out.
+resolve_chain() {
+  rc_tier="$1"; rc_mode="${2:-read}"; rc_avail="${3:-}"
+  rc_tv="TIER_$(printf '%s' "$rc_tier" | tr a-z- A-Z_)_$( [ "$rc_mode" = edit ] && echo EDIT || echo READ)"
+  rc_pref="$(eval "echo \${$rc_tv:-}")"
+  [ -n "$rc_pref" ] || return 1
+  rc_out=""
+  for rc_m in $rc_pref; do case " $rc_out " in *" $rc_m "*) ;; *) rc_out="$rc_out $rc_m" ;; esac; done
+  if [ "$MODEL_PROFILE" = subscriptions ] && [ "${ORCA_RESOLVE_EXTEND:-1}" != 0 ]; then
+    rc_need="$(tier_need "$rc_tier")"; rc_pools=""
+    for rc_m in $rc_out; do rc_pools="$rc_pools $(pool_key "$rc_m")"; done
+    for rc_m in $(model_meta_aliases); do
+      case " $rc_out " in *" $rc_m "*) continue ;; esac
+      rc_pk="$(pool_key "$rc_m")"
+      case " $rc_pools " in *" $rc_pk "*) continue ;; esac
+      is_alias "$rc_m" && profile_allows_alias "$rc_m" || continue
+      if [ "$rc_tier" = star ]; then
+        model_g3_eligible "$rc_m" || continue
+      else
+        [ "$(model_meta "$rc_m" use)" = any ] && [ "$(model_meta "$rc_m" sec)" = full ] || continue
+        [ "$(model_meta "$rc_m" cap)" -ge "$rc_need" ] 2>/dev/null || continue
+      fi
+      if [ "$rc_mode" = edit ]; then
+        rc_e="$(model_meta "$rc_m" edit)"
+        [ "$rc_e" = 1 ] || { [ "$rc_e" = star ] && [ "$rc_tier" = star ]; } || continue
+      fi
+      alias_available "$rc_m" "" || continue
+      rc_out="$rc_out $rc_m"; rc_pools="$rc_pools $rc_pk"
+    done
+  fi
+  if [ "$rc_avail" = --available ]; then
+    rc_keep=""; for rc_m in $rc_out; do alias_available "$rc_m" "" && rc_keep="$rc_keep $rc_m"; done
+    rc_out="$rc_keep"
+  fi
+  echo $rc_out
+}
+
+# Passive telemetry (spec v1.1 §1, Stage 2): one JSON line per run in $KIT_HOME/telemetry.jsonl (runtime state,
+# never the repo). Arguments are key=value; a key ending in _n is written as a number (null when not a number).
+# ORCA_TELEMETRY=0 turns it off; ORCA_TELEMETRY_FILE moves it. A failed write never fails the step.
+telemetry_record() {
+  [ "${ORCA_TELEMETRY:-1}" = 0 ] && return 0
+  tr_f="${ORCA_TELEMETRY_FILE:-$KIT_HOME/telemetry.jsonl}"
+  tr_line="{"; tr_sep=""
+  for tr_kv in "$@"; do
+    tr_k="${tr_kv%%=*}"; tr_v="${tr_kv#*=}"
+    case "$tr_k" in
+      *_n) case "$tr_v" in ''|*[!0-9]*) tr_v=null ;; esac; tr_line="$tr_line$tr_sep\"${tr_k%_n}\":$tr_v" ;;
+      *)   if [ -z "$tr_v" ]; then tr_line="$tr_line$tr_sep\"$tr_k\":null"
+           else tr_line="$tr_line$tr_sep\"$tr_k\":\"$(json_esc "$tr_v")\""; fi ;;
+    esac
+    tr_sep=","
+  done
+  { mkdir -p "$(dirname "$tr_f")" && printf '%s}\n' "$tr_line" >> "$tr_f"; } 2>/dev/null || true
+  return 0
+}
+
+# Model family for cross-family review checks (G6). MODEL_META decides; the case list covers aliases without a row.
 family() {
+  fm_f="$(model_meta "$1" family 2>/dev/null || true)"
+  [ -n "$fm_f" ] && { echo "$fm_f"; return 0; }
   case "$1" in
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app|gem-app-hydrogen) echo gemini ;;
     luna-oc|codex)                          echo gpt ;;
-    muse-app)                              echo unverified ;;
+    muse-app|unresolved-path)              echo unverified ;;
     glm-flash|glm|codex-glm)                echo glm ;;
     ds-flash|codex-ds)                      echo deepseek ;;
     hy4-flash)                              echo hy4 ;;
@@ -255,12 +426,60 @@ family() {
   esac
 }
 
-# quota / usage limit, else temporary (timeout, overload, 5xx, unknown).
+# Backward-compatible error classifier for legacy callers: quota vs temporary.
 classify_err() {
   lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
   case "$lc" in
     *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*) echo quota ;;
     *) echo temporary ;;
+  esac
+}
+
+# 6-class deterministic failure classifier (Stage 1):
+#   quota | security | compatibility | environment | syntax | quality
+classify_failure() { # <error-text> [exit-code]
+  cf_lc="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')"
+  cf_rc="${2:-0}"
+  # Quota takes precedence when explicit 429 / quota signals appear (matches Case 55).
+  case "$cf_lc" in
+    *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*)
+      echo quota; return 0 ;;
+  esac
+  case "$cf_lc" in
+    *"permission rejected"*|*"rejected permission"*|*"not signed in"*|*"account warning"*|*"unauthorized"*|*"forbidden"*|*" 401"*|*" 403"*|*"repo-guard"*|*"refusing --in"*|*"policy violation"*|*"blocked by security"*)
+      echo security; return 0 ;;
+  esac
+  if [ "$cf_rc" -eq 77 ] || [ "$cf_rc" -eq 78 ]; then
+    echo compatibility; return 0
+  fi
+  case "$cf_lc" in
+    *"unsupported"*|*"unknown option"*|*"unknown flag"*|*"not supported"*|*"incompatible"*|*"same family"*|*"cannot edit"*|*"unavailable in the"*)
+      echo compatibility; return 0 ;;
+  esac
+  if [ "$cf_rc" -eq 127 ] || [ "$cf_rc" -eq 142 ]; then
+    echo environment; return 0
+  fi
+  case "$cf_lc" in
+    *"command not found"*|*"no such file"*|*"enoent"*|*"timed out"*|*"timeout"*|*"econnrefused"*|*"connection refused"*|*"502 "*|*"503 "*|*"504 "*|*"service unavailable"*|*"overloaded"*|*"network"*)
+      echo environment; return 0 ;;
+  esac
+  case "$cf_lc" in
+    *"syntax error"*|*"parse error"*|*"jsondecodeerror"*|*"invalid json"*|*"unexpected token"*|*"unterminated"*)
+      echo syntax; return 0 ;;
+  esac
+  echo quality
+}
+
+# Deterministic recovery action for each failure class.
+failure_recovery() { # <class>
+  case "$1" in
+    quota)         echo "block-pool-and-fallback" ;;
+    environment)   echo "retry-once-or-fallback" ;;
+    syntax)        echo "repair-or-fallback" ;;
+    quality)       echo "revise-or-escalate" ;;
+    compatibility) echo "skip-and-fallback" ;;
+    security)      echo "stop-or-skip-no-retry" ;;
+    *)             echo "fallback" ;;
   esac
 }
 
@@ -272,6 +491,28 @@ quota_block_reset() {
     q_reset="$q_cap"
   fi
   printf '%s\n' "$q_reset"
+}
+
+# gem-app: block until Google's own reset (no 30m cap), or retries would keep hitting an empty quota.
+# Takes the latest reset of any used-up window, else the earliest; 5h when the quota can't be read.
+gem_quota_reset() {
+  gq=""
+  if [ -z "${DELEGATE_TEST_RUN:-}" ] && command -v gemini-app >/dev/null 2>&1; then
+    gq="$(gemini-app quota --json 2>/dev/null | python3 -c '
+import sys, json, re, datetime
+rows = re.findall(r"(\d+)% remaining.*?resets: (\S+?Z)", json.load(sys.stdin).get("text", ""))
+ts = [(int(p), datetime.datetime.fromisoformat(r.replace("Z", "+00:00")).timestamp()) for p, r in rows]
+out = [t for p, t in ts if p == 0]
+print(int(max(out) if out else min(t for _, t in ts)))' 2>/dev/null)"
+  fi
+  [ -n "$gq" ] && [ "$gq" -gt "$(now_epoch)" ] && { echo "$gq"; return; }
+  echo $(( $(now_epoch) + 18000 ))
+}
+
+# gem-app account warning signs (sign-in, terms, unusual activity): block for 7 days and alert loudly.
+# Not plain 'verification': '[NATIVE_TURN_ABORTED] Native response failed verification' is a temporary reply error.
+is_gem_account_warning() {
+  printf '%s' "${1:-}" | grep -qiE 'not signed in|precondition|terms of service|unusual|captcha|verify (it.?s|that it.?s) you|verify your (identity|account)|suspend|disabled|unauthenticated|permission_denied|invalid_grant|reauth|sign in again'
 }
 
 # True on Hermes Linux VPS (or when HERMES_* session vars are set outside Orca); Figma is unavailable there.
@@ -864,7 +1105,113 @@ round_fails() { # <logfile> <alias>
     /^- Found: verdict: pass/ { sp = 1 }
     END { flush(); print n + 0 }' "$1"
 }
-round_mark() { printf -- "- Round: edit %s\n" "$2" >> "$1"; } # <logfile> <alias>
+round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really ran, and (Stage 2) the file it wrote
+  if [ -n "${3:-}" ]; then printf -- "- Round: edit %s -> %s\n" "$2" "$3" >> "$1"
+  else printf -- "- Round: edit %s\n" "$2" >> "$1"; fi
+}
+# One-at-a-time locks shared by every tool (Stage 2; used for muse-app). The lock is a symlink whose target is the
+# holder's PID, so taking it and naming the holder is one atomic step (no window with a lock but no PID). A lock whose
+# holder is gone is cleared only under a second ".clean" lock, and re-checked there, so two callers can never remove
+# each other's fresh lock. A reused PID keeps a lock busy until that process ends (fails safe: busy, never overlap).
+pid_alive() { [ -n "$1" ] && { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }; }
+kit_lock_path() { printf '%s/locks/%s.lock\n' "$KIT_HOME" "$1"; }
+kit_lock_busy() { # <name>: 0 when another live process holds it
+  kb_l="$(kit_lock_path "$1")"; kb_p="$(readlink "$kb_l" 2>/dev/null)"
+  [ -n "$kb_p" ] && [ "$kb_p" != "${KIT_LOCK_PID:-$$}" ] && pid_alive "$kb_p"
+}
+kit_lock_take() { # <name>: 0 when this process now holds the lock (or already did)
+  kt_me="${KIT_LOCK_PID:-$$}"; kt_l="$(kit_lock_path "$1")"
+  mkdir -p "$KIT_HOME/locks" 2>/dev/null || return 1
+  ln -s "$kt_me" "$kt_l" 2>/dev/null && return 0
+  kt_p="$(readlink "$kt_l" 2>/dev/null)"
+  [ "$kt_p" = "$kt_me" ] && return 0
+  pid_alive "$kt_p" && return 1
+  # The holder is gone. Clean up under a guard link so only one process reclaims; every removal re-checks that the
+  # link still names the dead PID it checked, and the guard is removed only by the process that owns it.
+  kt_g="$kt_l.clean"
+  if ! ln -s "$kt_me" "$kt_g" 2>/dev/null; then
+    kt_gp="$(readlink "$kt_g" 2>/dev/null)"
+    { [ -z "$kt_gp" ] || pid_alive "$kt_gp"; } && return 1
+    [ "$(readlink "$kt_g" 2>/dev/null)" = "$kt_gp" ] && rm -f "$kt_g"
+    ln -s "$kt_me" "$kt_g" 2>/dev/null || return 1
+  fi
+  [ "$(readlink "$kt_g" 2>/dev/null)" = "$kt_me" ] || return 1
+  kt_p2="$(readlink "$kt_l" 2>/dev/null)"
+  if [ -n "$kt_p2" ] && ! pid_alive "$kt_p2" && [ "$(readlink "$kt_l" 2>/dev/null)" = "$kt_p2" ]; then rm -f "$kt_l"; fi
+  ln -s "$kt_me" "$kt_l" 2>/dev/null; kt_rc=$?
+  [ "$(readlink "$kt_g" 2>/dev/null)" = "$kt_me" ] && rm -f "$kt_g"
+  return $kt_rc
+}
+kit_lock_release() { # <name>: removes the lock only if this process holds it
+  kr_l="$(kit_lock_path "$1")"
+  [ "$(readlink "$kr_l" 2>/dev/null)" = "${KIT_LOCK_PID:-$$}" ] && rm -f "$kr_l"
+  return 0
+}
+# post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
+# The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
+# pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.
+REPO_REL_UNRESOLVED="//unresolved//"  # repo_rel's answer when a path can't be resolved with confidence
+post_author() {
+  pa_l="$1"; shift
+  # A path repo_rel couldn't resolve fails closed: the author is reported as unresolved-path (family: unverified).
+  for pa_x in "$@"; do [ "$pa_x" = "$REPO_REL_UNRESOLVED" ] && { echo unresolved-path; return 0; }; done
+  [ -f "$pa_l" ] || return 0
+  pa_w=""; for pa_x in "$@"; do pa_w="$pa_w$pa_x
+"; done
+  PA_FILES="$pa_w" awk '
+    BEGIN { n = split(ENVIRON["PA_FILES"], w, "\n"); for (i = 1; i <= n; i++) if (w[i] != "") want[w[i]] = 1 }
+    /^- Round: edit / { last = $4; p = $0; if (sub(/^- Round: edit [^ ]+ -> /, "", p) && (p in want)) hit = $4 }
+    END { print (hit != "" ? hit : last) }' "$pa_l"
+}
+# repo_rel <path>: the path relative to the repo root (real paths), as delegate writes it in round marks.
+repo_rel() { # <path>: the path relative to the repo root, as the round marks record it; else the path unchanged
+  # Resolves the whole path (folders and a final symlink) and, on a case-insensitive disk, the file name's on-disk
+  # spelling, so a symlink or a case variant can't dodge the G6 author match in post_author.
+  rr_top="$(repo_root 2>/dev/null)"; [ -n "$rr_top" ] || { printf '%s\n' "$1"; return 0; }
+  rr_r="$(cd -P -- "$rr_top" 2>/dev/null && pwd -P)"; [ -n "$rr_r" ] || { printf '%s\n' "$1"; return 0; }
+  case "$1" in /*) rr_p="$1" ;; *) rr_p="$(pwd -P)/$1" ;; esac
+  rr_n=0
+  while [ -L "$rr_p" ] && [ "$rr_n" -lt 40 ]; do
+    rr_t="$(readlink "$rr_p" 2>/dev/null)" || { printf '%s\n' "$REPO_REL_UNRESOLVED"; return 0; }
+    case "$rr_t" in /*) rr_p="$rr_t" ;; *) rr_p="$(dirname -- "$rr_p")/$rr_t" ;; esac
+    rr_n=$((rr_n + 1))
+  done
+  # Fails closed: a chain still unresolved after 40 hops can't be matched, so post_author treats it as unverified.
+  [ -L "$rr_p" ] && { printf '%s\n' "$REPO_REL_UNRESOLVED"; return 0; }
+  rr_d="$(cd -P -- "$(dirname -- "$rr_p")" 2>/dev/null && pwd -P)" || { printf '%s\n' "$1"; return 0; }
+  rr_b="$(basename -- "$rr_p")"
+  if [ -e "$rr_d/$rr_b" ]; then
+    # An entry with the exact name wins; only without one (case-insensitive disk) is a case-folded entry used, and
+    # never a symlink, so a case-variant symlink can't replace the resolved name.
+    rr_x=0; rr_c=""
+    for rr_e in "$rr_d"/* "$rr_d"/.[!.]*; do
+      rr_eb="${rr_e##*/}"
+      [ "$rr_eb" = "$rr_b" ] && { rr_x=1; break; }
+      [ -L "$rr_e" ] && continue
+      [ -z "$rr_c" ] && [ "$rr_e" -ef "$rr_d/$rr_b" ] &&
+        [ "$(printf '%s' "$rr_eb" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$rr_b" | LC_ALL=C tr '[:upper:]' '[:lower:]')" ] &&
+        rr_c="$rr_eb"
+    done
+    [ "$rr_x" -eq 0 ] && [ -n "$rr_c" ] && rr_b="$rr_c"
+  fi
+  rr_a="$rr_d/$rr_b"
+  case "$rr_a" in "$rr_r"/*) printf '%s\n' "${rr_a#"$rr_r/"}" ;; *) printf '%s\n' "$1" ;; esac
+}
+edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may --edit; else prints why, returns 1
+  # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names. Fails closed: only
+  # edit=1, star on a ★ step, or 0 inside a controlled edit allows it; a missing or unknown value always refuses.
+  # gem-app and muse-app stay read-only whatever the metadata says (a custom MODEL_META can't widen them).
+  er_e="$(model_meta "$1" edit 2>/dev/null)"
+  case "$1" in gem-app|muse-app) er_e=0 ;; esac
+  case "$er_e" in
+    1) return 0 ;;
+    star) [ "$2" = 1 ] && return 0; echo "$1 may --edit only on ★ steps (pass --star)" ;;
+    0) [ "$3" = 1 ] && return 0
+      echo "$1 can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
+    *) echo "$1 has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" ;;
+  esac
+  return 1
+}
 
 append_log() {
   # append_log <logfile> <role> <alias> <step> <read> <did> <found> <next> <status>

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# critique <file> [--task id] [--role product|ux|dev] [--in file]... [--review-of alias] [--fallback "a b"] [--timeout secs] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
-# --skill (PIPE-077): skills from global/skills-vendor given to both critics; default Product create-prd, UX user-research research-synthesis.
+# critique <file> [--task id] [--role product|ux|dev] [--count 1|2] [--two] [--criticality 1|2|3] [--in file]... [--review-of alias] [--fallback "a b"] [--timeout secs] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
+# --count 1|2 / --two: risk-proportional critic count (default 1 qualified cross-family critic; use --count 2 or --two when risk warrants a second critic).
+# --skill (PIPE-077): skills from global/skills-vendor given to critics; default Product create-prd, UX user-research research-synthesis.
 # --in (PIPE-091): cited source files to inline alongside <file> so critics do not burn round-trips rediscovering them.
-# Max 2 critics. --swap replaces the second critic (e.g. UX Path B: --swap glm-flash).
-# Runs the role's critics in parallel, read-only, with cross-family fallbacks and model-blocks.env checks (PIPE-091).
+# Max 2 critics. --swap replaces the second critic (implies --count 2).
+# Runs critic(s) read-only, with cross-family fallbacks, pre-call availability filtering, and shared quota-pool checks.
 # Each writes its own file in docs/<role>/critiques/, and each gets a task-log entry automatically.
 # Every issue is labeled [BLOCKING] or [FOLLOW-UP]; each critique ends with VERDICT: pass|fail, logged as
 # "verdict: ..." (delegate's round limit counts failed verdicts). --prev narrows a re-review to the previous
@@ -11,23 +12,26 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 
 target="$1"; shift || true
-[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--in file]... [--review-of alias] [--fallback \"a b\"] [--timeout secs] [--swap alias] [--only alias] [--prev <critique>] [--skill name]..."
+[ -n "$target" ] && [ -f "$target" ] || die "usage: critique <file> [--task id] [--role r] [--count 1|2] [--two] [--criticality 1|2|3] [--in file]... [--review-of alias] [--fallback \"a b\"] [--timeout secs] [--swap alias] [--only alias] [--prev <critique>] [--skill name]..."
 
-id=""; r=""; swap=""; only=""; prev=""; skl=""; c_ins=""; c_ins_nl=""; review_of=""; fbl_opt=""; c_tmo="$DELEGATE_TIMEOUT"
+id=""; r=""; swap=""; only=""; prev=""; skl=""; c_ins=""; c_ins_nl=""; review_of=""; fbl_opt=""; c_tmo="$DELEGATE_TIMEOUT"; c_count=""; c_crit=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --task)      [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
-    --role)      [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
-    --swap)      [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
-    --extra)     die "--extra was removed: max 2 critics. Use --swap <alias> to replace one." ;;
-    --only)      [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
-    --prev)      [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
-    --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="$skl $2"; shift 2 ;;
-    --in)        [ $# -ge 2 ] || die "$1 requires a value"; c_ins="$c_ins $2"; c_ins_nl="${c_ins_nl:+$c_ins_nl
+    --task)        [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
+    --role)        [ $# -ge 2 ] || die "$1 requires a value"; r="$2"; shift 2 ;;
+    --swap)        [ $# -ge 2 ] || die "$1 requires a value"; swap="$2"; shift 2 ;;
+    --count)       [ $# -ge 2 ] || die "$1 requires a value"; c_count="$2"; shift 2 ;;
+    --two)         c_count=2; shift ;;
+    --criticality) [ $# -ge 2 ] || die "$1 requires a value"; c_crit="$2"; shift 2 ;;
+    --extra)       die "--extra was removed: max 2 critics. Use --swap <alias> or --count 2." ;;
+    --only)        [ $# -ge 2 ] || die "$1 requires a value"; only="$2"; shift 2 ;;
+    --prev)        [ $# -ge 2 ] || die "$1 requires a value"; prev="$2"; shift 2 ;;
+    --skill)       [ $# -ge 2 ] || die "$1 requires a value"; skl="$skl $2"; shift 2 ;;
+    --in)          [ $# -ge 2 ] || die "$1 requires a value"; c_ins="$c_ins $2"; c_ins_nl="${c_ins_nl:+$c_ins_nl
 }$2"; shift 2 ;;
-    --review-of) [ $# -ge 2 ] || die "$1 requires a value"; is_alias "$2" || die "--review-of: unknown alias '$2'"; review_of="$2"; shift 2 ;;
-    --fallback)  [ $# -ge 2 ] || die "$1 requires a value"; fbl_opt="$2"; shift 2 ;;
-    --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; c_tmo="$2"; shift 2 ;;
+    --review-of)   [ $# -ge 2 ] || die "$1 requires a value"; is_alias "$2" || die "--review-of: unknown alias '$2'"; review_of="$2"; shift 2 ;;
+    --fallback)    [ $# -ge 2 ] || die "$1 requires a value"; fbl_opt="$2"; shift 2 ;;
+    --timeout)     [ $# -ge 2 ] || die "$1 requires a value"; c_tmo="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -35,6 +39,12 @@ case " $only $swap $fbl_opt $review_of " in
   *" muse-app "*) die "Muse cannot participate in critiques until its model family is verified" ;;
 esac
 case "$c_tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
+if [ -n "$c_count" ]; then
+  case "$c_count" in 1|2) ;; *) die "--count must be 1 or 2 (got '$c_count')" ;; esac
+fi
+if [ -n "$c_crit" ]; then
+  case "$c_crit" in 1|2|3) ;; *) die "--criticality must be 1, 2, or 3 (got '$c_crit')" ;; esac
+fi
 for f in $fbl_opt; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 for f in $only $swap $fbl_opt; do [ -z "$f" ] || profile_allows_alias "$f" || die "$f is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"; done
 
@@ -50,7 +60,7 @@ fi
 
 root="$(repo_root)"
 abs="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"  # real path: repo_root is real too
-rel="${abs#$root/}"
+rel="${abs#"$root/"}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or code → dev.
 if [ -z "$r" ]; then
@@ -64,12 +74,22 @@ case "$r" in
   dev)     critics="$CRITICS_DEV";     def_fb="$CRITIC_FALLBACK_DEV" ;;
   *)       die "unknown role '$r' (expected product|ux|dev)" ;;
 esac
-for f in $only $swap $fbl_opt; do
-  [ "$f" != gem-app ] || [ "$r" = dev ] || die "gem-app is only available for Dev critiques"
-done
-[ -n "$only" ] && critics="$only"
+# Default to 1 risk-proportional critic unless --count 2 / --two / --swap is requested.
+if [ -z "$c_count" ]; then
+  if [ -n "$swap" ]; then c_count=2; else c_count=1; fi
+fi
+[ -n "$only" ] && { critics="$only"; c_count=1; }
 if [ -n "$swap" ]; then set -- $critics; critics="$1 $swap"; fi
 set -- $critics; [ $# -le 2 ] || die "max 2 critics (got: $critics)"
+# When running 1 critic from a 2-critic role list, keep the second critic as a trailing fallback candidate.
+extra_fb=""
+if [ "$c_count" -eq 1 ] && [ -z "$only" ] && [ $# -ge 2 ]; then
+  critics="$1"
+  extra_fb="$2"
+fi
+if [ "$c_crit" = 3 ] && [ "$c_count" -eq 1 ]; then
+  echo "note: criticality=3 uses 1 independent critic by default; pair with deterministic security validation (pass --count 2 if risk warrants a second critic)"
+fi
 
 # Skills (PIPE-077): critics on OpenCode no longer browse skills themselves, so the review gets them here.
 if [ -z "$skl" ]; then
@@ -182,26 +202,61 @@ echo $$ > "$lock/pid"; trap 'rm -rf "$lock" "$slot_dir"' EXIT
 # Build per-slot chains: --only without --fallback stays single-model; default role critics get cross-family fallbacks.
 fb_pool=""
 if [ -n "$fbl_opt" ]; then fb_pool="$fbl_opt"
-elif [ -z "$only" ]; then fb_pool="$def_fb"
+elif [ -z "$only" ]; then
+  fb_pool="$def_fb"
+  if [ -n "$extra_fb" ]; then
+    case " $fb_pool " in *" $extra_fb "*) ;; *) fb_pool="${fb_pool:+$fb_pool }$extra_fb" ;; esac
+  fi
 fi
 case " $critics $fb_pool " in
   *" muse-app "*) die "Muse cannot participate in critiques until its model family is verified" ;;
 esac
 auth_fam=""
 fb_auth_fam=""
+# Stage 2 (spec v1.1 §6): G6 is checked against the ACTUAL post-fallback author family. delegate writes
+# "- Round: edit <alias> -> <file>" with the alias that really ran (after any fallback), in any role. In the
+# subscriptions profile the mark for the file under review (else the latest mark) names the post-fallback author,
+# whose family is excluded too when it differs from --review-of. auth_fams holds every excluded family.
+auth_fams=" "; post_ed=""
+auth_add() { case "$auth_fams" in *" $1 "*) ;; *) [ -n "$1" ] && auth_fams="$auth_fams$1 " ;; esac; }
+is_auth_fam() { case "$auth_fams" in *" $1 "*) return 0 ;; esac; return 1; }
 if [ -n "$review_of" ]; then
   auth_fam="$(family "$review_of")"
-elif [ -z "$only" ] && [ -f "$log" ]; then
-  # In subscriptions the latest edit author informs both routing stages; legacy keeps it fallback-only (G6).
-  last_ed="$(awk '/^- Round: edit / { a = $4 } END { print a }' "$log")"
+  auth_add "$auth_fam"
+  if [ "$MODEL_PROFILE" = subscriptions ] && [ -f "$log" ]; then
+    post_ed="$(post_author "$log" "$(repo_rel "$target")")"
+    if [ -n "$post_ed" ] && [ "$(family "$post_ed")" != "$auth_fam" ]; then
+      auth_add "$(family "$post_ed")"
+      echo "note: the task log shows this work was last written by $post_ed (after fallback); G6 also excludes the $(family "$post_ed") family"
+    fi
+  fi
+elif [ -f "$log" ]; then
+  # In subscriptions the latest edit author informs both routing stages (including --only, closing G6 bypass); legacy keeps it fallback-only.
+  last_ed="$(post_author "$log" "$(repo_rel "$target")")"
   if [ -n "$last_ed" ]; then
     if [ "$MODEL_PROFILE" = subscriptions ]; then
       review_of="$last_ed"
-      auth_fam="$(family "$last_ed")"
-    else
+      auth_fam="$(family "$last_ed")"; auth_add "$auth_fam"
+    elif [ -z "$only" ]; then
       fb_auth_fam="$(family "$last_ed")"
     fi
   fi
+fi
+
+# Pre-validate gem-app attachment constraints (regular non-symlink files, <=16 total) matching delegate.
+gem_ins="$abs${prevabs:+
+$prevabs}${c_ins_nl:+
+$c_ins_nl}"
+gem_in_ok=1; gem_in_why=""; gem_in_n=0
+while IFS= read -r gi; do
+  [ -n "$gi" ] || continue
+  if [ ! -f "$gi" ] || [ -L "$gi" ]; then gem_in_ok=0; gem_in_why="input gem-app cannot attach ($gi)"; break; fi
+  gem_in_n=$((gem_in_n + 1))
+done <<EOF_GEM_CHK
+$gem_ins
+EOF_GEM_CHK
+if [ "$gem_in_ok" -eq 1 ] && [ "$gem_in_n" -gt 16 ]; then
+  gem_in_ok=0; gem_in_why="more than 16 files (gemini-app limit)"
 fi
 if [ -z "$auth_fam" ] && [ -z "$review_of" ] && [ -z "$only" ] && [ "$MODEL_PROFILE" = subscriptions ]; then
   role_author=""
@@ -211,14 +266,32 @@ if [ -z "$auth_fam" ] && [ -z "$review_of" ] && [ -z "$only" ] && [ "$MODEL_PROF
     dev)     role_author="$ROLE_DEV" ;;
   esac
   if [ -n "$role_author" ]; then
-    auth_fam="$(family "$role_author")"
+    auth_fam="$(family "$role_author")"; auth_add "$auth_fam"
   fi
+fi
+
+# G6: gem-app is Gemini family, so it may only review work whose author family is known and not Gemini.
+# Before Stage 1 critique required a known non-Gemini author for gem-app; keep that for every route
+# (--only, --swap, role critics and fallbacks), including when no --review-of or task-log author exists.
+gem_author_fam="${auth_fam:-${fb_auth_fam:-}}"
+gem_g6_why=""
+if [ -z "$gem_author_fam" ]; then
+  gem_g6_why="author family unknown; pass --review-of <author> (G6)"
+elif [ "$gem_author_fam" = gemini ] || is_auth_fam gemini || [ "${fb_auth_fam:-}" = gemini ]; then
+  gem_g6_why="same family (gemini) as the author (G6)"
+elif is_auth_fam unverified || [ "${fb_auth_fam:-}" = unverified ]; then
+  gem_g6_why="author family unverified (muse-app); G6 cannot be shown"
+fi
+
+# An unverified author family (muse-app) cannot be shown to differ from any critic's family, so no critic can
+# satisfy G6: refuse the whole critique rather than let other families through (Stage 2 G6 fix).
+if is_auth_fam unverified || [ "${fb_auth_fam:-}" = unverified ]; then
+  die "G6 cannot be shown: the author's model family is unverified (muse-app${post_ed:+, last written by $post_ed}). Have a verified model write the draft, then critique it."
 fi
 
 valid_primaries=()
 for c in $critics; do
   is_alias "$c" || { echo "skip unknown critic '$c'"; continue; }
-  [ "$c" = gem-app ] && { echo "skip critic gem-app as a primary"; continue; }
   valid_primaries+=("$c")
 done
 
@@ -239,31 +312,31 @@ while [ "$idx" -lt "$n_prim" ]; do
     if [ $# -ge 2 ]; then first_fb="$1"; shift; slot_fb="$* $first_fb"; fi
   fi
   chain=""; pk_why=""
-  if [ -n "$auth_fam" ] && [ "$(family "$pk")" = "$auth_fam" ]; then
-    echo "note: skipping critic $pk (same family as --review-of $review_of)"
-    pk_why="same family ($auth_fam) as $review_of"
+  if is_auth_fam "$(family "$pk")"; then
+    echo "note: skipping critic $pk (same family ($(family "$pk")) as the author: ${review_of:-$auth_fam}${post_ed:+, last edit by $post_ed})"
+    pk_why="same family ($(family "$pk")) as the author"
+  elif [ "$pk" = gem-app ] && [ -n "$gem_g6_why" ]; then
+    echo "note: skipping critic $pk ($gem_g6_why)"
+    pk_why="$gem_g6_why"
+  elif [ "$pk" = gem-app ] && [ "$gem_in_ok" -ne 1 ]; then
+    echo "note: skipping critic $pk ($gem_in_why)"
+    pk_why="$gem_in_why"
+  elif ! pk_unavail="$(alias_available "$pk" --reason "$now_c")"; then
+    echo "note: skipping critic $pk ($pk_unavail)"
+    pk_why="$pk_unavail"
   else
-    bu_pk="$(block_get "$pk")"
-    if [ -n "$bu_pk" ] && [ "$bu_pk" -gt "$now_c" ]; then
-      echo "note: skipping critic $pk (blocked until $(iso_utc "$bu_pk"))"
-      pk_why="pool $(pool_key "$pk") is blocked until $(iso_utc "$bu_pk")"
-    else
-      chain="$pk"
-    fi
+    chain="$pk"
   fi
   for cand in $slot_fb; do
     is_alias "$cand" || continue
-    if [ "$cand" = gem-app ]; then
-      [ "$r" = dev ] && [ -n "$review_of" ] && [ "$(family "$review_of")" != gemini ] || continue
-    fi
     case " $chain " in *" $cand "*) continue ;; esac
-    [ -n "$auth_fam" ] && [ "$(family "$cand")" = "$auth_fam" ] && continue
+    [ "$cand" = gem-app ] && { [ -n "$gem_g6_why" ] || [ "$gem_in_ok" -ne 1 ]; } && continue
+    is_auth_fam "$(family "$cand")" && continue
     [ -n "${fb_auth_fam:-}" ] && [ "$(family "$cand")" = "$fb_auth_fam" ] && continue
     [ -n "$other_p" ] && [ "$(family "$cand")" = "$(family "$other_p")" ] && continue
     # Don't lead slot 2 with the exact model already leading slot 1.
     [ -z "$chain" ] && [ -n "$lead_used" ] && [ "$(family "$cand")" = "$(family "$lead_used")" ] && continue
-    bu_c="$(block_get "$cand")"
-    [ -n "$bu_c" ] && [ "$bu_c" -gt "$now_c" ] && continue
+    alias_available "$cand" "" "$now_c" || continue
     chain="${chain:+$chain }$cand"
   done
   if [ -z "$chain" ]; then
@@ -280,7 +353,7 @@ while [ "$idx" -lt "$n_prim" ]; do
 done
 
 [ "${#slot_chains[@]}" -gt 0 ] || {
-  [ "$pre_fail" -gt 0 ] && { echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"; exit 1; }
+  [ "$pre_fail" -gt 0 ] && { echo "Critiques: docs/$r/critiques/   Log: ${log#"$root/"}"; exit 1; }
   die "no critics ran"
 }
 
@@ -347,7 +420,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
     if [ "$c" = codex ]; then
       worker_out="$(umask 077; mktemp "${out}.worker.XXXXXX" 2>/dev/null)"
       if [ -z "$worker_out" ] || ! rm -f "$worker_out"; then
-        echo "✗ cannot stage Codex critique beside ${out#$root/}" >>"$s_log_out"
+        echo "✗ cannot stage Codex critique beside ${out#"$root/"}" >>"$s_log_out"
         rm -f "$out"
         s_i=$((s_i + 1)); continue
       fi
@@ -361,36 +434,61 @@ run_critic_slot() { # <slot_idx> "<chain>"
     if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
       cmd="bash '$DELEGATE_TEST_RUN' '$c' '${worker_out:-$out}'"
     elif [ "$c" = gem-app ]; then
-      [ "$r" = dev ] && [ -n "$review_of" ] && [ "$(family "$review_of")" != gemini ] || {
-        rm -f "$out"; echo "skip: gem-app requires a known non-Gemini Dev author" >>"$s_log_out"; s_i=$((s_i + 1)); continue;
+      # Direct eligible gem-app dispatch (no recursive delegate wrapper): attach review target, prev, and --in files.
+      cmd="$(headless_cmd "gem-app" "$pf" "$out" read "$runlog" "$gem_ins")" || {
+        rm -f "$out"; echo "skip: no headless mode for 'gem-app'" >>"$s_log_out"
+        s_i=$((s_i + 1)); continue
       }
-      worker_out="$out.worker-$$-$s_idx.md"
-      q_delegate="$(printf '%q' "$(dirname "$0")/delegate")"
-      q_prompt="$(printf '%q' "@$pf")"
-      q_worker_out="$(printf '%q' "$worker_out")"
-      q_review="$(printf '%q' "$review_of")"
-      q_lim="$(printf '%q' "$c_lim")"
-      q_task="$(printf '%q' "$id")"
-      cmd="$q_delegate gem-app $q_prompt --out $q_worker_out --role dev --task $q_task --in $(printf '%q' "$abs") --in $(printf '%q' "$pf") --review-of $q_review --timeout $q_lim"
-      while IFS= read -r ci; do
-        [ -n "$ci" ] || continue
-        cmd="$cmd --in $(printf '%q' "$ci")"
-      done <<EOF_GEM_IN
-$c_ins_nl
-EOF_GEM_IN
     else
       cmd="$(headless_cmd "$c" "$pf" "${worker_out:-$out}" read "$runlog" "$c_ins_nl")" || {
         rm -f "$out"; echo "skip: no headless mode for '$c'" >>"$s_log_out"
         s_i=$((s_i + 1)); continue
       }
     fi
-    [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#$root/} (fallback)" >>"$s_log_out"
+    gem_lock=""
+    if [ "$c" = gem-app ]; then
+      gld="$KIT_HOME/locks/gem-app"
+      if ! mkdir "$gld" 2>/dev/null; then
+        gholder="$(cat "$gld/pid" 2>/dev/null)"
+        if [ -n "$gholder" ] && kill -0 "$gholder" 2>/dev/null; then
+          rm -f "$out"
+          why="gem-app busy (one call at a time) [environment/skip-and-fallback]"
+          if [ -n "$next_c" ]; then
+            echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
+            append_log "$log" "$r critique" "$next_c" "critic fallback" "$rel" \
+              "fallback: $c -> $next_c ($why, after $(( $(date +%s) - t0 ))s)" "$why" "continue critique" "in progress"
+            s_i=$((s_i + 1)); continue
+          fi
+          echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
+          append_log "$log" "$r critique" "$c" "critique" "$rel" "critique skipped ($(( $(date +%s) - t0 ))s)" "$why" \
+            "rerun with another critic" "failed"
+          return 1
+        fi
+        rm -rf "$gld"; mkdir "$gld" 2>/dev/null || {
+          rm -f "$out"
+          why="gem-app busy (one call at a time) [environment/skip-and-fallback]"
+          if [ -n "$next_c" ]; then
+            echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
+            append_log "$log" "$r critique" "$next_c" "critic fallback" "$rel" \
+              "fallback: $c -> $next_c ($why, after $(( $(date +%s) - t0 ))s)" "$why" "continue critique" "in progress"
+            s_i=$((s_i + 1)); continue
+          fi
+          echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
+          append_log "$log" "$r critique" "$c" "critique" "$rel" "critique skipped ($(( $(date +%s) - t0 ))s)" "$why" \
+            "rerun with another critic" "failed"
+          return 1
+        }
+      fi
+      echo $$ > "$gld/pid"; gem_lock="$gld"
+    fi
+    [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#"$root/"} (fallback)" >>"$s_log_out"
     watch=""; case "$c" in agy*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
     ( cd "$root" && run_limited "$c_lim" "$cmd" "$watch" ) 2>"$errlog" &
     cpid=$!
-    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; exit 143' TERM INT HUP
+    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; exit 143' TERM INT HUP
     wait "$cpid"; st=$?
     trap - TERM INT HUP
+    [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
     cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
     info=""
     if [ "$c" = codex ]; then
@@ -399,7 +497,7 @@ EOF_GEM_IN
         worker_mode="$(stat -c '%a' "$worker_out" 2>/dev/null)"
         [ -n "$worker_mode" ] || worker_mode="$(stat -f '%Lp' "$worker_out" 2>/dev/null)"
         if [ -z "$clean_out" ] || ! cp "$worker_out" "$clean_out" 2>/dev/null; then
-          echo "✗ cannot read and stage Codex critique output beside ${out#$root/}" >>"$s_log_out"
+          echo "✗ cannot read and stage Codex critique output beside ${out#"$root/"}" >>"$s_log_out"
           [ -z "$clean_out" ] || rm -f "$clean_out"
           st=1
         elif ! info="$("$(dirname "$0")/orca-kit-clean" "$clean_out" 2>&1)"; then
@@ -412,13 +510,6 @@ EOF_GEM_IN
       fi
       rm -f "$worker_out"
     fi
-    if [ -z "${DELEGATE_TEST_RUN:-}" ] && [ "$c" = gem-app ] && [ -n "$worker_out" ] && [ "$st" -eq 0 ] && [ -s "$worker_out" ]; then
-      if cat "$worker_out" > "$out" && [ -s "$out" ] && printf '\n===END===\n' >> "$out"; then
-        :
-      else
-        st=1
-      fi
-    fi
     if [ -n "$worker_out" ] && [ "$worker_out" != "$out" ]; then rm -f "$worker_out"; fi
     ok=0
     if [ "$st" -eq 0 ] && [ -s "$out" ]; then
@@ -430,41 +521,47 @@ EOF_GEM_IN
         nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
         if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
       elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
-        mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
+        mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
       else
         mv "$out" "$out.partial"
-        if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
-        elif [ "$sus" != no ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
-        else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#$root/}.partial" >>"$s_log_out"; fi
+        if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
+        elif [ "$sus" != no ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
+        else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"; fi
       fi
     fi
     if [ "$ok" -eq 1 ]; then
-      echo "✓ $c   verdict: $verdict   [→ ${out#$root/}]" >>"$s_log_out"
+      echo "✓ $c   verdict: $verdict   [→ ${out#"$root/"}]" >>"$s_log_out"
       case "$verdict" in pass) echo "  READ FULL: no (pass; follow-ups are logged)" >>"$s_log_out" ;; *) echo "  READ FULL: yes (blocking issues)" >>"$s_log_out" ;; esac
-      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
+      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#"$root/"} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
         "$r owner revises using docs/$r/critiques/$(today)-*" "done"
       return 0
     fi
     [ -s "$out" ] || rm -f "$out"
-    c_class="$(classify_err "$cerr")"
+    c_class="$(classify_failure "$cerr" "$st")"
+    c_action="$(failure_recovery "$c_class")"
     c_perm_msg=""
     if [ "$c_class" != quota ]; then
       case "$c" in
         luna-oc|ds-flash|hy4-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
       esac
     fi
-    if [ "$c_class" = quota ] && [ -n "$fb_pool" ]; then
-      c_reset="$(quota_block_reset "$cerr")"
+    if [ "$c" = gem-app ] && is_gem_account_warning "$cerr"; then
+      c_reset=$(( $(now_epoch) + 7 * 86400 ))
+      block_set gem-app "$c_reset" none
+      echo "⚠ gem-app got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$cerr" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
+      why="gem-app account warning; blocked 7 days until $(iso_utc "$c_reset") [security/stop-or-skip-no-retry]"
+    elif [ "$c_class" = quota ] && { [ -n "$fb_pool" ] || [ "$c" = gem-app ]; }; then
+      if [ "$c" = gem-app ]; then c_reset="$(gem_quota_reset)"; else c_reset="$(quota_block_reset "$cerr")"; fi
       block_set "$c" "$c_reset" "${next_c:-none}"
       why="quota, blocked until $(iso_utc "$c_reset")"
     elif [ "$st" -eq 142 ]; then
-      why="timed out after ${c_lim}s"
+      why="timed out after ${c_lim}s [$c_class/$c_action]"
     elif [ -n "$c_perm_msg" ]; then
-      why="$c_perm_msg"
+      why="$c_perm_msg [$c_class/$c_action]"
     elif [ -e "$out.partial" ]; then
-      why="not a real critique (kept as ${out#$root/}.partial)"
+      why="not a real critique (kept as ${out#"$root/"}.partial) [$c_class/$c_action]"
     else
-      why="no output"
+      why="no output [$c_class/$c_action]"
     fi
     if [ -n "$next_c" ]; then
       echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
@@ -503,5 +600,5 @@ for p in $pids; do
   [ "$st" -eq 0 ] || fail=$((fail + 1))
   s_idx=$((s_idx + 1))
 done
-echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"
+echo "Critiques: docs/$r/critiques/   Log: ${log#"$root/"}"
 [ "$fail" -eq 0 ]
