@@ -24,10 +24,9 @@ import { runFallback } from './fallback.mjs';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8 MB
-function resolveGeminiCliEntry() {
+export function resolveGeminiCliEntry({ env = process.env, home = env.HOME || os.homedir() } = {}) {
   const candidates = [];
-  if (process.env.GEMINI_APP_CLI_MODULE) candidates.push(process.env.GEMINI_APP_CLI_MODULE);
-  candidates.push(path.join(os.homedir(), '.npm-global/lib/node_modules/gemini-app-cli/extensions/cli/cli.js'));
+  if (env.GEMINI_APP_CLI_MODULE) candidates.push(env.GEMINI_APP_CLI_MODULE);
   for (const candidate of candidates) {
     try {
       const resolved = fs.realpathSync(candidate);
@@ -36,11 +35,11 @@ function resolveGeminiCliEntry() {
   }
 
   const binCandidates = [];
-  if (process.env.GEMINI_APP_BIN) binCandidates.push(process.env.GEMINI_APP_BIN);
-  else {
-    for (const dir of String(process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
-      binCandidates.push(path.join(dir, 'gemini-app'));
-    }
+  if (env.GEM_BRIDGE_CLI_PATH) binCandidates.push(env.GEM_BRIDGE_CLI_PATH);
+  if (env.GEMINI_APP_BIN) binCandidates.push(env.GEMINI_APP_BIN);
+  binCandidates.push(path.join(home, '.npm-global/bin/gemini-app'));
+  for (const dir of String(env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    binCandidates.push(path.join(dir, 'gemini-app'));
   }
   for (const candidate of binCandidates) {
     try {
@@ -61,9 +60,15 @@ function resolveGeminiCliEntry() {
       }
     } catch {}
   }
+  const homeEntry = path.join(home, '.npm-global/lib/node_modules/gemini-app-cli/extensions/cli/cli.js');
+  try {
+    const resolved = fs.realpathSync(homeEntry);
+    if (fs.statSync(resolved).isFile()) return resolved;
+  } catch {}
   throw new Error('gemini-app CLI module not found');
 }
 let geminiCliModulePromise;
+let geminiCliModulePath;
 
 export function parseModels(raw = 'gemini-neon') {
   const list = String(raw || 'gemini-neon')
@@ -140,7 +145,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
 
   const render = () => blocks.filter((block) => !block.omitted).map((block) => block.text).join('\n\n').trim();
   const length = () => render().length;
-  const toolBlocks = blocks.filter((block) => block.kind === 'tool').sort((a, b) => a.index - b.index);
+  const toolBlocks = blocks.filter((block) => block.kind === 'tool' && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
   for (const block of toolBlocks) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const newline = block.text.indexOf('\n');
@@ -150,7 +155,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (length() > MAX_HISTORY_PROMPT_CHARS) block.omitted = true;
   }
 
-  const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser).sort((a, b) => a.index - b.index);
+  const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
   for (const block of oldHistory) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     block.omitted = true;
@@ -160,6 +165,13 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const marker = '[older system/developer instructions omitted to fit bridge limit]';
     block.text = `${block.text.slice(0, 160)}\n${marker}`;
+  }
+  const currentTools = blocks.filter((block) => !block.omitted && block.kind === 'tool' && latestUserIndex >= 0 && block.index > latestUserIndex).sort((a, b) => a.index - b.index);
+  for (const block of currentTools) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    const marker = '\n[tool output truncated to fit bridge limit]';
+    const keep = Math.max(0, block.text.length - (length() - MAX_HISTORY_PROMPT_CHARS) - marker.length);
+    block.text = `${block.text.slice(0, keep)}${marker}`;
   }
   if (length() > MAX_HISTORY_PROMPT_CHARS) {
     throw Object.assign(new Error('Latest user message exceeds the bridge prompt limit'), { statusCode: 413 });
@@ -260,7 +272,7 @@ export function buildChatPrompt(messages, body = {}) {
     throw Object.assign(new Error('tools must contain at least one named function tool'), { statusCode: 400 });
   }
   const messagePrompt = formatMessagesToPrompt(messages, {
-    trimOversizedSystem: !toolsEnabled,
+    trimOversizedSystem: true,
     toolsNeeded: toolsEnabled,
   });
   const prompt = toolsEnabled ? appendToolInstructions(messagePrompt, tools, body.tool_choice) : messagePrompt;
@@ -383,7 +395,7 @@ function geminiEnvironment(env) {
 }
 
 export function runGeminiAppAsk({
-  geminiAppBin = process.env.GEMINI_APP_BIN || 'gemini-app',
+  geminiAppBin,
   model = 'gemini-neon',
   prompt,
   timeoutSec = 180,
@@ -393,11 +405,16 @@ export function runGeminiAppAsk({
 }) {
   return new Promise((resolve, reject) => {
     const childEnv = geminiEnvironment(env);
+    const homeBin = path.join(env.HOME || os.homedir(), '.npm-global/bin/gemini-app');
+    let bin = geminiAppBin || env.GEM_BRIDGE_CLI_PATH || env.GEMINI_APP_BIN;
+    if (!bin) {
+      try { fs.accessSync(homeBin, fs.constants.X_OK); bin = homeBin; } catch { bin = 'gemini-app'; }
+    }
 
     const args = stream
       ? ['ask', '-m', model, '--timeout', String(timeoutSec)]
       : ['ask', '-m', model, '--no-stream', '--timeout', String(timeoutSec)];
-    const child = spawn(geminiAppBin, args, {
+    const child = spawn(bin, args, {
       env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -461,6 +478,7 @@ export function runGeminiAppAsk({
 }
 
 async function runGeminiAppAskInProcess({
+  geminiAppBin,
   model = 'gemini-neon',
   prompt,
   timeoutSec = 180,
@@ -468,9 +486,22 @@ async function runGeminiAppAskInProcess({
   onDelta = null,
   env = process.env,
 }) {
-  const cliModule = await (geminiCliModulePromise ??= import(pathToFileURL(resolveGeminiCliEntry()).href).catch((err) => { geminiCliModulePromise = undefined; throw err; }));
+  let cliModule;
+  try {
+    const cliEnv = geminiAppBin ? { ...env, GEM_BRIDGE_CLI_PATH: geminiAppBin } : env;
+    const cliPath = resolveGeminiCliEntry({ env: cliEnv });
+    if (!geminiCliModulePromise || geminiCliModulePath !== cliPath) {
+      geminiCliModulePath = cliPath;
+      geminiCliModulePromise = import(pathToFileURL(cliPath).href).catch((err) => { geminiCliModulePromise = undefined; geminiCliModulePath = undefined; throw err; });
+    }
+    cliModule = await geminiCliModulePromise;
+  } catch {
+    throw Object.assign(new Error('gemini-app CLI module unavailable'), { code: 'GEM_CLI_MODULE_UNAVAILABLE' });
+  }
   if (typeof cliModule.runGeminiCli !== 'function') {
-    throw new Error('gemini-app CLI entry does not export runGeminiCli');
+    geminiCliModulePromise = undefined;
+    geminiCliModulePath = undefined;
+    throw Object.assign(new Error('gemini-app CLI entry does not export runGeminiCli'), { code: 'GEM_CLI_MODULE_UNAVAILABLE' });
   }
 
   const childEnv = geminiEnvironment(env);
@@ -544,6 +575,7 @@ export async function runGeminiAppAskOptimized(options = {}) {
     onExecutionMode?.('in_process');
     result = await runGeminiAppAskInProcess(bufferedOptions);
   } catch (err) {
+    if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') throw err;
     const remainingSec = Math.floor((askOptions.timeoutSec ?? 180) - (Date.now() - startedAt) / 1000);
     if (remainingSec < 1) throw err;
     onExecutionMode?.('spawn');

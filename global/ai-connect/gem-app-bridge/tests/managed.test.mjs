@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,49 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskOptimized, formatMessagesToPrompt, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskOptimized, formatMessagesToPrompt, buildChatPrompt, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
+
+test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
+  try {
+    const pkg = path.join(home, '.npm-global/lib/node_modules/gemini-app-cli');
+    const entry = path.join(pkg, 'extensions/cli/cli.js');
+    const customPkg = path.join(home, 'custom/node_modules/gemini-app-cli');
+    const customEntry = path.join(customPkg, 'extensions/cli/cli.js');
+    const bin = path.join(home, 'bin');
+    mkdirSync(path.dirname(entry), {recursive:true}); mkdirSync(path.dirname(customEntry), {recursive:true}); mkdirSync(bin);
+    writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({name:'gemini-app-cli'}));
+    writeFileSync(path.join(customPkg, 'package.json'), JSON.stringify({name:'gemini-app-cli'}));
+    writeFileSync(entry, 'export function runGeminiCli() {}\n');
+    writeFileSync(customEntry, 'export function runGeminiCli() {}\n');
+    symlinkSync(customEntry, path.join(bin, 'gemini-app'));
+    assert.equal(resolveGeminiCliEntry({home,env:{PATH:''}}), realpathSync(entry));
+    assert.equal(resolveGeminiCliEntry({home,env:{GEM_BRIDGE_CLI_PATH:path.join(bin,'gemini-app'),PATH:''}}), realpathSync(customEntry));
+    assert.equal(resolveGeminiCliEntry({home,env:{GEMINI_APP_BIN:path.join(home,'missing'),PATH:bin}}), realpathSync(customEntry));
+    assert.equal(resolveGeminiCliEntry({home,env:{GEMINI_APP_CLI_MODULE:customEntry,PATH:''}}), realpathSync(customEntry));
+  } finally { rmSync(home, {recursive:true,force:true}); }
+});
+
+test('tool turns compact system messages and tool descriptions', () => {
+  const tools = Array.from({length:22}, (_,i) => ({type:'function', function:{name:`tool_${i}`,description:'d'.repeat(3000),parameters:{type:'object',properties:{}}}}));
+  const built = buildChatPrompt([{role:'system',content:'s'.repeat(32000)},{role:'user',content:'latest'}], {tools});
+  assert.ok(built.prompt.length < 8000);
+  assert.ok(built.prompt.includes('[system/developer prompt truncated to fit bridge limit]'));
+  assert.ok(!built.prompt.includes('d'.repeat(81)));
+  assert.ok(built.prompt.includes('latest'));
+});
+
+test('prompt budgeting preserves current tool output before older history', () => {
+  const prompt = formatMessagesToPrompt([
+    {role:'user',content:'old'.repeat(12000)},
+    {role:'user',content:'latest'},
+    {role:'assistant',tool_calls:[{id:'call',function:{name:'one',arguments:'{}'}}]},
+    {role:'tool',tool_call_id:'call',content:'current'.repeat(2500)},
+  ]);
+  assert.ok(prompt.includes('latest'));
+  assert.ok(prompt.includes('current'.repeat(2500)));
+  assert.ok(!prompt.includes('old'.repeat(12000)));
+});
 
 test('startup removes credential variables while retaining runtime settings', () => {
   const env = { GEM_BRIDGE_API_KEY:'test', OPENAI_ACCESS_TOKEN:'test', GITHUB_TOKEN:'test', CODEX_HOME:'/tmp/codex', ANTIGRAVITY_COMMAND:'agy', HOME:'/tmp' };
@@ -39,7 +81,7 @@ test('in-process Gemini receives only the allowed environment', async () => {
     writeFileSync(module, `export async function runGeminiCli(args, {env, stdout}) { stdout.write(env.HOME === '/test-home' && !('OPENAI_API_KEY' in env) && !('GEM_BRIDGE_API_KEY' in env) ? 'ok' : 'bad'); return 0; }`);
     process.env.GEMINI_APP_CLI_MODULE = module;
     let mode;
-    assert.equal(await runGeminiAppAskOptimized({ prompt: '', env: { HOME: '/test-home', OPENAI_API_KEY: 'test', GEM_BRIDGE_API_KEY: 'test' }, onExecutionMode: value => { mode = value; } }), 'ok');
+    assert.equal(await runGeminiAppAskOptimized({ prompt: '', env: { HOME: '/test-home', GEMINI_APP_CLI_MODULE:module, OPENAI_API_KEY: 'test', GEM_BRIDGE_API_KEY: 'test' }, onExecutionMode: value => { mode = value; } }), 'ok');
     assert.equal(mode, 'in_process');
   } finally {
     if (previous === undefined) delete process.env.GEMINI_APP_CLI_MODULE; else process.env.GEMINI_APP_CLI_MODULE = previous;
@@ -142,14 +184,27 @@ test('required or named tool choice falls back for plain answers in JSON and SSE
 });
 
 
-test('in-process failure discards deltas before spawn retry', () => {
+test('in-process provider failure returns an error without a duplicate spawn', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'bridge-retry-'));
   try {
     const module = path.join(dir, 'cli.mjs');
     const executable = path.join(dir, 'gemini');
     writeFileSync(module, "export async function runGeminiCli(args, {stdout}) { stdout.write('discard'); return 1; }");
     writeFileSync(executable, "#!/bin/sh\nprintf 'replacement'\n", {mode:0o755});
-    const runner = `import {runGeminiAppAskOptimized} from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)}; let chunks=''; const result=await runGeminiAppAskOptimized({prompt:'test',stream:true,geminiAppBin:${JSON.stringify(executable)},onDelta:d=>chunks+=d}); if(result!=='replacement'||chunks!=='replacement') process.exit(1);`;
+    const runner = `import {runGeminiAppAskOptimized} from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)}; let chunks=''; let modes=[]; try { await runGeminiAppAskOptimized({prompt:'test',stream:true,geminiAppBin:${JSON.stringify(executable)},onDelta:d=>chunks+=d,onExecutionMode:m=>modes.push(m)}); process.exit(1); } catch { if(chunks!==''||modes.join(',')!=='in_process') process.exit(1); }`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {env:{...process.env, GEMINI_APP_CLI_MODULE:module}, encoding:'utf8'});
+    assert.equal(run.status, 0, run.stderr);
+  } finally { rmSync(dir, {recursive:true, force:true}); }
+});
+
+test('an unavailable in-process entry can still use the executable', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-module-fallback-'));
+  try {
+    const module = path.join(dir, 'cli.mjs');
+    const executable = path.join(dir, 'gemini');
+    writeFileSync(module, 'export const missing = true;');
+    writeFileSync(executable, "#!/bin/sh\nprintf 'replacement'\n", {mode:0o755});
+    const runner = `import {runGeminiAppAskOptimized} from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)}; const modes=[]; const result=await runGeminiAppAskOptimized({prompt:'test',geminiAppBin:${JSON.stringify(executable)},onExecutionMode:m=>modes.push(m)}); if(result!=='replacement'||modes.join(',')!=='in_process,spawn') process.exit(1);`;
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {env:{...process.env, GEMINI_APP_CLI_MODULE:module}, encoding:'utf8'});
     assert.equal(run.status, 0, run.stderr);
   } finally { rmSync(dir, {recursive:true, force:true}); }
