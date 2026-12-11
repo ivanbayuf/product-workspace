@@ -79,7 +79,7 @@ function appendAuditLog(logFile, entry) {
 const UNSAFE_REPO_GIT_CONFIG_PATTERNS = [
   /^filter\./i,
   /^diff\.external$/i,
-  /^diff\.[^.]+\.(?:command|textconv|cachetextconv)$/i,
+  /^diff\..+\.(?:command|textconv|cachetextconv)$/i,
   /^diff\.ignoresubmodules$/i,
   /^core\.worktree$/i,
   /^core\.fsmonitor$/i,
@@ -160,14 +160,23 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
       return { revision: null, clean: false };
     }
 
-    // 3. Require normal cached (`H `) entries only; rejects skip-worktree (`S`), assume-unchanged (`h`), etc.
+    // 3. Reject tracked gitlinks / submodules (mode 160000) BEFORE any worktree/diff command
+    //    so Git never launches nested status/diff inside an unaudited submodule config.
+    const stageLines = execFileSync(gitBin, [...gitConfigFlags, 'ls-files', '--stage'], execOpts)
+      .split('\n')
+      .filter(Boolean);
+    if (stageLines.some((line) => line.startsWith('160000 '))) {
+      return { revision, clean: false };
+    }
+
+    // 4. Require normal cached (`H `) entries only; rejects skip-worktree (`S`), assume-unchanged (`h`), etc.
     const lsFiles = execFileSync(gitBin, [...gitConfigFlags, 'ls-files', '-v'], execOpts);
     const lsLines = lsFiles.split('\n').filter(Boolean);
     if (lsLines.some((line) => !line.startsWith('H '))) {
       return { revision, clean: false };
     }
 
-    // 4. Direct tree/index/worktree diff against HEAD with external diff/textconv disabled.
+    // 5. Direct tree/index/worktree diff against HEAD with external diff/textconv disabled.
     try {
       execFileSync(
         gitBin,

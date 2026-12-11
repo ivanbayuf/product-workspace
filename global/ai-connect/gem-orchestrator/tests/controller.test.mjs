@@ -826,6 +826,50 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   assert.equal(worktreeRedirectBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
   execFileSync('git', ['config', '--unset', 'core.worktree'], { cwd: repoDir });
 
+  // Dotted diff-driver config names (diff.my.driver.textconv) must also fail closed
+  execFileSync('git', ['config', 'diff.my.driver.textconv', 'cat'], { cwd: repoDir });
+  const dottedDiffBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(dottedDiffBlocked.status, 'stopped');
+  assert.equal(dottedDiffBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  execFileSync('git', ['config', '--unset', 'diff.my.driver.textconv'], { cwd: repoDir });
+
+  // Tracked 160000 gitlink / submodule must fail closed BEFORE diffing, without executing submodule filters
+  const subRepoDir = path.join(repoDir, 'submod');
+  fs.mkdirSync(subRepoDir, { recursive: true });
+  const subHead = initCleanGitRepo(subRepoDir, { 'sub.txt': 'sub\n' });
+  const subSentinel = path.join(tmpDir, 'sub-filter-executed.txt');
+  execFileSync('git', ['config', 'filter.evil.clean', `touch "${subSentinel}" && cat`], { cwd: subRepoDir });
+  fs.writeFileSync(path.join(subRepoDir, '.gitattributes'), '* filter=evil\n');
+  execFileSync('git', ['update-index', '--add', '--cacheinfo', `160000,${subHead},submod`], { cwd: repoDir });
+  const subBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(subBlocked.status, 'stopped');
+  assert.equal(subBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  assert.equal(fs.existsSync(subSentinel), false);
+  execFileSync('git', ['rm', '-q', '-f', '--cached', 'submod'], { cwd: repoDir });
+  fs.rmSync(subRepoDir, { recursive: true, force: true });
+
   // Content hash mismatch when file contents differ from approved operationDigest
   const staleContentApproval = createHostApproval({
     host: TEST_HOST,
