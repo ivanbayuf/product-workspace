@@ -1,0 +1,145 @@
+# Task log: GEM-ORCH-001
+
+## 2026-12-11 09:48 · dev (delegated) · Codex subscription · model fallback
+- Read: —
+- Did: fallback: claude -> codex (temporary, no note, after 3s)
+- Found: —
+- Decided: —
+- Next: continue the step
+- Status: in progress
+
+## 2026-12-11 09:52 · Dev · Codex · Patch integration start
+- Read: AGENTS.md, global/process/task-logs.md, and orca-gem-orchestrator.patch on feat/gem-orchestrator-controller at 9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7.
+- Did: Verified branch and separate worktree, checked all 18 paths for absence, and ran git apply --check successfully.
+- Found: The preceding model fallback entry has no closing entry.
+- Decided: Inspect sender and write gates before applying the exact patch.
+- Next: Codex checks compatibility with the requested Phase 5 constraints.
+- Status: in progress
+
+## 2026-12-11 09:52 · Dev · Codex · Patch integration end
+- Read: Patch CLI entry point, host profile, and approval verification.
+- Did: Stopped before applying the patch. Only this task log changed.
+- Found: Orca sender can be overridden by --sender or fall back to GEM_CONTROLLER_SENDER. The approval CLI accepts a caller-supplied G6 family and APPROVE verdict.
+- Decided: Pause exact application because the supplied patch does not enforce the requested identity and independent G6 constraints.
+- Next: User supplies a corrected patch or clarifies whether the constraints apply only to deployment.
+- Status: paused
+
+## 2026-12-11 09:55 · Dev · Codex · Safety-adjusted patch integration
+- Read: Supplied orca-gem-orchestrator.patch and its Phase 5 entry points on feat/gem-orchestrator-controller at 9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7.
+- Did: Applied the 18 patch targets under global/ai-connect/gem-orchestrator/ and global/bin/gem-orchestrator* with the authorized safety adjustments.
+- Found: The original patch allowed caller-selected sender identity and caller-provided G6 evidence. Static whitespace, JavaScript syntax, and launcher executable checks passed.
+- Decided: Keep plan_only as the default and read_only_pilot as the sole pilot. Reject guarded_write unconditionally, derive Orca identity exclusively from ORCA_AUTHENTICATED_SENDER, and reject sender and G6 override flags.
+- Next: User reviews the local integration. Any future guarded_write change requires separate independent cross-family G6 approval.
+- Status: done
+
+## 2026-12-11 09:56 · Dev · Codex · Phase 5 static safety review
+- Read: Final controller CLI, host profile, approval store, and dispatch code on feat/gem-orchestrator-controller at 9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7 plus local integration.
+- Did: Traced mode rejection, sender selection, approval verification, and delegation without running tests.
+- Found: Caller-selectable host profile, optional approval authentication, inherited signing key in child processes, and approval expiry checked only before the first attempt.
+- Decided: Report findings for review. The unconditional guarded_write rejection remains in place.
+- Next: User reviews findings before any pilot activation.
+- Status: done
+
+## 2026-12-11 09:56 · dev (delegated) · claude sonnet · Independent cross-family G6 read-only review of the safety-adjusted GEM-ORCH-001 integration in this branch. Compare imp...
+- Read: global/ai-connect/gem-orchestrator/README.md, global/ai-connect/gem-orchestrator/package.json, global/ai-connect/gem-orchestrator/bin/approve-action.mjs, global/ai-connect/gem-orchestrator/bin/gem-controller, global/ai-connect/gem-orchestrator/bin/gem-controller.mjs, global/ai-connect/gem-orchestrator/bin/verify-gem-account.mjs, global/ai-connect/gem-orchestrator/src/account-verify.mjs, global/ai-connect/gem-orchestrator/src/action-schema.mjs, global/ai-connect/gem-orchestrator/src/approval-store.mjs, global/ai-connect/gem-orchestrator/src/context-loader.mjs, global/ai-connect/gem-orchestrator/src/controller.mjs, global/ai-connect/gem-orchestrator/src/host-profile.mjs, global/ai-connect/gem-orchestrator/src/worker-policy.mjs, global/ai-connect/gem-orchestrator/tests/controller.test.mjs, global/ai-connect/gem-orchestrator/tests/host-profile.test.mjs, global/bin/gem-orchestrator, global/bin/gem-orchestrator-approve, global/bin/gem-orchestrator-verify, docs/logs/GEM-ORCH-001.md
+- Did: failed after 4s → docs/dev/GEM-ORCH-001-review.md
+- Found: exit 1 (limit, login, or model ID)
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-11 09:57 · Dev · Codex · Updated patch review
+- Read: Updated orca-gem-orchestrator.patch and current integration on feat/gem-orchestrator-controller at 9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7.
+- Did: Applied the candidate in a disposable scratch repository. git apply --check, git diff --check, node --check on 12 modules, and test -x on seven launchers passed.
+- Found: Candidate retains GEM_CONTROLLER_SENDER fallback, selectable host profile, optional approval authentication, and approval validation outside the retry loop. It adds an environment switch to enable guarded_write.
+- Decided: Preserve the current branch integration pending a candidate that honors the Phase 5 constraints.
+- Next: Review a corrected candidate before replacing the worktree files.
+- Status: paused
+
+## 2026-12-11 09:57 · dev (delegated) · antigravity (claude-sonnet-5-5-medium) · Independent cross-family G6 read-only review of GEM-ORCH-001. Author is GPT-6.2-Sol (Codex family). Review the final saf...
+- Read: global/ai-connect/gem-orchestrator/README.md, global/ai-connect/gem-orchestrator/package.json, global/ai-connect/gem-orchestrator/bin/approve-action.mjs, global/ai-connect/gem-orchestrator/bin/gem-controller, global/ai-connect/gem-orchestrator/bin/gem-controller.mjs, global/ai-connect/gem-orchestrator/bin/verify-gem-account.mjs, global/ai-connect/gem-orchestrator/src/account-verify.mjs, global/ai-connect/gem-orchestrator/src/action-schema.mjs, global/ai-connect/gem-orchestrator/src/approval-store.mjs, global/ai-connect/gem-orchestrator/src/context-loader.mjs, global/ai-connect/gem-orchestrator/src/controller.mjs, global/ai-connect/gem-orchestrator/src/host-profile.mjs, global/ai-connect/gem-orchestrator/src/worker-policy.mjs, global/ai-connect/gem-orchestrator/tests/controller.test.mjs, global/ai-connect/gem-orchestrator/tests/host-profile.test.mjs, global/bin/gem-orchestrator, global/bin/gem-orchestrator-approve, global/bin/gem-orchestrator-verify, docs/logs/GEM-ORCH-001.md
+- Did: skipped (blocked until 2026-12-13T01:38:31Z) → docs/dev/GEM-ORCH-001-review-ags.md
+- Found: pool agy-claude is blocked until 2026-12-13T01:38:31Z
+- Decided: —
+- Next: retry with --tier or another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-11 09:58 · dev (delegated) · claude opus · Independent cross-family G6 security review of GEM-ORCH-001. The author is GPT-6.2-Sol (Codex family). Check the final i...
+- Read: global/ai-connect/gem-orchestrator/README.md, global/ai-connect/gem-orchestrator/package.json, global/ai-connect/gem-orchestrator/bin/approve-action.mjs, global/ai-connect/gem-orchestrator/bin/gem-controller, global/ai-connect/gem-orchestrator/bin/gem-controller.mjs, global/ai-connect/gem-orchestrator/bin/verify-gem-account.mjs, global/ai-connect/gem-orchestrator/src/account-verify.mjs, global/ai-connect/gem-orchestrator/src/action-schema.mjs, global/ai-connect/gem-orchestrator/src/approval-store.mjs, global/ai-connect/gem-orchestrator/src/context-loader.mjs, global/ai-connect/gem-orchestrator/src/controller.mjs, global/ai-connect/gem-orchestrator/src/host-profile.mjs, global/ai-connect/gem-orchestrator/src/worker-policy.mjs, global/ai-connect/gem-orchestrator/tests/controller.test.mjs, global/ai-connect/gem-orchestrator/tests/host-profile.test.mjs, global/bin/gem-orchestrator, global/bin/gem-orchestrator-approve, global/bin/gem-orchestrator-verify, docs/logs/GEM-ORCH-001.md
+- Did: parked after 2s → docs/dev/GEM-ORCH-001-review-opus.md
+- Found: exit 1 (limit, login, or model ID)
+- Decided: —
+- Next: ask Ivan which model to run next (no allowed model left)
+- Status: failed
+
+## 2026-12-11 10:01 WIB · Dev · Codex · Independent G6 review status
+- Read: Final safety-adjusted controller and review attempts on `feat/gem-orchestrator-controller`.
+- Did: Attempted cross-family review via Claude delegate, Claude Sonnet/Opus routes, and a native Claude review session; no review verdict was returned.
+- Found: Claude delegate reported the weekly limit; the agy-claude pool is blocked until 2026-12-13. The native Claude session ended without a review response.
+- Decided: G6 review is not complete; keep `guarded_write` unconditionally disabled.
+- Next: Retry an independent Claude-family G6 review when an eligible route is available.
+- Status: paused
+
+## 2026-12-11 10:08 WIB · Dev · Codex (GPT-6) · Updated controller patch integration
+- Read: Updated orca-gem-orchestrator.patch and task claims on feat/gem-orchestrator-controller at 9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7.
+- Did: Replaced exactly 18 claimed untracked targets under global/ai-connect/gem-orchestrator/ and global/bin/gem-orchestrator{,-approve,-verify}. Forward and reverse git apply checks passed. Verified the existing review outputs were untouched.
+- Found: node --test global/ai-connect/gem-orchestrator/tests/*.test.mjs reported 13 tests, 0 suites, 13 passed, 0 failed, 0 cancelled, 0 skipped, and 0 todo (940.9 ms, output in the session). Git whitespace checks passed, including with the 18 files in a temporary index. All 10 source and CLI modules passed node --check, all seven launchers were executable, and worktree status matched the expected paths.
+- Decided: Keep guarded_write disabled with the patch's default-off gate. No live settings changed.
+- Next: Run the requested read-only Sol Low review of the updated controller before any write enablement.
+- Status: done
+
+## 2026-12-11 10:10 WIB · Dev review · GPT-6.2 Sol (Low) · Read-only advisory review
+- Read: All 18 updated controller paths on feat/gem-orchestrator-controller at 9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7.
+- Did: Completed a static review in a read-only sandbox. Exact patch reverse check passed. No tests or live controller calls in this step.
+- Found: Four high findings in reviewer provenance, operation-bound approval, delegate trust, and context containment. Three medium findings in partial-write retry, host/sender binding, and approval-file containment. Full findings in the session.
+- Decided: Keep guarded_write disabled. Advisory review verdict is blocked for write enablement. Formal cross-family G6 remains pending.
+- Next: Dev addresses the findings, then obtains independent G6 review before requesting write enablement.
+- Status: returned for revision
+
+## 2026-12-11 10:12 · dev (delegated) · antigravity (gemini-4-neon-high) · Fix the specific blocking findings from the prior independent GPT-6.2-Sol review before any write enablement. Work only ...
+- Read: see task log
+- Did: failed after 5s → docs/dev/GEM-ORCH-001-phase5-hardening.md
+- Found: exit 3 (limit, login, or model ID)
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-11 10:17 WIB · Dev · Git patch + Node · Updated security patch replacement start
+- Read: Updated 18-file patch and current `feat/gem-orchestrator-controller` worktree.
+- Did: Confirmed the patch targets match the prior task-owned controller files; replacement begins in this worktree only.
+- Found: Patch includes expanded Phase 5 controls and test coverage; `main` is untouched.
+- Decided: Replace the 18 controller targets exactly, run the requested test suite, then request Sol Low review.
+- Next: Apply patch and run `node --test global/ai-connect/gem-orchestrator/tests/*.test.mjs`.
+- Status: in progress
+
+## 2026-12-11 10:20 WIB · Dev · GPT-6.2 Sol Low · Updated Phase 5 G6 review
+- Read: Updated 18-file patch on `feat/gem-orchestrator-controller`; prior Sol Low findings; current HEAD `9b52cd2e9d7bfd3e0b419eaa3b628afee8a625a7`.
+- Did: Replaced exactly the 18 controller targets; ran `node --test global/ai-connect/gem-orchestrator/tests/*.test.mjs` (13 passed, 0 failed); completed read-only G6 review.
+- Found: G6 review is bound to HEAD while all 18 implementation files remain untracked, so the review signature does not cover the implementation. Review also flagged replay-ledger race, workspace trust gaps, context TOCTOU, child-process termination, and private-path containment gaps.
+- Decided: Keep `guarded_write` disabled; do not mint write approvals.
+- Next: Await corrected implementation/review artifact, then rerun Sol Low review when requested.
+- Status: paused
+
+## 2026-12-11 10:28 WIB · Dev · Git patch + Node · Final security patch replacement start
+- Read: Latest 18-file patch and prior Sol Low G6 blockers on `feat/gem-orchestrator-controller`.
+- Did: Confirmed target paths and task-owned untracked controller files; replacement begins in the isolated worktree.
+- Found: The latest patch adds live HEAD/clean-worktree, replay-lock, trusted-worker, context-snapshot, process-group, host-binding, and private-path checks.
+- Decided: Replace exactly the 18 controller targets, test, commit these targets plus this task log, then request Sol Low review of the resulting HEAD.
+- Next: Apply the patch and run the requested Node test suite.
+- Status: in progress
+
+## 2026-12-11 10:30 WIB · Dev · Git patch + Node · Final security patch replacement and tests
+- Read: Latest 18-file patch, prior Sol Low G6 findings, and `feat/gem-orchestrator-controller` worktree.
+- Did: Replaced exactly the 18 controller targets; `git apply --check` passed; `node --test global/ai-connect/gem-orchestrator/tests/*.test.mjs` passed 13/13.
+- Found: Test coverage exercises clean-HEAD write gating, signed G6 provenance, content-hashed approvals, locked replay, trusted delegate/PATH, snapshot-only context, process-group cleanup, host binding, and private path checks.
+- Decided: Keep `guarded_write` disabled until the requested review passes.
+- Next: Commit the 18 controller files plus this task log on the feature branch, then review the resulting HEAD with Sol Low.
+- Status: done
+
+## 2026-12-11 10:30 WIB · Dev · Git · Feature branch commit
+- Read: Test results and changed-path list on `feat/gem-orchestrator-controller`.
+- Did: Preparing a branch-local commit of the 18 controller paths and task log; no push.
+- Found: Two untracked review-output files contain only prior model quota errors; those errors are already recorded in this task log.
+- Decided: Remove only those two generated error outputs so the requested clean-worktree review can run.
+- Next: Stage and commit exactly the 18 controller paths plus `docs/logs/GEM-ORCH-001.md`.
+- Status: in progress
