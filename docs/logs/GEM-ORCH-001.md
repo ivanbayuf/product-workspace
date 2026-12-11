@@ -271,3 +271,44 @@
 - Decided: No push, no `~/.orca` changes, and unrelated restored logs remain untouched.
 - Next: None.
 - Status: done
+
+## 2026-12-11 14:40 WIB · Dev · Codex · Live Orca host install
+- Read: `global/ai-connect/gem-orchestrator/` at `f9f705167db4b85dae1a41375d5282d6a2257141`; existing account-verification status and `~/.orca` layout.
+- Did: Installed runtime and launch wrappers under `~/.orca`; configured host env and `GEM_ORCHESTRATOR_ALLOW_WRITE=1`; created private signing key and 0700 state/log dirs. Installed tests passed 13/13; plan-only smoke completed without dispatch.
+- Found: State/secrets permissions verified; no key or account identifier recorded. The requested delegate path resolves inside the active workspace and fails the controller's trusted-executable check. The task log has no G6 pass recorded for the exact merged HEAD; every write still requires its host-signed, exact-HEAD G6 review file. Main has restored uncommitted logs, so write clean-worktree checks will fail.
+- Decided: Keep all runtime approval, replay, digest, and signed-review gates active; no write action run. Existing unrelated `~/.orca` changes and restored repo logs were left untouched.
+- Next: Provide a trusted delegate executable outside the workspace and retain a clean committed HEAD plus valid per-write G6 approval before any write.
+- Status: paused
+
+## 2026-12-11 14:49 · dev (delegated) · claude sonnet · Read global/ai-connect/gem-orchestrator/README.md and summarize the controller modes (plan_only, read_only_pilot, and gu...
+- Read: /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/gem-ctrl-del-IPmYQc/context/global/ai-connect/gem-orchestrator/README.md
+- Did: failed after 3s → /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/gem-ctrl-del-IPmYQc/out.md
+- Found: exit 1 (limit, login, or model ID)
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-11 14:50 · dev (delegated) · gemini app (gemini-neon, bot account) · Read global/ai-connect/gem-orchestrator/README.md and summarize the controller modes (plan_only, read_only_pilot, and gu...
+- Read: /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/gem-ctrl-del-LXS3Bj/context/global/ai-connect/gem-orchestrator/README.md
+- Did: wrote → /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/gem-ctrl-del-LXS3Bj/out.md (1906 bytes, 23s)
+- Found: - **`plan_only`**: Default non-execution mode in which `gem-app` inspects provid
+- Decided: —
+- Next: dev owner reviews /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/gem-ctrl-del-LXS3Bj/out.md and continues the pipeline
+- Status: done
+- Round: edit gem-app
+
+## 2026-12-11 14:52 WIB · Dev · Codex · Trusted Orca delegate + read-only pilot
+- Read: `global/bin/delegate` and its sibling dependencies at main `f9f705167db4b85dae1a41375d5282d6a2257141`; installed `~/.orca` launch wiring.
+- Did: Copied `delegate`, `orca-kit-lib.sh`, `orca-kit-clean`, and `repo-guard` as user-owned 0755 regular files into `~/.orca/bin`; updated `ORCA_DELEGATE_BIN`. `realpath` resolves under `~/.orca/bin`. A single-use `gem-app` read-only approval completed end-to-end with `status=completed` / `FINAL_ANSWER`.
+- Found: The first approved Claude attempt exited 1 after 3s; its consumed approval was not reused. The fresh gem-app approval was single-use and read-only. No write action was proposed or dispatched.
+- Decided: Keep write/G6 safeguards unchanged; no push. Only this GEM task log was appended; other restored logs were left untouched.
+- Next: Any write still requires a clean committed workspace and its valid host-signed G6 review and operation-bound approval.
+- Status: done
+
+## 2026-12-11 15:19 WIB · Dev · Codex · Step A live Orca routing
+- Read: `global/config/models.env`, `global/bots/souls.json`, live Orca launcher, and generated chat profile on main `4433f62cb0eeda28f15ffe003dee0bd2d8a0a222`.
+- Did: Pinned `M_CODEX=gpt-6.1-terra`, routed eligible Orca task planning through `~/.orca/bin/gem-orchestrator`, set live `M_GEM_APP=gemini-neon`, and regenerated only the chat `AGENTS.md` from `souls.json`.
+- Found: Live profile resolves `M_CODEX=gpt-6.1-terra` and `M_GEM_APP=gemini-neon`; generated `AGENTS.md` matches source. Luna mapping and legacy cheap-extraction entries remain intact. `controller.mjs` is unchanged. JSON, shell syntax, and whitespace checks passed; no tests requested or run.
+- Decided: Step A is live; no push. Step B planner fallback remains deferred.
+- Next: Wait for a separate Step B request.
+- Status: done
