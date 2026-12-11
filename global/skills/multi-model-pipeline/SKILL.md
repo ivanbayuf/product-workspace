@@ -32,7 +32,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | G3 | ★ (critical) steps run Opus first (`agy-opus`, `claude-opus`), with `agy-neon` as the only fallback below Opus. If none is left, ask. | `delegate --star` |
 | G4 | Orchestrators never do the work themselves (research, writing substance, design, code, diagnosis, review): they delegate. Workers never re-delegate. Exception: Ivan says "fix it yourself" for one task. | `app-AGENTS.md` scope line |
 | G5 | All model calls go through `delegate`, `critique` or `swarm`. Fallbacks run inside `delegate` (the `--tier` chain), never by calling another model by hand. | `delegate` |
-| G6 | A model never reviews work from its own family. Families are Claude, Gemini, GPT, GLM, DeepSeek and Hy4; aliases and available models depend on the selected profile. | `critique` (Product/UX critics use profile-configured critics); Dev reviews use an available cross-family reviewer. For attached-input Dev code review, `gem-app` is allowed only when its family differs from the author. `delegate` reviews use `--review-of`. |
+| G6 | A model never reviews work from its own family. Families are Claude, Gemini, GPT, GLM, DeepSeek and Hy4; aliases and available models depend on the selected profile. | `critique` (Product/UX critics use profile-configured critics); Dev reviews use an available cross-family reviewer. `gem-app` (Gemini) may critique Product, UX or Dev work with all inputs attached, only when the author is known and not Gemini. `delegate` reviews use `--review-of`. |
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
 | G8 | Every step is logged in `docs/logs/<task-id>.md` (a Product/UX "push" logs in the Notion page `## Log` until the mirror copies it); pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
@@ -157,7 +157,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 3. `gem-app` can only perform the permitted read-only attached-input work; it cannot edit files or read Notion. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
-6. One `critique` call per draft runs both critics; a second call on the same unchanged draft is refused (round 2 critiques the revised draft).
+6. One `critique` call per draft runs its critics (1 by default, 2 with `--count 2`/`--two`); a second call on the same unchanged draft is refused (round 2 critiques the revised draft).
 7. UI contrast ratios are computed by a script, never estimated; `tokens.json` records the font source.
 8. Tests change only with reviewer approval.
 9. Read Notion tool output with `notion-md`, never by hand.
