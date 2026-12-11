@@ -457,13 +457,18 @@ test('Phase 5: read_only_pilot uses allowlisted child env, sanitized PATH, and m
 
   const wsPathDir = path.join(tmpDir, 'ws-bin');
   fs.mkdirSync(wsPathDir, { mode: 0o755 });
+  const wsTargetBin = path.join(wsPathDir, 'helper');
+  fs.writeFileSync(wsTargetBin, '#!/bin/sh\necho bad\n', { mode: 0o755 });
+  const symlinkPathDir = makeTmpDir('gem-symlink-path-');
+  fs.chmodSync(symlinkPathDir, 0o755);
+  fs.symlinkSync(wsTargetBin, path.join(symlinkPathDir, 'helper'));
   const unsafePathDir = path.join(tmpDir, 'unsafe-bin');
   fs.mkdirSync(unsafePathDir, { mode: 0o777 });
   fs.chmodSync(unsafePathDir, 0o777);
 
   const env = {
     ...setupVerifiedEnv(tmpDir),
-    PATH: `${wsPathDir}:${unsafePathDir}:${process.env.PATH || '/usr/bin:/bin'}`,
+    PATH: `${wsPathDir}:${symlinkPathDir}:${unsafePathDir}:${process.env.PATH || '/usr/bin:/bin'}`,
     GEM_CONTROLLER_HMAC_KEY: TEST_HMAC_KEY,
     ORCA_AUTHENTICATED_SENDER: 'ivan-host-uid-501',
     NODE_OPTIONS: '--require /tmp/evil.js',
@@ -533,6 +538,7 @@ test('Phase 5: read_only_pilot uses allowlisted child env, sanitized PATH, and m
   assert.match(res.steps[0].output, /hmac=NONE nodeopts=NONE dyld=NONE/);
   assert.equal(res.steps[0].output.includes(unsafePathDir), false);
   assert.equal(res.steps[0].output.includes(wsPathDir), false);
+  assert.equal(res.steps[0].output.includes(symlinkPathDir), false);
   assert.match(res.steps[0].output, /content=validated-snapshot-content/);
   assert.match(res.steps[0].output, /in=.*gem-ctrl-del-.*context\/doc\.txt/);
 });
@@ -600,7 +606,7 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   const tmpDir = makeTmpDir();
   const repoDir = path.join(tmpDir, 'repo');
   fs.mkdirSync(repoDir, { recursive: true });
-  const headRev = initCleanGitRepo(repoDir, { 'target.txt': 'version-1\n' });
+  const headRev = initCleanGitRepo(repoDir, { 'target.txt': 'version-1\n', 'other.txt': 'clean\n' });
 
   const env = setupVerifiedEnv(tmpDir, repoDir);
   const writeEnabledEnv = { ...env, GEM_ORCHESTRATOR_ALLOW_WRITE: '1' };
@@ -676,8 +682,9 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   assert.equal(disabled.status, 'stopped');
   assert.equal(disabled.stopReason, 'WRITE_MODE_DISABLED');
 
-  // Dirty worktree fails closed even when repo git config tries to hide untracked files
+  // Dirty worktree fails closed even when repo git config tries to hide untracked files or ignoreStat
   execFileSync('git', ['config', 'status.showUntrackedFiles', 'no'], { cwd: repoDir });
+  execFileSync('git', ['config', 'core.ignoreStat', 'true'], { cwd: repoDir });
   fs.writeFileSync(path.join(repoDir, 'untracked.txt'), 'dirty\n');
   const dirtyBlocked = await runOrchestrator({
     taskId: 't-write',
@@ -694,6 +701,44 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   assert.equal(dirtyBlocked.status, 'stopped');
   assert.equal(dirtyBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
   fs.unlinkSync(path.join(repoDir, 'untracked.txt'));
+
+  // Ignored files in the worktree also fail closed for writes
+  fs.writeFileSync(path.join(repoDir, '.git', 'info', 'exclude'), 'ignored-payload.txt\n');
+  fs.writeFileSync(path.join(repoDir, 'ignored-payload.txt'), 'hidden\n');
+  const ignoredBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(ignoredBlocked.status, 'stopped');
+  assert.equal(ignoredBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  fs.unlinkSync(path.join(repoDir, 'ignored-payload.txt'));
+  fs.writeFileSync(path.join(repoDir, '.git', 'info', 'exclude'), '');
+
+  // Tracked edits on a non-context file hidden by core.ignoreStat=true still fail closed
+  fs.writeFileSync(path.join(repoDir, 'other.txt'), 'tampered\n');
+  const ignoreStatBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(ignoreStatBlocked.status, 'stopped');
+  assert.equal(ignoreStatBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  fs.writeFileSync(path.join(repoDir, 'other.txt'), 'clean\n');
 
   // Content hash mismatch when file contents differ from approved operationDigest
   const staleContentApproval = createHostApproval({

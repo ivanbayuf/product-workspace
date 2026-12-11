@@ -73,6 +73,7 @@ function isInsideAnyRoot(targetPath, roots = []) {
  * Verify that ancestor directories (both lexical and resolved chains) are safe:
  * - Rejects non-root-owned symlinks in the lexical ancestor chain (allows OS root symlinks
  *   like macOS `/var -> /private/var` owned by uid 0).
+ * - Requires every ancestor directory to be owned by root (uid 0) or the current host user.
  * - Rejects any group-writable or world-writable ancestor directory unless it has the
  *   sticky bit (`0o1000`, e.g. `/tmp`) and is owned by root or the current user.
  */
@@ -80,7 +81,7 @@ export function assertSafeAncestors(dirPath) {
   const resolved = path.resolve(dirPath);
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
 
-  // 1. Check lexical ancestor chain for non-root symlinks and unsafe modes.
+  // 1. Check lexical ancestor chain for non-root symlinks, unrelated owners, and unsafe modes.
   const parts = resolved.split(path.sep).filter(Boolean);
   let lexical = path.parse(resolved).root || path.sep;
   for (const part of parts) {
@@ -100,6 +101,9 @@ export function assertSafeAncestors(dirPath) {
     }
     if (!lst.isDirectory()) {
       return { ok: false, reason: `Expected directory in ancestor path: ${lexical}` };
+    }
+    if (uid !== null && lst.uid !== 0 && lst.uid !== uid) {
+      return { ok: false, reason: `Ancestor directory not owned by root or current user: ${lexical}` };
     }
     const groupOrWorldWritable = (lst.mode & 0o022) !== 0;
     const sticky = (lst.mode & 0o1000) !== 0;
@@ -130,6 +134,12 @@ export function assertSafeAncestors(dirPath) {
     } catch {
       return { ok: false, reason: `Cannot inspect resolved ancestor directory: ${realCur}` };
     }
+    if (!st.isDirectory()) {
+      return { ok: false, reason: `Expected directory in resolved ancestor path: ${realCur}` };
+    }
+    if (uid !== null && st.uid !== 0 && st.uid !== uid) {
+      return { ok: false, reason: `Resolved ancestor directory not owned by root or current user: ${realCur}` };
+    }
     const groupOrWorldWritable = (st.mode & 0o022) !== 0;
     const sticky = (st.mode & 0o1000) !== 0;
     if (groupOrWorldWritable && !(sticky && (uid === null || st.uid === 0 || st.uid === uid))) {
@@ -141,6 +151,26 @@ export function assertSafeAncestors(dirPath) {
   }
 
   return { ok: true };
+}
+
+function directoryHasSymlinkIntoForbiddenRoot(dirPath, forbiddenRoots = []) {
+  if (!Array.isArray(forbiddenRoots) || forbiddenRoots.length === 0) return false;
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return true;
+  }
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink()) continue;
+    try {
+      const target = fs.realpathSync(path.join(dirPath, entry.name));
+      if (isInsideAnyRoot(target, forbiddenRoots)) return true;
+    } catch {
+      // Ignore dangling symlinks that cannot be executed.
+    }
+  }
+  return false;
 }
 
 function filterSafePathDirs(entries, forbiddenRoots = []) {
@@ -155,6 +185,7 @@ function filterSafePathDirs(entries, forbiddenRoots = []) {
       if (!st.isDirectory()) continue;
       if ((st.mode & 0o022) !== 0) continue;
       if (!assertSafeAncestors(realDir).ok) continue;
+      if (directoryHasSymlinkIntoForbiddenRoot(realDir, forbiddenRoots)) continue;
       if (!safeEntries.includes(realDir)) safeEntries.push(realDir);
     } catch {
       // Skip missing/unreadable entries.

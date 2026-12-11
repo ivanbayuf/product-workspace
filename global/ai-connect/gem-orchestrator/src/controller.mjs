@@ -77,8 +77,9 @@ function appendAuditLog(logFile, entry) {
 
 /**
  * Inspect live git HEAD and worktree cleanliness using a trusted absolute system `git`
- * binary with a clean git environment (ignoring GIT_DIR/GIT_CONFIG* overrides) and
- * `-uall` so untracked files can never be suppressed by repo/user git config.
+ * binary with scrubbed git environment and explicit `-c` overrides so repository-local
+ * config (core.ignoreStat, core.fsmonitor, core.untrackedCache, status.showUntrackedFiles),
+ * index flags (assume-unchanged / skip-worktree), and ignored files cannot mask changes.
  */
 function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
   const gitBin = resolveTrustedGitBin({ forbiddenRoots: [workspaceRoot] });
@@ -90,20 +91,43 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
   };
+  const gitConfigFlags = [
+    '-c', 'core.ignoreStat=false',
+    '-c', 'core.fsmonitor=false',
+    '-c', 'core.untrackedCache=false',
+    '-c', 'core.preloadIndex=false',
+    '-c', 'status.showUntrackedFiles=all',
+    '-c', 'diff.ignoreSubmodules=none',
+  ];
+  const execOpts = {
+    cwd: workspaceRoot,
+    env: gitEnv,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    encoding: 'utf8',
+  };
   try {
-    const revision = execFileSync(gitBin, ['rev-parse', 'HEAD'], {
-      cwd: workspaceRoot,
-      env: gitEnv,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-    }).trim();
-    const porcelain = execFileSync(gitBin, ['status', '--porcelain=v1', '-uall', '--no-renames'], {
-      cwd: workspaceRoot,
-      env: gitEnv,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-    }).trim();
-    return { revision: revision || null, clean: porcelain.length === 0 };
+    const revision = execFileSync(gitBin, [...gitConfigFlags, 'rev-parse', '--verify', 'HEAD'], execOpts).trim();
+    if (!revision) {
+      return { revision: null, clean: false };
+    }
+    // Reject index flags (assume-unchanged `h`, skip-worktree `S`, etc.) that hide tracked edits.
+    const lsFiles = execFileSync(gitBin, [...gitConfigFlags, 'ls-files', '-v'], execOpts);
+    if (/^[a-z]/m.test(lsFiles)) {
+      return { revision, clean: false };
+    }
+    // Direct tree/index/worktree diff against HEAD.
+    try {
+      execFileSync(gitBin, [...gitConfigFlags, 'diff-index', '--quiet', '--ignore-submodules=none', 'HEAD', '--'], execOpts);
+    } catch {
+      return { revision, clean: false };
+    }
+    // Include both untracked (-uall) and ignored (--ignored=traditional) files.
+    const porcelain = execFileSync(
+      gitBin,
+      [...gitConfigFlags, 'status', '--porcelain=v1', '-uall', '--ignored=traditional', '--no-renames'],
+      execOpts,
+    ).trim();
+    return { revision, clean: porcelain.length === 0 };
   } catch {
     return { revision: null, clean: false };
   }
@@ -183,8 +207,8 @@ function spawnAndWait({ bin, args, cwd, env, forbiddenRoots = [], timeoutMs, lab
       settled = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
-      if (timedOut || spawnError) {
-        // Ensure no surviving process-group descendant outlives early pipe closure.
+      if (timedOut || spawnError || code !== 0) {
+        // Ensure no surviving process-group descendant outlives timeout, error, or nonzero exit.
         killProcessTree(child, 'SIGKILL');
       }
       if (timedOut) {
@@ -275,6 +299,8 @@ export async function runViaDelegate({
   fs.writeFileSync(promptFile, prompt, { mode: 0o600 });
 
   const timeoutSecs = Math.max(10, Math.ceil(timeoutMs / 1000));
+  // Always invoke delegate with a single explicit worker alias (never --fallback or --tier)
+  // so delegate executes its single-run path with zero internal retries.
   const args = [
     worker,
     `@${promptFile}`,
