@@ -60,7 +60,7 @@ fi
 
 root="$(repo_root)"
 abs="$(cd "$(dirname "$target")" && pwd -P)/$(basename "$target")"  # real path: repo_root is real too
-rel="${abs#$root/}"
+rel="${abs#"$root/"}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or code → dev.
 if [ -z "$r" ]; then
@@ -353,7 +353,7 @@ while [ "$idx" -lt "$n_prim" ]; do
 done
 
 [ "${#slot_chains[@]}" -gt 0 ] || {
-  [ "$pre_fail" -gt 0 ] && { echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"; exit 1; }
+  [ "$pre_fail" -gt 0 ] && { echo "Critiques: docs/$r/critiques/   Log: ${log#"$root/"}"; exit 1; }
   die "no critics ran"
 }
 
@@ -420,7 +420,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
     if [ "$c" = codex ]; then
       worker_out="$(umask 077; mktemp "${out}.worker.XXXXXX" 2>/dev/null)"
       if [ -z "$worker_out" ] || ! rm -f "$worker_out"; then
-        echo "✗ cannot stage Codex critique beside ${out#$root/}" >>"$s_log_out"
+        echo "✗ cannot stage Codex critique beside ${out#"$root/"}" >>"$s_log_out"
         rm -f "$out"
         s_i=$((s_i + 1)); continue
       fi
@@ -481,7 +481,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       fi
       echo $$ > "$gld/pid"; gem_lock="$gld"
     fi
-    [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#$root/} (fallback)" >>"$s_log_out"
+    [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#"$root/"} (fallback)" >>"$s_log_out"
     watch=""; case "$c" in agy*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
     ( cd "$root" && run_limited "$c_lim" "$cmd" "$watch" ) 2>"$errlog" &
     cpid=$!
@@ -497,7 +497,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
         worker_mode="$(stat -c '%a' "$worker_out" 2>/dev/null)"
         [ -n "$worker_mode" ] || worker_mode="$(stat -f '%Lp' "$worker_out" 2>/dev/null)"
         if [ -z "$clean_out" ] || ! cp "$worker_out" "$clean_out" 2>/dev/null; then
-          echo "✗ cannot read and stage Codex critique output beside ${out#$root/}" >>"$s_log_out"
+          echo "✗ cannot read and stage Codex critique output beside ${out#"$root/"}" >>"$s_log_out"
           [ -z "$clean_out" ] || rm -f "$clean_out"
           st=1
         elif ! info="$("$(dirname "$0")/orca-kit-clean" "$clean_out" 2>&1)"; then
@@ -521,18 +521,18 @@ run_critic_slot() { # <slot_idx> "<chain>"
         nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
         if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
       elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
-        mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
+        mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
       else
         mv "$out" "$out.partial"
-        if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
-        elif [ "$sus" != no ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#$root/}.partial" >>"$s_log_out"
-        else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#$root/}.partial" >>"$s_log_out"; fi
+        if [ "$mk" = failed ]; then echo "  $c said it could not do the critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
+        elif [ "$sus" != no ]; then echo "  $c says it could not read the file: not a real critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
+        else echo "  $c gave no finish marker: cut off or not a real critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"; fi
       fi
     fi
     if [ "$ok" -eq 1 ]; then
-      echo "✓ $c   verdict: $verdict   [→ ${out#$root/}]" >>"$s_log_out"
+      echo "✓ $c   verdict: $verdict   [→ ${out#"$root/"}]" >>"$s_log_out"
       case "$verdict" in pass) echo "  READ FULL: no (pass; follow-ups are logged)" >>"$s_log_out" ;; *) echo "  READ FULL: yes (blocking issues)" >>"$s_log_out" ;; esac
-      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#$root/} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
+      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique → ${out#"$root/"} ($(( $(date +%s) - t0 ))s)" "verdict: $verdict" \
         "$r owner revises using docs/$r/critiques/$(today)-*" "done"
       return 0
     fi
@@ -559,7 +559,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
     elif [ -n "$c_perm_msg" ]; then
       why="$c_perm_msg [$c_class/$c_action]"
     elif [ -e "$out.partial" ]; then
-      why="not a real critique (kept as ${out#$root/}.partial) [$c_class/$c_action]"
+      why="not a real critique (kept as ${out#"$root/"}.partial) [$c_class/$c_action]"
     else
       why="no output [$c_class/$c_action]"
     fi
@@ -600,5 +600,5 @@ for p in $pids; do
   [ "$st" -eq 0 ] || fail=$((fail + 1))
   s_idx=$((s_idx + 1))
 done
-echo "Critiques: docs/$r/critiques/   Log: ${log#$root/}"
+echo "Critiques: docs/$r/critiques/   Log: ${log#"$root/"}"
 [ "$fail" -eq 0 ]

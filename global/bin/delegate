@@ -179,13 +179,14 @@ if [ -n "$review_of" ]; then
     rv_log="$(task_log "$id")"
     rv_files=""; for rv_f in $ins; do rv_files="$rv_files $(repo_rel "$rv_f")"; done
     rv_last="$(post_author "$rv_log" $rv_files)"
-    if [ -n "$rv_last" ] && [ "$(family "$rv_last")" = unverified ]; then
+    rv_fam=""; [ -n "$rv_last" ] && rv_fam="$(family "$rv_last")"
+    if [ "$rv_fam" = unverified ]; then
       # Muse's model family is unverified, so no reviewer can be shown to be from another family (no G6 claim).
       fams="${fams}unverified "
       echo "note: the task log shows the last edit by $rv_last, whose model family is unverified, so this review does not show G6 independence"
-    elif [ -n "$rv_last" ] && [ "$(family "$rv_last")" != "$fam" ]; then
-      fams="$fams$(family "$rv_last") "; fam="$fam+$(family "$rv_last")"
-      echo "note: the task log shows the last edit by $rv_last (after fallback), so G6 also excludes the $(family "$rv_last") family"
+    elif [ -n "$rv_fam" ] && [ "$rv_fam" != "$fam" ]; then
+      fams="$fams$rv_fam "; fam="$fam+$rv_fam"
+      echo "note: the task log shows the last edit by $rv_last (after fallback), so G6 also excludes the $rv_fam family"
     fi
   fi
   keep=""
@@ -322,7 +323,7 @@ $ins_nl
 EOF_IN_EXIST
 fi
 guard_in_paths "$ins_nl" "$a $fbl"
-rel="${outabs#$root/}"
+rel="${outabs#"$root/"}"
 
 # Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
 if [ -z "$r" ]; then
@@ -338,7 +339,7 @@ if [ -e "$outabs" ]; then
   n=2; base="${outabs%.*}"; ext="${outabs##*.}"
   [ "$base" = "$outabs" ] && ext="" || ext=".$ext"
   while [ -e "$base-v$n$ext" ]; do n=$((n+1)); done
-  outabs="$base-v$n$ext"; rel="${outabs#$root/}"
+  outabs="$base-v$n$ext"; rel="${outabs#"$root/"}"
   echo "note: output exists; writing $rel instead"
 fi
 
@@ -349,7 +350,7 @@ for i in $ins; do inputs="$inputs
 - (none named: use AGENTS.md and the task log to find what you need)"
 muse_inline_ok=0
 # --inline / auto-inline (PIPE-068, PIPE-091): embed inputs up to INLINE_MAX so workers skip file-open round trips.
-taskline="Task log: ${log#$root/} (read its latest entry for context)."
+taskline="Task log: ${log#"$root/"} (read its latest entry for context)."
 readline="Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read."
 if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
   if [ "$inline_explicit" -eq 1 ]; then
@@ -357,7 +358,7 @@ if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
       muse_inline_ok=1
       inputs=" (full text below; do not open these files or the task log, everything you need is here)
 $body"
-      taskline="Task log: ${log#$root/} (not needed for this step)."
+      taskline="Task log: ${log#"$root/"} (not needed for this step)."
       readline="Base the answer only on the inputs above. Do not open files or run tools."
     else
       echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
@@ -367,7 +368,7 @@ $body"
       muse_inline_ok=1
       inputs=" (full text below; do not open these files again)
 $body"
-      taskline="Task log: ${log#$root/} (not needed unless context is unclear)."
+      taskline="Task log: ${log#"$root/"} (not needed unless context is unclear)."
       readline="Full text of every listed input is included above; do not re-open these files. Open another repo file only if something cited is missing above."
     fi
   fi
@@ -745,7 +746,7 @@ attempt_run() {
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
   ( cd "$root" && run_limited "$ar_lim" "$ar_cmd" "$ar_watch" ) 2>"$ar_errlog" &
   ar_pid=$!
-  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ "$muse_lock" -eq 1 ] && kit_lock_release muse-app; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
+  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ "$muse_lock" -eq 1 ] && kit_lock_release muse-app; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
   wait "$ar_pid"; A_ST=$?
   [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
   [ "$muse_lock" -eq 1 ] && { kit_lock_release muse-app; muse_lock=0; }

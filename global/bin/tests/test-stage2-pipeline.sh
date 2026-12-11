@@ -501,13 +501,13 @@ say "10. Second G6 pass fixes: --out checked before any folder is made, edit rig
 d10="$(new_case 10)"
 ln -s ../logs "$SB/repo/docs/ux/logslink"
 O10="$(mktemp -d)"; ln -s "$O10" "$SB/repo/docs/ux/outlink"
-for bad in "docs/logs/new10/deep/x.md" "Docs/Logs/x.md" "docs/ux/.md" ".md" "docs/./logs/y.md" \
+for bad in "docs/logs/new10/deep/x.md" "Docs/Logs/new10c/x.md" "docs/ux/.md" ".md" "docs/./logs/y.md" \
            "docs/ux/logslink/new10/z.md" "docs/ux/outlink/a10/b.md"; do
   sw "$d10" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S10; st=$?
   ck "swarm refuses --out $bad before any worker runs" "1|" "$st|$(calls_of "$d10")"
 done
 ck "refused nested paths created no folder (protected area, case variant, via symlink, outside the repo)" "no|no|no" \
-  "$([ -e "$SB/repo/docs/logs/new10" ] && echo yes || echo no)|$([ -e "$SB/repo/Docs" ] && echo yes || echo no)|$([ -e "$O10/a10" ] && echo yes || echo no)"
+  "$([ -e "$SB/repo/docs/logs/new10" ] && echo yes || echo no)|$({ [ -e "$SB/repo/docs/logs/new10c" ] || [ -e "$SB/repo/Docs/Logs/new10c" ]; } && echo yes || echo no)|$([ -e "$O10/a10" ] && echo yes || echo no)"
 ck_has "empty file name is named" "--out needs a file name before .md" "$(sw "$d10" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/.md --task S10; cat "$d10/out")"
 rm -f "$SB/repo/docs/ux/logslink" "$SB/repo/docs/ux/outlink"; rm -rf "$O10"
 d10b="$(new_case 10b)"
@@ -546,6 +546,56 @@ run_d "$d10u" --tier high "review the flow" --review-of claude --task S2X --role
 ck "delegate --review-of with a Muse-written file still runs (Phase 3 controlled review)" "0" "$st"
 ck_has "it says the author is unverified and G6 is not shown" "whose model family is unverified, so this review does not show G6 independence" "$(cat "$d10u/stdout")"
 ck_no "it does not claim G6 excludes the author's family" "G6 also excludes" "$(cat "$d10u/stdout")"
+
+# ---------------------------------------------------------------------------
+say ""
+say "11. Third G6 pass fixes: glob characters in the repo path, symlinks and case in G6 matching, dash names"
+# ---------------------------------------------------------------------------
+R11="$SB/r[1]"; mkdir -p "$R11/docs/logs" "$R11/docs/ux"
+( cd "$R11" && git init -q && git config user.email t@t.test && git config user.name t && echo init > README.md && git add -A && git commit -qm init )
+sw11() { # <case dir> <swarm args...>: like sw, but in the repo whose path has [1]
+  d="$1"; shift
+  ( cd "$R11" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA \
+      ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d/kit" DELEGATE_TEST_RUN=1 DELEGATE_NOW_EPOCH="$NOW" \
+      FD_CALLS="$d/calls" FD_PLAN="$d/plan" FD_RUN="$d/running" "$@" ) > "$d/out" 2>&1
+}
+d11="$(new_case 11)"
+for bad in "docs/logs/x.md" "docs/logs/new11/x.md" ".git/x.md"; do
+  sw11 "$d11" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S11; st=$?
+  ck "repo path with [1]: swarm still refuses --out $bad" "1|" "$st|$(calls_of "$d11")"
+done
+ck "repo path with [1]: no protected folder was created" "no" "$([ -e "$R11/docs/logs/new11" ] && echo yes || echo no)"
+d11b="$(new_case 11b)"
+sw11 "$d11b" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s11.md --task S11B; st=$?
+ck "repo path with [1]: a normal --out is still written" "0|yes" "$st|$([ -s "$R11/docs/ux/s11.md" ] && echo yes || echo no)"
+: > "$R11/docs/ux/f.md"
+ck "repo path with [1]: repo_rel gives the path inside the repo" "docs/ux/f.md" \
+  "$(cd "$R11" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$R11/docs/ux/f.md")"
+rq="$(grep -nE '\$\{[A-Za-z_]+#\$(root|sw_root|rr_r)/\}' "$LIB" "$DELEGATE" "$SWARM" "$CRITIQUE")"
+ck "no unquoted repo-root prefix strips left in the Stage 2 scripts" "" "$rq"
+
+# G6 matching: an in-repo symlink or a case variant must still find the real author.
+ln -s flow3.md "$SB/repo/docs/ux/alias3.md"
+ck "repo_rel follows a final symlink to the real file" "docs/ux/flow3.md" \
+  "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel docs/ux/alias3.md' _ "$LIB")"
+d11u="$(new_case 11u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d11u" ok "$a"; done
+run_d "$d11u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/alias3.md --out out/c11u.md; st=$?
+ck_has "--in through a symlink to a Muse-written file still says G6 is not shown" "whose model family is unverified" "$(cat "$d11u/stdout")"
+rm -f "$SB/repo/docs/ux/alias3.md"
+: > "$SB/repo/docs/ux/CaseFile.md"
+if [ -e "$SB/repo/docs/ux/casefile.md" ]; then
+  ck "case-insensitive disk: repo_rel returns the file name as stored" "docs/ux/CaseFile.md" \
+    "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel docs/ux/casefile.md' _ "$LIB")"
+else
+  say "  skip repo_rel case-variant check: this disk is case-sensitive (runs on a default macOS disk)"
+fi
+d11d="$(new_case 11d)"
+sw "$d11d" "$SWB/swarm" "extract" --aliases "codex claude" --out -dash11.md --task S11D; st=$?
+ck "an --out name starting with '-' works (basename/dirname use --)" "0|yes" "$st|$([ -s "$SB/repo/-dash11.md" ] && echo yes || echo no)"
+ck "repo_rel handles a name starting with '-'" "-dash11.md" \
+  "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel -dash11.md' _ "$LIB")"
+ck_has "the protected-path check folds case with LC_ALL=C" "LC_ALL=C tr" "$(cat "$SWARM")"
+ck_has "delegate's kill trap also removes the gem-app lock" 'trap '"'"'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"' "$(cat "$DELEGATE")"
 
 # ---------------------------------------------------------------------------
 say ""

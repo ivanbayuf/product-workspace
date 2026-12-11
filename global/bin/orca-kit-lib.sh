@@ -1157,9 +1157,31 @@ post_author() {
     END { print (hit != "" ? hit : last) }' "$pa_l"
 }
 # repo_rel <path>: the path relative to the repo root (real paths), as delegate writes it in round marks.
-repo_rel() {
-  rr_r="$(cd "$(repo_root 2>/dev/null)" 2>/dev/null && pwd -P)"; rr_a="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")"
-  case "$rr_a" in "$rr_r"/*) printf '%s\n' "${rr_a#$rr_r/}" ;; *) printf '%s\n' "$1" ;; esac
+repo_rel() { # <path>: the path relative to the repo root, as the round marks record it; else the path unchanged
+  # Resolves the whole path (folders and a final symlink) and, on a case-insensitive disk, the file name's on-disk
+  # spelling, so a symlink or a case variant can't dodge the G6 author match in post_author.
+  rr_top="$(repo_root 2>/dev/null)"; [ -n "$rr_top" ] || { printf '%s\n' "$1"; return 0; }
+  rr_r="$(cd -- "$rr_top" 2>/dev/null && pwd -P)"; [ -n "$rr_r" ] || { printf '%s\n' "$1"; return 0; }
+  case "$1" in /*) rr_p="$1" ;; *) rr_p="$(pwd -P)/$1" ;; esac
+  rr_n=0
+  while [ -L "$rr_p" ] && [ "$rr_n" -lt 20 ]; do
+    rr_t="$(readlink "$rr_p" 2>/dev/null)" || break
+    case "$rr_t" in /*) rr_p="$rr_t" ;; *) rr_p="$(dirname -- "$rr_p")/$rr_t" ;; esac
+    rr_n=$((rr_n + 1))
+  done
+  rr_d="$(cd -- "$(dirname -- "$rr_p")" 2>/dev/null && pwd -P)" || { printf '%s\n' "$1"; return 0; }
+  rr_b="$(basename -- "$rr_p")"
+  if [ -e "$rr_d/$rr_b" ]; then
+    rr_lb="$(printf '%s' "$rr_b" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    for rr_e in "$rr_d"/* "$rr_d"/.[!.]*; do
+      [ -e "$rr_e" ] || continue
+      rr_eb="${rr_e##*/}"
+      [ "$(printf '%s' "$rr_eb" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$rr_lb" ] && [ "$rr_e" -ef "$rr_d/$rr_b" ] &&
+        { rr_b="$rr_eb"; break; }
+    done
+  fi
+  rr_a="$rr_d/$rr_b"
+  case "$rr_a" in "$rr_r"/*) printf '%s\n' "${rr_a#"$rr_r/"}" ;; *) printf '%s\n' "$1" ;; esac
 }
 edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may --edit; else prints why, returns 1
   # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names. Fails closed: only

@@ -106,27 +106,28 @@ EOF_SW_IN
 # The whole path is checked before anything is created: the deepest folder that already exists is resolved (symlinks
 # followed), the missing folders are added back by name, and only a path that passes every check gets mkdir -p.
 case "$out" in *.md) ;; *) die "--out must be a .md file" ;; esac
-o_base="$(basename "$out")"
+o_base="$(basename -- "$out")"
 [ "$o_base" = .md ] && die "--out needs a file name before .md"
 case "/$out/" in */../*|*/./*) die "--out may not contain '..' or '.' folders" ;; esac
-sw_root="$(cd "$(repo_root)" && pwd -P)"
+sw_top="$(repo_root)"; [ -n "$sw_top" ] || die "cannot find this repository's root folder"
+sw_root="$(cd -- "$sw_top" && pwd -P)"; [ -n "$sw_root" ] || die "cannot read this repository's root folder"
 case "$out" in /*) oabs="$out" ;; *) oabs="$(pwd -P)/$out" ;; esac
-o_par="$(dirname "$oabs")"; o_rest=""
+o_par="$(dirname -- "$oabs")"; o_rest=""
 while [ ! -d "$o_par" ]; do
   { [ -L "$o_par" ] || [ -e "$o_par" ]; } && die "--out folder $o_par is a file or a broken symlink"
-  o_rest="$(basename "$o_par")${o_rest:+/$o_rest}"; o_par="$(dirname "$o_par")"
+  o_rest="$(basename -- "$o_par")${o_rest:+/$o_rest}"; o_par="$(dirname -- "$o_par")"
 done
-o_dir="$(cd "$o_par" && pwd -P)" || die "cannot read the folder for --out"
+o_dir="$(cd -- "$o_par" && pwd -P)" || die "cannot read the folder for --out"
 o_dir="$o_dir${o_rest:+/$o_rest}"
 case "$o_dir/" in "$sw_root"/*) ;; *) die "--out must be inside this repository ($sw_root)" ;; esac
-oabs="$o_dir/$o_base"; orel="${oabs#$sw_root/}"
+oabs="$o_dir/$o_base"; orel="${oabs#"$sw_root/"}"
 # Lower-cased too, so a case-insensitive disk (macOS) can't reach docs/logs as Docs/Logs.
-case "$(printf '%s' "$orel" | tr '[:upper:]' '[:lower:]')" in
+case "$(printf '%s' "$orel" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
   .git/*|.pipeline/*|docs/logs/*|global/skills-vendor/*|global/ai-connect/muse/*)
     die "--out may not be under ${orel%%/*}/ (protected: task logs, pipeline state, vendored or Muse files)" ;;
 esac
 mkdir -p "$o_dir" || die "cannot create the folder for --out"
-[ "$(cd "$o_dir" && pwd -P)" = "$o_dir" ] || die "--out folder changed while it was being created; run swarm again"
+[ "$(cd -- "$o_dir" && pwd -P)" = "$o_dir" ] || die "--out folder changed while it was being created; run swarm again"
 { [ -L "$oabs" ] || [ -d "$oabs" ]; } && die "--out ($out) is a symlink or a folder"
 stem="${oabs%.md}"
 dl="$(dirname "$0")/delegate"
@@ -293,11 +294,11 @@ if [ -n "$merged_rec" ] && [ -f "$sw_root/$mr_path" ] && [ ! -L "$sw_root/$mr_pa
 elif [ -e "$oabs" ] || [ -L "$oabs" ]; then
   n=2; while [ -e "$stem-v$n.md" ] || [ -L "$stem-v$n.md" ]; do n=$((n + 1)); done
   target="$stem-v$n.md"
-  echo "note: $out already exists and was not written by this swarm; merged into ${target#$sw_root/} instead"
+  echo "note: $out already exists and was not written by this swarm; merged into ${target#"$sw_root/"} instead"
 fi
 cp "$mtmp" "$target.tmp.$$" && mv "$target.tmp.$$" "$target" || { rm -f "$target.tmp.$$"; die "could not write $target"; }
-merged_rec="$(cksum < "$target" | awk '{ print $1 }') ${target#$sw_root/}"
+merged_rec="$(cksum < "$target" | awk '{ print $1 }') ${target#"$sw_root/"}"
 save_manifest
-out="${target#$sw_root/}"
+out="${target#"$sw_root/"}"
 echo "✓ swarm: $ok answers merged → $out"
 echo "READ FULL: no (the next step reads the merged file)"
