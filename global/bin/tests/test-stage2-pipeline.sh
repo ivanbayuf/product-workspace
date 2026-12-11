@@ -599,6 +599,32 @@ ck_has "delegate's kill trap also removes the gem-app lock" 'trap '"'"'kill -TER
 
 # ---------------------------------------------------------------------------
 say ""
+say "12. Final G6 pass fixes in repo_rel: physical '..', exact-case first, 40-hop cap failing closed"
+# ---------------------------------------------------------------------------
+rrel() { ( cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$1" ); }
+mkdir -p "$SB/repo/docs/a/b"; : > "$SB/repo/docs/a/flow5.md"; ln -s a/b "$SB/repo/docs/short"
+ln -s ../../ux/flow3.md "$SB/repo/docs/a/b/link5.md"
+ck "a folder symlink followed by '..' resolves physically" "docs/a/flow5.md" "$(rrel docs/short/../flow5.md)"
+ck "a symlink whose target has '..', inside a symlinked folder, resolves physically" "docs/ux/flow3.md" "$(rrel docs/short/link5.md)"
+if ln -s flow3.md "$SB/repo/docs/ux/FLOW3.md" 2>/dev/null; then
+  ck "case-sensitive disk: a case-variant symlink never replaces the exact name" "docs/ux/flow3.md" "$(rrel docs/ux/flow3.md)"
+  rm -f "$SB/repo/docs/ux/FLOW3.md"
+else
+  say "  skip case-variant symlink check: this disk is case-insensitive (runs on a case-sensitive disk)"
+fi
+mkdir -p "$SB/repo/docs/chain"; prev=../ux/flow3.md
+i=1; while [ "$i" -le 45 ]; do ln -s "$prev" "$SB/repo/docs/chain/l$i"; prev="l$i"; i=$((i + 1)); done
+ck "a 25-link chain still resolves (old cap was 20)" "docs/ux/flow3.md" "$(rrel docs/chain/l25)"
+ck "a chain longer than 40 links fails closed (unresolved marker)" "//unresolved//" "$(rrel docs/chain/l45)"
+ck "post_author reports an unresolved path as an unverified author" "unresolved-path|unverified" \
+  "$(lib_sh "$K10" 'a="$(post_author /no-such-log "$REPO_REL_UNRESOLVED")"; printf "%s|%s" "$a" "$(family "$a")"')"
+d12="$(new_case 12)"; for a in claude agy-neon codex agy-sonnet; do plan "$d12" ok "$a"; done
+run_d "$d12" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/chain/l45 --out out/c12.md; st=$?
+ck_has "delegate --review-of on an unresolvable --in says G6 is not shown" "whose model family is unverified" "$(cat "$d12/stdout")"
+rm -rf "$SB/repo/docs/chain" "$SB/repo/docs/short" "$SB/repo/docs/a"
+
+# ---------------------------------------------------------------------------
+say ""
 say "8. Bash 3.2 compatibility (static)"
 # ---------------------------------------------------------------------------
 b4="$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^)|&>>|\|&|coproc |local -n|declare -n|;;&' \

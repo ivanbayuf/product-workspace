@@ -417,7 +417,7 @@ family() {
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app)           echo gemini ;;
     luna-oc|codex)                          echo gpt ;;
-    muse-app)                              echo unverified ;;
+    muse-app|unresolved-path)              echo unverified ;;
     glm-flash|glm|codex-glm)                echo glm ;;
     ds-flash|codex-ds)                      echo deepseek ;;
     hy4-flash)                              echo hy4 ;;
@@ -1146,8 +1146,11 @@ kit_lock_release() { # <name>: removes the lock only if this process holds it
 # post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
 # The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
 # pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.
+REPO_REL_UNRESOLVED="//unresolved//"  # repo_rel's answer when a path can't be resolved with confidence
 post_author() {
   pa_l="$1"; shift
+  # A path repo_rel couldn't resolve fails closed: the author is reported as unresolved-path (family: unverified).
+  for pa_x in "$@"; do [ "$pa_x" = "$REPO_REL_UNRESOLVED" ] && { echo unresolved-path; return 0; }; done
   [ -f "$pa_l" ] || return 0
   pa_w=""; for pa_x in "$@"; do pa_w="$pa_w$pa_x
 "; done
@@ -1161,24 +1164,31 @@ repo_rel() { # <path>: the path relative to the repo root, as the round marks re
   # Resolves the whole path (folders and a final symlink) and, on a case-insensitive disk, the file name's on-disk
   # spelling, so a symlink or a case variant can't dodge the G6 author match in post_author.
   rr_top="$(repo_root 2>/dev/null)"; [ -n "$rr_top" ] || { printf '%s\n' "$1"; return 0; }
-  rr_r="$(cd -- "$rr_top" 2>/dev/null && pwd -P)"; [ -n "$rr_r" ] || { printf '%s\n' "$1"; return 0; }
+  rr_r="$(cd -P -- "$rr_top" 2>/dev/null && pwd -P)"; [ -n "$rr_r" ] || { printf '%s\n' "$1"; return 0; }
   case "$1" in /*) rr_p="$1" ;; *) rr_p="$(pwd -P)/$1" ;; esac
   rr_n=0
-  while [ -L "$rr_p" ] && [ "$rr_n" -lt 20 ]; do
-    rr_t="$(readlink "$rr_p" 2>/dev/null)" || break
+  while [ -L "$rr_p" ] && [ "$rr_n" -lt 40 ]; do
+    rr_t="$(readlink "$rr_p" 2>/dev/null)" || { printf '%s\n' "$REPO_REL_UNRESOLVED"; return 0; }
     case "$rr_t" in /*) rr_p="$rr_t" ;; *) rr_p="$(dirname -- "$rr_p")/$rr_t" ;; esac
     rr_n=$((rr_n + 1))
   done
-  rr_d="$(cd -- "$(dirname -- "$rr_p")" 2>/dev/null && pwd -P)" || { printf '%s\n' "$1"; return 0; }
+  # Fails closed: a chain still unresolved after 40 hops can't be matched, so post_author treats it as unverified.
+  [ -L "$rr_p" ] && { printf '%s\n' "$REPO_REL_UNRESOLVED"; return 0; }
+  rr_d="$(cd -P -- "$(dirname -- "$rr_p")" 2>/dev/null && pwd -P)" || { printf '%s\n' "$1"; return 0; }
   rr_b="$(basename -- "$rr_p")"
   if [ -e "$rr_d/$rr_b" ]; then
-    rr_lb="$(printf '%s' "$rr_b" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+    # An entry with the exact name wins; only without one (case-insensitive disk) is a case-folded entry used, and
+    # never a symlink, so a case-variant symlink can't replace the resolved name.
+    rr_x=0; rr_c=""
     for rr_e in "$rr_d"/* "$rr_d"/.[!.]*; do
-      [ -e "$rr_e" ] || continue
       rr_eb="${rr_e##*/}"
-      [ "$(printf '%s' "$rr_eb" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$rr_lb" ] && [ "$rr_e" -ef "$rr_d/$rr_b" ] &&
-        { rr_b="$rr_eb"; break; }
+      [ "$rr_eb" = "$rr_b" ] && { rr_x=1; break; }
+      [ -L "$rr_e" ] && continue
+      [ -z "$rr_c" ] && [ "$rr_e" -ef "$rr_d/$rr_b" ] &&
+        [ "$(printf '%s' "$rr_eb" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$rr_b" | LC_ALL=C tr '[:upper:]' '[:lower:]')" ] &&
+        rr_c="$rr_eb"
     done
+    [ "$rr_x" -eq 0 ] && [ -n "$rr_c" ] && rr_b="$rr_c"
   fi
   rr_a="$rr_d/$rr_b"
   case "$rr_a" in "$rr_r"/*) printf '%s\n' "${rr_a#"$rr_r/"}" ;; *) printf '%s\n' "$1" ;; esac
