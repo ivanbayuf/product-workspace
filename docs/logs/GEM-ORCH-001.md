@@ -191,3 +191,19 @@
 - Decided: Keep `guarded_write` disabled; review also confirmed ignored-file check, PATH symlink exclusion, nonzero process-group cleanup, no retry path, and ancestor UID checks.
 - Next: Fix the three reported blockers, commit, then request another exact-HEAD read-only G6 review.
 - Status: returned for revision
+
+## 2026-12-11 13:12 WIB · Dev · Git patch + Node · Round 6 integration
+- Read: Round 6 patch and Sol Low blockers on `feat/gem-orchestrator-controller` at `32fe7cb`.
+- Did: Replaced all 18 patch targets; 3 contained content changes; syntax, shell, whitespace checks and tests passed (13/13); committed as `1ff367ee389d9ef52ffd2599ef60b920d24fec85`.
+- Found: No validation failures; default-off write gate remained unchanged.
+- Decided: No push or main changes.
+- Next: Run the requested read-only GPT-6.2 Sol Low review against this exact HEAD.
+- Status: done
+
+## 2026-12-11 13:12 WIB · Dev review · GPT-6.2 Sol Low · Round 6 G6 review
+- Read: Controller and related Git/PATH security paths at `1ff367ee389d9ef52ffd2599ef60b920d24fec85`; reviewer confirmed clean checkout before and after.
+- Did: Completed read-only review; no code or settings changed.
+- Found: Verdict `BLOCKED`: repository-local clean filters may execute during pre-approval Git checks; `core.worktree` may redirect cleanliness checks to a different tree. Reviewer confirmed all four requested Round 6 checks.
+- Decided: Keep `guarded_write` disabled until these blockers are addressed and a fresh exact-HEAD review passes.
+- Next: Harden Git verification against repository-local clean-filter execution and `core.worktree` redirection, then rerun checks and review.
+- Status: returned for revision
