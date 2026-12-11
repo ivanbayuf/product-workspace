@@ -16,8 +16,12 @@ CRITIQUE="$WT/global/bin/critique"
 SWARM="$WT/global/bin/swarm"
 SB="$WT/.scratch/stage2-tests"
 
-cleanup() { rm -rf "$SB"; }
-trap cleanup EXIT
+HOLD_PIDS=""
+cleanup() { for hp in $HOLD_PIDS; do kill "$hp" 2>/dev/null; done; rm -rf "$SB"; }
+trap cleanup EXIT; [ -n "${KEEP_SB:-}" ] && trap - EXIT
+trap 'exit 130' INT TERM HUP
+hold_start() { sleep 300 & HOLD=$!; HOLD_PIDS="$HOLD_PIDS $HOLD"; }   # a live PID to hold a lock
+hold_stop()  { kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; }
 
 PASS=0; FAIL=0
 say()  { printf '%s\n' "$*"; }
@@ -172,10 +176,12 @@ d4b="$(new_case 4b)"
 ORCA_TELEMETRY=0 run_d "$d4b" codex "no telemetry" --out out/c4b.md --task C4B
 ck "ORCA_TELEMETRY=0 writes nothing" "no" "$([ -e "$d4b/kit/telemetry.jsonl" ] && echo yes || echo no)"
 ck "telemetry never lands in the repo" "" "$(cd "$SB/repo" && git status --porcelain --ignored 2>/dev/null | grep telemetry)"
-d4c="$(new_case 4c)"; chmod 500 "$d4c/kit" 2>/dev/null
-ORCA_TELEMETRY_FILE=/proc/nonexistent/telemetry.jsonl run_d "$d4c" codex "unwritable telemetry" --out out/c4c.md --task C4C; st=$?
-ck "an unwritable telemetry file never fails the step" 0 "$st"
-chmod 700 "$d4c/kit" 2>/dev/null
+# Only the telemetry target is unwritable (its folder is a plain file), so this holds for root too; KIT_HOME stays
+# writable for delegate's own prompt and run files.
+d4c="$(new_case 4c)"; : > "$d4c/not-a-folder"
+ORCA_TELEMETRY_FILE="$d4c/not-a-folder/telemetry.jsonl" run_d "$d4c" codex "unwritable telemetry" --out out/c4c.md --task C4C; st=$?
+ck "an unwritable telemetry file never fails the step" "0|codex" "$st|$(calls_of "$d4c")"
+ck "nothing was written for the unwritable telemetry target" "no" "$([ -e "$d4c/not-a-folder/telemetry.jsonl" ] && echo yes || echo no)"
 
 # ---------------------------------------------------------------------------
 say ""
@@ -222,6 +228,16 @@ ck_has "edit=0 metadata: gem-app refused on --edit" "gem-app can only run read-o
 d5f="$(new_case 5f)"; sed 's/^gem-app      gemini     2   high   bot      0  0 /gem-app      gemini     2   high   bot      0  1 /' "$d5b/kit/models.env" > "$d5f/kit/models.env"
 run_d "$d5f" gem-app "edit" --edit --out out/c5f.md --task C5F --no-guard --in docs/ux/in5e.md
 ck_has "a custom MODEL_META cannot give gem-app edit rights" "gem-app can only run read-only steps" "$(cat "$d5f/stderr")"
+d5g="$(new_case 5g)"; sed 's/^claude       claude     3   medium full     0  1 /claude       claude     3   medium full     0  yes /' "$d5b/kit/models.env" > "$d5g/kit/models.env"
+run_d "$d5g" claude "edit" --edit --out out/c5g.md --task C5G --no-guard; st=$?
+ck "invalid edit value: --edit refused (fails closed), no model call" "1|" "$st|$(calls_of "$d5g")"
+ck_has "invalid edit value is named" "claude has no valid edit rights in MODEL_META" "$(cat "$d5g/stderr")"
+d5h="$(new_case 5h)"; grep -v '^codex ' "$d5b/kit/models.env" > "$d5h/kit/models.env"
+run_d "$d5h" codex "edit" --edit --out out/c5h.md --task C5H --no-guard; st=$?
+ck "missing metadata row: --edit refused, no model call" "1|" "$st|$(calls_of "$d5h")"
+d5i="$(new_case 5i)"
+run_d "$d5i" claude "edit" --edit --out out/c5i.md --task C5I --no-guard; st=$?
+ck "edit=1 still edits" "0|claude" "$st|$(calls_of "$d5i")"
 
 # ---------------------------------------------------------------------------
 say ""
@@ -267,6 +283,15 @@ ck_has "round mark records the file written" "- Round: edit agy-neon -> docs/ux/
 d6i="$(new_case 6i)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6i" ok "$a"; done
 run_d "$d6i" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow.md --out out/c6i.md; st=$?
 ck "delegate --review-of with --in also matches the file's real author" "0|codex" "$st|$(calls_of "$d6i")"
+d6j="$(new_case 6j)"; for a in claude agy-neon codex; do plan "$d6j" pass "$a"; done
+crit "$d6j" docs/ux/flow.md --role dev --task S2X --review-of muse-app; st=$?
+ck "critique of a Muse-authored draft is refused for every family (no critic runs)" "1|" "$st|$(calls_of "$d6j")"
+ck_has "refusal names Muse" "Muse cannot participate in critiques" "$(cat "$d6j/out")"
+printf -- '- Round: edit muse-app -> docs/ux/flow3.md\n' >> "$SB/repo/docs/logs/S2X.md"; : > "$SB/repo/docs/ux/flow3.md"
+d6k="$(new_case 6k)"; for a in claude agy-neon codex; do plan "$d6k" pass "$a"; done
+crit "$d6k" docs/ux/flow3.md --role dev --task S2X --review-of claude; st=$?
+ck "post-fallback author muse-app: critique refused too" "1|" "$st|$(calls_of "$d6k")"
+ck_has "refusal says G6 cannot be shown" "G6 cannot be shown: the author's model family is unverified" "$(cat "$d6k/out")"
 d6f="$(new_case 6f)"; for a in hy4-flash glm-flash luna-oc agy-neon claude; do plan "$d6f" pass "$a"; done
 PROFILE=legacy crit "$d6f" docs/ux/flow.md --role ux --task S2X --review-of glm-flash; st=$?
 ck_no "legacy profile keeps its own author rule (no post-fallback note)" "last edit by" "$(cat "$d6f/out")"
@@ -330,12 +355,12 @@ ck "opted-in muse-app joins the default pair" "0|gem-app muse-app" "$st|$(srcs d
 ck "muse-app runs after the other workers, never alongside (sequential guard)" "gem-app muse-app|none" \
   "$(calls_of "$d7e")|$(cat "$d7e/calls.overlap" 2>/dev/null || echo none)"
 ck_has "sequential guard is announced" "muse-app runs alone" "$(cat "$d7e/out")"
-ck "muse lock released after the run" "no" "$([ -d "$d7e/kit/locks/muse-app" ] && echo yes || echo no)"
+ck "no Muse lock left behind" "no" "$([ -L "$d7e/kit/locks/muse-app.lock" ] && echo yes || echo no)"
 
-d7f="$(new_case 7f)"; mkdir -p "$d7f/kit/locks/muse-app"; sleep 300 & hold=$!; echo "$hold" > "$d7f/kit/locks/muse-app/pid"
+d7f="$(new_case 7f)"; mkdir -p "$d7f/kit/locks"; hold_start; ln -s "$HOLD" "$d7f/kit/locks/muse-app.lock"
 sw "$d7f" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
   "$SWB/swarm" "extract" --out docs/ux/s7f.md --task S7F --in docs/ux/notes.md; st=$?
-kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null
+hold_stop
 ck "muse-app busy elsewhere: not started, slot goes to the next candidate" "0|gem-app codex" "$st|$(srcs docs/ux/s7f.md)"
 ck_has "busy muse-app is named" "muse-app unavailable for this swarm (busy" "$(cat "$d7f/out")"
 
@@ -399,6 +424,75 @@ d7z="$(new_case 7z)"
     DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7z/calls" STUB_PLAN="$d7z/plan" PATH="$SB/bin:$PATH" \
     "$SWARM" "extract" --out docs/ux/s7z.md --task S7Z --in docs/ux/notes.md ) > "$d7z/out" 2>&1; st=$?
 ck "real delegate: default swarm (gem-app + codex) merges 2 answers" "0|gem-app codex" "$st|$(srcs docs/ux/s7z.md)"
+
+# ---------------------------------------------------------------------------
+say ""
+say "9. Muse lock (one call at a time, every caller) and swarm output safety"
+# ---------------------------------------------------------------------------
+lk() { # <kit> <snippet> [VAR=value ...]
+  k="$1"; sn="$2"; shift 2
+  env -u ORCA_KIT_HOME KIT_HOME="$k" "$@" bash -c '. "$1"; '"$sn" _ "$LIB"
+}
+K9="$SB/k9"; mkdir -p "$K9"
+ck "take a free lock" "0" "$(lk "$K9" 'kit_lock_take muse-app; echo $?' KIT_LOCK_PID=4242424)"
+ck "the lock names its holder the moment it exists (no PID-less window)" "4242424" "$(readlink "$K9/locks/muse-app.lock")"
+hold_start; rm -f "$K9/locks/muse-app.lock"; ln -s "$HOLD" "$K9/locks/muse-app.lock"
+ck "a live holder keeps it busy" "busy 1" "$(lk "$K9" 'kit_lock_busy muse-app && printf "busy "; kit_lock_take muse-app; echo $?')"
+ck "release never removes another holder's lock" "$HOLD" "$(lk "$K9" 'kit_lock_release muse-app'; readlink "$K9/locks/muse-app.lock")"
+hold_stop
+ck "a dead holder's lock is reclaimed" "0 7777777" "$(lk "$K9" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=7777777)"
+hold_start; ln -s "$HOLD" "$K9/locks/muse-app.lock.clean"; rm -f "$K9/locks/muse-app.lock"; ln -s 1 "$K9/locks/muse-app.lock.x"; rm -f "$K9/locks/muse-app.lock.x"
+ln -s 999999 "$K9/locks/muse-app.lock"
+ck "while another caller is clearing a stale lock, nobody else clears it" "1 999999" "$(lk "$K9" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=5555555)"
+hold_stop; rm -f "$K9/locks/muse-app.lock.clean"
+ck "release by the holder frees it" "free" "$(lk "$K9" 'kit_lock_take muse-app; kit_lock_release muse-app; kit_lock_busy muse-app && echo busy || echo free')"
+
+# Direct delegate muse-app (stub model): uses the same lock as swarm.
+: > "$SB/repo/docs/ux/m.md"
+d9a="$(new_case 9a)"; mkdir -p "$d9a/kit/locks"; hold_start; ln -s "$HOLD" "$d9a/kit/locks/muse-app.lock"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9a" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9b.md --task C9A ); st=$?
+hold_stop
+ck "direct delegate muse-app with the lock busy: no Muse call, fails closed (Muse never falls back)" "1|" "$st|$(calls_of "$d9a")"
+ck_has "busy Muse is named" "muse-app busy (one Muse call at a time)" "$(cat "$d9a/stdout")"
+d9c="$(new_case 9c)"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9c" muse-app "summarise" --in docs/ux/m.md --out out/c9c.md --task C9C ); st=$?
+ck "free lock: muse-app runs and the lock is released afterwards" "0|muse-app|no" "$st|$(calls_of "$d9c")|$([ -L "$d9c/kit/locks/muse-app.lock" ] && echo yes || echo no)"
+d9d="$(new_case 9d)"; plan "$d9d" "$Q429" codex
+cat > "$d9d/stub2.sh" <<EOS2
+#!/usr/bin/env bash
+[ "\$1" = muse-app ] && readlink "$d9d/kit/locks/muse-app.lock" > "$d9d/held"
+exec bash "$STUB" "\$@"
+EOS2
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1
+  cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d9d/kit" DELEGATE_TEST_RUN="$d9d/stub2.sh" \
+    DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d9d/calls" STUB_PLAN="$d9d/plan" PATH="$SB/bin:$PATH" \
+    "$DELEGATE" muse-app "summarise" --in docs/ux/m.md --out out/c9d.md --task C9D ) > "$d9d/stdout" 2>&1
+ck "the lock is held while Muse runs" "yes" "$([ -s "$d9d/held" ] && echo yes || echo no)"
+
+# Swarm --out guard and write-only-on-success.
+d9e="$(new_case 9e)"
+for bad in "docs/logs/x.md" "../escape.md" "/tmp/stage2-outside.md" ".git/x.md" "docs/ux/not-md.txt"; do
+  sw "$d9e" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S9E; st=$?
+  ck "swarm refuses --out $bad before any worker runs" "1|" "$st|$(calls_of "$d9e")"
+done
+ln -s ../../README.md "$SB/repo/docs/ux/link.md"
+sw "$d9e" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/link.md --task S9E; st=$?
+ck "swarm refuses a symlinked --out" "1|" "$st|$(calls_of "$d9e")"
+ck "the symlink target was not touched" "init" "$(cat "$SB/repo/README.md")"
+printf 'keep me\n' > "$SB/repo/docs/ux/s9f.md"
+d9f="$(new_case 9f)"; plan "$d9f" fail claude
+sw "$d9f" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9f.md --task S9F; st=$?
+ck "failed swarm leaves an existing --out untouched" "1|keep me" "$st|$(cat "$SB/repo/docs/ux/s9f.md")"
+ck_has "failure says the file was not changed" "docs/ux/s9f.md was not changed" "$(cat "$d9f/out")"
+rm -f "$d9f/plan/claude"
+sw "$d9f" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9f.md --task S9F; st=$?
+ck "a file the swarm did not write is never replaced; the merge goes to -v2" "0|keep me|codex claude" "$st|$(cat "$SB/repo/docs/ux/s9f.md")|$(srcs docs/ux/s9f-v2.md)"
+: > "$d9f/calls"
+sw "$d9f" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9f.md --task S9F --fresh; st=$?
+ck "a later run updates its own -v2 file, not a new copy" "0|no" "$st|$([ -e "$SB/repo/docs/ux/s9f-v3.md" ] && echo yes || echo no)"
+d9g="$(new_case 9g)"; for a in codex claude; do plan "$d9g" fail "$a"; done
+sw "$d9g" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s9g.md --task S9G; st=$?
+ck "failed swarm with no earlier file creates none" "1|no" "$st|$([ -e "$SB/repo/docs/ux/s9g.md" ] && echo yes || echo no)"
 
 # ---------------------------------------------------------------------------
 say ""

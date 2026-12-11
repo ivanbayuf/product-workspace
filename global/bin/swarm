@@ -17,8 +17,8 @@
 # Resume (slot-preserving): each slot's result is noted in $KIT_HOME/swarm/ (runtime state, not the repo).
 # Rerunning the same command (same instructions, workers, inputs and --out) keeps the slots that already succeeded
 # and runs only the missing or failed ones; the merged file is rebuilt with every successful slot. --fresh starts over.
-# muse-app (personal, non-commercial scope) never runs in parallel: its slot runs alone after the others, one Muse
-# call at a time across swarms ($KIT_HOME/locks/muse-app).
+# muse-app (personal, non-commercial scope) never runs in parallel: its slot runs alone after the others, and
+# delegate holds the one-Muse-call-at-a-time lock ($KIT_HOME/locks/muse-app.lock) for every caller.
 # The step fails (exit 1) if fewer than --min (default 2, capped at the worker count, so a one-alias list can pass)
 # succeed.
 # Prints one ✓/✗ line per worker plus each worker's summary block (see delegate), then the merged path.
@@ -75,13 +75,8 @@ for a in ${SWARM_PREFERENCE:-gem-app muse-app codex} $(resolve_chain cheap read 
 done
 
 # Pre-call eligibility: profile, kill switch, shared pool, CLI (alias_available), plus each route's own needs.
-muse_lock_dir="$KIT_HOME/locks/muse-app"
-muse_busy() {
-  [ -d "$muse_lock_dir" ] || return 1
-  mb_pid="$(cat "$muse_lock_dir/pid" 2>/dev/null)"
-  [ -n "$mb_pid" ] && kill -0 "$mb_pid" 2>/dev/null && return 0
-  rm -rf "$muse_lock_dir"; return 1
-}
+# muse-app's one-call-at-a-time lock is taken by delegate itself (kit_lock_take in the lib), for every caller.
+muse_busy() { kit_lock_busy muse-app; }
 sw_eligible() { # <alias>; sets SW_WHY when not eligible
   SW_WHY=""
   SW_WHY="$(alias_available "$1" --reason)" && SW_WHY="" || return 1
@@ -106,10 +101,26 @@ EOF_SW_IN
   return 0
 }
 
-stem="${out%.md}"; mkdir -p "$(dirname "$out")"
+# --out guard (Stage 2): the merged file must be a new or swarm-owned .md inside this repo, never a symlink, the task
+# log, or a protected area. It is written only after enough workers succeed (see the end).
+case "$out" in *.md) ;; *) die "--out must be a .md file" ;; esac
+case "/$out/" in */../*) die "--out may not contain '..'" ;; esac
+sw_root="$(cd "$(repo_root)" && pwd -P)"
+case "$out" in /*) oabs="$out" ;; *) oabs="$(pwd -P)/$out" ;; esac
+case "$oabs" in "$sw_root"/*) ;; *) die "--out must be inside this repository ($sw_root)" ;; esac
+mkdir -p "$(dirname "$oabs")" || die "cannot create the folder for --out"
+o_dir="$(cd "$(dirname "$oabs")" && pwd -P)"
+case "$o_dir/" in "$sw_root"/*) ;; *) die "--out folder resolves outside this repository" ;; esac
+oabs="$o_dir/$(basename "$oabs")"; orel="${oabs#$sw_root/}"
+{ [ -L "$oabs" ] || [ -d "$oabs" ]; } && die "--out ($out) is a symlink or a folder"
+case "$orel" in
+  .git/*|.pipeline/*|docs/logs/*|global/skills-vendor/*|global/ai-connect/muse/*)
+    die "--out may not be under ${orel%%/*}/ (protected: task logs, pipeline state, vendored or Muse files)" ;;
+esac
+stem="${oabs%.md}"
 dl="$(dirname "$0")/delegate"
-tmpd="$(mktemp -d)"; muse_mine=0
-trap 'rm -rf "$tmpd"; [ "$muse_mine" -eq 1 ] && rm -rf "$muse_lock_dir"' EXIT
+tmpd="$(mktemp -d)"
+trap 'rm -rf "$tmpd"' EXIT
 
 # Slot manifest (resume). Fingerprint: instructions, worker spec, role, task, and each --in file's path + checksum.
 sw_fp="$( {
@@ -125,6 +136,8 @@ man_dir="$KIT_HOME/swarm"; man="$man_dir/$sw_key.slots"; mkdir -p "$man_dir"
 slot_alias=(); slot_state=(); slot_file=()
 j=0; while [ "$j" -lt "$workers" ]; do slot_alias[$j]=""; slot_state[$j]=todo; slot_file[$j]=""; j=$((j + 1)); done
 kept=0
+# merged_rec: "<cksum> <repo path>" of the merged file this swarm last wrote (kept across inputs and --fresh).
+merged_rec="$(sed -n 's/^merged //p' "$man" 2>/dev/null | head -n1)"
 if [ "$fresh" -eq 0 ] && [ -f "$man" ] && [ "$(sed -n 's/^fp //p' "$man" | head -n1)" = "$sw_fp" ]; then
   while read -r k si sa ss sf; do
     [ "$k" = slot ] || continue
@@ -138,6 +151,7 @@ if [ "$fresh" -eq 0 ] && [ -f "$man" ] && [ "$(sed -n 's/^fp //p' "$man" | head 
 fi
 save_manifest() {
   { printf 'fp %s\n' "$sw_fp"
+    [ -n "$merged_rec" ] && printf 'merged %s\n' "$merged_rec"
     sm=0; while [ "$sm" -lt "$workers" ]; do
       printf 'slot %s %s %s %s\n' "$sm" "${slot_alias[$sm]:--}" "${slot_state[$sm]}" "${slot_file[$sm]:--}"; sm=$((sm + 1)); done
   } > "$man.tmp.$$" && mv "$man.tmp.$$" "$man"
@@ -228,17 +242,12 @@ while :; do
   wait
   for j in $pending; do collect_slot "$j"; done
   # muse-app: alone, after the parallel batch, one Muse call at a time.
+  # The parallel batch has finished (wait above), so nothing else of this swarm runs beside it; delegate's own
+  # muse-app lock keeps other swarms and direct delegate calls out (a busy Muse fails the slot, which is replaced).
   if [ -n "$muse_slot" ]; then
-    mkdir -p "$KIT_HOME/locks"
-    if mkdir "$muse_lock_dir" 2>/dev/null; then
-      echo $$ > "$muse_lock_dir/pid"; muse_mine=1
-      echo "note: muse-app runs alone, after the other workers (sequential guard)"
-      run_slot "$muse_slot" muse-app
-      rm -rf "$muse_lock_dir"; muse_mine=0
-      collect_slot "$muse_slot"
-    else
-      echo "✗ muse-app: busy (one Muse call at a time)"; slot_state[$muse_slot]=failed
-    fi
+    echo "note: muse-app runs alone, after the other workers (sequential guard)"
+    run_slot "$muse_slot" muse-app
+    collect_slot "$muse_slot"
   fi
   save_manifest
   [ "$replace" -eq 1 ] || break
@@ -246,8 +255,9 @@ while :; do
 done
 j=0; while [ "$j" -lt "$workers" ]; do [ "${slot_state[$j]}" = gave_up ] && slot_state[$j]=failed; j=$((j + 1)); done
 
-# Rebuild the merged file from every successful slot (kept ones included), in slot order.
-ok=0; names=""; mtmp="$out.tmp.$$"; : > "$mtmp"
+# Rebuild the merged file from every successful slot (kept ones included), in slot order. It replaces nothing
+# unless enough workers succeeded, and it never replaces a file this swarm did not write.
+ok=0; names=""; mtmp="$tmpd/merged.md"; : > "$mtmp"
 j=0
 while [ "$j" -lt "$workers" ]; do
   if [ "${slot_state[$j]}" = ok ] && [ -f "${slot_file[$j]}" ]; then
@@ -256,14 +266,27 @@ while [ "$j" -lt "$workers" ]; do
   fi
   j=$((j + 1))
 done
-mv "$mtmp" "$out"
-save_manifest
 telemetry_record ts="$(iso_utc "$(now_epoch)")" tool=swarm task="$id" role="$role" mode="$mode_sw" workers_n="$workers" \
   ok_n="$ok" kept_n="$kept" replaced_n="$replaced" aliases="$(echo $names)" latency_secs_n="$(( $(date +%s) - sw_t0 ))" \
   status="$( [ "$ok" -ge "$min" ] && echo done || echo failed )" quota_status=unknown
 if [ "$ok" -lt "$min" ]; then
-  echo "✗ swarm: only $ok of $workers succeeded (need $min). Rerun the same command to retry only the missing slots."
+  save_manifest
+  echo "✗ swarm: only $ok of $workers succeeded (need $min); $out was not changed. Rerun the same command to retry only the missing slots."
   exit 1
 fi
+target="$oabs"
+mr_sum="${merged_rec%% *}"; mr_path="${merged_rec#* }"
+if [ -n "$merged_rec" ] && [ -f "$sw_root/$mr_path" ] && [ ! -L "$sw_root/$mr_path" ] &&
+   [ "$(cksum < "$sw_root/$mr_path" | awk '{ print $1 }')" = "$mr_sum" ]; then
+  target="$sw_root/$mr_path"            # our own earlier merged file: update it in place
+elif [ -e "$oabs" ] || [ -L "$oabs" ]; then
+  n=2; while [ -e "$stem-v$n.md" ] || [ -L "$stem-v$n.md" ]; do n=$((n + 1)); done
+  target="$stem-v$n.md"
+  echo "note: $out already exists and was not written by this swarm; merged into ${target#$sw_root/} instead"
+fi
+cp "$mtmp" "$target.tmp.$$" && mv "$target.tmp.$$" "$target" || { rm -f "$target.tmp.$$"; die "could not write $target"; }
+merged_rec="$(cksum < "$target" | awk '{ print $1 }') ${target#$sw_root/}"
+save_manifest
+out="${target#$sw_root/}"
 echo "✓ swarm: $ok answers merged → $out"
 echo "READ FULL: no (the next step reads the merged file)"

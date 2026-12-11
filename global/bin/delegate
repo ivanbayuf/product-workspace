@@ -222,12 +222,17 @@ if [ "$mode" = edit ]; then
   for mchk in $a $fbl; do
     mc_e="$(model_meta "$mchk" edit 2>/dev/null)"
     case "$mchk" in gem-app|muse-app) mc_e=0 ;; esac
+    # Fails closed: only edit=1 (or star on a ★ step) allows --edit; a missing or unknown value refuses.
     case "$mc_e" in
+      1) ;;
+      star)
+        [ "$star" -eq 1 ] || die "$mchk may --edit only on ★ steps (pass --star)" ;;
       0)
         [ "$controlled_edit" -eq 1 ] && continue
         die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
-      star)
-        [ "$star" -eq 1 ] || die "$mchk may --edit only on ★ steps (pass --star)" ;;
+      *)
+        [ "$controlled_edit" -eq 1 ] && continue
+        die "$mchk has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" ;;
     esac
   done
 fi
@@ -689,7 +694,7 @@ fi
 
 # gem-app (PIPE-074, PIPE-079): one call at a time; Google's own quota is the only volume limit.
 # Refusals are class "skip": no retry, the next model runs at once.
-gem_lock=""
+gem_lock=""; muse_lock=0
 gem_skip() { A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model gem-app)"; A_ERR=""; A_FAIL="$1"; A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; }
 gem_guard() {
   mkdir -p "$KIT_HOME/locks"
@@ -725,6 +730,12 @@ attempt_run() {
   fi
   # After the budget check, so a step out of time never uses up a gem-app call or its pacing slot.
   if [ "$ar_alias" = gem-app ]; then gem_guard || return 0; fi
+  # muse-app: one Muse call at a time across every caller (direct delegate and swarm alike), Stage 2.
+  if [ "$ar_alias" = muse-app ]; then
+    if kit_lock_take muse-app; then muse_lock=1
+    else A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model muse-app)"; A_ERR=""; A_FAIL="muse-app busy (one Muse call at a time)"
+      A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return 0; fi
+  fi
   # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
   ar_lim=$ar_left
   if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
@@ -744,10 +755,11 @@ attempt_run() {
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
   ( cd "$root" && run_limited "$ar_lim" "$ar_cmd" "$ar_watch" ) 2>"$ar_errlog" &
   ar_pid=$!
-  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
+  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ "$muse_lock" -eq 1 ] && kit_lock_release muse-app; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
   wait "$ar_pid"; A_ST=$?
   trap - TERM INT HUP
   [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
+  [ "$muse_lock" -eq 1 ] && { kit_lock_release muse-app; muse_lock=0; }
   A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
   case "$ar_alias" in
@@ -1082,7 +1094,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && [ -z "$review_of" ] && round_mark "$log" "$m" "$rel"
+      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$m" "$rel"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"

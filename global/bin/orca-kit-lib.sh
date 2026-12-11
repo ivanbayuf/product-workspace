@@ -1105,6 +1105,39 @@ round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really
   if [ -n "${3:-}" ]; then printf -- "- Round: edit %s -> %s\n" "$2" "$3" >> "$1"
   else printf -- "- Round: edit %s\n" "$2" >> "$1"; fi
 }
+# One-at-a-time locks shared by every tool (Stage 2; used for muse-app). The lock is a symlink whose target is the
+# holder's PID, so taking it and naming the holder is one atomic step (no window with a lock but no PID). A lock whose
+# holder is gone is cleared only under a second ".clean" lock, and re-checked there, so two callers can never remove
+# each other's fresh lock. A reused PID keeps a lock busy until that process ends (fails safe: busy, never overlap).
+pid_alive() { [ -n "$1" ] && { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }; }
+kit_lock_path() { printf '%s/locks/%s.lock\n' "$KIT_HOME" "$1"; }
+kit_lock_busy() { # <name>: 0 when another live process holds it
+  kb_l="$(kit_lock_path "$1")"; kb_p="$(readlink "$kb_l" 2>/dev/null)"
+  [ -n "$kb_p" ] && [ "$kb_p" != "${KIT_LOCK_PID:-$$}" ] && pid_alive "$kb_p"
+}
+kit_lock_take() { # <name>: 0 when this process now holds the lock (or already did)
+  kt_me="${KIT_LOCK_PID:-$$}"; kt_l="$(kit_lock_path "$1")"
+  mkdir -p "$KIT_HOME/locks" 2>/dev/null || return 1
+  ln -s "$kt_me" "$kt_l" 2>/dev/null && return 0
+  kt_p="$(readlink "$kt_l" 2>/dev/null)"
+  [ "$kt_p" = "$kt_me" ] && return 0
+  pid_alive "$kt_p" && return 1
+  kt_g="$kt_l.clean"
+  if ! ln -s "$kt_me" "$kt_g" 2>/dev/null; then
+    pid_alive "$(readlink "$kt_g" 2>/dev/null)" && return 1
+    rm -f "$kt_g"; ln -s "$kt_me" "$kt_g" 2>/dev/null || return 1
+  fi
+  kt_p="$(readlink "$kt_l" 2>/dev/null)"
+  [ -n "$kt_p" ] && ! pid_alive "$kt_p" && rm -f "$kt_l"
+  ln -s "$kt_me" "$kt_l" 2>/dev/null; kt_rc=$?
+  rm -f "$kt_g"
+  return $kt_rc
+}
+kit_lock_release() { # <name>: removes the lock only if this process holds it
+  kr_l="$(kit_lock_path "$1")"
+  [ "$(readlink "$kr_l" 2>/dev/null)" = "${KIT_LOCK_PID:-$$}" ] && rm -f "$kr_l"
+  return 0
+}
 # post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
 # The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
 # pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.
