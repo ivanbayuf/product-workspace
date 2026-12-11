@@ -202,6 +202,7 @@ pool_key() {
   case "$1" in
     agy|agy-med|agy-neon) echo "agy-gemini" ;;
     agy-sonnet|agy-opus)             echo "agy-claude" ;;
+    gem-app-hydrogen)                 echo "gem-app" ;;
     *)                               echo "$1" ;;
   esac
 }
@@ -231,12 +232,12 @@ block_clear() {
 }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app muse-app"
+ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app gem-app-hydrogen muse-app"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 profile_allows_alias() {
   [ "$MODEL_PROFILE" = legacy ] && return 0
-  case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app|muse-app) return 0 ;; esac
+  case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app|gem-app-hydrogen|muse-app) return 0 ;; esac
   return 1
 }
 
@@ -244,7 +245,7 @@ profile_allows_alias() {
 family() {
   case "$1" in
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
-    agy|agy-med|agy-neon|gem-app)           echo gemini ;;
+    agy|agy-med|agy-neon|gem-app|gem-app-hydrogen) echo gemini ;;
     luna-oc|codex)                          echo gpt ;;
     muse-app)                              echo unverified ;;
     glm-flash|glm|codex-glm)                echo glm ;;
@@ -303,6 +304,7 @@ alias_model() {
     agy-opus)    echo "antigravity (${M_AGY_OPUS:-claude-opus-5-5-medium})" ;;
     muse-app)    echo "Muse consumer (model and quota unverified)" ;;
     gem-app)     echo "gemini app (${M_GEM_APP:-gemini-neon}, bot account)" ;;
+    gem-app-hydrogen) echo "gemini app (${M_GEM_APP_HYDROGEN:-gemini-hydrogen}, same bot account)" ;;
     *)           echo "$1" ;;
   esac
 }
@@ -769,7 +771,9 @@ EOF_INS
     muse-app)
       echo "'$(sq "$KIT_LIB_DIR/muse-app")' --pipeline-output < '$q_pf' > '$q_out'"
       ;;
-    gem-app)
+    gem-app|gem-app-hydrogen)
+      gmodel="${M_GEM_APP:-gemini-neon}"
+      [ "$a" != gem-app-hydrogen ] || gmodel="${M_GEM_APP_HYDROGEN:-gemini-hydrogen}"
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
@@ -802,7 +806,7 @@ $gx
 EOF_GEM
       # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
       # Strip Gemini's [span_N](start_span) citation markers from the answer.
-      echo "gemini-app ask -m ${M_GEM_APP:-gemini-neon} --no-stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out' && sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      echo "gemini-app ask -m $gmodel --no-stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out' && sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     luna-oc|ds-flash|hy4-flash|glm-flash|glm)
       case "$a" in
         luna-oc)   oc_m="$M_LUNA" ;;

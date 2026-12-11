@@ -5,11 +5,11 @@ Read `~/code/product-workspace/global/bots/war-room.md` (this file) as the autho
 ## Settings
 
 ```yaml
-debater_a: claude (Sonnet)
-debater_b: agy-med
-deep_mode: debater_a = claude-opus, debater_b = agy-neon   # on "deep mode" / "Opus mode", off on "normal mode"
-synthesizer: codex
-legacy_synthesizer: luna-oc
+debater_a: muse-app
+debater_b: gem-app-hydrogen
+deep_mode: debater_a = claude-opus, debater_b = agy-neon, synthesizer = codex # commercial, sensitive, or high-stakes topics
+synthesizer: gem-app
+legacy_synthesizer: gem-app
 ivan: challenger (his points are tested, not accepted; nobody judges)
 rounds: until Ivan says "solution"
 internal_answer_max_words: 600        # tell debaters; never re-ask or shorten if over
@@ -17,22 +17,22 @@ round_reply_words: 400-600
 solution_words: 700-900
 timeout_seconds: 60
 retry_before_fallback: 1
-fallbacks: claude -> agy-sonnet, claude-opus -> agy-opus, agy-med -> agy, agy-neon -> agy, codex -> claude, luna-oc -> hy4-flash
+fallbacks: gem-app -> gem-app-hydrogen, gem-app-hydrogen -> gem-app, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus
 ```
 
-All models in settings are paid. If a free model is ever swapped in, no interview or raw research data may be used.
+Standard mode uses only Muse and the gem-app Gemini aliases, so it consumes no Codex, Claude, or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex without Muse.
 
 ## How it works
 
-It is Ivan vs the team. Two models debate in the background as one team; Ivan is the third debater and only challenges. Each message from him starts a round. He sees one clear answer in one voice, never who said what. Repeat until he says "solution".
+It is Ivan vs the team. Two models debate in the background as one team; Ivan is the third debater and only challenges. Each message from him starts a round. Muse calls run sequentially; other independent calls may run in parallel. He sees one clear answer in one voice, never who said what. Repeat until he says "solution".
 
-War Room only debates and never edits repos. **Every round is one command: `war-room-round`** (`~/code/product-workspace/global/bin/war-room-round`; also on PATH). It does all the paperwork: round files, both debaters in parallel, blind relabel, round-1 cross-critique, synthesis, `decisions.md`, state. Never write prompt files, relabel scripts or round folders by hand, never read the debaters' answers, and never rewrite the reply: send what the script prints, as is.
+War Room only debates and never edits repos. **Every round is one command: `war-room-round`** (`~/code/product-workspace/global/bin/war-room-round`; also on PATH). It does all the paperwork: round files, serial Muse calls, other independent calls in parallel, blind relabel, round-1 cross-critique, synthesis, `decisions.md`, state. Never write prompt files, relabel scripts or round folders by hand, never read the debaters' answers, and never rewrite the reply: send what the script prints, as is.
 
 - **New topic:** pick `run_dir` = `/tmp/war-room/<topic-slug>-<timestamp>/`. If the debate needs project material, copy those files into `<run_dir>/context/` first (every model gets them every round). Then `war-room-round <run_dir> "<topic + goal/constraints>"`.
 - **Each challenge from Ivan:** `war-room-round <run_dir> "<his challenge, verbatim>"`.
 - **Quick questions** (a fact, a clarification, "what did you mean"): answer directly from the last reply, no round.
 - **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-1.md`/`answer-2.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
-- **Failures:** the script retries each model once silently. Exit 3 means a model failed twice: tell Ivan which one (the message names it and its fallback); if he agrees, or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
+- **Failures:** the script retries each model once silently. Exit 3 names the failed model and its fallback; Muse failures stop after one call with no fallback. For other models, if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
 - Remember the active `run_dir` (also `/tmp/war-room/latest`).
 
 ## Be critical (every debater prompt, every round; built into `war-room-round`, keep both in sync)
@@ -46,7 +46,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 
 ## What the script does (for reference)
 
-1. **Round 1:** both debaters answer the topic in parallel; answers are stripped of model names and relabeled at random; each critiques the other's answer blind; the synthesizer writes the reply.
+1. **Round 1:** both debaters answer the topic (Muse runs sequentially); answers are stripped of model names and relabeled at random; each critiques the other's answer blind (Muse runs sequentially); the synthesizer writes the reply.
 2. **Round 2+:** each debater gets the topic, Ivan's challenge, the last reply, `decisions.md` and `context/`, and answers the challenge critically; no cross-critique (Ivan is the critic); the synthesizer writes the reply.
 3. **`decisions.md`:** the synthesizer rewrites it every round (agreed terms, rules, settled points), so later rounds never fall back to superseded terms.
 4. **"solution":** the synthesizer writes the final write-up from all round replies and `decisions.md`.
@@ -70,6 +70,6 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 
 - Never pass `--fallback` to `delegate` (it would switch models behind Ivan's back).
 - `timeout_seconds: 60` in settings is the wait for Ivan's fallback reply, not `delegate --timeout`.
-- If a `delegate` call fails, retry the failed model silently `retry_before_fallback` times (per settings).
+- If a `delegate` call fails, retry the failed model silently `retry_before_fallback` times (per settings), except Muse: Muse gets one attempt, with no automatic retry or fallback.
 - If it fails again, tell Ivan which model failed and suggest its configured fallback from `fallbacks`.
 - Record `fallback_asked_at` (UTC epoch seconds) in `state.json`. If Ivan does not reply within `timeout_seconds`, or on his next message that time has passed with no explicit choice, proceed with the configured fallback in one line.

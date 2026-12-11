@@ -39,12 +39,12 @@ def settings():
             k, v = line.split(":", 1)
             s[k.strip()] = v.strip()
     first = lambda v: v.split()[0]
-    deep = dict(re.findall(r"(debater_[ab])\s*=\s*([\w-]+)", s.get("deep_mode", "")))
+    deep = dict(re.findall(r"(debater_[ab]|synthesizer)\s*=\s*([\w-]+)", s.get("deep_mode", "")))
     fb = dict(re.findall(r"([\w-]+)\s*->\s*([\w-]+)", s.get("fallbacks", "")))
     return {
         "a": first(s["debater_a"]), "b": first(s["debater_b"]), "synth": first(s["synthesizer"]),
         "legacy_synth": first(s.get("legacy_synthesizer", s["synthesizer"])),
-        "deep_a": deep.get("debater_a"), "deep_b": deep.get("debater_b"),
+        "deep_a": deep.get("debater_a"), "deep_b": deep.get("debater_b"), "deep_synth": deep.get("synthesizer"),
         "max_words": s.get("internal_answer_max_words", "600"),
         "reply_words": s.get("round_reply_words", "400-600"),
         "solution_words": s.get("solution_words", "700-900"),
@@ -93,18 +93,25 @@ def delegate(run_dir, alias, instr, ins, out, task):
     cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline"]
     for f in ins:
         cmd += ["--in", str(f)]
-    r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    env = None
+    if alias == "muse-app":
+        env = os.environ.copy()
+        env.update(MUSE_APP_ENABLED="1", MUSE_USAGE_SCOPE="personal", MUSE_NO_THIRD_PARTY_DATA="1")
+    r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
     ok = r.returncode == 0 and Path(out).exists() and Path(out).stat().st_size > 0
     return ok, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
 
 
 def run_model(run_dir, alias, instr, ins, out, task, fb):
-    for attempt in (1, 2):  # one silent retry
+    attempts = (1,) if alias == "muse-app" else (1, 2)
+    for attempt in attempts:
         if Path(out).exists():
             Path(out).unlink()
         ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}")
         if ok:
             return
+    if alias == "muse-app":
+        die(f"muse-app failed ({why[0]}). Stopped without automatic retry or fallback.", 3)
     die(f"{alias} failed twice ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
         f"Ask Ivan, then rerun with the matching --a/--b/--synth <fallback>.", 3)
 
@@ -114,6 +121,10 @@ def strip(text):
 
 
 def parallel(jobs):
+    if any(len(job) > 2 and job[2] == "muse-app" for job in jobs):
+        for fn, *args in jobs:
+            fn(*args)
+        return
     with ThreadPoolExecutor(len(jobs)) as ex:
         for f in [ex.submit(*j) for j in jobs]:
             f.result()
@@ -152,7 +163,7 @@ def main(argv):
     fb = cfg["fallbacks"]
     a = over.get("a") or (cfg["deep_a"] if flags["--deep"] else cfg["a"])
     b = over.get("b") or (cfg["deep_b"] if flags["--deep"] else cfg["b"])
-    synth = over.get("synth") or (cfg["legacy_synth"] if pipeline_profile() == "legacy" else cfg["synth"])
+    synth = over.get("synth") or (cfg["deep_synth"] if flags["--deep"] else (cfg["legacy_synth"] if pipeline_profile() == "legacy" else cfg["synth"]))
 
     # Scratch git repo so delegate logs stay here, never in a real repo.
     run_dir.mkdir(parents=True, exist_ok=True)
