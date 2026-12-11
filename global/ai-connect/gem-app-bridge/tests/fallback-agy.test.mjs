@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { createGemBridgeServer } from '../server.mjs';
+import { test } from 'node:test';
+import { runFallbackWithAdapters } from '../fallback.mjs';
+
+const tools = [{
+  type: 'function',
+  function: {
+    name: 'bash',
+    description: 'Run a shell command on the local machine.',
+    parameters: {
+      type: 'object',
+      properties: { command: { type: 'string' } },
+      required: ['command'],
+    },
+  },
+}];
+for (let index = 1; index < 47; index += 1) {
+  tools.push({
+    type: 'function',
+    function: {
+      name: `helper_${index}`,
+      description: 'Helper operation.',
+      parameters: {
+        type: 'object',
+        properties: { value: { type: 'string' } },
+        required: ['value'],
+      },
+    },
+  });
+}
+
+test('routes to agy and preserves valid tool calls after Codex fails', async () => {
+  let codexCalls = 0;
+  let agyCalls = 0;
+  let codexTimeoutMs = 0;
+  let agyTimeoutMs = 0;
+  const validCompletion = {
+    id: 'chatcmpl-test',
+    object: 'chat.completion',
+    created: 0,
+    model: 'gemini-4-hydrogen-high',
+    choices: [{
+      index: 0,
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'call-test',
+          type: 'function',
+          function: { name: 'bash', arguments: JSON.stringify({ command: 'ls -la ~/.orca/gem-app-bridge/' }) },
+        }],
+      },
+      finish_reason: 'tool_calls',
+    }],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
+  const result = await runFallbackWithAdapters({
+    model: 'gemini-hydrogen',
+    messages: [{ role: 'user', content: 'List the bridge directory.' }],
+    tools,
+    tool_choice: 'required',
+    stream: false,
+  }, {
+    timeoutMs: 1_000,
+    codex: async (_body, timeoutMs) => {
+      codexCalls += 1;
+      codexTimeoutMs = timeoutMs;
+      await new Promise((resolve) => setTimeout(resolve, timeoutMs));
+      throw new Error('forced Codex failure');
+    },
+    agy: async (_body, timeoutMs) => { agyCalls += 1; agyTimeoutMs = timeoutMs; return validCompletion; },
+  });
+
+  assert.equal(codexCalls, 1, 'Codex must be attempted once');
+  assert.equal(agyCalls, 1, 'agy must run after Codex fails');
+  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 550, 'Codex must receive only its bounded timeout share');
+  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 550, 'agy must retain a timeout budget');
+  assert.equal(result.mode, 'fallback_agy');
+  const choice = result.completion?.choices?.[0];
+  assert.equal(choice?.finish_reason, 'tool_calls');
+  const call = choice?.message?.tool_calls?.[0];
+  assert.equal(call?.function?.name, 'bash');
+  const args = JSON.parse(call.function.arguments);
+  assert.ok(/\bls\b/.test(args.command) && args.command.includes('.orca/gem-app-bridge'));
+});
+
+
+
+const apiKey = 'test-only-key-123456';
+const completion = { choices: [{ message: { role: 'assistant', content: 'fallback response' }, finish_reason: 'stop' }] };
+
+async function requestBridge({ answer, stream = false, model = 'gemini-hydrogen', enabled = true, failFallback = false, failUpstream = false }) {
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({ apiKey, models: ['gemini-hydrogen', 'gemini-neon'],
+    askFn: async () => { if (failUpstream) throw new Error('upstream failure'); return answer; },
+    fallbackFn: async () => { fallbackCalls++; if (failFallback) throw new Error('fallback failure'); return { mode: 'fallback_codex', completion }; },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'test' }], ...(enabled ? { tools: [tools[0]] } : {}), stream }),
+    });
+    return { status: response.status, type: response.headers.get('content-type'), text: await response.text(), fallbackCalls };
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+}
+
+for (const stream of [false, true]) {
+  test(`refusal and malformed calls fall back in ${stream ? 'stream' : 'JSON'} mode`, async () => {
+    for (const answer of ["I cannot execute shell commands", '<tool_calls>broken</tool_calls>', '[{"name":"unknown","arguments":{}}]']) {
+      const result = await requestBridge({ answer, stream });
+      assert.equal(result.status, 200);
+      assert.equal(result.fallbackCalls, 1);
+      if (stream) {
+        assert.match(result.type, /text\/event-stream/);
+        const events = result.text.trim().split('\n\n');
+        assert.equal(events.pop(), 'data: [DONE]');
+        const chunks = events.map((event) => JSON.parse(event.slice(6)));
+        assert.ok(chunks.some((chunk) => chunk.choices[0].delta.content === 'fallback response'));
+      } else assert.equal(JSON.parse(result.text).choices[0].message.content, 'fallback response');
+    }
+  });
+  test(`errors return 502 in ${stream ? 'stream' : 'JSON'} mode`, async () => {
+    for (const options of [{ failUpstream: true }, { answer: 'I cannot execute shell commands', failFallback: true }]) {
+      const result = await requestBridge({ stream, ...options });
+      assert.equal(result.status, 502);
+      assert.match(result.type, /application\/json/);
+      assert.ok(JSON.parse(result.text).error);
+    }
+  });
+  test(`other requests do not fall back in ${stream ? 'stream' : 'JSON'} mode`, async () => {
+    for (const options of [{ enabled: false }, { answer: 'ordinary answer' }, { model: 'gemini-neon', answer: 'I cannot execute shell commands' }]) {
+      const result = await requestBridge({ answer: 'I cannot execute shell commands', stream, ...options });
+      assert.equal(result.fallbackCalls, 0);
+      assert.equal(result.status, options.model ? 502 : 200);
+    }
+  });
+}
