@@ -322,3 +322,19 @@
 - Next: dev owner reviews /tmp/MUSE-GADGET-BRIDGE-001-hermes-pull-analysis.md and continues the pipeline
 - Status: done
 - Round: edit gem-app
+
+## 2026-12-11 08:39 · dev (delegated) · Muse consumer (model and quota unverified) · Create a 7-evening plan to build a personal reading habit, with 15-minute sessions, a catch-up option, and one reflectio...
+- Read: see task log
+- Did: wrote → /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/orca-muse-reading-29foznq_/plan.md (543 bytes, 12s)
+- Found: 7-Evening Reading Habit
+- Decided: —
+- Next: dev owner reviews /var/folders/xr/4spc83px3xnbv69frs6wx0h00000gn/T/orca-muse-reading-29foznq_/plan.md and continues the pipeline
+- Status: done
+- Round: edit muse-app
+
+## 2026-12-11 08:39 · dev · Codex and muse-app · Orca live planning verification
+- Did: ran one approved personal reading plan through Orca's read-only delegate route. Muse returned the seven-evening plan in 12 seconds with 15-minute sessions, daily reflection questions, and a catch-up option.
+- Found: Hermes credential transfer and deployment are complete. Tool-free text planning and host-run worker handoffs were verified on both hosts. The live Orca reading test confirms the delegate route.
+- Decided: keep Muse executable tools disabled.
+- Next: validate restricted delegation and host-owned approval binding, starting with a receipt-only check on Hermes. Production rollout remains pending.
+- Status: done
