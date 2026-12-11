@@ -305,3 +305,20 @@
 - Decided: kept Muse executable tools disabled; no credentials, services, or host model settings changed.
 - Next: Hermes picks up and regenerates its default profile on its normal pull.
 - Status: done
+
+## 2026-12-11 08:32 · dev · gem-app (gemini-neon) + GPT-6 Luna Max · Hermes refresh recovery
+- Read: Hermes refresh job `b86cefbaf823`, live watchdog, colliding task log, and current main refs.
+- Did: gem-app identified the untracked-path collision; Luna checked the preservation sequence. Preserved the 564-byte Hermes-local log outside the repo and ran the watchdog; `main` advanced from `19926b5` to `3131c08`, then regenerated and checked Hermes SOULs.
+- Found: all 9 profiles passed; the generated Hermes profile contains the default Muse instruction; refresh reported recovered and the fail count reset to 0. Other dirty paths and the pending `.pipeline` diff stayed unchanged. The preserved log had a unique earlier gem-app reading-plan result and remains at `/home/ubuntu/.local/state/muse-bridge-recovery-b86cefbaf823/MUSE-GADGET-BRIDGE-001.hermes-local.md`.
+- Decided: no code change was needed; the existing watchdog is working. Muse executable tools remain disabled.
+- Next: restricted delegation and approval binding.
+- Status: done
+
+## 2026-12-11 08:25 · dev (delegated) · gemini app (gemini-neon, bot account) · Analyze the attached sync incident read-only and give a minimal preservation-first recommendation.
+- Read: /tmp/MUSE-GADGET-BRIDGE-001-hermes-pull-analysis-input.md
+- Did: wrote → /tmp/MUSE-GADGET-BRIDGE-001-hermes-pull-analysis.md (4200 bytes, 38s)
+- Found: Hermes Pull Sync Analysis (`MUSE-GADGET-BRIDGE-001`)
+- Decided: —
+- Next: dev owner reviews /tmp/MUSE-GADGET-BRIDGE-001-hermes-pull-analysis.md and continues the pipeline
+- Status: done
+- Round: edit gem-app
