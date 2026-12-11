@@ -175,3 +175,19 @@
 - Decided: Commit this reviewed-ready state without enabling write mode.
 - Next: Review the exact new HEAD with GPT-6.2 Sol Low.
 - Status: in progress
+
+## 2026-12-11 13:07 WIB · Dev · Git patch + Node · Round 5 integration
+- Read: Round 5 patch and prior Terra review blockers on `feat/gem-orchestrator-controller` at `7b970e1`.
+- Did: Replaced all 18 patch targets; 3 contained content changes; syntax/whitespace checks passed; full tests passed 13/13 on rerun; committed as `0d4ea650c77fb9e085995286ea91153d17e997e3`.
+- Found: The first full test run had one guarded-write assertion failure; the isolated test and subsequent full rerun passed.
+- Decided: Leave the default-off write gate unchanged; no push or main changes.
+- Next: Obtain the requested read-only G6 review against this exact commit.
+- Status: done
+
+## 2026-12-11 13:07 WIB · Dev review · GPT-6.1 Terra High · Round 5 G6 review
+- Read: Controller and related security paths on `feat/gem-orchestrator-controller` at `0d4ea650c77fb9e085995286ea91153d17e997e3`; reviewer confirmed clean checkout.
+- Did: Completed read-only review; no edits, tests, pipeline, delegate, or settings changes.
+- Found: Verdict `BLOCKED`: `ls-files -v` accepts uppercase skip-worktree marker; Git check does not override `core.filemode=false`; empty sanitized PATH could allow lookup from workspace.
+- Decided: Keep `guarded_write` disabled; review also confirmed ignored-file check, PATH symlink exclusion, nonzero process-group cleanup, no retry path, and ancestor UID checks.
+- Next: Fix the three reported blockers, commit, then request another exact-HEAD read-only G6 review.
+- Status: returned for revision
