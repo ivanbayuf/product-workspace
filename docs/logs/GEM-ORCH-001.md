@@ -239,3 +239,19 @@
 - Decided: Keep `guarded_write` disabled until replacement refs are disabled and a fresh exact-HEAD review passes.
 - Next: Disable replacement refs for write verification, then rerun checks and review.
 - Status: returned for revision
+
+## 2026-12-11 13:32 WIB · Dev · Git patch + Node · Round 9 integration
+- Read: Round 9 patch and Sol Low blocker on `feat/gem-orchestrator-controller` at `768457f`.
+- Did: Replaced all 18 patch targets; 2 contained changes; syntax, shell, whitespace checks and tests passed (13/13); committed as `b9656131420502a187445cba53b529e60f620ac1`.
+- Found: No check failures; default-off write gate remained unchanged.
+- Decided: No push or main changes.
+- Next: Obtain the requested read-only GPT-6.2 Sol Low review of this exact HEAD.
+- Status: done
+
+## 2026-12-11 13:32 WIB · Dev review · GPT-6.2 Sol Low · Round 9 G6 review
+- Read: Git replacement-ref and diff checks at `b9656131420502a187445cba53b529e60f620ac1`; reviewer confirmed branch/HEAD and clean worktree.
+- Did: Completed read-only review; no tests or changes.
+- Found: Verdict `BLOCKED`: `core.trustctime=false` is not rejected or overridden and may let cached index metadata hide a same-size tracked edit. Reviewer confirmed the diff command and replacement-ref environment setting.
+- Decided: Keep `guarded_write` disabled until this finding is fixed and an exact-HEAD review passes.
+- Next: Harden Git checks against `core.trustctime=false`, then rerun checks and review.
+- Status: returned for revision
