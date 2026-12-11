@@ -496,6 +496,59 @@ ck "failed swarm with no earlier file creates none" "1|no" "$st|$([ -e "$SB/repo
 
 # ---------------------------------------------------------------------------
 say ""
+say "10. Second G6 pass fixes: --out checked before any folder is made, edit rights, lock cleanup, repo path, unverified note"
+# ---------------------------------------------------------------------------
+d10="$(new_case 10)"
+ln -s ../logs "$SB/repo/docs/ux/logslink"
+O10="$(mktemp -d)"; ln -s "$O10" "$SB/repo/docs/ux/outlink"
+for bad in "docs/logs/new10/deep/x.md" "Docs/Logs/x.md" "docs/ux/.md" ".md" "docs/./logs/y.md" \
+           "docs/ux/logslink/new10/z.md" "docs/ux/outlink/a10/b.md"; do
+  sw "$d10" "$SWB/swarm" "extract" --aliases "codex claude" --out "$bad" --task S10; st=$?
+  ck "swarm refuses --out $bad before any worker runs" "1|" "$st|$(calls_of "$d10")"
+done
+ck "refused nested paths created no folder (protected area, case variant, via symlink, outside the repo)" "no|no|no" \
+  "$([ -e "$SB/repo/docs/logs/new10" ] && echo yes || echo no)|$([ -e "$SB/repo/Docs" ] && echo yes || echo no)|$([ -e "$O10/a10" ] && echo yes || echo no)"
+ck_has "empty file name is named" "--out needs a file name before .md" "$(sw "$d10" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/.md --task S10; cat "$d10/out")"
+rm -f "$SB/repo/docs/ux/logslink" "$SB/repo/docs/ux/outlink"; rm -rf "$O10"
+d10b="$(new_case 10b)"
+sw "$d10b" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/new10/deep/s10b.md --task S10B; st=$?
+ck "a new nested --out inside the repo is still created after it passes" "0|yes" "$st|$([ -s "$SB/repo/docs/ux/new10/deep/s10b.md" ] && echo yes || echo no)"
+
+# Edit rights (delegate's check now lives in edit_rights). The controlled-edit path can't reach an invalid value today
+# (it needs gem-app or muse-app, which are forced read-only), so the function is tested directly: it must fail closed.
+ck "edit_rights: an invalid edit value refuses even inside a controlled edit" \
+  "1|claude has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" \
+  "$(lib_sh "$d5g/kit" 'm="$(edit_rights claude 0 1)"; echo "$?|$m"')"
+ck "edit_rights: a missing metadata row refuses even inside a controlled edit" "1" "$(lib_sh "$d5h/kit" 'edit_rights codex 0 1 >/dev/null; echo $?')"
+ck "edit_rights: edit=0 is allowed only inside a controlled edit (gem-app)" "1 0" "$(lib_sh "$d5i/kit" 'edit_rights gem-app 0 0 >/dev/null; a=$?; edit_rights gem-app 0 1; echo "$a $?"')"
+ck "edit_rights: star needs a star step; edit=1 always edits" "1 0 0" "$(lib_sh "$d5i/kit" 'edit_rights agy-opus 0 0 >/dev/null; a=$?; edit_rights agy-opus 1 0; b=$?; edit_rights claude 0 0; echo "$a $b $?"')"
+
+# Lock cleanup: a guard left by a dead caller is cleared, and the guard is removed only by its owner.
+K10="$SB/k10"; mkdir -p "$K10/locks"; ln -s 999998 "$K10/locks/muse-app.lock.clean"; ln -s 999997 "$K10/locks/muse-app.lock"
+ck "a dead caller's guard and stale lock are reclaimed, then the guard is removed" "0 6666666 no" \
+  "$(lk "$K10" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock") $([ -L "$KIT_HOME/locks/muse-app.lock.clean" ] && echo yes || echo no)' KIT_LOCK_PID=6666666)"
+hold_start; rm -f "$K10/locks/muse-app.lock"; ln -s 999997 "$K10/locks/muse-app.lock"; ln -s "$HOLD" "$K10/locks/muse-app.lock.clean"
+ck "a live caller's guard is left alone (not removed, lock untouched)" "1 $HOLD 999997" \
+  "$(lk "$K10" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock.clean") $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=6666666)"
+hold_stop; rm -f "$K10/locks/muse-app.lock.clean" "$K10/locks/muse-app.lock"
+tr_rel="$(awk '/kit_lock_release muse-app; muse_lock=0/ { r = NR } /^  trap - TERM INT HUP/ { t = NR } END { print (r && t > r) ? "after" : "before" }' "$DELEGATE")"
+ck "delegate keeps its kill trap until the Muse lock is released" "after" "$tr_rel"
+
+# repo_rel through a symlinked path to the repo (like macOS /tmp -> /private/tmp).
+T10="$(mktemp -d)"; mkdir -p "$T10/real/sub"; : > "$T10/real/sub/f.md"; ln -s real "$T10/lnk"
+ck "repo_rel matches a file when the repo is reached through a symlink" "sub/f.md" \
+  "$(cd "$T10/lnk" && env -u ORCA_KIT_HOME KIT_HOME="$K10" GIT_CEILING_DIRECTORIES="$T10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$T10/lnk/sub/f.md")"
+rm -rf "$T10"
+
+# delegate --review-of when the file's real author is Muse (unverified family): no G6 claim.
+d10u="$(new_case 10u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d10u" ok "$a"; done
+run_d "$d10u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow3.md --out out/c10u.md; st=$?
+ck "delegate --review-of with a Muse-written file still runs (Phase 3 controlled review)" "0" "$st"
+ck_has "it says the author is unverified and G6 is not shown" "whose model family is unverified, so this review does not show G6 independence" "$(cat "$d10u/stdout")"
+ck_no "it does not claim G6 excludes the author's family" "G6 also excludes" "$(cat "$d10u/stdout")"
+
+# ---------------------------------------------------------------------------
+say ""
 say "8. Bash 3.2 compatibility (static)"
 # ---------------------------------------------------------------------------
 b4="$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^)|&>>|\|&|coproc |local -n|declare -n|;;&' \

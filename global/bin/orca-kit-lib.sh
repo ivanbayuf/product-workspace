@@ -1122,15 +1122,20 @@ kit_lock_take() { # <name>: 0 when this process now holds the lock (or already d
   kt_p="$(readlink "$kt_l" 2>/dev/null)"
   [ "$kt_p" = "$kt_me" ] && return 0
   pid_alive "$kt_p" && return 1
+  # The holder is gone. Clean up under a guard link so only one process reclaims; every removal re-checks that the
+  # link still names the dead PID it checked, and the guard is removed only by the process that owns it.
   kt_g="$kt_l.clean"
   if ! ln -s "$kt_me" "$kt_g" 2>/dev/null; then
-    pid_alive "$(readlink "$kt_g" 2>/dev/null)" && return 1
-    rm -f "$kt_g"; ln -s "$kt_me" "$kt_g" 2>/dev/null || return 1
+    kt_gp="$(readlink "$kt_g" 2>/dev/null)"
+    { [ -z "$kt_gp" ] || pid_alive "$kt_gp"; } && return 1
+    [ "$(readlink "$kt_g" 2>/dev/null)" = "$kt_gp" ] && rm -f "$kt_g"
+    ln -s "$kt_me" "$kt_g" 2>/dev/null || return 1
   fi
-  kt_p="$(readlink "$kt_l" 2>/dev/null)"
-  [ -n "$kt_p" ] && ! pid_alive "$kt_p" && rm -f "$kt_l"
+  [ "$(readlink "$kt_g" 2>/dev/null)" = "$kt_me" ] || return 1
+  kt_p2="$(readlink "$kt_l" 2>/dev/null)"
+  if [ -n "$kt_p2" ] && ! pid_alive "$kt_p2" && [ "$(readlink "$kt_l" 2>/dev/null)" = "$kt_p2" ]; then rm -f "$kt_l"; fi
   ln -s "$kt_me" "$kt_l" 2>/dev/null; kt_rc=$?
-  rm -f "$kt_g"
+  [ "$(readlink "$kt_g" 2>/dev/null)" = "$kt_me" ] && rm -f "$kt_g"
   return $kt_rc
 }
 kit_lock_release() { # <name>: removes the lock only if this process holds it
@@ -1153,8 +1158,23 @@ post_author() {
 }
 # repo_rel <path>: the path relative to the repo root (real paths), as delegate writes it in round marks.
 repo_rel() {
-  rr_r="$(repo_root 2>/dev/null)"; rr_a="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")"
+  rr_r="$(cd "$(repo_root 2>/dev/null)" 2>/dev/null && pwd -P)"; rr_a="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")"
   case "$rr_a" in "$rr_r"/*) printf '%s\n' "${rr_a#$rr_r/}" ;; *) printf '%s\n' "$1" ;; esac
+}
+edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may --edit; else prints why, returns 1
+  # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names. Fails closed: only
+  # edit=1, star on a ★ step, or 0 inside a controlled edit allows it; a missing or unknown value always refuses.
+  # gem-app and muse-app stay read-only whatever the metadata says (a custom MODEL_META can't widen them).
+  er_e="$(model_meta "$1" edit 2>/dev/null)"
+  case "$1" in gem-app|muse-app) er_e=0 ;; esac
+  case "$er_e" in
+    1) return 0 ;;
+    star) [ "$2" = 1 ] && return 0; echo "$1 may --edit only on ★ steps (pass --star)" ;;
+    0) [ "$3" = 1 ] && return 0
+      echo "$1 can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
+    *) echo "$1 has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" ;;
+  esac
+  return 1
 }
 
 append_log() {

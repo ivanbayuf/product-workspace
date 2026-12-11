@@ -179,7 +179,11 @@ if [ -n "$review_of" ]; then
     rv_log="$(task_log "$id")"
     rv_files=""; for rv_f in $ins; do rv_files="$rv_files $(repo_rel "$rv_f")"; done
     rv_last="$(post_author "$rv_log" $rv_files)"
-    if [ -n "$rv_last" ] && [ "$(family "$rv_last")" != "$fam" ]; then
+    if [ -n "$rv_last" ] && [ "$(family "$rv_last")" = unverified ]; then
+      # Muse's model family is unverified, so no reviewer can be shown to be from another family (no G6 claim).
+      fams="${fams}unverified "
+      echo "note: the task log shows the last edit by $rv_last, whose model family is unverified, so this review does not show G6 independence"
+    elif [ -n "$rv_last" ] && [ "$(family "$rv_last")" != "$fam" ]; then
       fams="$fams$(family "$rv_last") "; fam="$fam+$(family "$rv_last")"
       echo "note: the task log shows the last edit by $rv_last (after fallback), so G6 also excludes the $(family "$rv_last") family"
     fi
@@ -217,23 +221,9 @@ if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
 fi
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
 if [ "$mode" = edit ]; then
-  # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names.
-  # gem-app and muse-app stay read-only whatever the metadata says (a custom MODEL_META can't widen them).
+  # Stage 2: edit rights come from models.env metadata and fail closed (edit_rights in orca-kit-lib.sh).
   for mchk in $a $fbl; do
-    mc_e="$(model_meta "$mchk" edit 2>/dev/null)"
-    case "$mchk" in gem-app|muse-app) mc_e=0 ;; esac
-    # Fails closed: only edit=1 (or star on a ★ step) allows --edit; a missing or unknown value refuses.
-    case "$mc_e" in
-      1) ;;
-      star)
-        [ "$star" -eq 1 ] || die "$mchk may --edit only on ★ steps (pass --star)" ;;
-      0)
-        [ "$controlled_edit" -eq 1 ] && continue
-        die "$mchk can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
-      *)
-        [ "$controlled_edit" -eq 1 ] && continue
-        die "$mchk has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" ;;
-    esac
+    er_why="$(edit_rights "$mchk" "$star" "$controlled_edit")" || die "$er_why"
   done
 fi
 if [ "$web" -eq 1 ]; then
@@ -757,9 +747,9 @@ attempt_run() {
   ar_pid=$!
   trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ "$muse_lock" -eq 1 ] && kit_lock_release muse-app; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
   wait "$ar_pid"; A_ST=$?
-  trap - TERM INT HUP
   [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
   [ "$muse_lock" -eq 1 ] && { kit_lock_release muse-app; muse_lock=0; }
+  trap - TERM INT HUP # cleared only after the locks are released, so a kill in between can't leave the Muse lock held
   A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
   case "$ar_alias" in
