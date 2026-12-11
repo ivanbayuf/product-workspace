@@ -4,6 +4,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  SessionStoreError,
+  clearSession,
+  readSession,
+  withIsolationHeader,
+  writeSession,
+} from './session-store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const PINNED_MUSE_CLIENT_DIST_DIR = path.resolve(__dirname, '../vendor/muse-client/dist');
@@ -58,6 +65,7 @@ export const ALLOWED_MUSE_ERROR_CODES = new Set([
   'MISSING_COMPLETION_MARKER',
   'PROVIDER_DISABLED',
   'QUOTA_EXCEEDED',
+  'SESSION_FILE_INSECURE',
   'TIMEOUT',
   'TOKEN_REVOKED',
   'TRANSPORT_ERROR',
@@ -337,6 +345,26 @@ export async function assertCredentialPermissions(credDir) {
   }
 }
 
+function asAdapterError(err) {
+  if (err instanceof SessionStoreError) return new MuseAdapterError(err.code, err.message, err.exitCode);
+  return err;
+}
+
+/**
+ * Forget the shared worker session (no Muse call). Done under the host lock so it can never race a
+ * running call that is about to update the same file.
+ */
+export async function resetMuseSession({ file, lockDir = resolveLockDir() }) {
+  const lock = await acquireHostLock({ lockDir });
+  try {
+    return await clearSession(file);
+  } catch (err) {
+    throw asAdapterError(err);
+  } finally {
+    await lock.release();
+  }
+}
+
 export async function acquireHostLock({ lockDir = resolveLockDir() } = {}) {
   const keeper = spawn('python3', [path.join(__dirname, 'host-lock.py'), lockDir],
     { stdio: ['pipe', 'pipe', 'ignore'] });
@@ -375,6 +403,7 @@ export async function runMusePrompt({
   taskTier,
   usageScope,
   sensitive = false,
+  sessionReuse = null,
   signal: externalSignal,
   initDelayMs = SIDE_CHAT_INIT_DELAY_MS,
   isPidAlive = defaultIsPidAlive,
@@ -399,6 +428,9 @@ export async function runMusePrompt({
   }
 
   enforcePermittedUsage({ prompt: trimmedPrompt, taskTier, usageScope, sensitive, env });
+  if (sessionReuse && (sessionId || !sessionReuse.file)) {
+    throw new MuseAdapterError('INVALID_ARGS', 'Use either a shared worker session or an explicit session ID.', 2);
+  }
 
   const timeoutMs = parseTimeoutMs(timeoutSec);
   const resolvedCredDir = resolveCredentialsDir({ credDir, env });
@@ -436,6 +468,23 @@ export async function runMusePrompt({
       check();
       lock = await acquireHostLock({ lockDir: resolvedLockDir });
       check();
+      // Shared worker thread (opt-in): read or rotate the stored session only while holding the host lock.
+      let stored = null;
+      let rotatedForCap = false;
+      if (sessionReuse) {
+        try {
+          if (sessionReuse.reset) await clearSession(sessionReuse.file);
+          else stored = await readSession(sessionReuse.file);
+        } catch (err) {
+          throw asAdapterError(err);
+        }
+        const cap = sessionReuse.maxTurns ?? 0;
+        if (stored && cap > 0 && stored.turns >= cap) {
+          stored = null;
+          rotatedForCap = true;
+        }
+      }
+      check();
       if (!deps?.skipPermCheck) await assertCredentialPermissions(resolvedCredDir);
       if (!deps && await fs.realpath(resolvedCredDir) !== resolvedCredDir) {
         throw new MuseAdapterError('INSECURE_CREDENTIALS_PERMISSIONS', 'The gateway state path must not be aliased.', 78);
@@ -462,6 +511,15 @@ export async function runMusePrompt({
 
       let activeSessionId = sessionId;
       let createdFreshSideChat = false;
+      let reusedSharedThread = false;
+      let turnsBefore = 0;
+      let chatPrompt = trimmedPrompt;
+      if (stored) {
+        activeSessionId = stored.id;
+        turnsBefore = stored.turns;
+        reusedSharedThread = true;
+        chatPrompt = withIsolationHeader(trimmedPrompt);
+      }
 
       if (!activeSessionId) {
         activeSessionId = randomUUID();
@@ -478,6 +536,10 @@ export async function runMusePrompt({
             await abortableSleep(initDelayMs, controller.signal);
           }
         }
+        if (sessionReuse) {
+          // The new thread now exists: remember it before the task turn, so even a failed turn reuses it.
+          try { await writeSession(sessionReuse.file, { id: activeSessionId, turns: 0 }); } catch (err) { throw asAdapterError(err); }
+        }
       }
 
       check();
@@ -485,8 +547,9 @@ export async function runMusePrompt({
       let sawBoundReply = false;
       let sawBoundDone = false;
       let sawTaskFinished = false;
-
-      for await (const ev of client.chat(trimmedPrompt, {
+      let chatSucceeded = false;
+      try {
+      for await (const ev of client.chat(chatPrompt, {
         sessionId: activeSessionId,
         ownsChat: true,
         timeoutMs,
@@ -502,6 +565,19 @@ export async function runMusePrompt({
           }
         } else if (ev.type === 'task-finished') {
           sawTaskFinished = true;
+        }
+      }
+      chatSucceeded = true;
+      } finally {
+        if (sessionReuse) {
+          // Count every turn that was sent to the shared thread (also a failed one: it may still be in the
+          // thread's history), so the rotation cap stays conservative.
+          const record = writeSession(sessionReuse.file, { id: activeSessionId, turns: turnsBefore + 1 });
+          if (chatSucceeded) {
+            try { await record; } catch (err) { throw asAdapterError(err); }
+          } else {
+            await record.catch(() => {}); // Keep the original turn error.
+          }
         }
       }
 
@@ -527,6 +603,9 @@ export async function runMusePrompt({
         quotaAttribution: 'unverified',
         sessionId: activeSessionId,
         isolatedSideChat: createdFreshSideChat,
+        sharedSession: Boolean(sessionReuse),
+        sessionReused: reusedSharedThread,
+        sessionRotated: Boolean(sessionReuse) && (Boolean(sessionReuse.reset) || rotatedForCap),
         ownsChat: true,
         refreshedCredentials: refreshed,
         elapsedMs: Date.now() - startedAt,

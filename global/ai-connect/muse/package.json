@@ -8,6 +8,6 @@
   },
   "scripts": {
     "verify": "node scripts/verify-pinned-install.mjs",
-    "test": "node --test tests/muse-adapter.test.mjs"
+    "test": "node --test tests/muse-adapter.test.mjs tests/muse-session.test.mjs"
   }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { enforcePermittedUsage, isMuseEnabled, normalizeMuseExitCode, parseGatewayStderrCode, parseTimeoutMs, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
+import { enforcePermittedUsage, isMuseEnabled, normalizeMuseExitCode, parseGatewayStderrCode, parseTimeoutMs, resetMuseSession, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
+import { parseSessionMaxTurns, resolveSessionFile, sessionReuseWanted, SessionStoreError } from '../src/session-store.mjs';
 
 function parseArgs(argv) {
   const out = {
@@ -10,6 +11,9 @@ function parseArgs(argv) {
     taskTier: undefined,
     usageScope: undefined,
     sensitive: false,
+    reuseSession: false,
+    resetSession: false,
+    sessionMaxTurns: undefined,
     promptParts: [],
   };
   for (let i = 0; i < argv.length; i++) {
@@ -19,6 +23,9 @@ function parseArgs(argv) {
     else if (a === '--sensitive') out.sensitive = true;
     else if (a === '--timeout' && argv[i + 1]) out.timeoutSec = argv[++i];
     else if (a === '--session-id' && argv[i + 1]) out.sessionId = argv[++i];
+    else if (a === '--reuse-session') out.reuseSession = true;
+    else if (a === '--reset-session') out.resetSession = true;
+    else if (a === '--session-max-turns' && argv[i + 1]) out.sessionMaxTurns = argv[++i];
     else if (a === '--tier' && argv[i + 1]) out.taskTier = argv[++i];
     else if (a === '--usage' && argv[i + 1]) out.usageScope = argv[++i];
     else if (a === '--help' || a === '-h') out.help = true;
@@ -49,7 +56,10 @@ try {
 }
 if (args.help) {
   console.log(
-    'Usage: MUSE_APP_ENABLED=1 muse-app [--timeout <sec>] [--session-id <uuid>] [--tier standard|critical] [--usage personal|commercial] [--sensitive] [--json] <prompt>',
+    'Usage: MUSE_APP_ENABLED=1 muse-app [--timeout <sec>] [--session-id <uuid>] [--tier standard|critical] [--usage personal|commercial] [--sensitive] [--json] <prompt>\n' +
+    '       Shared worker thread (opt-in): --reuse-session or MUSE_REUSE_SESSION=1; --reset-session starts a new one\n' +
+    '       (alone, with no prompt, it only forgets the stored thread). MUSE_EPHEMERAL_NEW_SESSION=1 always uses a\n' +
+    '       one-off thread. --session-max-turns <n> or MUSE_SESSION_MAX_TURNS (default 20, 0 = no cap).',
   );
   process.exit(0);
 }
@@ -64,9 +74,26 @@ process.on('SIGHUP', onSignal);
 try {
   const stdinText = await readStdinIfPiped();
   const prompt = [args.promptParts.join(' ').trim(), stdinText.trim()].filter(Boolean).join('\n\n');
-  if (!prompt || Buffer.byteLength(prompt) > 1024 * 1024) {
+  // Shared worker thread (opt-in). The explicit flag or env turns it on; MUSE_EPHEMERAL_NEW_SESSION=1 always wins.
+  // An explicit --session-id keeps its old meaning and is never combined with the shared thread.
+  if (args.sessionId && (args.reuseSession || args.resetSession)) {
+    throw new MuseAdapterError('INVALID_ARGS', 'Use either a shared worker session or --session-id.', 2);
+  }
+  const reuse = !args.sessionId && sessionReuseWanted({ reuseFlag: args.reuseSession, resetFlag: args.resetSession });
+  const resetOnly = args.resetSession && !prompt;
+  let maxTurns;
+  if (reuse && !resetOnly) {
+    try {
+      maxTurns = parseSessionMaxTurns(args.sessionMaxTurns ?? process.env.MUSE_SESSION_MAX_TURNS);
+    } catch (err) {
+      if (err instanceof SessionStoreError) throw new MuseAdapterError(err.code, err.message, err.exitCode);
+      throw err;
+    }
+  }
+  if (!resetOnly && (!prompt || Buffer.byteLength(prompt) > 1024 * 1024)) {
     throw new MuseAdapterError('INVALID_INPUT', 'Expected a nonempty prompt up to 1 MiB.', 2);
   }
+  const resetMessage = 'Muse worker session reset: the next shared-thread call starts a new thread.';
   const checkResponse = (text) => {
     if (typeof text !== 'string' || !text.trim() || /(?:^|\n)\s*===FAILED===\s*$/.test(text)) {
       throw new MuseAdapterError('WORKER_REFUSED', 'Muse could not complete the request.');
@@ -79,15 +106,24 @@ try {
   const gateway = process.env.MUSE_GATEWAY_SSH;
   if (gateway) {
     if (!isMuseEnabled()) throw new MuseAdapterError('PROVIDER_DISABLED', 'Muse is disabled.', 78);
-    enforcePermittedUsage(options);
+    if (!resetOnly) enforcePermittedUsage(options);
     const destination = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:@[A-Za-z0-9][A-Za-z0-9_.-]*)?$/;
     if (!destination.test(gateway) || args.sessionId || process.env.MUSE_GATEWAY_OWNER === '1') {
       throw new MuseAdapterError('INVALID_CONFIG', 'Expected a trusted SSH destination and a fresh session.', 2);
     }
     const timeout = parseTimeoutMs(args.timeoutSec);
     const command = ['~/.local/bin/muse-gateway', '--usage', 'personal', '--timeout', String(timeout / 1000)];
-    if (args.pipelineOutput) command.push('--pipeline-output');
+    if (args.pipelineOutput && !resetOnly) command.push('--pipeline-output');
     if (args.json) command.push('--json');
+    // The shared thread lives where Muse runs (the gateway owner), so only these switches cross SSH;
+    // the owner keeps its own session file. Nothing is added when reuse is off, so an older gateway still works.
+    // MUSE_EPHEMERAL_NEW_SESSION=1 (reuse off) sends neither switch, so the call gets a one-off thread;
+    // a reset with no prompt still goes through, since it only forgets the stored thread.
+    if (args.resetSession && (reuse || resetOnly)) command.push('--reset-session');
+    else if (reuse) command.push('--reuse-session');
+    if (reuse && !resetOnly && (args.sessionMaxTurns !== undefined || process.env.MUSE_SESSION_MAX_TURNS)) {
+      command.push('--session-max-turns', String(maxTurns));
+    }
     const response = await new Promise((resolve, reject) => {
       const child = execFile('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
         '-oConnectTimeout=8', '-oForwardAgent=no', '-oForwardX11=no', '-oClearAllForwardings=yes',
@@ -108,6 +144,20 @@ try {
       child.stdin.on('error', () => {});
       child.stdin.end(prompt);
     });
+    if (resetOnly) {
+      if (args.json) {
+        let item;
+        try { item = JSON.parse(response); } catch {
+          throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Invalid gateway response.');
+        }
+        if (item?.ok !== true || item?.provider !== 'muse-app' || item?.sessionReset !== true) {
+          throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Invalid gateway response.');
+        }
+      } else if (response.trim() !== resetMessage) {
+        throw new MuseAdapterError('INCOMPLETE_RESPONSE', 'Invalid gateway response.');
+      }
+      process.stdout.write(response);
+    } else {
     let answer = response;
     if (args.json) {
       let item;
@@ -121,6 +171,12 @@ try {
     }
     checkResponse(answer);
     process.stdout.write(response);
+    }
+  } else if (resetOnly) {
+    if (!isMuseEnabled()) throw new MuseAdapterError('PROVIDER_DISABLED', 'Muse is disabled.', 78);
+    await resetMuseSession({ file: resolveSessionFile() });
+    if (args.json) process.stdout.write(`${JSON.stringify({ ok: true, provider: 'muse-app', sessionReset: true })}\n`);
+    else process.stdout.write(`${resetMessage}\n`);
   } else {
     const res = await runMusePrompt({
       prompt,
@@ -129,6 +185,7 @@ try {
       taskTier: args.taskTier,
       usageScope: args.usageScope,
       sensitive: args.sensitive,
+      sessionReuse: reuse ? { file: resolveSessionFile(), reset: args.resetSession, maxTurns } : null,
       signal: controller.signal,
     });
     checkResponse(res.text);
