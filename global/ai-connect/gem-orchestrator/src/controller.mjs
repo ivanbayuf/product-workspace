@@ -76,23 +76,53 @@ function appendAuditLog(logFile, entry) {
   fs.appendFileSync(logFile, JSON.stringify(sanitized) + '\n', { mode: 0o600 });
 }
 
+const UNSAFE_REPO_GIT_CONFIG_PATTERNS = [
+  /^filter\./i,
+  /^diff\.external$/i,
+  /^diff\.[^.]+\.(?:command|textconv|cachetextconv)$/i,
+  /^diff\.ignoresubmodules$/i,
+  /^core\.worktree$/i,
+  /^core\.fsmonitor$/i,
+  /^core\.hookspath$/i,
+  /^core\.attributesfile$/i,
+  /^include(?:\.|if\.)/i,
+];
+
 /**
  * Inspect live git HEAD and worktree cleanliness using a trusted absolute system `git`
- * binary with scrubbed git environment and explicit `-c` overrides so repository-local
- * config (core.ignoreStat, core.fsmonitor, core.untrackedCache, status.showUntrackedFiles),
- * index flags (assume-unchanged / skip-worktree), and ignored files cannot mask changes.
+ * binary with scrubbed git environment, explicit `--work-tree`, and explicit `-c` overrides.
+ *
+ * Security:
+ * - Inspects effective repo/worktree git config via `config --list --null` FIRST (pure read,
+ *   executes zero filters/hooks) and fails closed if any filter.*, diff.external, diff.*.textconv,
+ *   diff.*.command, core.worktree, core.fsmonitor, core.hooksPath, core.attributesFile, or
+ *   include/includeIf entry is configured.
+ * - Verifies `rev-parse --show-toplevel` matches `canonicalizeWorkspace(workspaceRoot)`.
+ * - Enforces `core.ignoreStat=false`, `core.fsmonitor=false`, `core.untrackedCache=false`,
+ *   `core.preloadIndex=false`, `core.filemode=true`, `status.showUntrackedFiles=all`, and
+ *   `diff.ignoreSubmodules=none`.
+ * - Requires every `ls-files -v` entry to be normal cached (`H `), runs `diff-index --no-ext-diff
+ *   --no-textconv --quiet`, and checks `status --porcelain=v1 -uall --ignored=traditional`.
  */
 function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
   const gitBin = resolveTrustedGitBin({ forbiddenRoots: [workspaceRoot] });
   if (!gitBin) {
     return { revision: null, clean: false };
   }
-  const gitEnv = {
-    ...scrubChildEnv(env, { forbiddenRoots: [workspaceRoot] }),
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-  };
+  const canonicalWs = canonicalizeWorkspace(workspaceRoot);
+  let gitEnv;
+  try {
+    gitEnv = {
+      ...scrubChildEnv(env, { forbiddenRoots: [canonicalWs] }),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
+  } catch {
+    return { revision: null, clean: false };
+  }
   const gitConfigFlags = [
+    '--work-tree', canonicalWs,
+    '-c', `core.worktree=${canonicalWs}`,
     '-c', 'core.ignoreStat=false',
     '-c', 'core.fsmonitor=false',
     '-c', 'core.untrackedCache=false',
@@ -102,29 +132,53 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
     '-c', 'diff.ignoreSubmodules=none',
   ];
   const execOpts = {
-    cwd: workspaceRoot,
+    cwd: canonicalWs,
     env: gitEnv,
     stdio: ['ignore', 'pipe', 'ignore'],
     encoding: 'utf8',
   };
   try {
+    // 1. Pure-read config audit BEFORE any worktree/diff operation (executes zero filters/hooks).
+    const rawConfig = execFileSync(gitBin, ['config', '--list', '--null'], execOpts);
+    for (const record of rawConfig.split('\0')) {
+      if (!record) continue;
+      const nl = record.indexOf('\n');
+      const key = (nl === -1 ? record : record.slice(0, nl)).trim();
+      if (UNSAFE_REPO_GIT_CONFIG_PATTERNS.some((re) => re.test(key))) {
+        return { revision: null, clean: false };
+      }
+    }
+
+    // 2. Verify git's active toplevel matches workspaceRoot exactly (prevents worktree redirection).
+    const toplevel = execFileSync(gitBin, [...gitConfigFlags, 'rev-parse', '--show-toplevel'], execOpts).trim();
+    if (!toplevel || canonicalizeWorkspace(toplevel) !== canonicalWs) {
+      return { revision: null, clean: false };
+    }
+
     const revision = execFileSync(gitBin, [...gitConfigFlags, 'rev-parse', '--verify', 'HEAD'], execOpts).trim();
     if (!revision) {
       return { revision: null, clean: false };
     }
-    // Require normal cached (`H `) entries only; rejects skip-worktree (`S`), assume-unchanged (`h`), etc.
+
+    // 3. Require normal cached (`H `) entries only; rejects skip-worktree (`S`), assume-unchanged (`h`), etc.
     const lsFiles = execFileSync(gitBin, [...gitConfigFlags, 'ls-files', '-v'], execOpts);
     const lsLines = lsFiles.split('\n').filter(Boolean);
     if (lsLines.some((line) => !line.startsWith('H '))) {
       return { revision, clean: false };
     }
-    // Direct tree/index/worktree diff against HEAD.
+
+    // 4. Direct tree/index/worktree diff against HEAD with external diff/textconv disabled.
     try {
-      execFileSync(gitBin, [...gitConfigFlags, 'diff-index', '--quiet', '--ignore-submodules=none', 'HEAD', '--'], execOpts);
+      execFileSync(
+        gitBin,
+        [...gitConfigFlags, 'diff-index', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', 'HEAD', '--'],
+        execOpts,
+      );
     } catch {
       return { revision, clean: false };
     }
-    // Include both untracked (-uall) and ignored (--ignored=traditional) files.
+
+    // 5. Include both untracked (-uall) and ignored (--ignored=traditional) files.
     const porcelain = execFileSync(
       gitBin,
       [...gitConfigFlags, 'status', '--porcelain=v1', '-uall', '--ignored=traditional', '--no-renames'],

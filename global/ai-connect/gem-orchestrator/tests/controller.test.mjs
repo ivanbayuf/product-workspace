@@ -783,6 +783,49 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   fs.chmodSync(path.join(repoDir, 'other.txt'), 0o644);
   execFileSync('git', ['config', 'core.filemode', 'true'], { cwd: repoDir });
 
+  // Repo-configured clean filter must fail closed WITHOUT executing the filter command
+  const filterSentinel = path.join(tmpDir, 'filter-executed.txt');
+  execFileSync('git', ['config', 'filter.evil.clean', `touch "${filterSentinel}" && cat`], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, '.gitattributes'), '* filter=evil\n');
+  const filterBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(filterBlocked.status, 'stopped');
+  assert.equal(filterBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  assert.equal(fs.existsSync(filterSentinel), false);
+  execFileSync('git', ['config', '--unset', 'filter.evil.clean'], { cwd: repoDir });
+  fs.unlinkSync(path.join(repoDir, '.gitattributes'));
+
+  // Repo-local core.worktree redirection to a decoy clean directory must fail closed
+  const decoyWorktree = makeTmpDir('gem-decoy-wt-');
+  fs.writeFileSync(path.join(decoyWorktree, 'target.txt'), 'version-1\n');
+  fs.writeFileSync(path.join(decoyWorktree, 'other.txt'), 'clean\n');
+  execFileSync('git', ['config', 'core.worktree', decoyWorktree], { cwd: repoDir });
+  const worktreeRedirectBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(worktreeRedirectBlocked.status, 'stopped');
+  assert.equal(worktreeRedirectBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  execFileSync('git', ['config', '--unset', 'core.worktree'], { cwd: repoDir });
+
   // Content hash mismatch when file contents differ from approved operationDigest
   const staleContentApproval = createHostApproval({
     host: TEST_HOST,
