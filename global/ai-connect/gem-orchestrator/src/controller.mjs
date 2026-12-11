@@ -116,11 +116,13 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
       ...scrubChildEnv(env, { forbiddenRoots: [canonicalWs] }),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_NO_REPLACE_OBJECTS: '1',
     };
   } catch {
     return { revision: null, clean: false };
   }
   const gitConfigFlags = [
+    '--no-replace-objects',
     '--work-tree', canonicalWs,
     '-c', `core.worktree=${canonicalWs}`,
     '-c', 'core.ignoreStat=false',
@@ -180,7 +182,7 @@ function resolveWorkspaceGitState(workspaceRoot, env = process.env) {
     try {
       execFileSync(
         gitBin,
-        [...gitConfigFlags, 'diff-index', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', 'HEAD', '--'],
+        [...gitConfigFlags, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', 'HEAD', '--'],
         execOpts,
       );
     } catch {

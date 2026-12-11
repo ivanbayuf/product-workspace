@@ -870,6 +870,28 @@ test('Phase 5: guarded_write enforces live clean git HEAD, signed G6 provenance,
   execFileSync('git', ['rm', '-q', '-f', '--cached', 'submod'], { cwd: repoDir });
   fs.rmSync(subRepoDir, { recursive: true, force: true });
 
+  // Git replacement refs (`refs/replace/*`) must be ignored so HEAD cannot be spoofed
+  fs.writeFileSync(path.join(repoDir, 'other.txt'), 'replaced-content\n');
+  const altBlob = execFileSync('git', ['hash-object', '-w', 'other.txt'], { cwd: repoDir, encoding: 'utf8' }).trim();
+  const origBlob = execFileSync('git', ['rev-parse', 'HEAD:other.txt'], { cwd: repoDir, encoding: 'utf8' }).trim();
+  execFileSync('git', ['replace', origBlob, altBlob], { cwd: repoDir });
+  const replaceBlocked = await runOrchestrator({
+    taskId: 't-write',
+    sessionId: 's-write',
+    taskPrompt: 'Apply patch',
+    mode: 'guarded_write',
+    authenticatedSender: 'ivan-host-uid-501',
+    approval: validWriteApproval,
+    approvalHmacKey: TEST_HMAC_KEY,
+    workspaceRoot: repoDir,
+    env: writeEnabledEnv,
+    plannerFn: async () => writeProposal,
+  });
+  assert.equal(replaceBlocked.status, 'stopped');
+  assert.equal(replaceBlocked.stopReason, 'WORKTREE_DIRTY_FOR_WRITE');
+  execFileSync('git', ['replace', '-d', origBlob], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, 'other.txt'), 'clean\n');
+
   // Content hash mismatch when file contents differ from approved operationDigest
   const staleContentApproval = createHostApproval({
     host: TEST_HOST,
