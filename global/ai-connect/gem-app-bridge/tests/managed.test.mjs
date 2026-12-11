@@ -183,6 +183,80 @@ test('required or named tool choice falls back for plain answers in JSON and SSE
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
+test('access refusals fall back only on tool-enabled turns', async () => {
+  const key = 'test-key-12345678';
+  let answer = '';
+  let calls = 0;
+  let fail = false;
+  const server = createGemBridgeServer({
+    apiKey:key, models:['gemini-hydrogen'], askFn:async () => answer,
+    fallbackFn:async () => {
+      calls++;
+      if (fail) throw new Error('simulated failure');
+      return {mode:'fallback_codex',completion:{choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'call-test',type:'function',function:{name:'one',arguments:'{}'}}]},finish_reason:'tool_calls'}]}};
+    },
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const send = (body) => fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {method:'POST',headers:{authorization:`Bearer ${key}`,'content-type':'application/json'},body:JSON.stringify(body)});
+  const base = {model:'gemini-hydrogen',messages:[{role:'user',content:'test'}],tools:[{type:'function',function:{name:'one'}}]};
+  const assertToolResponse = async (response, stream) => {
+    if (!stream) {
+      const data = await response.json();
+      assert.equal(data.choices[0].finish_reason, 'tool_calls');
+      assert.equal(data.choices[0].message.tool_calls[0].function.name, 'one');
+      return;
+    }
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    const data = await response.text();
+    assert.match(data, /data: \[DONE\]/);
+    assert.doesNotMatch(data, /<tool_calls>/);
+    const events = data.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => JSON.parse(line.slice(6)));
+    assert.ok(events.some(event => event.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name === 'one'));
+    assert.ok(events.some(event => event.choices?.[0]?.finish_reason === 'tool_calls'));
+  };
+  try {
+    for (const stream of [false,true]) {
+      for (const text of ["I don't have access", "I don't currently have access", 'I do not have access', 'I do not currently have access', 'I am unable to access', 'I don’t have access', "don't have access", 'unable to access']) {
+        answer = text;
+        const before = calls;
+        const response = await send({...base,stream});
+        assert.equal(response.status, 200);
+        await assertToolResponse(response, stream);
+        assert.equal(calls, before + 1);
+      }
+      for (const override of [{tools:undefined},{tools:[]},{tool_choice:'none'}]) {
+        answer = "I don't currently have access";
+        const before = calls;
+        const response = await send({...base,...override,stream});
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /have access/);
+        assert.equal(calls, before);
+      }
+      for (const text of ["You don't have access", 'Users do not have access', 'The service is unable to access the database', 'I have access']) {
+        answer = text;
+        const before = calls;
+        const response = await send({...base,stream});
+        assert.equal(response.status, 200);
+        const data = await response.text();
+        assert.ok(data.includes(text));
+        assert.equal(calls, before);
+      }
+      answer = 'I do not have access. <tool_calls>[{"name":"one","arguments":{}}]</tool_calls>';
+      const before = calls;
+      const valid = await send({...base,stream});
+      assert.equal(valid.status, 200);
+      await assertToolResponse(valid, stream);
+      assert.equal(calls, before);
+      fail = true;
+      answer = 'I am unable to access';
+      const response = await send({...base,stream});
+      assert.equal(response.status, 502);
+      await response.text();
+      fail = false;
+    }
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
 
 test('in-process provider failure returns an error without a duplicate spawn', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'bridge-retry-'));
