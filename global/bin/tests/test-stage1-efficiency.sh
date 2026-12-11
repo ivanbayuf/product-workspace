@@ -1,0 +1,346 @@
+#!/usr/bin/env bash
+# Offline tests for Stage 1 — Immediate Efficiency Improvements (frozen proposal v1.0).
+# Zero live model calls, zero network, zero quota consumption.
+#
+# Run: bash global/bin/tests/test-stage1-efficiency.sh
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+WT="$(cd "$HERE/../../.." && pwd)"
+LIB="$WT/global/bin/orca-kit-lib.sh"
+CRITIQUE="$WT/global/bin/critique"
+DOCTOR="$WT/global/bin/orca-kit-doctor"
+SB="$WT/.scratch/stage1-tests"
+
+cleanup() { rm -rf "$SB"; }
+trap cleanup EXIT
+
+PASS=0; FAIL=0
+say()  { printf '%s\n' "$*"; }
+fail() { FAIL=$((FAIL + 1)); say "  FAIL: $*"; }
+ck()   { if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); say "  ok   $1"
+         else fail "$1 (expected [$2], actual [$3])"; fi; }
+ck_has() { case "$3" in *"$2"*) PASS=$((PASS + 1)); say "  ok   $1" ;;
+           *) fail "$1 (missing '$2')" ;; esac; }
+ck_no()  { case "$3" in *"$2"*) fail "$1 (unexpected '$2')" ;;
+           *) PASS=$((PASS + 1)); say "  ok   $1" ;; esac; }
+
+rm -rf "$SB"; mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/product" "$SB/repo/docs/ux" "$SB/repo/docs/dev" "$SB/bin"
+( cd "$SB/repo" && git init -q -b feat/test-branch && git config user.email t@t.test && git config user.name t && echo init > README.md && git add -A && git commit -qm init )
+
+NOW=1800000000
+
+say "=== Stage 1 Efficiency Tests (offline) ==="
+
+# ---------------------------------------------------------------------------
+# 1. Direct worker discoverability
+# ---------------------------------------------------------------------------
+say ""
+say "1. Direct worker discoverability"
+skill_txt="$(cat "$WT/global/skills/multi-model-pipeline/SKILL.md")"
+soul_txt="$(cat "$WT/global/bots/soul-template.md")"
+ck_has "SKILL.md names direct gem-app route" "gemini-app" "$skill_txt"
+ck_has "SKILL.md names direct muse-app route" "global/bin/muse-app" "$skill_txt"
+ck_has "SKILL.md documents orca-kit-doctor --preflight" "orca-kit-doctor --preflight" "$skill_txt"
+ck_has "SKILL.md documents critique --count 1|2" "--count 1|2" "$skill_txt"
+ck_has "soul-template.md names direct gem-app and muse-app routes" "Direct worker routes:" "$soul_txt"
+mkdir -p "$SB/souls-out"
+python3 "$WT/global/scripts/soulgen.py" --platform all --out-dir "$SB/souls-out" >/dev/null 2>&1
+ck "soulgen.py renders all bots cleanly to --out-dir" 0 "$?"
+rendered_count="$(grep -rl "Direct worker routes:" "$SB/souls-out" 2>/dev/null | wc -l | tr -d ' ')"
+ck "rendered Orca/Hermes SOUL.md files include direct worker routes" 1 "$([ "$rendered_count" -ge 1 ] && echo 1 || echo 0)"
+
+# ---------------------------------------------------------------------------
+# 2. Shared quota-pool verification & pre-call availability filtering
+# ---------------------------------------------------------------------------
+say ""
+say "2. Shared quota-pool verification & pre-call availability filtering"
+pk_cl="$(bash -c '. "'"$LIB"'"; printf "%s:%s" "$(pool_key claude)" "$(pool_key claude-opus)"')"
+pk_cx="$(bash -c '. "'"$LIB"'"; printf "%s:%s" "$(pool_key codex)" "$(pool_key codex-med)"')"
+pk_ag="$(bash -c '. "'"$LIB"'"; printf "%s:%s:%s" "$(pool_key agy)" "$(pool_key agy-med)" "$(pool_key agy-neon)"')"
+pk_ac="$(bash -c '. "'"$LIB"'"; printf "%s:%s" "$(pool_key agy-sonnet)" "$(pool_key agy-opus)"')"
+pk_gm="$(bash -c '. "'"$LIB"'"; printf "%s:%s" "$(pool_key gem-app)" "$(pool_key gem-app-hydrogen)"')"
+pk_ms="$(bash -c '. "'"$LIB"'"; pool_key muse-app')"
+ck "claude and claude-opus share claude pool" "claude:claude" "$pk_cl"
+ck "codex and codex-med share codex pool" "codex:codex" "$pk_cx"
+ck "agy/agy-med/agy-neon share agy-gemini pool" "agy-gemini:agy-gemini:agy-gemini" "$pk_ag"
+ck "agy-sonnet/agy-opus share agy-claude pool" "agy-claude:agy-claude" "$pk_ac"
+ck "gem-app/gem-app-hydrogen share gem-app pool" "gem-app:gem-app" "$pk_gm"
+ck "muse-app has muse-app pool" "muse-app" "$pk_ms"
+
+mkdir -p "$SB/k2"
+# Blocking claude-opus must block claude
+KIT_HOME="$SB/k2" bash -c '. "'"$LIB"'"; block_set claude-opus '"$((NOW + 900))"' agy-neon'
+out_cl_blk="$(KIT_HOME="$SB/k2" DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias_available claude --reason '"$NOW"'')"; st_cl_blk=$?
+ck "claude blocked when claude-opus pool is exhausted" 1 "$st_cl_blk"
+ck_has "reason cites shared claude pool" "pool claude blocked until" "$out_cl_blk"
+
+# Blocking gem-app-hydrogen must block gem-app
+KIT_HOME="$SB/k2" bash -c '. "'"$LIB"'"; block_set gem-app-hydrogen '"$((NOW + 900))"' codex'
+out_gm_blk="$(KIT_HOME="$SB/k2" GEM_APP_OFF=0 DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias_available gem-app --reason '"$NOW"'')"; st_gm_blk=$?
+ck "gem-app blocked when gem-app-hydrogen pool is exhausted" 1 "$st_gm_blk"
+ck_has "reason cites shared gem-app pool" "pool gem-app blocked until" "$out_gm_blk"
+
+# GEM_APP_OFF=1 disables gem-app
+out_gm_off="$(KIT_HOME="$SB/k2-clean" GEM_APP_OFF=1 DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias_available gem-app --reason '"$NOW"'')"; st_gm_off=$?
+ck "GEM_APP_OFF=1 marks gem-app unavailable" 1 "$st_gm_off"
+ck_has "reason cites GEM_APP_OFF=1" "disabled by GEM_APP_OFF=1" "$out_gm_off"
+
+# Missing binary on PATH (without DELEGATE_TEST_RUN) marks alias unavailable
+out_nobin="$(KIT_HOME="$SB/k2-clean" PATH="/bin:/usr/bin" /bin/bash -c '. "'"$LIB"'"; alias_available claude --reason '"$NOW"'')"; st_nobin=$?
+ck "missing CLI binary marks claude unavailable" 1 "$st_nobin"
+ck_has "reason names missing claude CLI" "CLI 'claude' not found" "$out_nobin"
+
+# ---------------------------------------------------------------------------
+# 3. Direct eligible gem-app dispatch in critique
+# ---------------------------------------------------------------------------
+say ""
+say "3. Direct eligible gem-app dispatch in critique"
+printf '# Product Draft\nDetails.\n' > "$SB/repo/docs/product/s1.md"
+printf '# UX Draft\nDetails.\n' > "$SB/repo/docs/ux/s1.md"
+printf '# Dev Diff\nDetails.\n' > "$SB/repo/docs/dev/s1.diff"
+printf 'Cited source.\n' > "$SB/repo/docs/product/src.md"
+
+# Fake gemini-app CLI (NO DELEGATE_TEST_RUN!) to verify direct headless_cmd dispatch without recursive delegate
+cat > "$SB/bin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$GEM_ARGS_LOG"
+printf '## Issues\nNone [span_0](start_span)[span_0](end_span).\n## Keep\nClear.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n'
+EOS
+chmod +x "$SB/bin/gemini-app"
+
+mkdir -p "$SB/k3"
+out_gp="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
+  KIT_HOME="$SB/k3" PATH="$SB/bin:$PATH" GEM_ARGS_LOG="$SB/gem-args.txt" \
+  "$CRITIQUE" docs/product/s1.md --role product --only gem-app --review-of claude --in docs/product/src.md --task S1P 2>&1)"; st_gp=$?
+ck "gem-app runs directly as Product primary critic (non-Gemini author)" 0 "$st_gp"
+ck_has "gem-app product critique passed" "✓ gem-app   verdict: pass" "$out_gp"
+gem_args="$(cat "$SB/gem-args.txt" 2>/dev/null)"
+ck_has "gemini-app called directly with ask" "ask -m" "$gem_args"
+ck_has "reviewed file attached via -f" "docs/product/s1.md" "$gem_args"
+ck_has "--in source attached via -f" "docs/product/src.md" "$gem_args"
+gem_out_file="$(ls -t "$SB/repo/docs/product/critiques/"*-gem-app*.md 2>/dev/null | head -n1)"
+ck_no "span citation markers stripped from gem-app critique output" "start_span" "$(cat "$gem_out_file" 2>/dev/null)"
+
+# Same-family G6 check: gem-app reviewing agy-neon (gemini) must be skipped
+out_gg="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
+  KIT_HOME="$SB/k3" PATH="$SB/bin:$PATH" GEM_ARGS_LOG="$SB/gem-args-g6.txt" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --review-of agy-neon --task S1G6 2>&1)"; st_gg=$?
+ck "gem-app reviewing agy-neon is blocked by G6 same-family check" 1 "$st_gg"
+ck_has "skip message cites same family" "same family" "$out_gg"
+ck "gemini-app was never invoked for same-family review" 0 "$([ -e "$SB/gem-args-g6.txt" ] && echo 1 || echo 0)"
+
+# Muse still refused in critique
+out_ms="$(cd "$SB/repo" && "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --task S1M 2>&1)"; st_ms=$?
+ck "muse-app refused in critique until family verified" 1 "$st_ms"
+ck_has "muse refusal explains unverified family" "Muse cannot participate in critiques" "$out_ms"
+
+# ---------------------------------------------------------------------------
+# 4. Risk-proportional critic counts in critique
+# ---------------------------------------------------------------------------
+say ""
+say "4. Risk-proportional critic counts"
+cat > "$SB/cstub.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"
+printf '%s\n' "$a" >> "$STUB_CALLS"
+printf '## Issues\nNone.\n## Keep\nGood.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out"
+EOS
+chmod +x "$SB/cstub.sh"
+
+# Default count = 1
+: > "$SB/calls-c1"
+out_c1="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k4a" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-c1" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --review-of codex --task S1C1 2>&1)"; st_c1=$?
+ck "default critique exits 0" 0 "$st_c1"
+ck "default critique runs exactly 1 critic" 1 "$(wc -l < "$SB/calls-c1" | tr -d ' ')"
+
+# --count 2 runs 2 critics
+: > "$SB/calls-c2"
+out_c2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k4b" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-c2" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --count 2 --review-of codex --task S1C2 2>&1)"; st_c2=$?
+ck "--count 2 exits 0" 0 "$st_c2"
+ck "--count 2 runs exactly 2 critics" 2 "$(wc -l < "$SB/calls-c2" | tr -d ' ')"
+
+# --two shorthand runs 2 critics
+: > "$SB/calls-two"
+out_two="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k4c" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-two" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --two --review-of codex --task S1TWO 2>&1)"; st_two=$?
+ck "--two exits 0" 0 "$st_two"
+ck "--two runs exactly 2 critics" 2 "$(wc -l < "$SB/calls-two" | tr -d ' ')"
+
+# --criticality 3 alone uses 1 critic + deterministic security validation note
+: > "$SB/calls-crit3"
+out_crit3="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k4d" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-crit3" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --criticality 3 --review-of codex --task S1CRIT3 2>&1)"; st_crit3=$?
+ck "--criticality 3 exits 0" 0 "$st_crit3"
+ck "--criticality 3 defaults to 1 critic (not universal 2)" 1 "$(wc -l < "$SB/calls-crit3" | tr -d ' ')"
+ck_has "--criticality 3 reminds about deterministic security validation" "deterministic security validation" "$out_crit3"
+
+# Invalid --count rejected
+out_badc="$(cd "$SB/repo" && "$CRITIQUE" docs/dev/s1.diff --count 3 --task S1BAD 2>&1)"; st_badc=$?
+ck "--count 3 rejected" 1 "$st_badc"
+
+# ---------------------------------------------------------------------------
+# 5. Lightweight task-scoped prerequisite checks (orca-kit-doctor --preflight)
+# ---------------------------------------------------------------------------
+say ""
+say "5. Lightweight task-scoped prerequisite checks (--preflight)"
+printf '#!/bin/sh\nexit 0\n' > "$SB/bin/claude"; chmod +x "$SB/bin/claude"
+t_pf0=$(date +%s)
+pf_ok="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k5" PATH="$SB/bin:$PATH" \
+  "$DOCTOR" --preflight --alias claude --edit 2>&1)"; st_pf_ok=$?
+t_pf1=$(date +%s)
+ck "preflight passes on feature branch with available claude CLI" 0 "$st_pf_ok"
+ck_has "preflight reports pool=claude" "pool=claude" "$pf_ok"
+ck "preflight finishes fast (<=2s wall-clock granularity)" 1 "$([ $((t_pf1 - t_pf0)) -le 2 ] && echo 1 || echo 0)"
+
+# Preflight catches shared pool block (claude-opus blocked -> claude unavailable)
+KIT_HOME="$SB/k5" bash -c '. "'"$LIB"'"; block_set claude-opus '"$(( $(date +%s) + 900 ))"' agy-neon'
+pf_blk="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k5" PATH="$SB/bin:$PATH" \
+  "$DOCTOR" --preflight --alias claude 2>&1)"; st_pf_blk=$?
+ck "preflight fails when shared claude pool is blocked" 1 "$st_pf_blk"
+ck_has "preflight names shared claude pool block" "pool claude blocked until" "$pf_blk"
+
+# Preflight refuses --edit on main branch
+mkdir -p "$SB/main-repo"
+( cd "$SB/main-repo" && git init -q -b main && git config user.email t@t.test && git config user.name t && echo a > a && git add a && git commit -qm init )
+pf_main="$(cd "$SB/main-repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k5-clean" PATH="$SB/bin:$PATH" \
+  "$DOCTOR" --preflight --alias claude --edit 2>&1)"; st_pf_main=$?
+ck "preflight refuses --edit on main branch" 1 "$st_pf_main"
+ck_has "preflight explains default branch refusal" "refusing --edit on default branch 'main'" "$pf_main"
+
+# Preflight refuses --edit with gem-app
+pf_ged="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k5-clean" PATH="$SB/bin:$PATH" \
+  "$DOCTOR" --preflight --alias gem-app --edit 2>&1)"; st_pf_ged=$?
+ck "preflight refuses --edit with gem-app" 1 "$st_pf_ged"
+ck_has "preflight explains gem-app read-only limit" "gem-app cannot run --edit" "$pf_ged"
+
+# Preflight refuses --figma on Hermes, accepts on Orca
+pf_fh="$(cd "$SB/repo" && env -u ORCA_KIT_HOME DELEGATE_FORCE_HERMES=1 KIT_HOME="$SB/k5-clean" "$DOCTOR" --preflight --figma 2>&1)"; st_pf_fh=$?
+pf_fo="$(cd "$SB/repo" && env -u ORCA_KIT_HOME DELEGATE_FORCE_ORCA=1 KIT_HOME="$SB/k5-clean" "$DOCTOR" --preflight --figma 2>&1)"; st_pf_fo=$?
+ck "preflight refuses --figma on Hermes" 1 "$st_pf_fh"
+ck "preflight allows --figma on Orca" 0 "$st_pf_fo"
+
+# ---------------------------------------------------------------------------
+# 6. Failure classification and recovery (6 classes)
+# ---------------------------------------------------------------------------
+say ""
+say "6. Failure classification and recovery"
+cf() { bash -c '. "'"$LIB"'"; c="$(classify_failure "$1" "${2:-0}")"; printf "%s:%s" "$c" "$(failure_recovery "$c")"' _ "$1" "${2:-0}"; }
+ck "quota class + recovery" "quota:block-pool-and-fallback" "$(cf "429 Too Many Requests; resets in 20m" 1)"
+ck "quota wins over permission phrase when 429 present" "quota:block-pool-and-fallback" "$(cf "permission rejected | 429 Too Many Requests" 1)"
+ck "security class + recovery" "security:stop-or-skip-no-retry" "$(cf "Error: Not signed in to Google Gemini." 1)"
+ck "compatibility class (exit 77) + recovery" "compatibility:skip-and-fallback" "$(cf "muse unsupported" 77)"
+ck "compatibility class (text) + recovery" "compatibility:skip-and-fallback" "$(cf "unknown option --foo" 1)"
+ck "environment class (timeout 142) + recovery" "environment:retry-once-or-fallback" "$(cf "" 142)"
+ck "environment class (503) + recovery" "environment:retry-once-or-fallback" "$(cf "503 Service Unavailable" 1)"
+ck "syntax class + recovery" "syntax:repair-or-fallback" "$(cf "JSONDecodeError: invalid json" 1)"
+ck "quality class + recovery" "quality:revise-or-escalate" "$(cf "missing finish marker" 0)"
+
+# ---------------------------------------------------------------------------
+# 7. Direct gem-app dispatch guardrail hardening
+# ---------------------------------------------------------------------------
+say ""
+say "7. Direct gem-app dispatch guardrail hardening"
+
+# 7a. Concurrency lock held by live PID skips gem-app and falls back to claude without removing holder lock
+mkdir -p "$SB/k7a/locks/gem-app"
+sleep 15 &
+lock_holder_pid=$!
+printf '%s\n' "$lock_holder_pid" > "$SB/k7a/locks/gem-app/pid"
+: > "$SB/calls-7a"
+out_7a="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7a" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7a" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --fallback "claude" --review-of codex --task S1L7A 2>&1)"; st_7a=$?
+kill "$lock_holder_pid" 2>/dev/null || true; wait "$lock_holder_pid" 2>/dev/null || true
+ck "busy gem-app lock falls back to claude and exits 0" 0 "$st_7a"
+ck_has "busy gem-app lock logs gem-app busy" "gem-app busy (one call at a time)" "$out_7a"
+ck "busy gem-app never invoked; fallback claude ran" "claude" "$(cat "$SB/calls-7a" | tr '\n' ' ' | sed 's/ *$//')"
+ck "live holder lock preserved while busy" 1 "$([ -d "$SB/k7a/locks/gem-app" ] && echo 1 || echo 0)"
+rm -rf "$SB/k7a/locks/gem-app"
+
+# 7b. Account warning sets 7-day block, emits stderr alert, and falls back
+cat > "$SB/cstub-warn.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"
+if [ "$a" = gem-app ]; then
+  echo "Error: Not signed in to Google Gemini. Please sign in again." >&2
+  exit 1
+fi
+printf '## Issues\nNone.\n## Keep\nGood.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out"
+EOS
+chmod +x "$SB/cstub-warn.sh"
+out_7b="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 DELEGATE_NOW_EPOCH="$NOW" \
+  KIT_HOME="$SB/k7b" DELEGATE_TEST_RUN="$SB/cstub-warn.sh" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --fallback "claude" --review-of codex --task S1W7B 2>&1)"; st_7b=$?
+blk_7b="$(KIT_HOME="$SB/k7b" bash -c '. "'"$LIB"'"; block_get gem-app')"
+ck "gem-app account warning falls back to claude and exits 0" 0 "$st_7b"
+ck_has "gem-app account warning prints 7-day alert" "gem-app got an account warning; blocked for 7 days" "$out_7b"
+ck "gem-app account warning sets 7-day block epoch" "$((NOW + 7 * 86400))" "$blk_7b"
+ck "gem-app lock cleaned up after failed run" 0 "$([ -d "$SB/k7b/locks/gem-app" ] && echo 1 || echo 0)"
+
+# 7c. Quota error on gem-app uses 5h reset (no 30m cap)
+cat > "$SB/cstub-quota.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"
+if [ "$a" = gem-app ]; then
+  echo "429 Too Many Requests: quota exceeded" >&2
+  exit 1
+fi
+printf '## Issues\nNone.\n## Keep\nGood.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out"
+EOS
+chmod +x "$SB/cstub-quota.sh"
+out_7c="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 DELEGATE_NOW_EPOCH="$NOW" \
+  KIT_HOME="$SB/k7c" DELEGATE_TEST_RUN="$SB/cstub-quota.sh" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --fallback "claude" --review-of codex --task S1Q7C 2>&1)"; st_7c=$?
+blk_7c="$(KIT_HOME="$SB/k7c" bash -c '. "'"$LIB"'"; block_get gem-app')"
+ck "gem-app quota error falls back to claude and exits 0" 0 "$st_7c"
+ck "gem-app quota error sets 5h block (not 30m cap)" "$((NOW + 18000))" "$blk_7c"
+
+# 7d. Attachment guard: symlink --in and >16 files skip gem-app and fall back cleanly
+ln -sf "$SB/repo/docs/product/src.md" "$SB/repo/docs/product/src-link.md"
+: > "$SB/calls-7d1"
+out_7d1="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7d" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7d1" \
+  "$CRITIQUE" docs/product/s1.md --role product --only gem-app --fallback "claude" --review-of codex --in docs/product/src-link.md --task S1SYM 2>&1)"; st_7d1=$?
+ck "symlink --in skips gem-app and falls back to claude" 0 "$st_7d1"
+ck_has "symlink skip note names unattachable input" "input gem-app cannot attach" "$out_7d1"
+ck "gem-app not called on symlink input; claude ran" "claude" "$(cat "$SB/calls-7d1" | tr '\n' ' ' | sed 's/ *$//')"
+
+mkdir -p "$SB/repo/docs/product/many"
+in_flags=()
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+  printf 'f%s\n' "$n" > "$SB/repo/docs/product/many/f$n.md"
+  in_flags+=(--in "docs/product/many/f$n.md")
+done
+: > "$SB/calls-7d2"
+out_7d2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7d" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7d2" \
+  "$CRITIQUE" docs/product/s1.md --role product --only gem-app --fallback "claude" --review-of codex "${in_flags[@]}" --task S1M16 2>&1)"; st_7d2=$?
+ck ">16 total attachments skips gem-app and falls back to claude" 0 "$st_7d2"
+ck_has ">16 skip note cites gemini-app limit" "more than 16 files" "$out_7d2"
+ck "gem-app not called on >16 attachments; claude ran" "claude" "$(cat "$SB/calls-7d2" | tr '\n' ' ' | sed 's/ *$//')"
+
+# 7e. G6 log-inferred check blocks --only gem-app without --review-of when latest edit author is Gemini
+cat > "$SB/repo/docs/logs/S1LOGG6.md" <<'EOS'
+# Task log: S1LOGG6
+
+## 2026-12-09 10:00 · dev · agy-neon · edit
+- Round: edit agy-neon
+EOS
+: > "$SB/calls-7e"
+out_7e="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7e" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7e" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --task S1LOGG6 2>&1)"; st_7e=$?
+ck "--only gem-app without --review-of blocked by task-log Gemini author (G6)" 1 "$st_7e"
+ck_has "log-inferred G6 skip cites same family" "same family" "$out_7e"
+ck "gem-app was not invoked on log-inferred same-family review" 0 "$(wc -l < "$SB/calls-7e" | tr -d ' ')"
+
+say ""
+say "=== Stage 1 results: passed=$PASS, failed=$FAIL ==="
+[ "$FAIL" -eq 0 ]

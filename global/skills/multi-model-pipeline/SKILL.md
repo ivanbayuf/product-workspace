@@ -104,7 +104,7 @@ Options: <allowed models> · wait for reset · skip · type a model
 
 **Pick a tier, never a model.** `delegate --tier <tier>` resolves that tier through `models.env` for the active profile, skips blocked models, and adds `gem-app` only in the permitted read-only cases below. `MODEL_PROFILE` in `models.env` selects `subscriptions` or `legacy`; `ORCA_KIT_PROFILE` overrides it for one invocation. Name a single model only for an allowed exception stated in the pre-flight.
 
-For the `subscriptions` profile, default tiers use native Codex, Claude and agy models. `gem-app` is an additional explicit option for existing noncritical read-only synthesis, and for read-only Dev code reviews only when all inputs are attached with `--in` and its family differs from the code author. It cannot edit, run ★ steps, or critique Product/UX work. No model selection changes the orchestrator or war-room debate defaults. The `legacy` profile retains specialist and OpenCode routing. ★ steps keep the Opus-first gate (G3) in every profile.
+For the `subscriptions` profile, default tiers use native Codex, Claude and agy models. `gem-app` is an additional explicit or fallback option for noncritical read-only synthesis and cross-family G6 critiques (Product, UX, or Dev) when all inputs are attached and its family (`gemini`) differs from the author. It cannot edit files or run ★ steps. No model selection changes the orchestrator or war-room debate defaults. The `legacy` profile retains specialist and OpenCode routing. ★ steps keep the Opus-first gate (G3) in every profile.
 
 | Tier | Use for | Read-only chain | Edit chain |
 |---|---|---|---|
@@ -123,15 +123,18 @@ Model reference (for reading reports; specialists are reached through their tier
 |---|---|---|
 | Native Codex, Claude, agy aliases | `subscriptions` | Default tier members, as configured in `models.env`; use tiers rather than naming aliases. |
 | Specialist aliases, including OpenCode models | `legacy` | Retained for legacy tier routing; use tiers rather than naming aliases. |
-| `gem-app` | `subscriptions` | Explicit attached-input read-only synthesis or cross-family Dev code review only; never edit, ★ or Product/UX critique. |
+| `gem-app` | `subscriptions` | Attached-input read-only synthesis and cross-family G6 critiques (Product/UX/Dev); never `--edit` or ★. |
+| `muse-app` | `subscriptions` | Personal/non-commercial delegated workloads via `global/bin/muse-app`; ineligible for G6 critiques or ★ until verified. |
 | Opus aliases | Both | ★ steps only, Opus first (G3); fallback follows the active profile's star chain. |
 
 Quota and blocked-model handling are managed by the routing configuration; check the active profile and model-block settings when a tier is exhausted.
 
 ## 5. Tools
 
+- **Direct worker routes (Orca & Hermes):** Never search unrelated services or directories to locate workers. Reach `gem-app` directly via `delegate gem-app` or `critique` (backed by `gemini-app` CLI; read-only attached inputs and cross-family G6 reviews), and reach `muse-app` directly via `delegate muse-app` (backed by `global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified).
+- `orca-kit-doctor --preflight [--alias a] [--role r] [--edit] [--figma] [--notion]`: fast (<1s), deterministic, zero-network task-scoped prerequisite check (CLI presence, shared quota-pool block status, git branch, Hermes Figma guard).
 - `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--no-inline] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file; read steps auto-inline `--in` text up to 90 KB (`--no-inline` opts out). Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
-- `critique <file> --task <id> [--role r] [--in <source>]... [--review-of <author>] [--only alias] [--prev <critique>]`: runs both critics in one call with cross-family fallbacks (`--only`: single chosen critic, no fallback). Pass cited sources via `--in` so critics don't re-search the repo. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
+- `critique <file> --task <id> [--role r] [--count 1|2] [--two] [--criticality 1|2|3] [--in <source>]... [--review-of <author>] [--only alias] [--prev <critique>]`: defaults to 1 qualified independent cross-family critic with availability-aware fallbacks; pass `--count 2` or `--two` when risk warrants a second critic (`--only`: single chosen critic, no fallback). Pass cited sources via `--in` so critics don't re-search the repo. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
 - `swarm "<instr>" --aliases "a b" --out <merged> --task <id> --in ...`: parallel workers; continues while at least 2 succeed.
 - `review-round`, `notion-md`, `pipeline-log.py`: see `references/invoking-workers.md` and `references/run-log.md`.
 - **Timeouts:** `--timeout` covers the whole fallback chain, and each model keeps back half the rest for the next one. If `--timeout` + 60 s is longer than your shell tool allows, run in the background and wait for the ✓/✗ line. If a call is cut off, re-run the same command.

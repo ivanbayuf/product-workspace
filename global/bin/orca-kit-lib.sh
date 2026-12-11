@@ -197,12 +197,16 @@ parse_reset_epoch() {
   return 1
 }
 
-# Quota pool key: Antigravity Gemini and Antigravity Claude are tracked as two separate pools.
+# Quota pool key: aliases that share an underlying subscription quota pool are tracked together.
 pool_key() {
   case "$1" in
-    agy|agy-med|agy-neon) echo "agy-gemini" ;;
-    agy-sonnet|agy-opus)             echo "agy-claude" ;;
-    *)                               echo "$1" ;;
+    claude|claude-opus)       echo "claude" ;;
+    codex|codex-med)          echo "codex" ;;
+    agy|agy-med|agy-neon)     echo "agy-gemini" ;;
+    agy-sonnet|agy-opus)      echo "agy-claude" ;;
+    gem-app|gem-app-hydrogen) echo "gem-app" ;;
+    muse-app)                 echo "muse-app" ;;
+    *)                        echo "$1" ;;
   esac
 }
 
@@ -240,6 +244,63 @@ profile_allows_alias() {
   return 1
 }
 
+# CLI binary required to run an alias headlessly.
+alias_cli_bin() {
+  case "$1" in
+    claude|claude-opus) echo "claude" ;;
+    codex|codex-ds|codex-glm) echo "codex" ;;
+    agy|agy-med|agy-neon|agy-sonnet|agy-opus) echo "agy" ;;
+    gem-app|gem-app-hydrogen) echo "gemini-app" ;;
+    muse-app) echo "$KIT_LIB_DIR/muse-app" ;;
+    luna-oc|ds-flash|hy4-flash|glm-flash|glm) echo "opencode" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Pre-call availability check: profile allowed, not kill-switched, shared pool unblocked, CLI present.
+# Returns 0 when available; prints a concise reason to stdout when unavailable if $2="--reason".
+alias_available() {
+  aa_a="$1"; aa_mode="${2:-}"; aa_now="${3:-$(now_epoch)}"
+  if ! is_alias "$aa_a"; then
+    [ "$aa_mode" = "--reason" ] && echo "unknown alias '$aa_a'"
+    return 1
+  fi
+  if ! profile_allows_alias "$aa_a"; then
+    [ "$aa_mode" = "--reason" ] && echo "unavailable in $MODEL_PROFILE profile"
+    return 1
+  fi
+  if [ "$aa_a" = "gem-app" ] && [ "${GEM_APP_OFF:-0}" = 1 ]; then
+    [ "$aa_mode" = "--reason" ] && echo "disabled by GEM_APP_OFF=1"
+    return 1
+  fi
+  aa_bu="$(block_get "$aa_a")"
+  if [ -n "$aa_bu" ] && [ "$aa_bu" -gt "$aa_now" ]; then
+    [ "$aa_mode" = "--reason" ] && echo "pool $(pool_key "$aa_a") blocked until $(iso_utc "$aa_bu")"
+    return 1
+  fi
+  if [ -z "${DELEGATE_TEST_RUN:-}" ]; then
+    aa_bin="$(alias_cli_bin "$aa_a" 2>/dev/null || true)"
+    case "$aa_a" in
+      codex)
+        if [ -n "${DELEGATE_CODEX_EXEC:-}" ]; then
+          aa_first="${DELEGATE_CODEX_EXEC%% *}"
+          command -v "$aa_first" >/dev/null 2>&1 || [ -x "$aa_first" ] || { [ "$aa_mode" = "--reason" ] && echo "CLI '$aa_first' not found"; return 1; }
+        elif ! command -v codex >/dev/null 2>&1 && [ ! -x /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex ]; then
+          [ "$aa_mode" = "--reason" ] && echo "CLI 'codex' not found"
+          return 1
+        fi ;;
+      muse-app)
+        [ -x "$aa_bin" ] || { [ "$aa_mode" = "--reason" ] && echo "CLI '$aa_bin' not executable"; return 1; } ;;
+      *)
+        if [ -n "$aa_bin" ] && ! command -v "$aa_bin" >/dev/null 2>&1; then
+          [ "$aa_mode" = "--reason" ] && echo "CLI '$aa_bin' not found"
+          return 1
+        fi ;;
+    esac
+  fi
+  return 0
+}
+
 # Model family for cross-family review checks (G6).
 family() {
   case "$1" in
@@ -254,12 +315,60 @@ family() {
   esac
 }
 
-# quota / usage limit, else temporary (timeout, overload, 5xx, unknown).
+# Backward-compatible error classifier for legacy callers: quota vs temporary.
 classify_err() {
   lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
   case "$lc" in
     *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*) echo quota ;;
     *) echo temporary ;;
+  esac
+}
+
+# 6-class deterministic failure classifier (Stage 1):
+#   quota | security | compatibility | environment | syntax | quality
+classify_failure() { # <error-text> [exit-code]
+  cf_lc="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')"
+  cf_rc="${2:-0}"
+  # Quota takes precedence when explicit 429 / quota signals appear (matches Case 55).
+  case "$cf_lc" in
+    *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*)
+      echo quota; return 0 ;;
+  esac
+  case "$cf_lc" in
+    *"permission rejected"*|*"rejected permission"*|*"not signed in"*|*"account warning"*|*"unauthorized"*|*"forbidden"*|*" 401"*|*" 403"*|*"repo-guard"*|*"refusing --in"*|*"policy violation"*|*"blocked by security"*)
+      echo security; return 0 ;;
+  esac
+  if [ "$cf_rc" -eq 77 ] || [ "$cf_rc" -eq 78 ]; then
+    echo compatibility; return 0
+  fi
+  case "$cf_lc" in
+    *"unsupported"*|*"unknown option"*|*"unknown flag"*|*"not supported"*|*"incompatible"*|*"same family"*|*"cannot edit"*|*"unavailable in the"*)
+      echo compatibility; return 0 ;;
+  esac
+  if [ "$cf_rc" -eq 127 ] || [ "$cf_rc" -eq 142 ]; then
+    echo environment; return 0
+  fi
+  case "$cf_lc" in
+    *"command not found"*|*"no such file"*|*"enoent"*|*"timed out"*|*"timeout"*|*"econnrefused"*|*"connection refused"*|*"502 "*|*"503 "*|*"504 "*|*"service unavailable"*|*"overloaded"*|*"network"*)
+      echo environment; return 0 ;;
+  esac
+  case "$cf_lc" in
+    *"syntax error"*|*"parse error"*|*"jsondecodeerror"*|*"invalid json"*|*"unexpected token"*|*"unterminated"*)
+      echo syntax; return 0 ;;
+  esac
+  echo quality
+}
+
+# Deterministic recovery action for each failure class.
+failure_recovery() { # <class>
+  case "$1" in
+    quota)         echo "block-pool-and-fallback" ;;
+    environment)   echo "retry-once-or-fallback" ;;
+    syntax)        echo "repair-or-fallback" ;;
+    quality)       echo "revise-or-escalate" ;;
+    compatibility) echo "skip-and-fallback" ;;
+    security)      echo "stop-or-skip-no-retry" ;;
+    *)             echo "fallback" ;;
   esac
 }
 
@@ -271,6 +380,28 @@ quota_block_reset() {
     q_reset="$q_cap"
   fi
   printf '%s\n' "$q_reset"
+}
+
+# gem-app: block until Google's own reset (no 30m cap), or retries would keep hitting an empty quota.
+# Takes the latest reset of any used-up window, else the earliest; 5h when the quota can't be read.
+gem_quota_reset() {
+  gq=""
+  if [ -z "${DELEGATE_TEST_RUN:-}" ] && command -v gemini-app >/dev/null 2>&1; then
+    gq="$(gemini-app quota --json 2>/dev/null | python3 -c '
+import sys, json, re, datetime
+rows = re.findall(r"(\d+)% remaining.*?resets: (\S+?Z)", json.load(sys.stdin).get("text", ""))
+ts = [(int(p), datetime.datetime.fromisoformat(r.replace("Z", "+00:00")).timestamp()) for p, r in rows]
+out = [t for p, t in ts if p == 0]
+print(int(max(out) if out else min(t for _, t in ts)))' 2>/dev/null)"
+  fi
+  [ -n "$gq" ] && [ "$gq" -gt "$(now_epoch)" ] && { echo "$gq"; return; }
+  echo $(( $(now_epoch) + 18000 ))
+}
+
+# gem-app account warning signs (sign-in, terms, unusual activity): block for 7 days and alert loudly.
+# Not plain 'verification': '[NATIVE_TURN_ABORTED] Native response failed verification' is a temporary reply error.
+is_gem_account_warning() {
+  printf '%s' "${1:-}" | grep -qiE 'not signed in|precondition|terms of service|unusual|captcha|verify (it.?s|that it.?s) you|verify your (identity|account)|suspend|disabled|unauthenticated|permission_denied|invalid_grant|reauth|sign in again'
 }
 
 # True on Hermes Linux VPS (or when HERMES_* session vars are set outside Orca); Figma is unavailable there.
