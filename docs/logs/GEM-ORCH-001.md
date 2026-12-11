@@ -223,3 +223,19 @@
 - Decided: Keep `guarded_write` disabled until blockers are fixed and a fresh exact-HEAD review passes.
 - Next: Close the submodule-config and dotted diff-driver gaps, then rerun checks and review.
 - Status: returned for revision
+
+## 2026-12-11 13:28 WIB · Dev · Git patch + Node · Round 8 integration
+- Read: Round 8 patch and Sol Low blockers on `feat/gem-orchestrator-controller` at `fe66aec`.
+- Did: Replaced all 18 patch targets; 2 contained changes; requested checks passed, including tests (13/13); committed as `15295f7e92bdc372a229468fbcdc49589bc0c070`.
+- Found: No check failures; write gate remained off.
+- Decided: No push or main changes.
+- Next: Obtain the requested read-only GPT-6.2 Sol Low review of this HEAD.
+- Status: done
+
+## 2026-12-11 13:28 WIB · Dev review · GPT-6.2 Sol Low · Round 8 G6 review
+- Read: Git verification at `15295f7e92bdc372a229468fbcdc49589bc0c070`; reviewer confirmed exact branch/HEAD and clean worktree.
+- Did: Completed read-only review; no tests or changes.
+- Found: Verdict `BLOCKED`: Git replacement refs may redirect tree comparison while preserving the reported HEAD hash. Reviewer confirmed gitlink rejection and dotted diff-driver denylist.
+- Decided: Keep `guarded_write` disabled until replacement refs are disabled and a fresh exact-HEAD review passes.
+- Next: Disable replacement refs for write verification, then rerun checks and review.
+- Status: returned for revision
