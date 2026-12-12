@@ -216,7 +216,7 @@ test('access refusals fall back only on tool-enabled turns', async () => {
   };
   try {
     for (const stream of [false,true]) {
-      for (const text of ["I don't have access", "I don't currently have access", 'I do not have access', 'I do not currently have access', 'I am unable to access', 'I don’t have access', "don't have access", 'unable to access']) {
+      for (const text of ["I don't have access", "I don't currently have access", 'I do not have access', 'I do not currently have access', 'I am unable to access', 'I don’t have access', "don't have access", 'unable to access', "I don't have live tool access in this turn", 'I do not currently have direct tool access']) {
         answer = text;
         const before = calls;
         const response = await send({...base,stream});
@@ -225,14 +225,14 @@ test('access refusals fall back only on tool-enabled turns', async () => {
         assert.equal(calls, before + 1);
       }
       for (const override of [{tools:undefined},{tools:[]},{tool_choice:'none'}]) {
-        answer = "I don't currently have access";
+        answer = "I don't have live tool access in this turn";
         const before = calls;
         const response = await send({...base,...override,stream});
         assert.equal(response.status, 200);
-        assert.match(await response.text(), /have access/);
+        assert.match(await response.text(), /tool access/);
         assert.equal(calls, before);
       }
-      for (const text of ["You don't have access", 'Users do not have access', 'The service is unable to access the database', 'I have access']) {
+      for (const text of ["You don't have access", "You don't have live tool access", 'Users do not have access', 'The service is unable to access the database', 'I have access']) {
         answer = text;
         const before = calls;
         const response = await send({...base,stream});
