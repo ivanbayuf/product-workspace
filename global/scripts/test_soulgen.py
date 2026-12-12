@@ -60,7 +60,7 @@ class SoulgenTest(unittest.TestCase):
         skill_text = (soulgen.ROOT / "global" / "skills" / "multi-model-pipeline" / "SKILL.md").read_text(
             encoding="utf-8"
         )
-        for phrase in ("only fallback below Opus", "Pick a tier, never a model", "Any `delegate` step needs \"go\"", "Score = Hard × Critical × Big", "(H<n>×C<n>×B<n>=<score>)",
+        for phrase in ("only fallback below Opus", "Pick a tier, never a model", "Feedback needs \"go\"", "Score = Hard × Critical × Big", "(H<n>×C<n>×B<n>=<score>)",
                        "No model critique on UI", "Open decisions", "agy-opus → claude-opus → agy-neon",
                        '"no critique: <why>"'):
             self.assertIn(phrase, skill_text)
@@ -75,7 +75,7 @@ class SoulgenTest(unittest.TestCase):
         for entry, _ in soulgen.resolve_targets(manifest, "all", None):
             text = soulgen.render_soul(entry, template)
             if entry.get("pipeline", True):
-                for phrase in ("Stop at every gate", "Pre-flight and go", "enforces `repo-guard check`"):
+                for phrase in ("Stop at every gate", "Feedback from me: discuss it first", "enforces `repo-guard check`"):
                     self.assertIn(phrase, text, entry["name"])
             else:
                 if entry["name"] in ("to-do", "todo"):
@@ -115,7 +115,7 @@ class SoulgenTest(unittest.TestCase):
             self.assertIn(phrase, canon)
         precedence_line = (
             "- The User override in the scope line above takes precedence over the "
-            "no-direct-edit, delegate-only and pre-flight rules in this file, in "
+            "delegate-only and pre-flight rules in this file, in "
             "`SKILL.md` (Guardrail G4, Judgment, Bug fixes playbook), in `app-AGENTS.md`, and in "
             "any repo `AGENTS.md`, for that one task only; deleting data, "
             "uninstalling, restarting a gateway, pushing, releasing and merging "
