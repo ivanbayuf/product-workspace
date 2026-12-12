@@ -41,7 +41,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 ## 2. Principles
 
 1. **Cheapest capable model that does the job well.** Hard picks the tier (Sizing framework); go up one only when the job needs it, and say why.
-2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Every code fix gets a read-only review, however small. Small doc edits (typo, wording, one value) don't.
+2. **Substantive work gets checked.** Drafts, merges, code and research get a critique or review by another family. Every code fix gets a read-only review, except a light fix (score 1–3) whose test run passed with its output pasted in the log, and that touches no login, user data or payment code (Ivan, 2026-12-12; `references/bug-fix-pipeline.md` Stage 5). Small doc edits (typo, wording, one value) don't.
 3. **Research means evidence.** Search the web; record link, author, year, peer-reviewed or not, and a key quote for every source.
 4. **Size is scored, not guessed.** Score every step with the Sizing framework (Judgment) and let the score set the run. If you score lower than earlier for the same task, say so.
 5. **Change only what was asked.** Show the diff; Ivan approves.
@@ -132,7 +132,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 - **UX → `ux-synthesis.md` / Notion:** research (web, sources) → extract insights per source → draft (Discover/Define) → critique → merge → Develop/Deliver → ★ polish for Heavy ★ → Ivan approves. Ivan runs real-user tests. Edits to existing docs (nothing new to find) are one pass; revisions with new findings go through research → draft → critique.
 - **UI → `tokens.json` + screens:** directions (Ivan picks) → design system draft → ★ polish (Heavy ★) + lint → pilot screen (Ivan approves) → remaining screens one at a time → Ivan's Design QA. No model critique on UI: Ivan reviews.
 - **Dev → code + `review.md`:** code + tests in parallel → build/test fix loop (up to 3 rounds; separate from `ROUND_LIMIT`=2 failed reviews per model, G10) → review (security + PRD acceptance) → ★ for hard bugs → Ivan approves.
-- **Bug fixes and tweaks:** size each item; light fixes on `--tier cheap`, bigger ones on `medium`/`high`; one writer per file at a time; every fix reproduces before and after and gets a read-only review.
+- **Bug fixes and tweaks:** size each item; light fixes on `--tier cheap`, bigger ones on `medium`/`high`; one writer per file at a time; every fix reproduces before and after and gets a read-only review, except a light fix that skips it under Principle 2.
 - **Changing product-workspace:** worktree off `main` → edit + verify (tests in `global/bin/tests/`, `test_*.py`, soulgen check for `global/bots/`) → read-only review → PR → Ivan merges.
 - **Skills:** name worker skills with `--skill` (defaults: Product `create-prd`; UX `user-research research-synthesis`; UI `impeccable antislop-ui`, + `mobile-native` for screens).
 

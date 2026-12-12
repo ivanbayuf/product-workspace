@@ -1,10 +1,14 @@
 name: tests
 
-# Runs the repo's own test suites on every pull request to main.
-# It only reports pass/fail; it changes nothing in the repo or on the bots.
+# Runs the repo's own test suites on every pull request to main and every push to main
+# (most changes reach main without a PR). It only reports pass/fail; it changes nothing in the repo or on the bots.
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+    # To-Do syncs and task-log entries are pushed to main often and change no code.
+    paths-ignore: ["indexes/todos.md", "docs/logs/**"]
   workflow_dispatch:
 
 permissions:
