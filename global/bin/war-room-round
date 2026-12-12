@@ -132,12 +132,12 @@ def strip(text):
 
 
 def parallel(jobs):
-    if any(len(job) > 2 and job[2] == "muse-app" for job in jobs):
-        for fn, *args in jobs:
-            fn(*args)
-        return
-    with ThreadPoolExecutor(len(jobs)) as ex:
-        for f in [ex.submit(*j) for j in jobs]:
+    """Run jobs at once, except Muse jobs, which run one after another (Muse takes one call at a time)."""
+    muse = [j for j in jobs if len(j) > 2 and j[2] == "muse-app"]
+    rest = [j for j in jobs if j not in muse]
+    run_muse = lambda: [fn(*args) for fn, *args in muse]
+    with ThreadPoolExecutor(len(rest) + 1) as ex:
+        for f in [ex.submit(run_muse)] + [ex.submit(*j) for j in rest]:
             f.result()
 
 
