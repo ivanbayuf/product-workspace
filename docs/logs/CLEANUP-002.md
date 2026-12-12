@@ -8,3 +8,11 @@
 - Decided: left out until Ivan answers: whether `muse-app` belongs in rule 7's paid list, and whether the `hermes/work` and `muse/<topic>` branch rules can go.
 - Next: Ivan reviews and merges. After merge on the Mac: `python3 global/scripts/soulgen.py --platform orca` then `--check`; Hermes regenerates after its pull.
 - Status: in review
+
+## 2026-12-13 00:20 · dev · claude (Claude Code) · Ivan's answers on Muse, Gemini, hermes/work
+- Read: Ivan's answers (2026-12-12): Muse is not paid but its "improve" data setting is off and he accepts it; Gemini should be a full editor; he doesn't know whether Hermes uses hermes/work.
+- Did: AGENTS.md rule 7 now records that `muse-app` is not paid and that Ivan accepted it on 2026-12-12 while Muse's "improve" setting stays off; the Muse route's own limits (Default Muse eligibility, `MUSE_NO_THIRD_PARTY_DATA=1`) still apply.
+- Found: `gem-app` runs `gemini-app ask`, a chat call with no file access, so it cannot write files directly; the same Gemini 4 models already edit files directly as `agy`, `agy-med` and `agy-neon` (MODEL_META edit=1). Raw research to Muse is still blocked by the Default Muse eligibility rule and the no-third-party-data attestation.
+- Decided: no Gemini code change until Ivan picks between the existing agy route and default-on controlled edits for gem-app; hermes/work and muse/<topic> rules unchanged until Ivan reports the VPS branch.
+- Next: Ivan answers; then update this PR.
+- Status: in review
