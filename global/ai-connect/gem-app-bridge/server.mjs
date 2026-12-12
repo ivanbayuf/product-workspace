@@ -371,6 +371,15 @@ function isToolExecutionRefusal(text) {
     || /\b(?:i|we)\s+(?:don['’]t|do not)\s+see\s+(?:any\s+)?(?:notion|figcraft|mcp)\s+tools?\b/i.test(text);
 }
 
+function expectsIntegrationToolCall(messages) {
+  if (!Array.isArray(messages)) return false;
+  const latestUserIndex = messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
+  if (latestUserIndex < 0) return false;
+  if (messages.slice(latestUserIndex + 1).some((msg) => String(msg?.role || '').toLowerCase() === 'tool')) return false;
+  const recentUsers = messages.filter((msg) => String(msg?.role || '').toLowerCase() === 'user').slice(-3);
+  return recentUsers.some((msg) => /\b(?:notion|heartbreak|figcraft|mcp)\b/i.test(extractTextContent(msg.content)));
+}
+
 export function stripGeminiCitations(text) {
   return String(text ?? '')
     .replace(/\[span_\d+\]\((?:start|end)_span\)/g, '')
@@ -832,7 +841,7 @@ export function createGemBridgeServer({
               parsed.toolCalls.forEach((toolCall, index) => {
                 sendChunk({ role: 'assistant', tool_calls: [{ index, ...toolCall }] }, null);
               });
-            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text))) {
+            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages))) {
               const completion = await tryToolFallback();
               if (!completion) return;
               const choice = completion.choices[0];
@@ -886,7 +895,7 @@ export function createGemBridgeServer({
 
       const parsed = toolsEnabled ? parseToolCallsOutput(replyText, tools, body.tool_choice) : null;
       const toolCalls = parsed?.toolCalls ?? [];
-      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text))) {
+      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages))) {
         const completion = await tryToolFallback();
         if (!completion) return;
         sendJson(res, 200, completion);
