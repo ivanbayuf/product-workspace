@@ -85,6 +85,83 @@ test('routes to agy and preserves valid tool calls after Codex fails', async () 
   assert.ok(/\bls\b/.test(args.command) && args.command.includes('.orca/gem-app-bridge'));
 });
 
+test('routes to agnes after Codex and agy fail', async () => {
+  let codexCalls = 0;
+  let agyCalls = 0;
+  let agnesCalls = 0;
+  let codexTimeoutMs = 0;
+  let agyTimeoutMs = 0;
+  let agnesTimeoutMs = 0;
+  const agnesCompletion = {
+    id: 'chatcmpl-agnes',
+    object: 'chat.completion',
+    created: 0,
+    model: 'gemini-hydrogen',
+    choices: [{
+      index: 0,
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: 'call-agnes',
+          type: 'function',
+          function: { name: 'bash', arguments: JSON.stringify({ command: 'pwd' }) },
+        }],
+      },
+      finish_reason: 'tool_calls',
+    }],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
+  const result = await runFallbackWithAdapters({
+    model: 'gemini-hydrogen',
+    messages: [{ role: 'user', content: 'Print working directory.' }],
+    tools,
+    tool_choice: 'required',
+    stream: false,
+  }, {
+    timeoutMs: 1_000,
+    codex: async (_body, timeoutMs) => {
+      codexCalls += 1;
+      codexTimeoutMs = timeoutMs;
+      throw new Error('codex down');
+    },
+    agy: async (_body, timeoutMs) => {
+      agyCalls += 1;
+      agyTimeoutMs = timeoutMs;
+      throw new Error('agy down');
+    },
+    agnes: async (_body, timeoutMs) => {
+      agnesCalls += 1;
+      agnesTimeoutMs = timeoutMs;
+      return agnesCompletion;
+    },
+  });
+
+  assert.equal(codexCalls, 1);
+  assert.equal(agyCalls, 1);
+  assert.equal(agnesCalls, 1);
+  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 400);
+  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 350);
+  assert.ok(agnesTimeoutMs > 0);
+  assert.equal(result.mode, 'fallback_agnes');
+  assert.deepEqual(result.completion, agnesCompletion);
+});
+
+test('throws when codex, agy, and agnes all reject', async () => {
+  await assert.rejects(() => runFallbackWithAdapters({
+    model: 'gemini-hydrogen',
+    messages: [{ role: 'user', content: 'List files.' }],
+    tools,
+    tool_choice: 'required',
+    stream: false,
+  }, {
+    timeoutMs: 1_000,
+    codex: async () => { throw new Error('codex down'); },
+    agy: async () => { throw new Error('agy down'); },
+    agnes: async () => { throw new Error('agnes down'); },
+  }), /agnes down/);
+});
+
 
 
 const apiKey = 'test-only-key-123456';

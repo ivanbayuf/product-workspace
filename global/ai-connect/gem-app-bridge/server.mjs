@@ -763,7 +763,7 @@ export function createGemBridgeServer({
         }
         try {
           const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000 });
-          if (!['fallback_codex', 'fallback_agy'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
+          if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
           return result.completion;
         } catch {

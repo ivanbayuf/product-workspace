@@ -3,12 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 const CODEX_URL = 'https://chatgpt.com/backend-api/codex/responses';
 const CODEX_MODEL = 'gpt-6-luna';
 const AGY_MODEL = 'gemini-4-hydrogen-high';
 const AGY_CLI_MODEL = 'gemini-4-hydrogen';
 const AGY_EFFORT = 'high';
+const AGNES_URL = 'https:' + '//' + 'apihub.agnes-ai.com' + '/v1/chat/completions';
+const AGNES_MODEL = 'agnes-3.0-flash';
 const DEFAULT_TIMEOUT_MS = 180_000;
 
 const REFUSALS = [
@@ -438,21 +441,110 @@ function runAgy(body, timeoutMs) {
   });
 }
 
+function readAgnesKey() {
+  const keyPath = process.env.GEM_BRIDGE_AGNES_KEY_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), 'agnes.key');
+  let key = '';
+  try {
+    key = fs.readFileSync(keyPath, 'utf8').trim();
+  } catch {
+    throw new Error('Agnes credentials unavailable');
+  }
+  if (!key) throw new Error('Agnes credentials unavailable');
+  return key;
+}
+
+async function callAgnes(body, timeoutMs) {
+  const key = readAgnesKey();
+  const requestBody = {
+    model: AGNES_MODEL,
+    messages: body.messages,
+    tools: body.tools,
+    tool_choice: body.tool_choice ?? 'auto',
+    stream: false,
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let completion;
+  try {
+    const response = await fetch(AGNES_URL, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${key}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(requestBody),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`Agnes upstream HTTP ${response.status}`);
+    completion = await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+  const message = completion?.choices?.[0]?.message;
+  if (!message || typeof message !== 'object') throw new Error('Agnes returned invalid completion');
+  if (message.tool_calls != null && !Array.isArray(message.tool_calls)) {
+    throw new Error('Agnes returned malformed tool_calls');
+  }
+  const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const allowedTools = new Set((body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean));
+  const choice = body.tool_choice;
+  const namedTool = choice?.function?.name ?? (choice?.type === 'function' ? choice?.name : null);
+  const requiredTool = choice === 'required' || Boolean(namedTool);
+  for (const call of toolCalls) {
+    if (!call || typeof call !== 'object' || call.type !== 'function' || !call.function || typeof call.function !== 'object') {
+      throw new Error('Agnes returned a malformed tool call');
+    }
+    if (typeof call.function.name !== 'string' || !allowedTools.has(call.function.name)) {
+      throw new Error('Agnes returned an undeclared tool');
+    }
+    if (call.function.arguments && typeof call.function.arguments === 'object' && !Array.isArray(call.function.arguments)) {
+      call.function.arguments = JSON.stringify(call.function.arguments);
+    } else if (typeof call.function.arguments === 'string') {
+      let parsedArgs;
+      try {
+        parsedArgs = JSON.parse(call.function.arguments);
+      } catch {
+        throw new Error('Agnes returned invalid tool arguments');
+      }
+      if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) {
+        throw new Error('Agnes returned invalid tool arguments');
+      }
+    } else {
+      throw new Error('Agnes returned invalid tool arguments');
+    }
+  }
+  if (requiredTool && toolCalls.length === 0) throw new Error('Agnes omitted a required tool call');
+  if (namedTool && toolCalls.some((call) => call.function.name !== namedTool)) {
+    throw new Error('Agnes returned a different function than requested');
+  }
+  if (toolCalls.length === 0 && isToolRefusal(textOf(message.content))) {
+    throw new Error('Agnes refused tool execution');
+  }
+  if (body.model) completion.model = body.model;
+  return completion;
+}
+
 export async function runFallbackWithAdapters(body, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   codex = callCodex,
   agy = runAgy,
+  agnes = callAgnes,
 } = {}) {
   if (!toolEnabled(body)) throw new Error('fallback is restricted to tool-enabled turns');
   const deadline = Date.now() + Math.max(1, timeoutMs);
-  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.55));
+  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.4));
+  const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.35));
   try {
     return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, Math.max(1, deadline - Date.now()))) };
-  } catch {
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) throw new Error('fallback time budget exhausted');
-    return { mode: 'fallback_agy', completion: await agy(body, remainingMs) };
-  }
+  } catch {}
+  const agyRemainingMs = deadline - Date.now();
+  if (agyRemainingMs <= 0) throw new Error('fallback time budget exhausted');
+  try {
+    return { mode: 'fallback_agy', completion: await agy(body, Math.min(agyBudgetMs, agyRemainingMs)) };
+  } catch {}
+  const agnesRemainingMs = deadline - Date.now();
+  if (agnesRemainingMs <= 0) throw new Error('fallback time budget exhausted');
+  return { mode: 'fallback_agnes', completion: await agnes(body, agnesRemainingMs) };
 }
 
 export async function runFallback(body, options = {}) {
