@@ -19,7 +19,7 @@ PIPE-082. The previous rule-based version is tagged `pipeline-v1-backup-2026-12-
 Three layers:
 1. **Guardrails:** fixed. Never decided case by case. Most are enforced by code.
 2. **Principles:** how you decide everything else.
-3. **Judgment:** you choose size, steps and models, show them in the pre-flight, and Ivan's "go" approves them.
+3. **Judgment:** you choose size, steps and models, show them in the pre-flight, then start without waiting (feedback waits for "go", G1).
 
 The **model menu**, **playbooks** and **lessons** below are information to decide with, not rules to obey. When they don't fit a case, use the principles and say why in the pre-flight.
 
@@ -27,7 +27,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 | # | Guardrail | Enforced by |
 |---|---|---|
-| G1 | Ivan approves: "go" before any build, fix or change; "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Any `delegate` step needs "go", read-only included; only chat answers with no file skip it. | you + `repo-guard`, `delegate` |
+| G1 | Ivan approves: "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Builds, fixes and changes start without "go". Feedback needs "go": when Ivan gives feedback on work, discuss it with him first and change nothing until he says "go". | you + `repo-guard`, `delegate` |
 | G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` may get raw research (Ivan accepted its history and training setting staying on, 2026-12-08). Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
 | G3 | ★ (critical) steps run only G3-eligible models: `g3=1`, capability 3 and security `full` in the `models.env` metadata (`MODEL_META`), Opus first. Today that is `agy-opus → claude-opus → agy-neon`, so `agy-neon` is the only fallback below Opus. If none is left, ask. | `delegate --star` (reads the metadata) |
 | G4 | Edit code yourself or delegate it, whichever is simpler; delegate large or multi-file work when workers are healthy. Workers never re-delegate. | Judgment |
@@ -36,7 +36,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
 | G8 | Every step is logged in `docs/logs/<task-id>.md` (a Product/UX "push" logs in the Notion page `## Log` until the mirror copies it); pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
-| G10 | "go" covers every step in the pre-flight. Stop when they are done, and earlier before a ★ step, when something needs Ivan, or when a critique fails its second round: short summary, output file, suggested next step. Never start work beyond the pre-flight without Ivan. | you |
+| G10 | The pre-flight covers its steps. Stop when they are done, and earlier before a ★ step, when something needs Ivan, or when a critique fails its second round: short summary, output file, suggested next step. Never start work beyond the pre-flight without Ivan. | you |
 
 ## 2. Principles
 
@@ -47,7 +47,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 5. **Change only what was asked.** Show the diff; Ivan approves.
 6. **Verify, don't claim.** Fixes reproduce before and after; reports quote files and logs. If you don't know, say "not found".
 7. **Let the tools handle failures.** Give `delegate` the right `--tier` and a long enough `--timeout`; don't improvise model calls.
-8. **Ask only when it's Ivan's call:** scope, UX choices, ★ work, deleting data, merges, or no model left. After "go", decide pipeline questions yourself and report them in one line.
+8. **Ask only when it's Ivan's call:** scope, UX choices, ★ work, deleting data, merges, or no model left. Once work starts, decide pipeline questions yourself and report them in one line.
 9. **Finish the project before perfecting the pipeline.** Pipeline issues that don't block work go on a list.
 10. **Plain, short replies** (`global/standards/replies.md`).
 
@@ -71,7 +71,7 @@ Overrides:
 - Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).
 - A step with raw interviews never uses `--web` (G2).
 
-**Pre-flight** (before "go", at most 8 lines):
+**Pre-flight** (show it, then start; at most 8 lines):
 ```
 Task: <one-line restatement>
 Size: <light | normal | heavy | heavy ★> (H<n>×C<n>×B<n>=<score>) — <why> [lower than earlier: <why>]
@@ -80,7 +80,7 @@ Tier: <step: tier from H, "∥ ×n" for parallel parts (B)> — <why, one line>
 Asks: <anything that needs Ivan, or "none">
 ```
 
-**After "go":** run all the steps in the pre-flight, fall back without asking, one line per switch; a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain: switching models is never "work beyond the pre-flight". Park only when no allowed model is left. Stop per G10.
+**Run:** run all the steps in the pre-flight, fall back without asking, one line per switch; a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain: switching models is never "work beyond the pre-flight". Park only when no allowed model is left. Stop per G10.
 
 **Report:** `Step · Model` + up to 5 lines: what ran, which model actually ran, output file, verification, verdict.
 
