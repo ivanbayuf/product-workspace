@@ -357,3 +357,19 @@ test('hydrogen tool turns go straight to the fallback chain and never ask Gemini
 
 
 
+
+test('luna-x-gem alias is listed and routes like gemini-hydrogen', async () => {
+  let fallbackCalls = 0;
+  const key = 'test-key-12345678';
+  const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], askFn: async () => 'no', fallbackFn: async () => { fallbackCalls++; return { mode: 'fallback_codex', completion: { choices: [{ message: { role: 'assistant', content: 'luna' }, finish_reason: 'stop' }] } }; } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/';
+    const headers = { authorization: 'Bearer ' + key, 'content-type': 'application/json' };
+    const list = await (await fetch(base + 'models', { headers })).json();
+    assert.ok(list.data.some((m) => m.id === 'luna-x-gem'));
+    const res = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'luna-x-gem', messages: [{ role: 'user', content: 'hi' }] }) });
+    assert.equal((await res.json()).choices[0].message.content, 'luna');
+    assert.equal(fallbackCalls, 1);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

@@ -70,6 +70,9 @@ export function resolveGeminiCliEntry({ env = process.env, home = env.HOME || os
 let geminiCliModulePromise;
 let geminiCliModulePath;
 
+// Display alias: shows in model lists, runs as gemini-hydrogen (Luna chain).
+const MODEL_ALIASES = { 'luna-x-gem': 'gemini-hydrogen' };
+
 export function parseModels(raw = 'gemini-neon') {
   const list = String(raw || 'gemini-neon')
     .split(',')
@@ -693,7 +696,7 @@ export function createGemBridgeServer({
       const now = Math.floor(Date.now() / 1000);
       return sendJson(res, 200, {
         object: 'list',
-        data: allowedModels.map((id) => ({
+        data: [...allowedModels, ...Object.keys(MODEL_ALIASES).filter((alias) => allowedModels.includes(MODEL_ALIASES[alias]))].map((id) => ({
           id,
           object: 'model',
           created: now,
@@ -713,7 +716,7 @@ export function createGemBridgeServer({
         });
       }
 
-      const requestedModel = String(body.model || allowedModels[0]).replace(/^gem-app\//, '');
+      const requestedModel = MODEL_ALIASES[String(body.model)] ?? String(body.model || allowedModels[0]).replace(/^gem-app\//, '');
       const model = allowedModels.includes(requestedModel) ? requestedModel : allowedModels[0];
       let builtPrompt;
       try {
