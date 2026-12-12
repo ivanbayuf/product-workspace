@@ -5,13 +5,13 @@ Usage:
   war-room-round <run_dir> "<topic or challenge>"     # round 1 if run_dir has no rounds yet, else next round
   war-room-round <run_dir> "<challenge>" --fresh      # "fresh eyes": only the topic + this challenge, no earlier reply
   war-room-round <run_dir> --solution                 # final write-up from all round replies
-Options: --deep (deep_mode debaters) · --a/--b/--synth <alias> (override one model, e.g. its fallback)
+Options: --deep (deep_mode debaters) · --a/--b/--c/--synth <alias> (override one model, e.g. its fallback)
 
 Models, lengths and fallbacks come from the settings block in global/bots/war-room.md.
 Files in <run_dir>/context/ are passed to every model every round; <run_dir>/decisions.md
 (agreed terms and settled points) is kept up to date by the synthesizer and passed every round.
 Prints the reply to send Ivan on stdout. Exit 0 ok, 2 usage, 3 a model failed twice (message says
-which and its fallback; rerun with --a/--b/--synth <fallback>).
+which and its fallback; rerun with --a/--b/--c/--synth <fallback>).
 """
 import json, os, random, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +19,8 @@ from pathlib import Path
 
 SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
 DECISIONS_MARK = "---DECISIONS---"
-MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|luna|hydrogen|neon)\b", re.I)
+CODEX_LUNA = ["gpt-6-luna", "high"]
+MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|codex|gpt|luna|terra|hydrogen|neon)\b", re.I)
 
 
 def die(msg, code=2):
@@ -39,12 +40,15 @@ def settings():
             k, v = line.split(":", 1)
             s[k.strip()] = v.strip()
     first = lambda v: v.split()[0]
-    deep = dict(re.findall(r"(debater_[ab]|synthesizer)\s*=\s*([\w-]+)", s.get("deep_mode", "")))
+    deep = dict(re.findall(r"(debater_[abc]|synthesizer)\s*=\s*([\w-]+)", s.get("deep_mode", "")))
     fb = dict(re.findall(r"([\w-]+)\s*->\s*([\w-]+)", s.get("fallbacks", "")))
     return {
-        "a": first(s["debater_a"]), "b": first(s["debater_b"]), "synth": first(s["synthesizer"]),
+        "debaters": {k: first(s[f"debater_{k}"]) for k in "abc" if s.get(f"debater_{k}")},
+        "deep_debaters": {k: deep[f"debater_{k}"] for k in "abc" if deep.get(f"debater_{k}")},
+        "synth": first(s["synthesizer"]),
         "legacy_synth": first(s.get("legacy_synthesizer", s["synthesizer"])),
-        "deep_a": deep.get("debater_a"), "deep_b": deep.get("debater_b"), "deep_synth": deep.get("synthesizer"),
+        "deep_synth": deep.get("synthesizer"),
+        "codex_luna": s.get("codex_luna", "gpt-6-luna high").split(),
         "max_words": s.get("internal_answer_max_words", "600"),
         "reply_words": s.get("round_reply_words", "400-600"),
         "solution_words": s.get("solution_words", "700-900"),
@@ -90,10 +94,16 @@ After the reply, write one line exactly {mark} and then the full updated decisio
 
 
 def delegate(run_dir, alias, instr, ins, out, task):
+    env = None
+    if alias == "codex-luna":
+        # War Room-only name: the codex route with the model/effort from settings `codex_luna`.
+        model, effort = (CODEX_LUNA + ["high"])[:2]
+        env = os.environ.copy()
+        env.update(M_CODEX=model, M_CODEX_EFFORT=effort)
+        alias = "codex"
     cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline"]
     for f in ins:
         cmd += ["--in", str(f)]
-    env = None
     if alias == "muse-app":
         env = os.environ.copy()
         env.update(MUSE_APP_ENABLED="1", MUSE_USAGE_SCOPE="personal", MUSE_NO_THIRD_PARTY_DATA="1")
@@ -113,7 +123,7 @@ def run_model(run_dir, alias, instr, ins, out, task, fb):
     if alias == "muse-app":
         die(f"muse-app failed ({why[0]}). Stopped without automatic retry or fallback.", 3)
     die(f"{alias} failed twice ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
-        f"Ask Ivan, then rerun with the matching --a/--b/--synth <fallback>.", 3)
+        f"Ask Ivan, then rerun with the matching --a/--b/--c/--synth <fallback>.", 3)
 
 
 def strip(text):
@@ -144,7 +154,7 @@ def main(argv):
         a = rest[i]
         if a in flags:
             flags[a] = True
-        elif a in ("--a", "--b", "--synth"):
+        elif a in ("--a", "--b", "--c", "--synth"):
             if i + 1 >= len(rest):
                 die(f"{a} needs an alias")
             over[a[2:]] = rest[i + 1]
@@ -160,9 +170,17 @@ def main(argv):
         die("missing topic/challenge text")
 
     cfg = settings()
+    global CODEX_LUNA
+    CODEX_LUNA = cfg["codex_luna"]
+    if not all(re.fullmatch(r"[\w.-]+", v) for v in CODEX_LUNA):
+        die("codex_luna setting must be '<model> [effort]'")
     fb = cfg["fallbacks"]
-    a = over.get("a") or (cfg["deep_a"] if flags["--deep"] else cfg["a"])
-    b = over.get("b") or (cfg["deep_b"] if flags["--deep"] else cfg["b"])
+    debaters = dict(cfg["deep_debaters"] if flags["--deep"] else cfg["debaters"])
+    for k in "abc":
+        if over.get(k):
+            if k not in debaters:
+                die(f"--{k}: no debater_{k} in this mode")
+            debaters[k] = over[k]
     synth = over.get("synth") or (cfg["deep_synth"] if flags["--deep"] else (cfg["legacy_synth"] if pipeline_profile() == "legacy" else cfg["synth"]))
 
     # Scratch git repo so delegate logs stay here, never in a real repo.
@@ -225,37 +243,38 @@ def main(argv):
         base = [run_dir / "topic.md", rd / "challenge.md"] + ([] if flags["--fresh"] or not last.exists() else [last])
     ins = base + [decisions] + context
     names = ", ".join(p.name for p in ins)
-    dinstr = (f"You are one of two independent debaters. {task} Read ONLY your --in files ({names}); "
+    count = {2: "two", 3: "three"}.get(len(debaters), str(len(debaters)))
+    dinstr = (f"You are one of {count} independent debaters. {task} Read ONLY your --in files ({names}); "
               "do not read any task log, other file or repo.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
 
-    # 1. Both debaters in parallel.
-    parallel([(run_model, run_dir, a, dinstr, ins, rd / "answer-a.md", f"WR-{slug}-{n}A", fb),
-              (run_model, run_dir, b, dinstr, ins, rd / "answer-b.md", f"WR-{slug}-{n}B", fb)])
+    # 1. All debaters in parallel (serial when Muse is one of them).
+    parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb)
+              for k, al in debaters.items()])
 
     # 2. Strip model names, relabel at random (mapping only in state.json).
-    order = ["a", "b"]
+    order = list(debaters)
     random.shuffle(order)
-    for label, src in zip(("1", "2"), order):
+    labels = [str(i + 1) for i in range(len(order))]
+    for label, src in zip(labels, order):
         (rd / f"answer-{label}.md").write_text(strip((rd / f"answer-{src}.md").read_text(encoding="utf-8")))
-    state["mapping"][str(n)] = {"answer-1": order[0], "answer-2": order[1]}
-    synth_ins = [rd / "answer-1.md", rd / "answer-2.md"]
+    state["mapping"][str(n)] = {f"answer-{l}": src for l, src in zip(labels, order)}
+    synth_ins = [rd / f"answer-{l}.md" for l in labels]
 
-    # 3. Round 1 only: blind cross-critique.
+    # 3. Round 1 only: blind cross-critique; each author critiques the next answer in a ring.
     if n == 1:
-        alias_of = {"a": a, "b": b}
         cinstr = ("Critique the answer in your --in file ({f}) only; do not read any task log or other file. "
                   "Give at least 3 concrete weaknesses, the strongest case against its main point, and one fix "
                   "each. No praise.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
         jobs = []
-        for label, author in (("1", order[0]), ("2", order[1])):
-            other = "2" if label == "1" else "1"
-            jobs.append((run_model, run_dir, alias_of[author], cinstr.format(f=f"answer-{other}.md"),
+        for i, author in enumerate(order):
+            other = labels[(i + 1) % len(labels)]
+            jobs.append((run_model, run_dir, debaters[author], cinstr.format(f=f"answer-{other}.md"),
                          [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
                          f"WR-{slug}-{n}C{other}", fb))
         parallel(jobs)
-        for k in ("1", "2"):
+        for k in labels:
             (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))
-        synth_ins += [rd / "critique-of-1.md", rd / "critique-of-2.md"]
+        synth_ins += [rd / f"critique-of-{k}.md" for k in labels]
 
     # 4. Synthesis: the reply Ivan reads.
     extra = [p for p in base if p.name != "topic.md"]
