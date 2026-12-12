@@ -228,6 +228,13 @@ ck_has "edit=0 metadata: gem-app refused on --edit" "gem-app can only run read-o
 d5f="$(new_case 5f)"; sed 's/^gem-app      gemini     2   high   bot      0  0 /gem-app      gemini     2   high   bot      0  1 /' "$d5b/kit/models.env" > "$d5f/kit/models.env"
 run_d "$d5f" gem-app "edit" --edit --out out/c5f.md --task C5F --no-guard --in docs/ux/in5e.md
 ck_has "a custom MODEL_META cannot give gem-app edit rights" "gem-app can only run read-only steps" "$(cat "$d5f/stderr")"
+# Controlled edits: on by default for gem-app (Ivan, 2026-12-12), still off by default for muse-app.
+d5h="$(new_case 5h)"; ( unset CONSUMER_EDIT_ENABLED; run_d "$d5h" gem-app "fix" --edit --edit-files docs/ux/in5e.md --edit-test t.test.mjs --task C5H --out out/c5h.json )
+ck "gem-app controlled edit passes the opt-in gate by default" "no" "$(grep -q 'Controlled consumer editing is disabled' "$d5h/stderr" && echo yes || echo no)"
+d5i="$(new_case 5i)"; CONSUMER_EDIT_ENABLED=0 run_d "$d5i" gem-app "fix" --edit --edit-files docs/ux/in5e.md --edit-test t.test.mjs --task C5I --out out/c5i.json
+ck_has "CONSUMER_EDIT_ENABLED=0 turns gem-app controlled edits off" "Controlled consumer editing is disabled" "$(cat "$d5i/stderr")"
+d5j="$(new_case 5j)"; ( unset CONSUMER_EDIT_ENABLED; run_d "$d5j" muse-app "fix" --edit --edit-files docs/ux/in5e.md --edit-test t.test.mjs --task C5J --out out/c5j.json )
+ck_has "muse-app controlled edits stay opt-in" "Controlled consumer editing is disabled" "$(cat "$d5j/stderr")"
 d5g="$(new_case 5g)"; sed 's/^claude       claude     3   medium full     0  1 /claude       claude     3   medium full     0  yes /' "$d5b/kit/models.env" > "$d5g/kit/models.env"
 run_d "$d5g" claude "edit" --edit --out out/c5g.md --task C5G --no-guard; st=$?
 ck "invalid edit value: --edit refused (fails closed), no model call" "1|" "$st|$(calls_of "$d5g")"

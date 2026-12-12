@@ -101,7 +101,7 @@ Options: <allowed models> · wait for reset · skip · type a model
 | `high` | H3 | judgment, synthesis, unknown causes |
 | `star` | ★ (G3) | Heavy ★ polish: G3-eligible models only, Opus first |
 
-`gem-app` (Gemini, a separate bot account) is added after the last Gemini `agy` model on read-only steps with attached inputs, and may be a formal G6 critic when the author is known and not Gemini. `muse-app` runs only when opted in (personal, non-commercial): when named, or as a default `swarm` worker; in a swarm it runs alone, after the other workers. Reviews through `delegate` add `--review-of <author model>` to drop the author's family (and the task log's post-fallback author family) from the chain (G6). No model selection changes the orchestrator or war-room debate defaults. The Gemini Neon orchestrator wiring in spec v1.1 is deferred: Stage 2 does not change the gem-orchestrator controller. `critique` refuses a draft whose author family is unverified (`muse-app`), for every critic family, because G6 cannot be shown; the Phase 3 controlled review (`delegate <verified model> --review-of muse-app`) still runs. `muse-app` runs one call at a time for every caller (`delegate` holds the lock), and a busy Muse fails closed.
+`gem-app` (Gemini, a separate bot account) is added after the last Gemini `agy` model on read-only steps with attached inputs, may make edits only as controlled edit proposals (on by default, `CONSUMER_EDIT_ENABLED=0` turns them off; Ivan approves each proposal; `global/ai-connect/controlled-edit/README.md`), and may be a formal G6 critic when the author is known and not Gemini. `muse-app` runs only when opted in (personal, non-commercial): when named, or as a default `swarm` worker; in a swarm it runs alone, after the other workers. Reviews through `delegate` add `--review-of <author model>` to drop the author's family (and the task log's post-fallback author family) from the chain (G6). No model selection changes the orchestrator or war-room debate defaults. The Gemini Neon orchestrator wiring in spec v1.1 is deferred: Stage 2 does not change the gem-orchestrator controller. `critique` refuses a draft whose author family is unverified (`muse-app`), for every critic family, because G6 cannot be shown; the Phase 3 controlled review (`delegate <verified model> --review-of muse-app`) still runs. `muse-app` runs one call at a time for every caller (`delegate` holds the lock), and a busy Muse fails closed.
 
 Model reference (for reading reports; specialists are reached through their tiers):
 
@@ -109,7 +109,7 @@ Model reference (for reading reports; specialists are reached through their tier
 |---|---|---|
 | Native Codex, Claude, agy aliases | `subscriptions` | Default tier members, as configured in `models.env`; use tiers rather than naming aliases. |
 | Specialist aliases, including OpenCode models | `legacy` | Retained for legacy tier routing; use tiers rather than naming aliases. |
-| `gem-app` | `subscriptions` | Attached-input read-only synthesis and cross-family G6 critiques (Product/UX/Dev); never `--edit` or ★. |
+| `gem-app` | `subscriptions` | Attached-input read-only synthesis, cross-family G6 critiques (Product/UX/Dev) and controlled edit proposals (`--edit --edit-files`, on by default, Ivan approves each); never a plain `--edit` worker or ★. |
 | `muse-app` | `subscriptions` | Personal/non-commercial delegated workloads via `global/bin/muse-app`; ineligible for G6 critiques or ★ until verified. |
 | Opus aliases | Both | ★ steps only, Opus first (G3); fallback follows the active profile's star chain. |
 
@@ -117,7 +117,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 
 ## 5. Tools
 
-- **Direct worker routes (Orca & Hermes):** Never search unrelated services or directories to locate workers. Reach `gem-app` directly via `delegate gem-app` or `critique` (backed by `gemini-app` CLI; read-only attached inputs and cross-family G6 reviews), and reach `muse-app` directly via `delegate muse-app` (backed by `global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified).
+- **Direct worker routes (Orca & Hermes):** Never search unrelated services or directories to locate workers. Reach `gem-app` directly via `delegate gem-app` or `critique` (backed by `gemini-app` CLI; read-only attached inputs, cross-family G6 reviews and controlled edit proposals), and reach `muse-app` directly via `delegate muse-app` (backed by `global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified).
 - `orca-kit-doctor --preflight [--alias a] [--role r] [--edit] [--figma] [--notion]`: fast (<1s), deterministic, zero-network task-scoped prerequisite check (CLI presence, shared quota-pool block status, git branch, Hermes Figma guard).
 - `delegate --tier <tier> @<instr file> --out <file> --task <id> [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--no-inline] [--review-of <author>] [--skill s] [--timeout s]` (or `delegate <alias> … [--fallback "a b"] [--star]` as the stated exception). One `--in` per file; read steps auto-inline `--in` text up to 90 KB (`--no-inline` opts out). Instructions longer than one line go in `/tmp/pipeline-instr/<task>.md`.
 - `critique <file> --task <id> [--role r] [--count 1|2] [--two] [--criticality 1|2|3] [--in <source>]... [--review-of <author>] [--only alias] [--prev <critique>]`: defaults to 1 qualified independent cross-family critic with availability-aware fallbacks; pass `--count 2` or `--two` when risk warrants a second critic (`--only`: single chosen critic, no fallback). Pass cited sources via `--in` so critics don't re-search the repo. Verdicts: `[BLOCKING]` / `[FOLLOW-UP]`, `VERDICT: pass|fail`; only BLOCKING fails. Round 2 runs without asking; after 2 fails on one model, `delegate` refuses a third: go up a tier.
@@ -131,7 +131,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 - **Product → `PRD.md`:** swarm (hypotheses, users, risks) → framing draft → critique → merge into the PRD → review by the other family → ★ polish for Heavy ★ → Ivan approves. Decisions go to "Open decisions" with options.
 - **UX → `ux-synthesis.md` / Notion:** research (web, sources) → extract insights per source → draft (Discover/Define) → critique → merge → Develop/Deliver → ★ polish for Heavy ★ → Ivan approves. Ivan runs real-user tests. Edits to existing docs (nothing new to find) are one pass; revisions with new findings go through research → draft → critique.
 - **UI → `tokens.json` + screens:** directions (Ivan picks) → design system draft → ★ polish (Heavy ★) + lint → pilot screen (Ivan approves) → remaining screens one at a time → Ivan's Design QA. No model critique on UI: Ivan reviews.
-- **Dev → code + `review.md`:** code + tests in parallel → build/test fix loop (up to 3 rounds) → review (security + PRD acceptance) → ★ for hard bugs → Ivan approves.
+- **Dev → code + `review.md`:** code + tests in parallel → build/test fix loop (up to 3 rounds; separate from `ROUND_LIMIT`=2 failed reviews per model, G10) → review (security + PRD acceptance) → ★ for hard bugs → Ivan approves.
 - **Bug fixes and tweaks:** size each item; light fixes on `--tier cheap`, bigger ones on `medium`/`high`; one writer per file at a time; every fix reproduces before and after and gets a read-only review.
 - **Changing product-workspace:** worktree off `main` → edit + verify (tests in `global/bin/tests/`, `test_*.py`, soulgen check for `global/bots/`) → read-only review → PR → Ivan merges.
 - **Skills:** name worker skills with `--skill` (defaults: Product `create-prd`; UX `user-research research-synthesis`; UI `impeccable antislop-ui`, + `mobile-native` for screens).
@@ -140,7 +140,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 
 1. Pass every cited source with `--in` on `critique` and review steps (read inputs auto-inline up to 90 KB; omitting `--in` forces slow repo searches).
 2. `ds-flash` only for brand-new code, never fixes to existing files.
-3. `gem-app` can only perform the permitted read-only attached-input work; it cannot edit files or read Notion. Steps whose worker reads Notion pass `--notion`.
+3. `gem-app` does read-only attached-input work, and edits only through controlled edit proposals (on by default, Ivan approves each; `controlled-edit/README.md`); it never takes a plain `--edit` step or reads Notion. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
 6. One `critique` call per draft runs its critics (1 by default, 2 with `--count 2`/`--two`); a second call on the same unchanged draft is refused (round 2 critiques the revised draft).

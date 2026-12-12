@@ -1,8 +1,8 @@
 # Controlled consumer edits
 
 Gemini (`gem-app`) and Muse (`muse-app`) can propose structured edits (controlled code writing
-and bug fixing) with `delegate --edit` when the operator opts in with `CONSUMER_EDIT_ENABLED=1`.
-Muse additionally requires `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`
+and bug fixing) with `delegate --edit`. For Gemini this is on by default (Ivan, 2026-12-12; turn it off with
+`CONSUMER_EDIT_ENABLED=0` or `GEM_APP_OFF=1`). Muse needs the operator to opt in with `CONSUMER_EDIT_ENABLED=1` and additionally requires `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`
 (explicit personal, non-commercial use and caller attestation of no unauthorized third-party or
 proprietary data; `MUSE_SENSITIVE_DATA=1` is rejected at preflight; Hermes remains the sole Muse
 credential owner). ChatGPT SIWC stays disabled. Native edits and both model profiles use their

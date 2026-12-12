@@ -106,7 +106,7 @@ Parallel with UI Phase 3 (screens).
 3. Route issues: flow → UX Develop (IA / User Flows); visual/copy → UI; bug → Dev Phase 5.
 4. Fix, rebuild, retest.
 
-**Timebox:** max 3 rounds; if core flow still fails, return to UX Develop (stop or pivot), not more polish.
+**Timebox:** max 3 rounds (usability rounds, separate from `ROUND_LIMIT`=2 failed reviews per model); if core flow still fails, return to UX Develop (stop or pivot), not more polish.
 
 ## Phase 7: Contributor integration (Path B)
 

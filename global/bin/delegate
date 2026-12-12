@@ -116,7 +116,10 @@ if [ -n "$tier" ]; then
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
-  [ "${CONSUMER_EDIT_ENABLED:-0}" = 1 ] ||
+  # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
+  # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. Every proposal still needs Ivan's approval before it applies.
+  ce_default=0; [ "$a" = gem-app ] && ce_default=1
+  [ "${CONSUMER_EDIT_ENABLED:-$ce_default}" = 1 ] ||
     die "Controlled consumer editing is disabled"
   case "$a" in
     gem-app)
