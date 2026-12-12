@@ -101,7 +101,7 @@ Options: <allowed models> · wait for reset · skip · type a model
 | `high` | H3 | judgment, synthesis, unknown causes |
 | `star` | ★ (G3) | Heavy ★ polish: G3-eligible models only, Opus first |
 
-`gem-app` (Gemini, a separate bot account) is added after the last Gemini `agy` model on read-only steps with attached inputs, may make edits only as controlled edit proposals (opt-in `CONSUMER_EDIT_ENABLED=1`, `global/ai-connect/controlled-edit/README.md`), and may be a formal G6 critic when the author is known and not Gemini. `muse-app` runs only when opted in (personal, non-commercial): when named, or as a default `swarm` worker; in a swarm it runs alone, after the other workers. Reviews through `delegate` add `--review-of <author model>` to drop the author's family (and the task log's post-fallback author family) from the chain (G6). No model selection changes the orchestrator or war-room debate defaults. The Gemini Neon orchestrator wiring in spec v1.1 is deferred: Stage 2 does not change the gem-orchestrator controller. `critique` refuses a draft whose author family is unverified (`muse-app`), for every critic family, because G6 cannot be shown; the Phase 3 controlled review (`delegate <verified model> --review-of muse-app`) still runs. `muse-app` runs one call at a time for every caller (`delegate` holds the lock), and a busy Muse fails closed.
+`gem-app` (Gemini, a separate bot account) is added after the last Gemini `agy` model on read-only steps with attached inputs, may make edits only as controlled edit proposals (on by default, `CONSUMER_EDIT_ENABLED=0` turns them off; Ivan approves each proposal; `global/ai-connect/controlled-edit/README.md`), and may be a formal G6 critic when the author is known and not Gemini. `muse-app` runs only when opted in (personal, non-commercial): when named, or as a default `swarm` worker; in a swarm it runs alone, after the other workers. Reviews through `delegate` add `--review-of <author model>` to drop the author's family (and the task log's post-fallback author family) from the chain (G6). No model selection changes the orchestrator or war-room debate defaults. The Gemini Neon orchestrator wiring in spec v1.1 is deferred: Stage 2 does not change the gem-orchestrator controller. `critique` refuses a draft whose author family is unverified (`muse-app`), for every critic family, because G6 cannot be shown; the Phase 3 controlled review (`delegate <verified model> --review-of muse-app`) still runs. `muse-app` runs one call at a time for every caller (`delegate` holds the lock), and a busy Muse fails closed.
 
 Model reference (for reading reports; specialists are reached through their tiers):
 
@@ -109,7 +109,7 @@ Model reference (for reading reports; specialists are reached through their tier
 |---|---|---|
 | Native Codex, Claude, agy aliases | `subscriptions` | Default tier members, as configured in `models.env`; use tiers rather than naming aliases. |
 | Specialist aliases, including OpenCode models | `legacy` | Retained for legacy tier routing; use tiers rather than naming aliases. |
-| `gem-app` | `subscriptions` | Attached-input read-only synthesis, cross-family G6 critiques (Product/UX/Dev) and controlled edit proposals (`--edit --edit-files`, opt-in); never a plain `--edit` worker or ★. |
+| `gem-app` | `subscriptions` | Attached-input read-only synthesis, cross-family G6 critiques (Product/UX/Dev) and controlled edit proposals (`--edit --edit-files`, on by default, Ivan approves each); never a plain `--edit` worker or ★. |
 | `muse-app` | `subscriptions` | Personal/non-commercial delegated workloads via `global/bin/muse-app`; ineligible for G6 critiques or ★ until verified. |
 | Opus aliases | Both | ★ steps only, Opus first (G3); fallback follows the active profile's star chain. |
 
@@ -140,7 +140,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 
 1. Pass every cited source with `--in` on `critique` and review steps (read inputs auto-inline up to 90 KB; omitting `--in` forces slow repo searches).
 2. `ds-flash` only for brand-new code, never fixes to existing files.
-3. `gem-app` does read-only attached-input work, and edits only through controlled edit proposals (`CONSUMER_EDIT_ENABLED=1`, `controlled-edit/README.md`); it never takes a plain `--edit` step or reads Notion. Steps whose worker reads Notion pass `--notion`.
+3. `gem-app` does read-only attached-input work, and edits only through controlled edit proposals (on by default, Ivan approves each; `controlled-edit/README.md`); it never takes a plain `--edit` step or reads Notion. Steps whose worker reads Notion pass `--notion`.
 4. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 5. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
 6. One `critique` call per draft runs its critics (1 by default, 2 with `--count 2`/`--two`); a second call on the same unchanged draft is refused (round 2 critiques the revised draft).

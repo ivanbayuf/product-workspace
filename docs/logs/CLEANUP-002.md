@@ -16,3 +16,12 @@
 - Decided: no Gemini code change until Ivan picks between the existing agy route and default-on controlled edits for gem-app; hermes/work and muse/<topic> rules unchanged until Ivan reports the VPS branch.
 - Next: Ivan answers; then update this PR.
 - Status: in review
+
+## 2026-12-13 00:25 · dev · claude (Claude Code) · Gemini app edits on by default
+- Read: Ivan's pick (2026-12-12): "2 make it lean", turn on Gemini app edits by default.
+- Did: `delegate` now treats `CONSUMER_EDIT_ENABLED` as on by default for `gem-app` controlled edits only (`CONSUMER_EDIT_ENABLED=0` or `GEM_APP_OFF=1` turns them off); Muse still needs `CONSUMER_EDIT_ENABLED=1`. Rules, SOUL template, models.env comment and controlled-edit README updated to say so. New test-stage2 cases 5h, 5i, 5j.
+- Found: each proposal still needs Ivan's approval (`--edit-patch` + `--edit-approve`), an independent review and a sandboxed Node test before it touches the checkout. The sandbox needs bubblewrap on Linux (Hermes VPS) and `sandbox-exec` on macOS (built in). Bot-account lock risk is unchanged.
+- Verify: case 5h fails without the change (179/1) and passes with it (180/0).
+- Hermes VPS (read only, from Ivan's `git worktree list`): a git-sync worktree is on `hermes/work`, so `hermes/work` and its rules stay.
+- Next: Ivan reviews and merges PR 117.
+- Status: in review
