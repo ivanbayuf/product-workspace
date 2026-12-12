@@ -22,7 +22,7 @@ chmod +x "$SB/bin/gemini-app"
 cat > "$SB/stub.sh" <<'EOS'
 #!/usr/bin/env bash
 alias_name="$1"; out="$2"
-echo "$alias_name" >> "$STUB_CALLS"
+echo "$alias_name${M_CODEX:+:$M_CODEX:$M_CODEX_EFFORT}" >> "$STUB_CALLS"
 if [ "$alias_name" = muse-app ]; then
   [ "${MUSE_APP_ENABLED:-}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-}" = 1 ] || exit 41
   echo ok >> "$MUSE_ENV_OK"
@@ -54,16 +54,18 @@ echo 'case 1: alias shares gem-app quota and family'
 alias_info="$(bash -c '. "$1" >/dev/null; printf "%s %s %s %s\n" "$(pool_key gem-app-hydrogen)" "$(family gem-app-hydrogen)" "$M_GEM_APP_HYDROGEN" "$(profile_allows_alias gem-app-hydrogen && echo allowed)"' _ "$WT/global/bin/orca-kit-lib.sh")"
 check 'hydrogen maps to gem-app pool, Gemini family, configured model, allowed profile' 'gem-app gemini gemini-hydrogen allowed' "$alias_info"
 
-echo 'case 2: standard round routes Muse, hydrogen, and gem-app only'
+echo 'case 2: standard round routes Muse, hydrogen, Codex Luna, and gem-app'
 out1="$("$WR" "$R" 'Personal question: free tier or trial?' 2>&1)"; rc=$?
 check 'standard round exits 0' 0 "$rc"
 contains 'standard reply returned' 'Answer from gem-app.' "$out1"
-check 'round 1 has 2 answers, 2 critiques, 1 synthesis' 5 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+check 'round 1 has 3 answers, 3 critiques, 1 synthesis' 7 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+check 'Codex Luna answers and critiques at high effort' 2 "$(grep -c '^codex:gpt-6-luna:high$' "$STUB_CALLS")"
+check 'synthesizer gets 3 answers and 3 critiques' 6 "$(ls "$R"/round-1/answer-[123].md "$R"/round-1/critique-of-[123].md | wc -l | tr -d ' ')"
 check 'Muse called twice, once as answerer and once as critic' 2 "$(grep -c '^muse-app$' "$STUB_CALLS")"
 check 'hydrogen called twice' 2 "$(grep -c '^gem-app-hydrogen$' "$STUB_CALLS")"
 check 'gem-app synthesizes' 1 "$(grep -c '^gem-app$' "$STUB_CALLS")"
 check 'no Muse/model overlap occurred' 0 "$(grep -c '^overlap$' "$STUB_CALLS" || true)"
-check 'no Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|claude-opus|agy|agy-neon)$' "$STUB_CALLS" || true)"
+check 'no plain Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|claude-opus|agy|agy-neon)$' "$STUB_CALLS" || true)"
 check 'Muse opt-in flags reached both calls' 2 "$(wc -l < "$MUSE_ENV_OK" | tr -d ' ')"
 
 echo 'case 3: gem-app synthesis fallback is hydrogen'
@@ -81,7 +83,8 @@ check 'deep round exits 0' 0 "$rc"
 check 'deep Claude Opus answers and critiques' 2 "$(grep -c '^claude-opus$' "$STUB_CALLS")"
 check 'deep AGY Neon answers and critiques' 2 "$(grep -c '^agy-neon$' "$STUB_CALLS")"
 check 'deep Codex synthesizes' 1 "$(grep -c '^codex$' "$STUB_CALLS")"
-check 'deep mode does not call Muse or gem-app' 0 "$(grep -Ec '^(muse-app|gem-app|gem-app-hydrogen)$' "$STUB_CALLS" || true)"
+check 'deep mode does not call Muse, gem-app or Codex Luna' 0 "$(grep -Ec '^(muse-app|gem-app|gem-app-hydrogen|codex:.*)$' "$STUB_CALLS" || true)"
+check 'deep round has 2 answers, 2 critiques, 1 synthesis' 5 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
 
 echo 'case 5: Muse failure stops after one call without retry or fallback'
 : > "$STUB_CALLS"; touch "$SB/fail/muse-app"; MR="$SB/war-room/muse-failure"
@@ -89,6 +92,16 @@ out4="$("$WR" "$MR" 'Personal question' 2>&1)"; rc=$?
 check 'Muse failure exits 3' 3 "$rc"
 contains 'Muse failure says no automatic retry or fallback' 'without automatic retry or fallback' "$out4"
 check 'Muse attempted once' 1 "$(grep -c '^muse-app$' "$STUB_CALLS")"
+
+echo 'case 6: subscriptions codex route takes the Luna model and an allowlisted effort'
+LIB="$WT/global/bin/orca-kit-lib.sh"
+cmd="$(env -u ORCA_KIT_PROFILE MODEL_PROFILE=subscriptions M_CODEX=gpt-6-luna M_CODEX_EFFORT=high DELEGATE_CODEX_EXEC='codex exec' bash -c '. "$1"; headless_cmd codex /tmp/pf.txt /tmp/out.md read' _ "$LIB")"
+contains 'model override reaches codex' "-c model='gpt-6-luna'" "$cmd"
+contains 'effort reaches codex' "-c model_reasoning_effort='high'" "$cmd"
+cmd="$(env -u ORCA_KIT_PROFILE MODEL_PROFILE=subscriptions M_CODEX_EFFORT="high' x" DELEGATE_CODEX_EXEC='codex exec' bash -c '. "$1"; headless_cmd codex /tmp/pf.txt /tmp/out.md read' _ "$LIB")"
+check 'unknown effort is dropped' 0 "$(printf '%s' "$cmd" | grep -c model_reasoning_effort || true)"
+cmd="$(env -u ORCA_KIT_PROFILE -u M_CODEX MODEL_PROFILE=subscriptions DELEGATE_CODEX_EXEC='codex exec' bash -c '. "$1"; headless_cmd codex /tmp/pf.txt /tmp/out.md read' _ "$LIB")"
+contains 'default codex model unchanged' "-c model='gpt-6.1-terra'" "$cmd"
 
 echo "checks passed: $PASS, failed: $FAIL"
 [ "$FAIL" -eq 0 ] && echo 'ALL CASES PASS' || { echo 'FAILURES PRESENT'; exit 1; }

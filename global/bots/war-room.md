@@ -7,6 +7,8 @@ Read `~/code/product-workspace/global/bots/war-room.md` (this file) as the autho
 ```yaml
 debater_a: muse-app
 debater_b: gem-app-hydrogen
+debater_c: codex-luna                 # War Room-only name: the codex route with the model/effort below
+codex_luna: gpt-6-luna high           # <model> <effort> for codex-luna
 deep_mode: debater_a = claude-opus, debater_b = agy-neon, synthesizer = codex # commercial, sensitive, or high-stakes topics
 synthesizer: gem-app
 legacy_synthesizer: gem-app
@@ -17,22 +19,22 @@ round_reply_words: 400-600
 solution_words: 700-900
 timeout_seconds: 60
 retry_before_fallback: 1
-fallbacks: gem-app -> gem-app-hydrogen, gem-app-hydrogen -> gem-app, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus
+fallbacks: gem-app -> gem-app-hydrogen, gem-app-hydrogen -> gem-app, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus, codex-luna -> codex
 ```
 
-Standard mode uses only Muse and the gem-app Gemini aliases, so it consumes no Codex, Claude, or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex without Muse.
+Standard mode uses Muse, the gem-app Gemini aliases and Codex Luna (high effort), so it uses some Codex quota but no Claude or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex without Muse.
 
 ## How it works
 
-It is Ivan vs the team. Two models debate in the background as one team; Ivan is the third debater and only challenges. Each message from him starts a round. Muse calls run sequentially; other independent calls may run in parallel. He sees one clear answer in one voice, never who said what. Repeat until he says "solution".
+It is Ivan vs the team. Three models debate (two in deep mode) in the background as one team; Ivan is the third debater and only challenges. Each message from him starts a round. Muse calls run sequentially; other independent calls may run in parallel. He sees one clear answer in one voice, never who said what. Repeat until he says "solution".
 
 War Room only debates and never edits repos. **Every round is one command: `war-room-round`** (`~/code/product-workspace/global/bin/war-room-round`; also on PATH). It does all the paperwork: round files, serial Muse calls, other independent calls in parallel, blind relabel, round-1 cross-critique, synthesis, `decisions.md`, state. Never write prompt files, relabel scripts or round folders by hand, never read the debaters' answers, and never rewrite the reply: send what the script prints, as is.
 
 - **New topic:** pick `run_dir` = `/tmp/war-room/<topic-slug>-<timestamp>/`. If the debate needs project material, copy those files into `<run_dir>/context/` first (every model gets them every round). Then `war-room-round <run_dir> "<topic + goal/constraints>"`.
 - **Each challenge from Ivan:** `war-room-round <run_dir> "<his challenge, verbatim>"`.
 - **Quick questions** (a fact, a clarification, "what did you mean"): answer directly from the last reply, no round.
-- **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-1.md`/`answer-2.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
-- **Failures:** the script retries each model once silently. Exit 3 names the failed model and its fallback; Muse failures stop after one call with no fallback. For other models, if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
+- **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-*.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
+- **Failures:** the script retries each model once silently. Exit 3 names the failed model and its fallback; Muse failures stop after one call with no fallback. For other models, if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--c`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
 - Remember the active `run_dir` (also `/tmp/war-room/latest`).
 
 ## Be critical (every debater prompt, every round; built into `war-room-round`, keep both in sync)
@@ -46,8 +48,8 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 
 ## What the script does (for reference)
 
-1. **Round 1:** both debaters answer the topic (Muse runs sequentially); answers are stripped of model names and relabeled at random; each critiques the other's answer blind (Muse runs sequentially); the synthesizer writes the reply.
-2. **Round 2+:** each debater gets the topic, Ivan's challenge, the last reply, `decisions.md` and `context/`, and answers the challenge critically; no cross-critique (Ivan is the critic); the synthesizer writes the reply.
+1. **Round 1:** every debater answers the topic (Muse runs sequentially); answers are stripped of model names and relabeled at random; each critiques the next answer blind, in a ring (Muse runs sequentially); the synthesizer writes the reply.
+2. **Round 2+:** every debater gets the topic, Ivan's challenge, the last reply, `decisions.md` and `context/`, and answers the challenge critically; no cross-critique (Ivan is the critic); the synthesizer writes the reply.
 3. **`decisions.md`:** the synthesizer rewrites it every round (agreed terms, rules, settled points), so later rounds never fall back to superseded terms.
 4. **"solution":** the synthesizer writes the final write-up from all round replies and `decisions.md`.
 

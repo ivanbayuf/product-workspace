@@ -990,16 +990,19 @@ EOF_INS
   cxe="${DELEGATE_CODEX_EXEC:-codex exec}"
   cx_isolation=""
   cx_model=""
+  cx_effort=""
   if [ "$MODEL_PROFILE" = subscriptions ]; then
     if [ -z "${DELEGATE_CODEX_EXEC:-}" ] && ! command -v codex >/dev/null 2>&1 && [ -x /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex ]; then
       cxe='/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex exec'
     fi
     cx_isolation="--ignore-user-config"
     cx_model="${M_CODEX:-gpt-6-luna}"
+    # Allowlist: the value is spliced into an eval'd command line.
+    case "${M_CODEX_EFFORT:-}" in low|medium|high|xhigh) cx_effort="$M_CODEX_EFFORT" ;; esac
   fi
   # codex: --sandbox read-only (not --add-dir) enforces read-only for read steps.
   case "$a" in
-    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'} $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'}${cx_effort:+ -c model_reasoning_effort='$cx_effort'} $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-ds)    echo "${sc}$cxe $cx$add_dirs --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-glm)   echo "${sc}$cxe $cx$add_dirs --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl$add_dirs -p $p > '$q_out'" ;;
