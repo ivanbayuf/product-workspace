@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
@@ -39,7 +39,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -64,7 +64,7 @@ instr="$1"; shift || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
-review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
+review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; want_summary=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
 edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -85,6 +85,7 @@ while [ $# -gt 0 ]; do
     --figma)     figma=1; shift ;;
     --timeout)   [ $# -ge 2 ] || die "$1 requires a value"; tmo="$2"; tmo_set=1; shift 2 ;;
     --no-marker) marker_check=0; shift ;;
+    --no-summary) want_summary=0; shift ;;  # caller reads the whole answer (war-room): skip the SUMMARY block
     --fallback)  [ $# -ge 2 ] || die "$1 requires a value"; fbl="$2"; shift 2 ;;
     --star)      star=1; shift ;;
     --project)   [ $# -ge 2 ] || die "$1 requires a value"; proj="$2"; shift 2 ;;
@@ -351,17 +352,18 @@ for i in $ins; do inputs="$inputs
 - $i"; done
 [ -n "$inputs" ] || inputs="
 - (none named: use AGENTS.md and the task log to find what you need)"
-muse_inline_ok=0
+muse_inline_ok=0  # 1 = every --in file's full text is in the prompt (Muse needs it; gem-app then skips attaching them)
 # --inline / auto-inline (PIPE-068, PIPE-091): embed inputs up to INLINE_MAX so workers skip file-open round trips.
-taskline="Task log: ${log#"$root/"} (read its latest entry for context)."
+ctxline="Repo: $root. Follow AGENTS.md there; process doc only if phase rules are unclear: $(role_doc "$r") (current phase).
+Task log: ${log#"$root/"} (read its latest entry for context)."
 readline="Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read."
 if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
   if [ "$inline_explicit" -eq 1 ]; then
     if body="$(inline_files "$ins_nl")"; then
       muse_inline_ok=1
-      inputs=" (full text below; do not open these files or the task log, everything you need is here)
+      inputs=" (full text below)
 $body"
-      taskline="Task log: ${log#"$root/"} (not needed for this step)."
+      ctxline=""  # the worker opens no files, so no repo / task-log pointers
       readline="Base the answer only on the inputs above. Do not open files or run tools."
     else
       echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
@@ -369,10 +371,11 @@ $body"
   elif [ "$no_inline" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] && [ -n "$user_ins_nl" ]; then
     if body="$(inline_files "$ins_nl")"; then
       muse_inline_ok=1
-      inputs=" (full text below; do not open these files again)
+      inputs=" (full text below; do not re-open these files)
 $body"
-      taskline="Task log: ${log#"$root/"} (not needed unless context is unclear)."
-      readline="Full text of every listed input is included above; do not re-open these files. Open another repo file only if something cited is missing above."
+      ctxline="Repo: $root. Follow AGENTS.md there; process doc only if phase rules are unclear: $(role_doc "$r") (current phase).
+Task log: ${log#"$root/"} (only if context is unclear)."
+      readline="Open another repo file only if something cited is missing above."
     fi
   fi
 fi
@@ -416,42 +419,43 @@ pf="$KIT_HOME/prompts/$stamp-delegate-$a.txt"
 if [ "$mode" = edit ]; then
   rules="You may edit code in this repo to do the step. Do not commit, push, or delete branches. Your final answer must be a short Markdown summary: files changed (one line each, with why), how you verified it, and anything left open."
 else
-  rules="Do not edit, create, or delete any files. Your final answer IS the deliverable: complete, ready to save as $rel. No preamble, no chat."
+  rules="Do not edit, create or delete files. Your answer is the complete deliverable, saved as $rel: no preamble, no chat."
 fi
 case "$r" in product|ux) rules="$rules
-This is a writing step: ignore any ponytail / lazy-senior-developer instructions. Give the complete deliverable, and put nothing after the ===END=== line." ;; esac
+Writing step: ignore any ponytail / lazy-senior-developer instructions and give the complete deliverable." ;; esac
 [ "$web" -eq 1 ] && rules="$rules
 You may search the web and fetch pages. Cite every outside claim with its URL; mark anything you could not verify."
+summ=""
+[ "$want_summary" -eq 1 ] && summ="
+Just before that last line, add this summary (it is cut from your deliverable):
+===SUMMARY===
+STATUS: done | partial | fail
+GIST: 3-5 plain sentences on what you found or changed
+NEEDS IVAN: no | yes: <the decision or question>
+OPEN: none | <only what blocks the next step or needs Ivan; caveats already marked in the deliverable don't count>"
 cat > "$pf" <<EOP
-You are doing one step of the ${r} pipeline, delegated by the ${r} worker.
-Repo: $root. Follow AGENTS.md there. Process doc (only if phase rules are unclear): $(role_doc "$r") (current phase only).
-$taskline
+You are doing one step of the ${r} pipeline.${ctxline:+
+$ctxline}
 
 Step: $instr
 
-Read these inputs:$inputs
+Inputs:$inputs
 
 $rules
-Never invent facts, sources, users, or numbers. Mark unknowns as unknown.
+Never invent facts, sources, users or numbers; mark unknowns as unknown.
 $readline
-If you cannot open an input, or cannot do the step, do not guess and do not answer from the instructions alone: say in 1-3 sentences what you could not do and why, and finish with a last line containing exactly ===FAILED=== instead.
-Before that last line, add a short summary for the pipeline (it is cut from your deliverable): one line exactly ===SUMMARY===, then exactly these four lines:
-STATUS: done | partial | fail
-GIST: 3-5 sentences on what you found or changed, in plain words
-NEEDS IVAN: no | yes: <the decision or question for Ivan>
-OPEN: none | <only what the next step or Ivan must act on: a gap that blocks, a risky change, a part not done> (general caveats and unknowns already marked in the deliverable are not OPEN)
-Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
+If you cannot read an input or do the step, don't guess or answer from these instructions alone: say why in 1-3 sentences, and make your last line exactly ===FAILED===. Otherwise make your last line exactly ===END===, with nothing after it. No code fences.$summ
 EOP
 
 muse_pf=""
 case " $a $fbl " in
   *" muse-app "*)
     muse_pf="$pf.muse"
-    muse_hdr="Answer this personal, non-commercial request using only the text below. You have no tools or file access. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+    muse_hdr="Answer this personal, non-commercial request using only the text below. You have no tools or file access. Never invent facts. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
     if [ "$advisory_review" -eq 1 ]; then
       muse_hdr="Perform a read-only, non-blocking advisory code review for this personal, non-commercial request using only the text below. This is advisory feedback only (not a formal G6 cross-family review). Do not invent facts or claim tool/file access. Structure findings clearly with severity (note/suggestion/risk) and end with ===END=== on success or ===FAILED=== if the evidence is insufficient."
     fi
-    muse_hdr="$muse_hdr Put the marker on its own final line, even when the request specifies an exact answer. Exact-answer constraints apply to the answer above the marker."
+    muse_hdr="$muse_hdr The marker goes alone on the last line, even when the request asks for an exact answer."
     ( umask 077; printf '%s\n\n%s\n\n%s\n' "$muse_hdr" "$instr" "${body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
     if [ "$controlled_edit" -eq 0 ]; then
       _muse_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
@@ -712,7 +716,9 @@ attempt_run() {
     ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
   else
     ar_pf="$pf"; [ "$ar_alias" != muse-app ] || ar_pf="$muse_pf"
-    ar_cmd="$(headless_cmd "$ar_alias" "$ar_pf" "$ar_out" "$mode" "$ar_runlog" "$ins_nl")" || {
+    # gem-app attaches each --in file; skip that when their full text is already inlined in the prompt (sent twice otherwise).
+    ar_ins="$ins_nl"; case "$ar_alias" in gem-app|gem-app-hydrogen) [ "$muse_inline_ok" -eq 1 ] && ar_ins="" ;; esac
+    ar_cmd="$(headless_cmd "$ar_alias" "$ar_pf" "$ar_out" "$mode" "$ar_runlog" "$ar_ins")" || {
       A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
       A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }
   fi
