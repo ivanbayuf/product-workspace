@@ -530,7 +530,6 @@ export async function runFallbackWithAdapters(body, {
   agy = runAgy,
   agnes = callAgnes,
 } = {}) {
-  if (!toolEnabled(body)) throw new Error('fallback is restricted to tool-enabled turns');
   const deadline = Date.now() + Math.max(1, timeoutMs);
   const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.4));
   const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.35));
