@@ -43,6 +43,25 @@ test('tool turns compact system messages and tool descriptions', () => {
   assert.ok(built.prompt.includes('[system/developer prompt truncated to fit bridge limit]'));
   assert.ok(!built.prompt.includes('d'.repeat(81)));
   assert.ok(built.prompt.includes('latest'));
+  assert.ok(!built.prompt.includes('integration tools are deferred'));
+});
+
+test('tool search retains a bounded discovery catalog even after other tools', () => {
+  const others = Array.from({length:120}, (_, i) => ({type:'function',function:{name:`tool_${i}`,description:'d'.repeat(1000),parameters:{type:'object',properties:{}}}}));
+  const search = {type:'function',function:{name:'tool_search',description:'a'.repeat(879)+'\nnotion_search\n'+ 'b'.repeat(2500),parameters:{type:'object',properties:{queries:{type:'array',items:{type:'string'}}}}}};
+  const result = buildChatPrompt([{role:'user',content:'test'}], {tools:[...others,search]});
+  assert.ok(result.prompt.includes('\nnotion_search\n'));
+  assert.ok(result.prompt.includes('queries?: array<string>'));
+  assert.ok(result.prompt.includes('integration tools are deferred'));
+  assert.ok(result.prompt.indexOf('tool_search(') < result.prompt.indexOf('tool_0('));
+  assert.ok(!result.prompt.includes('d'.repeat(81)));
+  assert.ok(result.prompt.length < 16000);
+  search.function.description = 'a'.repeat(4500) + ' notion_search ' + 'b'.repeat(7000);
+  const large = buildChatPrompt([{role:'user',content:'test'}], {tools:[...others,search]});
+  assert.ok(large.prompt.includes('notion_search'));
+  assert.ok(!large.prompt.includes('b'.repeat(1000)));
+  assert.match(large.prompt, /b{400,}…/);
+  assert.ok(large.prompt.length < 16000);
 });
 
 test('prompt budgeting preserves current tool output before older history', () => {
@@ -216,7 +235,7 @@ test('access refusals fall back only on tool-enabled turns', async () => {
   };
   try {
     for (const stream of [false,true]) {
-      for (const text of ["I don't have access", "I don't currently have access", 'I do not have access', 'I do not currently have access', 'I am unable to access', 'I don’t have access', "don't have access", 'unable to access', "I don't have live tool access in this turn", 'I do not currently have direct tool access']) {
+      for (const text of ["I don't have access", "I don't currently have access", 'I do not have access', 'I do not currently have access', 'I am unable to access', 'I don’t have access', "don't have access", 'unable to access', "I don't have live tool access in this turn", 'I do not currently have direct tool access', "Notion isn't connected in this session yet", "Sorry, Notion isn't connected in this session", 'Yes—once Notion is connected in this session, I can read pages', "I can't access Notion", "I don't see any Notion tools available", "Figcraft isn't connected in this session", 'MCP server is not connected']) {
         answer = text;
         const before = calls;
         const response = await send({...base,stream});
@@ -225,14 +244,16 @@ test('access refusals fall back only on tool-enabled turns', async () => {
         assert.equal(calls, before + 1);
       }
       for (const override of [{tools:undefined},{tools:[]},{tool_choice:'none'}]) {
-        answer = "I don't have live tool access in this turn";
-        const before = calls;
-        const response = await send({...base,...override,stream});
-        assert.equal(response.status, 200);
-        assert.match(await response.text(), /tool access/);
-        assert.equal(calls, before);
+        for (const text of ["I don't have live tool access in this turn", "Notion isn't connected in this session yet"]) {
+          answer = text;
+          const before = calls;
+          const response = await send({...base,...override,stream});
+          assert.equal(response.status, 200);
+          assert.ok((await response.text()).includes(text));
+          assert.equal(calls, before);
+        }
       }
-      for (const text of ["You don't have access", "You don't have live tool access", 'Users do not have access', 'The service is unable to access the database', 'I have access']) {
+      for (const text of ["You don't have access", "You don't have live tool access", 'Users do not have access', 'The service is unable to access the database', 'I have access', 'Notion is connected in this session', "If the MCP server isn't connected, restart it", 'Check whether Notion is not connected', 'I could not connect to Notion (503)']) {
         answer = text;
         const before = calls;
         const response = await send({...base,stream});
@@ -246,6 +267,11 @@ test('access refusals fall back only on tool-enabled turns', async () => {
       const valid = await send({...base,stream});
       assert.equal(valid.status, 200);
       await assertToolResponse(valid, stream);
+      assert.equal(calls, before);
+      answer = `<tool_calls>${JSON.stringify([{type:'function',function:{name:'one',arguments:'{}'}}])}</tool_calls>`;
+      const nested = await send({...base,stream});
+      assert.equal(nested.status, 200);
+      await assertToolResponse(nested, stream);
       assert.equal(calls, before);
       fail = true;
       answer = 'I am unable to access';
