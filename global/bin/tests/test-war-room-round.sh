@@ -27,14 +27,15 @@ if [ "$alias_name" = muse-app ]; then
   [ "${MUSE_APP_ENABLED:-}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-}" = 1 ] || exit 41
   echo ok >> "$MUSE_ENV_OK"
   if mkdir "$MUSE_ACTIVE" 2>/dev/null; then
-    sleep 0.1
+    sleep 3
     rmdir "$MUSE_ACTIVE"
   else
     echo overlap >> "$STUB_CALLS"
     exit 42
   fi
 else
-  [ ! -d "$MUSE_ACTIVE" ] || { echo overlap >> "$STUB_CALLS"; exit 43; }
+  case "$alias_name" in gem-app-hydrogen|codex) sleep 2 ;; esac  # long enough to overlap a Muse call
+  [ ! -d "$MUSE_ACTIVE" ] || echo "$alias_name" >> "$WITH_MUSE"
 fi
 [ ! -f "$SB_FAIL/$alias_name" ] || { echo 'stub: forced failure' >&2; exit 1; }
 if [ "$alias_name" = gem-app ] || [ "$alias_name" = codex ]; then
@@ -46,7 +47,7 @@ EOS
 chmod +x "$SB/stub.sh"
 export ORCA_KIT_PROFILE=legacy
 export DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" SB_FAIL="$SB/fail"
-export MUSE_ACTIVE="$SB/muse-active" MUSE_ENV_OK="$SB/muse-env-ok" KIT_HOME="$SB/kit" PATH="$SB/bin:$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
+export MUSE_ACTIVE="$SB/muse-active" MUSE_ENV_OK="$SB/muse-env-ok" WITH_MUSE="$SB/with-muse" KIT_HOME="$SB/kit" PATH="$SB/bin:$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
 unset ORCA_KIT_HOME GEM_APP_OFF
 R="$SB/war-room/standard"; WR="$WT/global/bin/war-room-round"
 
@@ -64,7 +65,8 @@ check 'synthesizer gets 3 answers and 3 critiques' 6 "$(ls "$R"/round-1/answer-[
 check 'Muse called twice, once as answerer and once as critic' 2 "$(grep -c '^muse-app$' "$STUB_CALLS")"
 check 'hydrogen called twice' 2 "$(grep -c '^gem-app-hydrogen$' "$STUB_CALLS")"
 check 'gem-app synthesizes' 1 "$(grep -c '^gem-app$' "$STUB_CALLS")"
-check 'no Muse/model overlap occurred' 0 "$(grep -c '^overlap$' "$STUB_CALLS" || true)"
+check 'Muse never overlaps another Muse call' 0 "$(grep -c '^overlap$' "$STUB_CALLS" || true)"
+check 'other debaters run while Muse runs' yes "$([ -s "$WITH_MUSE" ] && echo yes || echo no)"
 check 'no plain Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|claude-opus|agy|agy-neon)$' "$STUB_CALLS" || true)"
 check 'Muse opt-in flags reached both calls' 2 "$(wc -l < "$MUSE_ENV_OK" | tr -d ' ')"
 
