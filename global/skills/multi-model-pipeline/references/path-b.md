@@ -35,6 +35,6 @@ Data: step 4 critics see raw evidence; every model listed here is paid (SKILL.md
 | 2 | Review direction or screens visually                           |          | user |
 | 3 | Run lint script; if design system touched: consistency check ★ | Critical | `star` (only if touched; Opus first, G3) |
 | 4 | Swarm ∥: integrate, split by screen                            | Medium   | `medium` tier; apply profile swarm limits |
-| 5 | Build + tests, fix loop max 3 rounds                           | Medium   | `medium` |
+| 5 | Build + tests, fix loop max 3 rounds (not `ROUND_LIMIT`)       | Medium   | `medium` |
 | 6 | Still failing after 3 rounds ★                                 | Critical | `star` (Opus first, G3) |
 | 7 | Approve                                                        |          | user |

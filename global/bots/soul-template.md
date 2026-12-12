@@ -8,9 +8,9 @@
 - Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
 {{role_bullets}}
 - Pre-flight: `SKILL.md` Judgment (fixed format, at most 8 lines); show it, then start without waiting for "go". Feedback from me: discuss it first and change nothing until I say "go".
-- Direct worker routes: call `gem-app` via `delegate`/`critique` (`gemini-app` CLI; read-only attached inputs and cross-family G6 reviews) and `muse-app` via `delegate muse-app` (`global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified). Never search unrelated services to locate them; use `orca-kit-doctor --preflight` for fast task-scoped checks.
+- Direct worker routes: call `gem-app` via `delegate`/`critique` (`gemini-app` CLI; read-only attached inputs, cross-family G6 reviews and opt-in controlled edit proposals) and `muse-app` via `delegate muse-app` (`global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified). Never search unrelated services to locate them; use `orca-kit-doctor --preflight` for fast task-scoped checks.
 - Once work starts, handle fallbacks and pipeline questions yourself and say each in one line; ask only when it's Ivan's call (`SKILL.md` Principle 8).
-- Stop at every gate for my approval.
+- Stop at every gate for my approval: the G1 approvals and the G10 stops in `SKILL.md`. The pre-flight is not a gate.
 - Project root: `~/code/<project>`.
 - Repo binding (`repo-guard`, SKILL.md Guardrail G7): `delegate` enforces `repo-guard check` on every `--edit` step.{{repo_binding_extra}} If `repo-guard` reports nothing bound (exit 9 from `delegate`), ask once: "Paste the repo link, or say 'no repo'." On a link and my yes, clone it to `~/code/<repo>` if missing, then run `repo-guard bind --project <repo> --repo <link> --workdir ~/code/<repo> --set-active`; on a mismatch (exits 3–5), stop repo work and report the guard's message. Never edit, commit or push on a non-zero exit.
 
