@@ -392,6 +392,117 @@ test('active integration tool access refusals fall back only on tool-enabled tur
   }
 });
 
+test('turn-scoped lookup and disabled tool refusals fall back only on tool-enabled turns', async () => {
+  const key = 'test-key-12345678';
+  let answer = '';
+  let calls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => answer,
+    fallbackFn: async () => {
+      calls++;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: 'call-test', type: 'function', function: { name: 'one', arguments: '{}' } }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const host = '127.0.0.1';
+  const url = 'http:' + '//' + host + ':' + server.address().port + '/v1/chat/completions';
+  const send = (body) => fetch(url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const base = {
+    model: 'gemini-hydrogen',
+    messages: [{ role: 'user', content: 'test' }],
+    tools: [{ type: 'function', function: { name: 'one' } }],
+  };
+  const assertToolResponse = async (response, stream) => {
+    if (!stream) {
+      const data = await response.json();
+      assert.equal(data.choices[0].finish_reason, 'tool_calls');
+      assert.equal(data.choices[0].message.tool_calls[0].function.name, 'one');
+      return;
+    }
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    const data = await response.text();
+    assert.ok(data.includes('data: [DONE]'));
+    assert.doesNotMatch(data, /<tool_calls>/);
+    const events = data.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => JSON.parse(line.slice(6)));
+    assert.ok(events.some(event => event.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name === 'one'));
+    assert.ok(events.some(event => event.choices?.[0]?.finish_reason === 'tool_calls'));
+  };
+  const assertUnchangedResponse = async (response, stream, text) => {
+    if (!stream) {
+      const data = await response.json();
+      assert.equal(data.choices[0].finish_reason, 'stop');
+      assert.equal(data.choices[0].message.content, text);
+      return;
+    }
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    const data = await response.text();
+    assert.ok(data.includes('data: [DONE]'));
+    const events = data.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => JSON.parse(line.slice(6)));
+    assert.equal(events.map(event => event.choices?.[0]?.delta?.content ?? '').join(''), text);
+    assert.ok(events.some(event => event.choices?.[0]?.finish_reason === 'stop'));
+  };
+  const positives = [
+    "I haven't fetched your Heartbreak Notion page yet, and I'm unable to run Notion lookups on this turn. Reply with a quick go-ahead and I'll search your Notion workspace.",
+    "I've loaded the Notion integration setup, though tool calls aren't enabled on this turn to run the lookup yet. Send a quick go and I'll read it.",
+    "I'm not able to perform calendar lookups right now, so I can't check your afternoon meetings on this turn.",
+  ];
+  const negatives = [
+    "There are two Heartbreak pages in your workspace, reply with which one you mean (2025 draft or 2026 final) and I will read its contents.",
+    "You can go ahead and check the Notion integration settings to see if workspace extensions are not enabled yet.",
+    "I found the Heartbreak Notion page (last updated May 4) and summarized the 3 action items above. Let me know if you want me to pull the linked subpages too.",
+  ];
+  try {
+    for (const stream of [false, true]) {
+      for (const text of positives) {
+        answer = text;
+        const before = calls;
+        const response = await send({ ...base, stream });
+        assert.equal(response.status, 200);
+        await assertToolResponse(response, stream);
+        assert.equal(calls, before + 1);
+      }
+      for (const override of [{ tools: undefined }, { tools: [] }, { tool_choice: 'none' }]) {
+        for (const text of positives) {
+          answer = text;
+          const before = calls;
+          const response = await send({ ...base, ...override, stream });
+          assert.equal(response.status, 200);
+          await assertUnchangedResponse(response, stream, text);
+          assert.equal(calls, before);
+        }
+      }
+      for (const text of negatives) {
+        answer = text;
+        const before = calls;
+        const response = await send({ ...base, stream });
+        assert.equal(response.status, 200);
+        await assertUnchangedResponse(response, stream, text);
+        assert.equal(calls, before);
+      }
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 
 test('in-process provider failure returns an error without a duplicate spawn', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'bridge-retry-'));

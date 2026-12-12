@@ -360,10 +360,11 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
 }
 function isToolExecutionRefusal(text) {
   return /(?:cannot|can't|could not|couldn't|unable to|do not have|don't have|lack)\b.{0,60}\b(?:shell|terminal|bash|command|file\s*system|local\s+files?|tool\s+calls?|execute)/i.test(text)
-    || /\btool\s+(?:calls?|execution)\b.{0,40}\b(?:disabled|prohibited|unavailable|not\s+available)\b/i.test(text)
+    || /\btool\s+(?:calls?|execution|use)\b.{0,40}\b(?:disabled|prohibited|unavailable|not\s+available|(?:aren['’]t|isn['’]t|are\s+not|is\s+not|not)\s+enabled)\b/i.test(text)
     || /(?:\b(?:i|we)\s+|^\s*)(?:currently\s+)?(?:don['’]t|do not)\s+(?:currently\s+)?have\s+access\b/i.test(text)
     || /\b(?:i|we)\s+(?:currently\s+)?(?:don['’]t|do not)\s+(?:currently\s+)?have\s+(?:(?:any|live|direct|active|notion|figcraft|mcp)\s+)*tools?\s+access\b/i.test(text)
     || /(?:\b(?:i|we)(?:['’](?:m|re)|\s+(?:am|are))?\s+|^\s*)(?:currently\s+)?unable\s+to\s+access\b/i.test(text)
+    || /(?:\b(?:i|we)(?:['’](?:m|re)|\s+(?:am|are))?\s+|^\s*)(?:currently\s+)?(?:unable\s+to|not\s+able\s+to|can['’]t|cannot)\b.{0,50}\b(?:(?:run|perform|do|make)\b.{0,30}\b(?:lookups?|search(?:es)?|quer(?:y|ies)|fetch(?:es)?)|(?:on|in)\s+this\s+turn)\b/i.test(text)
     || /^\s*(?:(?:sorry|unfortunately|currently)[,\s]+)?(?:notion|figcraft|mcp(?:\s+server)?)\s+(?:is\s+not|isn['’]t)\s+(?:currently\s+)?connected\b/i.test(text)
     || /^\s*(?:yes\s*[—,:-]\s*)?once\s+(?:notion|figcraft|mcp(?:\s+server)?)\s+is\s+connected\s+(?:in|to)\s+(?:this|the)\s+session\b/i.test(text)
     || /\b(?:i|we)\s+(?:can['’]t|cannot)\s+(?:currently\s+)?(?:access|use|connect\s+to)\s+(?:notion|figcraft|mcp(?:\s+tools?)?)\b/i.test(text)
