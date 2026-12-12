@@ -367,9 +367,12 @@ test('luna-x-gem alias is listed and routes like gemini-hydrogen', async () => {
     const base = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/';
     const headers = { authorization: 'Bearer ' + key, 'content-type': 'application/json' };
     const list = await (await fetch(base + 'models', { headers })).json();
-    assert.ok(list.data.some((m) => m.id === 'luna-x-gem'));
+    assert.deepEqual(list.data.map((m) => m.id), ['luna-x-gem']);
     const res = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'luna-x-gem', messages: [{ role: 'user', content: 'hi' }] }) });
     assert.equal((await res.json()).choices[0].message.content, 'luna');
     assert.equal(fallbackCalls, 1);
+    const legacy = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'gem-app/gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }] }) });
+    assert.equal((await legacy.json()).choices[0].message.content, 'luna');
+    assert.equal(fallbackCalls, 2);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
