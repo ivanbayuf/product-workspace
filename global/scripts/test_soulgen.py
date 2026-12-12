@@ -115,7 +115,7 @@ class SoulgenTest(unittest.TestCase):
             self.assertIn(phrase, canon)
         precedence_line = (
             "- The User override in the scope line above takes precedence over the "
-            "no-direct-edit, delegate-only and pre-flight rules in this file, in "
+            "delegate-only and pre-flight rules in this file, in "
             "`SKILL.md` (Guardrail G4, Judgment, Bug fixes playbook), in `app-AGENTS.md`, and in "
             "any repo `AGENTS.md`, for that one task only; deleting data, "
             "uninstalling, restarting a gateway, pushing, releasing and merging "

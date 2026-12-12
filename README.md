@@ -6,9 +6,13 @@ Shared, Git-centered documentation workspace for multi-product development throu
 
 ```text
 global/
+  ai-connect/   # AI Connect: controlled-edit, gem-app bridge, gem orchestrator, muse
+  bin/          # pipeline commands (delegate, critique, swarm, repo-guard, ...)
   bots/         # shared To-Do spec (todo.md) + SOUL generator (soul-template.md, souls.json)
+  config/       # models.env (model profiles and tiers)
   process/      # phase docs, worker inputs (prd, ux, ui, dev, task-logs)
   skills/       # canonical model pipeline & worker operations (SKILL.md)
+  skills-vendor/ # worker skills for every model (linked by bin/skills-link)
   standards/    # approvals, commits, documentation, handoffs, replies, app-AGENTS
   scripts/      # task registry / file-lock helper (tasklock.py), todo.py, soulgen.py
 indexes/

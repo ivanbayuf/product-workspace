@@ -36,7 +36,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | G7 | No edits on `main`: changes go through a worktree or branch, and git actions pass `repo-guard check`. Bots never create repos. | `repo-guard`, `delegate --edit` |
 | G8 | Every step is logged in `docs/logs/<task-id>.md` (a Product/UX "push" logs in the Notion page `## Log` until the mirror copies it); pipeline status lives in `.pipeline/` via `pipeline-log.py` (never hand-edit it). | `delegate`, `critique`, `pipeline-log.py` |
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
-| G10 | The pre-flight covers its steps. Stop when they are done, and earlier before a ★ step, when something needs Ivan, or when a critique fails its second round: short summary, output file, suggested next step. Never start work beyond the pre-flight without Ivan. | you |
+| G10 | The pre-flight covers its steps. Stop when they are done, and earlier before a ★ step, when something needs Ivan, or when a critique fails its second round: short summary, output file, suggested next step. | you |
 
 ## 2. Principles
 
@@ -80,7 +80,7 @@ Tier: <step: tier from H, "∥ ×n" for parallel parts (B)> — <why, one line>
 Asks: <anything that needs Ivan, or "none">
 ```
 
-**Run:** run all the steps in the pre-flight, fall back without asking, one line per switch; a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain: switching models is never "work beyond the pre-flight". Park only when no allowed model is left. Stop per G10.
+**Run:** run all the steps in the pre-flight, fall back without asking, one line per switch; a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain. Park only when no allowed model is left. Stop per G10.
 
 **Report:** `Step · Model` + up to 5 lines: what ran, which model actually ran, output file, verification, verdict.
 
