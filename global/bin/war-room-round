@@ -107,7 +107,8 @@ def delegate(run_dir, alias, instr, ins, out, task):
     if alias == "muse-app":
         env = os.environ.copy()
         env.update(MUSE_APP_ENABLED="1", MUSE_USAGE_SCOPE="personal", MUSE_NO_THIRD_PARTY_DATA="1")
-    r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+    r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       stdin=subprocess.DEVNULL, env=env)
     ok = r.returncode == 0 and Path(out).exists() and Path(out).stat().st_size > 0
     return ok, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
 
@@ -245,7 +246,9 @@ def main(argv):
     names = ", ".join(p.name for p in ins)
     count = {2: "two", 3: "three"}.get(len(debaters), str(len(debaters)))
     dinstr = (f"You are one of {count} independent debaters. {task} Read ONLY your --in files ({names}); "
-              "do not read any task log, other file or repo.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
+              "do not read any task log, other file or repo. The files hold the question, not all the evidence: "
+              "answer from your own knowledge and mark it `based on general knowledge` or `assumption`; "
+              "never refuse for lack of supplied evidence.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
 
     # 1. All debaters in parallel (serial when Muse is one of them).
     parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb)
