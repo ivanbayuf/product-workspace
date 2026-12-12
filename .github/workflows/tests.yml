@@ -1,0 +1,52 @@
+name: tests
+
+# Runs the repo's own test suites on every pull request to main.
+# It only reports pass/fail; it changes nothing in the repo or on the bots.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install test tools
+        run: |
+          python -m pip install --quiet pytest
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap jq
+          # controlled-edit's sandbox test needs unprivileged user namespaces
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Python tests
+        run: python -m pytest -q global/scripts global/skills/multi-model-pipeline global/bin/tests/test-notion-update-page.py
+
+      - name: Node tests (ai-connect)
+        run: |
+          find global/ai-connect -name '*.test.mjs' -not -path '*/node_modules/*' -print0 \
+            | sort -z | xargs -0 node --test
+
+      - name: Shell tests (global/bin/tests)
+        run: |
+          fail=0
+          for t in global/bin/tests/*.sh; do
+            echo "::group::$t"
+            if bash "$t"; then echo "PASS $t"; else echo "FAIL $t"; fail=1; fi
+            echo "::endgroup::"
+          done
+          exit $fail
