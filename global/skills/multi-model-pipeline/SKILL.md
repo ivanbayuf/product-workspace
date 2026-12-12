@@ -155,4 +155,4 @@ Quota and blocked-model handling are managed by the routing configuration; check
 
 ## 8. References and maintenance
 
-Read `references/maintenance.md` before editing this skill. Read the others only when needed: `references/bug-fix-pipeline.md`, `invoking-workers.md`, `run-log.md`, `commands.md`, `re-entry-maps.md`, `path-b.md`, `dry-run-procedure.md`, `maintenance.md`.
+Read `references/maintenance.md` before editing this skill. Read the others only when needed: `references/bug-fix-pipeline.md`, `invoking-workers.md`, `run-log.md`, `commands.md`, `re-entry-maps.md`, `path-b.md`, `dry-run-procedure.md`, `maintenance.md`. Archive (reference only, not active rules): `archive/v1-pipeline-and-fallbacks.md`, V1's pipeline steps and fallbacks for the OpenCode / `legacy` profile.
