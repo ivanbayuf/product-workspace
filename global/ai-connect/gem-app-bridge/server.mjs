@@ -280,21 +280,47 @@ function appendToolInstructions(prompt, tools, toolChoice) {
   return result;
 }
 
-export function buildChatPrompt(messages, body = {}) {
+const ORCHESTRATOR_INSTRUCTION = `You are the orchestrator in a two-part system. A separate worker model executes tools (Notion, Figma, calendar, files, search, shell); you cannot, and that is fine. Every reply MUST be a single JSON object and nothing else:
+{"action":"answer","text":"<your answer to the user>"}  when you can answer from general knowledge or from tool results already shown below;
+{"action":"delegate","task":"<one short sentence telling the worker what to fetch or do>"}  when answering requires the user's private data, any integration, or any tool that has not already returned a sufficient result.
+Never apologize, never say you lack access, never ask the user for permission or a go-ahead. Delegating is the correct way to get data.`;
+
+export function interpretOrchestratorReply(text) {
+  const cleaned = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end <= start) return { kind: 'plain' };
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch {
+    return { kind: 'plain' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'plain' };
+  if (parsed.action === 'delegate') return { kind: 'delegate' };
+  if (parsed.action === 'answer' && typeof parsed.text === 'string') return { kind: 'answer', text: parsed.text };
+  return { kind: 'plain' };
+}
+
+export function buildChatPrompt(messages, body = {}, options = {}) {
   const toolsEnabled = Array.isArray(body.tools) && body.tools.length > 0 && body.tool_choice !== 'none';
   const tools = toolsEnabled ? declaredFunctionTools(body.tools) : [];
   if (toolsEnabled && tools.length === 0) {
     throw Object.assign(new Error('tools must contain at least one named function tool'), { statusCode: 400 });
   }
+  const requestedModel = String(body.model || '').replace(/^gem-app\//, '');
+  const orchestrated = options?.orchestrator === true && toolsEnabled && requestedModel === 'gemini-hydrogen';
   const messagePrompt = formatMessagesToPrompt(messages, {
     trimOversizedSystem: true,
     toolsNeeded: toolsEnabled,
   });
-  const prompt = toolsEnabled ? appendToolInstructions(messagePrompt, tools, body.tool_choice) : messagePrompt;
+  const prompt = orchestrated
+    ? [messagePrompt, ORCHESTRATOR_INSTRUCTION].filter(Boolean).join('\n\n')
+    : (toolsEnabled ? appendToolInstructions(messagePrompt, tools, body.tool_choice) : messagePrompt);
   if (prompt.length > MAX_PROMPT_CHARS) {
     throw Object.assign(new Error('Prompt exceeds bridge limit'), { statusCode: 413 });
   }
-  return { prompt, toolsEnabled, tools };
+  return { prompt, toolsEnabled, tools, orchestrated };
 }
 
 function removeToolMarkup(text, matchedBlock = '') {
@@ -668,6 +694,7 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
+  orchestrator = false,
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -729,13 +756,13 @@ export function createGemBridgeServer({
       const model = allowedModels.includes(requestedModel) ? requestedModel : allowedModels[0];
       let builtPrompt;
       try {
-        builtPrompt = buildChatPrompt(body.messages, body);
+        builtPrompt = buildChatPrompt(body.messages, body, { orchestrator });
       } catch (err) {
         return sendJson(res, err.statusCode || 400, {
           error: { message: err.message, type: 'invalid_request_error' },
         });
       }
-      const { prompt, toolsEnabled, tools } = builtPrompt;
+      const { prompt, toolsEnabled, tools, orchestrated } = builtPrompt;
       if (!prompt) {
         return sendJson(res, 400, {
           error: { message: 'messages must contain at least one non-empty text message', type: 'invalid_request_error' },
@@ -838,15 +865,17 @@ export function createGemBridgeServer({
               },
             } : {}),
           }));
+          const orch = orchestrated ? interpretOrchestratorReply(fullText) : null;
+          const effectiveText = orch?.kind === 'answer' ? orch.text : fullText;
           let finishReason = 'stop';
           if (toolsEnabled) {
-            const parsed = parseToolCallsOutput(fullText, tools, body.tool_choice);
+            const parsed = parseToolCallsOutput(effectiveText, tools, body.tool_choice);
             if (parsed.toolCalls.length) {
               finishReason = 'tool_calls';
               parsed.toolCalls.forEach((toolCall, index) => {
                 sendChunk({ role: 'assistant', tool_calls: [{ index, ...toolCall }] }, null);
               });
-            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text))) {
+            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text) || orch?.kind === 'delegate')) {
               const completion = await tryToolFallback();
               if (!completion) return;
               const choice = completion.choices[0];
@@ -870,6 +899,23 @@ export function createGemBridgeServer({
           }
           logCompletionMetadata(200, finishReason);
         } catch (err) {
+          if (!headersSent && orchestrated) {
+            const completion = await tryToolFallback();
+            if (!completion) return;
+            const choice = completion.choices[0];
+            if (choice.message?.content) sendChunk({ content: choice.message.content }, null);
+            for (const [index, toolCall] of (choice.message?.tool_calls ?? []).entries()) {
+              sendChunk({ tool_calls: [{ index, ...toolCall }] }, null);
+            }
+            const finishReason = choice.finish_reason ?? 'stop';
+            sendChunk({}, finishReason);
+            if (!res.writableEnded && !res.destroyed) {
+              res.write('data: [DONE]\n\n');
+              res.end();
+            }
+            logCompletionMetadata(200, finishReason);
+            return;
+          }
           if (!headersSent) {
             sendJson(res, 502, {
               error: { message: 'Gem-app request failed before output.', type: 'server_error' },
@@ -891,6 +937,13 @@ export function createGemBridgeServer({
       try {
         replyText = await enqueue(() => trackedAskFn({ model, prompt, timeoutSec, stream: false }));
       } catch (err) {
+        if (orchestrated) {
+          const completion = await tryToolFallback();
+          if (!completion) return;
+          sendJson(res, 200, completion);
+          logCompletionMetadata(200, completion.choices[0].finish_reason ?? 'stop');
+          return;
+        }
         sendJson(res, 502, {
           error: { message: 'Gem-app request failed.', type: 'server_error' },
         });
@@ -898,9 +951,11 @@ export function createGemBridgeServer({
         return;
       }
 
+      const orch = orchestrated ? interpretOrchestratorReply(replyText) : null;
+      if (orch?.kind === 'answer') replyText = orch.text;
       const parsed = toolsEnabled ? parseToolCallsOutput(replyText, tools, body.tool_choice) : null;
       const toolCalls = parsed?.toolCalls ?? [];
-      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text))) {
+      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text) || orch?.kind === 'delegate')) {
         const completion = await tryToolFallback();
         if (!completion) return;
         sendJson(res, 200, completion);
@@ -950,7 +1005,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const timeoutSec = Number(process.env.GEM_BRIDGE_TIMEOUT_SEC || 180);
   clearCredentialEnvironment(process.env);
 
-  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec });
+  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec, orchestrator: process.env.GEM_BRIDGE_ORCHESTRATOR !== '0' });
   server.listen(port, host, () => {
     console.log(
       JSON.stringify({
