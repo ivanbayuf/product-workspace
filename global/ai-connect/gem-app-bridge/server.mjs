@@ -371,6 +371,11 @@ function isToolExecutionRefusal(text) {
     || /\b(?:i|we)\s+(?:don['’]t|do not)\s+see\s+(?:any\s+)?(?:notion|figcraft|mcp)\s+tools?\b/i.test(text);
 }
 
+function isStallReply(text) {
+  return /\b(?:send|reply|give|say|type|drop)\b[^.\n]{0,60}(?:go[\s-]?ahead|["“'‘]go["”'’])[^.\n]{0,200}\b(?:search|fetch|pull|load|read|retrieve|run|look\s*up|next\s+turn)\b/i.test(text)
+    || /\b(?:hit|reached|exceeded|ran\s+into)\b[^.\n]{0,30}\btool(?:\s+call)?s?\s+limit\b/i.test(text);
+}
+
 function expectsIntegrationToolCall(messages) {
   if (!Array.isArray(messages)) return false;
   const latestUserIndex = messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
@@ -841,7 +846,7 @@ export function createGemBridgeServer({
               parsed.toolCalls.forEach((toolCall, index) => {
                 sendChunk({ role: 'assistant', tool_calls: [{ index, ...toolCall }] }, null);
               });
-            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages))) {
+            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text))) {
               const completion = await tryToolFallback();
               if (!completion) return;
               const choice = completion.choices[0];
@@ -895,7 +900,7 @@ export function createGemBridgeServer({
 
       const parsed = toolsEnabled ? parseToolCallsOutput(replyText, tools, body.tool_choice) : null;
       const toolCalls = parsed?.toolCalls ?? [];
-      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages))) {
+      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text))) {
         const completion = await tryToolFallback();
         if (!completion) return;
         sendJson(res, 200, completion);

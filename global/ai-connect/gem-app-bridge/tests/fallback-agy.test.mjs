@@ -214,3 +214,90 @@ for (const stream of [false, true]) {
     }
   });
 }
+
+test('stall replies fall back, including after a tool result', async () => {
+  const key = 'test-key-12345678';
+  let answer = '';
+  let calls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => answer,
+    fallbackFn: async () => {
+      calls++;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: 'call-test', type: 'function', function: { name: 'one', arguments: '{}' } }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const host = '127.0.0.1';
+  const url = 'http:' + '//' + host + ':' + server.address().port + '/v1/chat/completions';
+  const send = (body) => fetch(url, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const tools = [{ type: 'function', function: { name: 'one' } }];
+  const afterToolMessages = [
+    { role: 'user', content: 'read my notion heartbreak' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'one', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'skill text' },
+  ];
+  const simpleMessages = [{ role: 'user', content: 'tell me something' }];
+  const stallAfterTool = 'This turn loaded the Notion skill reference before hitting the per-turn tool limit, so I still have not read the page. Send one more quick go-ahead and I will run the Notion search on the next turn.';
+  const cases = [
+    { messages: afterToolMessages, tools, reply: stallAfterTool, expectFallback: true },
+    { messages: simpleMessages, tools, reply: "Reply with a quick go-ahead and I'll fetch it.", expectFallback: true },
+    { messages: afterToolMessages, tools, reply: 'Here is a summary of the page: three action items.', expectFallback: false },
+    { messages: afterToolMessages, reply: stallAfterTool, expectFallback: false },
+    { messages: afterToolMessages, tools, tool_choice: 'none', reply: stallAfterTool, expectFallback: false },
+    { messages: simpleMessages, tools, reply: 'Reply with which one you mean and I will read its contents.', expectFallback: false },
+    { messages: simpleMessages, tools, reply: 'You can go ahead and check the settings page.', expectFallback: false },
+  ];
+  try {
+    for (const stream of [false, true]) {
+      for (const c of cases) {
+        answer = c.reply;
+        const before = calls;
+        const body = { model: 'gemini-hydrogen', messages: c.messages, stream };
+        if (c.tools) body.tools = c.tools;
+        if (c.tool_choice !== undefined) body.tool_choice = c.tool_choice;
+        const response = await send(body);
+        assert.equal(response.status, 200);
+        assert.equal(calls, before + (c.expectFallback ? 1 : 0));
+        if (stream) {
+          const data = await response.text();
+          assert.ok(data.includes('data: [DONE]'));
+          const events = data.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]').map(line => JSON.parse(line.slice(6)));
+          if (c.expectFallback) {
+            assert.ok(events.some(event => event.choices[0]?.delta?.tool_calls?.[0]?.function?.name === 'one'));
+          } else {
+            assert.equal(events.map(event => event.choices[0]?.delta?.content ?? '').join(''), answer);
+          }
+        } else {
+          const data = await response.json();
+          if (c.expectFallback) {
+            assert.equal(data.choices[0].finish_reason, 'tool_calls');
+            assert.equal(data.choices[0].message.tool_calls[0].function.name, 'one');
+          } else {
+            assert.equal(data.choices[0].finish_reason, 'stop');
+            assert.equal(data.choices[0].message.content, answer);
+          }
+        }
+      }
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
