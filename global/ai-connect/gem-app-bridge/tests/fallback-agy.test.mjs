@@ -384,7 +384,7 @@ test('orchestrator server handles delegate, answer, plain, fenced, errors, and t
   const delegateJson = '{"action":"delegate","task":"read notion"}';
   const simpleMessages = [{ role: 'user', content: 'hello' }];
   const toolTranscript = [
-    { role: 'user', content: 'read my notion page' },
+    { role: 'user', content: 'read the report' },
     { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'one', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: 'page text' },
   ];
@@ -441,6 +441,279 @@ test('orchestrator server handles delegate, answer, plain, fenced, errors, and t
     }
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('orchestrator direct route and refusal reroute work in JSON and streaming modes', async () => {
+  const key = 'test-key-12345678';
+  const orchTools = [{ type: 'function', function: { name: 'one' } }];
+  let askBehavior = () => '';
+  let failFallback = false;
+  let askCalls = 0;
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    orchestrator: true,
+    askFn: async () => {
+      askCalls += 1;
+      return askBehavior();
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      if (failFallback) throw new Error('fallback boom');
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: 'call-test', type: 'function', function: { name: 'one', arguments: '{}' } }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const host = '127.0.0.1';
+  const url = 'http:' + '//' + host + ':' + server.address().port + '/v1/chat/completions';
+  const send = (body) => fetch(url, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const notionToolTranscript = [
+    { role: 'user', content: 'read my notion heartbreak' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'one', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'page text' },
+  ];
+  const synthesizeTranscript = [
+    { role: 'user', content: 'read my notion heartbreak' },
+    { role: 'assistant', content: 'Here is the page.' },
+    { role: 'user', content: 'review that and synthesize it' },
+  ];
+  const tellMeMessages = [{ role: 'user', content: 'tell me something' }];
+  const cases = [
+    { messages: [{ role: 'user', content: 'read my notion heartbreak' }], expectAsk: 0, expectFallback: 1 },
+    { messages: [{ role: 'user', content: 'read my figma file' }], expectAsk: 0, expectFallback: 1 },
+    { messages: [{ role: 'user', content: 'what is 2+2' }], ask: () => 'four', expectAsk: 1, expectFallback: 0, expectContent: 'four' },
+    { messages: notionToolTranscript, expectAsk: 0, expectFallback: 1 },
+    { messages: synthesizeTranscript, ask: () => '{"action":"answer","text":"synth done"}', expectAsk: 1, expectFallback: 0, expectContent: 'synth done' },
+    { messages: [{ role: 'user', content: 'read my notion heartbreak' }], failFallback: true, expectAsk: 0, expectFallback: 1, expectStatus: 502 },
+    { messages: tellMeMessages, ask: () => "I don't have direct access to your Figma account or files.", expectAsk: 1, expectFallback: 1 },
+    { messages: tellMeMessages, ask: () => "I can't retrieve your latest meeting notes from Google Drive right now.", expectAsk: 1, expectFallback: 1 },
+    { messages: tellMeMessages, ask: () => "I can't tell you what your name means.", expectAsk: 1, expectFallback: 0, expectContent: "I can't tell you what your name means." },
+    { messages: tellMeMessages, ask: () => "Your teammate can't access your page.", expectAsk: 1, expectFallback: 0, expectContent: "Your teammate can't access your page." },
+  ];
+  try {
+    for (const stream of [false, true]) {
+      for (const c of cases) {
+        askBehavior = c.ask ?? (() => '');
+        failFallback = Boolean(c.failFallback);
+        const beforeAsk = askCalls;
+        const beforeFallback = fallbackCalls;
+        const response = await send({ model: 'gemini-hydrogen', messages: c.messages, tools: orchTools, stream });
+        assert.equal(askCalls, beforeAsk + c.expectAsk);
+        assert.equal(fallbackCalls, beforeFallback + c.expectFallback);
+        if (c.expectStatus) {
+          assert.equal(response.status, c.expectStatus);
+          const errBody = await response.json();
+          assert.ok(errBody.error);
+          continue;
+        }
+        assert.equal(response.status, 200);
+        if (stream) {
+          const data = await response.text();
+          assert.ok(data.includes('data: [DONE]'));
+          const events = data
+            .split('\n')
+            .filter((line) => line.startsWith('data: ') && line !== 'data: [DONE]')
+            .map((line) => JSON.parse(line.slice(6)));
+          if (c.expectFallback) {
+            assert.ok(events.some((event) => event.choices[0]?.delta?.tool_calls?.[0]?.function?.name === 'one'));
+            assert.ok(events.some((event) => event.choices[0]?.finish_reason === 'tool_calls'));
+          } else {
+            assert.equal(events.map((event) => event.choices[0]?.delta?.content ?? '').join(''), c.expectContent);
+            assert.ok(events.some((event) => event.choices[0]?.finish_reason === 'stop'));
+          }
+        } else {
+          const data = await response.json();
+          if (c.expectFallback) {
+            assert.equal(data.choices[0].finish_reason, 'tool_calls');
+            assert.equal(data.choices[0].message.tool_calls[0].function.name, 'one');
+          } else {
+            assert.equal(data.choices[0].finish_reason, 'stop');
+            assert.equal(data.choices[0].message.content, c.expectContent);
+          }
+        }
+      }
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('orchestrator omitted does not direct route notion prompts', async () => {
+  const key = 'test-key-12345678';
+  const orchTools = [{ type: 'function', function: { name: 'one' } }];
+  let askCalls = 0;
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => {
+      askCalls += 1;
+      return 'plain reply';
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: 'call-test', type: 'function', function: { name: 'one', arguments: '{}' } }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const host = '127.0.0.1';
+  const url = 'http:' + '//' + host + ':' + server.address().port + '/v1/chat/completions';
+  try {
+    for (const stream of [false, true]) {
+      const beforeAsk = askCalls;
+      const beforeFallback = fallbackCalls;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-hydrogen',
+          messages: [{ role: 'user', content: 'read my notion heartbreak' }],
+          tools: orchTools,
+          stream,
+        }),
+      });
+      assert.equal(response.status, 200);
+      assert.equal(askCalls, beforeAsk + 1);
+      assert.equal(fallbackCalls, beforeFallback + 1);
+      if (stream) {
+        const data = await response.text();
+        assert.ok(data.includes('data: [DONE]'));
+        const events = data
+          .split('\n')
+          .filter((line) => line.startsWith('data: ') && line !== 'data: [DONE]')
+          .map((line) => JSON.parse(line.slice(6)));
+        assert.ok(events.some((event) => event.choices[0]?.delta?.tool_calls?.[0]?.function?.name === 'one'));
+      } else {
+        const data = await response.json();
+        assert.equal(data.choices[0].finish_reason, 'tool_calls');
+        assert.equal(data.choices[0].message.tool_calls[0].function.name, 'one');
+      }
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('GEM_BRIDGE_DIRECT_ROUTE overrides direct route pattern', async () => {
+  const prev = process.env.GEM_BRIDGE_DIRECT_ROUTE;
+  try {
+    process.env.GEM_BRIDGE_DIRECT_ROUTE = 'calendar';
+    const key = 'test-key-12345678';
+    const orchTools = [{ type: 'function', function: { name: 'one' } }];
+    let askCalls = 0;
+    let fallbackCalls = 0;
+    const server = createGemBridgeServer({
+      apiKey: key,
+      models: ['gemini-hydrogen'],
+      orchestrator: true,
+      askFn: async () => {
+        askCalls += 1;
+        return '{"action":"answer","text":"from gemini"}';
+      },
+      fallbackFn: async () => {
+        fallbackCalls += 1;
+        return {
+          mode: 'fallback_codex',
+          completion: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{ id: 'call-test', type: 'function', function: { name: 'one', arguments: '{}' } }],
+              },
+              finish_reason: 'tool_calls',
+            }],
+          },
+        };
+      },
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const host = '127.0.0.1';
+    const url = 'http:' + '//' + host + ':' + server.address().port + '/v1/chat/completions';
+    const cases = [
+      { content: 'check my calendar', expectAsk: 0, expectFallback: 1 },
+      { content: 'read my notion heartbreak', expectAsk: 1, expectFallback: 0, expectContent: 'from gemini' },
+    ];
+    try {
+      for (const stream of [false, true]) {
+        for (const c of cases) {
+          const beforeAsk = askCalls;
+          const beforeFallback = fallbackCalls;
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              model: 'gemini-hydrogen',
+              messages: [{ role: 'user', content: c.content }],
+              tools: orchTools,
+              stream,
+            }),
+          });
+          assert.equal(response.status, 200);
+          assert.equal(askCalls, beforeAsk + c.expectAsk);
+          assert.equal(fallbackCalls, beforeFallback + c.expectFallback);
+          if (stream) {
+            const data = await response.text();
+            assert.ok(data.includes('data: [DONE]'));
+            const events = data
+              .split('\n')
+              .filter((line) => line.startsWith('data: ') && line !== 'data: [DONE]')
+              .map((line) => JSON.parse(line.slice(6)));
+            if (c.expectFallback) {
+              assert.ok(events.some((event) => event.choices[0]?.delta?.tool_calls?.[0]?.function?.name === 'one'));
+              assert.ok(events.some((event) => event.choices[0]?.finish_reason === 'tool_calls'));
+            } else {
+              assert.equal(events.map((event) => event.choices[0]?.delta?.content ?? '').join(''), c.expectContent);
+              assert.ok(events.some((event) => event.choices[0]?.finish_reason === 'stop'));
+            }
+          } else {
+            const data = await response.json();
+            if (c.expectFallback) {
+              assert.equal(data.choices[0].finish_reason, 'tool_calls');
+              assert.equal(data.choices[0].message.tool_calls[0].function.name, 'one');
+            } else {
+              assert.equal(data.choices[0].finish_reason, 'stop');
+              assert.equal(data.choices[0].message.content, c.expectContent);
+            }
+          }
+        }
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    if (prev === undefined) delete process.env.GEM_BRIDGE_DIRECT_ROUTE;
+    else process.env.GEM_BRIDGE_DIRECT_ROUTE = prev;
   }
 });
 

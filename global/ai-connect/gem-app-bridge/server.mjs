@@ -394,7 +394,9 @@ function isToolExecutionRefusal(text) {
     || /^\s*(?:(?:sorry|unfortunately|currently)[,\s]+)?(?:notion|figcraft|mcp(?:\s+server)?)\s+(?:is\s+not|isn['’]t)\s+(?:currently\s+)?connected\b/i.test(text)
     || /^\s*(?:yes\s*[—,:-]\s*)?once\s+(?:notion|figcraft|mcp(?:\s+server)?)\s+is\s+connected\s+(?:in|to)\s+(?:this|the)\s+session\b/i.test(text)
     || /\b(?:i|we)\s+(?:can['’]t|cannot)\s+(?:currently\s+)?(?:access|use|connect\s+to)\s+(?:notion|figcraft|mcp(?:\s+tools?)?)\b/i.test(text)
-    || /\b(?:i|we)\s+(?:don['’]t|do not)\s+see\s+(?:any\s+)?(?:notion|figcraft|mcp)\s+tools?\b/i.test(text);
+    || /\b(?:i|we)\s+(?:don['’]t|do not)\s+see\s+(?:any\s+)?(?:notion|figcraft|mcp)\s+tools?\b/i.test(text)
+    || /\b(?:i|we)(?:['’](?:m|re)|\s+(?:am|are))?\s+(?:currently\s+)?(?:can['’]t|cannot|unable\s+to)\s+(?:retrieve|open|read|fetch|access|view|see|load|pull|find|check|reach)\s+(?:\w+\s+){0,3}your\b/i.test(text)
+    || /\b(?:i|we)\s+(?:currently\s+)?(?:don['’]t|do\s+not)\s+have\s+(?:\w+\s+){0,2}access\s+to\s+your\b/i.test(text);
 }
 
 function isStallReply(text) {
@@ -409,6 +411,24 @@ function expectsIntegrationToolCall(messages) {
   if (messages.slice(latestUserIndex + 1).some((msg) => String(msg?.role || '').toLowerCase() === 'tool')) return false;
   const recentUsers = messages.filter((msg) => String(msg?.role || '').toLowerCase() === 'user').slice(-3);
   return recentUsers.some((msg) => /\b(?:notion|heartbreak|figcraft|mcp)\b/i.test(extractTextContent(msg.content)));
+}
+
+const DEFAULT_DIRECT_ROUTE_RE = /\b(?:notion|figcraft|figma)\b/i;
+
+function wantsDirectRoute(messages) {
+  if (!Array.isArray(messages)) return false;
+  const latestUserIndex = messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
+  if (latestUserIndex < 0) return false;
+  const raw = String(process.env.GEM_BRIDGE_DIRECT_ROUTE ?? '').trim();
+  let re = DEFAULT_DIRECT_ROUTE_RE;
+  if (raw) {
+    try {
+      re = new RegExp('\\b(?:' + raw + ')\\b', 'i');
+    } catch {
+      re = DEFAULT_DIRECT_ROUTE_RE;
+    }
+  }
+  return re.test(extractTextContent(messages[latestUserIndex]?.content));
 }
 
 export function stripGeminiCitations(text) {
@@ -814,6 +834,8 @@ export function createGemBridgeServer({
         }
       };
 
+      const directRoute = orchestrated && wantsDirectRoute(body.messages);
+
       if (stream) {
         let headersSent = false;
         let initialChunkSent = false;
@@ -853,7 +875,7 @@ export function createGemBridgeServer({
         const bufferedDeltas = [];
 
         try {
-          const fullText = await enqueue(() => trackedAskFn({
+          const fullText = directRoute ? '' : await enqueue(() => trackedAskFn({
             model,
             prompt,
             timeoutSec,
@@ -865,7 +887,7 @@ export function createGemBridgeServer({
               },
             } : {}),
           }));
-          const orch = orchestrated ? interpretOrchestratorReply(fullText) : null;
+          const orch = directRoute ? { kind: 'delegate' } : (orchestrated ? interpretOrchestratorReply(fullText) : null);
           const effectiveText = orch?.kind === 'answer' ? orch.text : fullText;
           let finishReason = 'stop';
           if (toolsEnabled) {
@@ -875,7 +897,7 @@ export function createGemBridgeServer({
               parsed.toolCalls.forEach((toolCall, index) => {
                 sendChunk({ role: 'assistant', tool_calls: [{ index, ...toolCall }] }, null);
               });
-            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text) || orch?.kind === 'delegate')) {
+            } else if ((parsed.malformed || isToolExecutionRefusal(parsed.text) || (!orchestrated && expectsIntegrationToolCall(body.messages)) || isStallReply(parsed.text) || orch?.kind === 'delegate')) {
               const completion = await tryToolFallback();
               if (!completion) return;
               const choice = completion.choices[0];
@@ -933,6 +955,14 @@ export function createGemBridgeServer({
         return;
       }
 
+      if (directRoute) {
+        const completion = await tryToolFallback();
+        if (!completion) return;
+        sendJson(res, 200, completion);
+        logCompletionMetadata(200, completion.choices[0].finish_reason ?? 'stop');
+        return;
+      }
+
       let replyText;
       try {
         replyText = await enqueue(() => trackedAskFn({ model, prompt, timeoutSec, stream: false }));
@@ -955,7 +985,7 @@ export function createGemBridgeServer({
       if (orch?.kind === 'answer') replyText = orch.text;
       const parsed = toolsEnabled ? parseToolCallsOutput(replyText, tools, body.tool_choice) : null;
       const toolCalls = parsed?.toolCalls ?? [];
-      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || expectsIntegrationToolCall(body.messages) || isStallReply(parsed.text) || orch?.kind === 'delegate')) {
+      if (toolsEnabled && toolCalls.length === 0 && (parsed.malformed || isToolExecutionRefusal(parsed.text) || (!orchestrated && expectsIntegrationToolCall(body.messages)) || isStallReply(parsed.text) || orch?.kind === 'delegate')) {
         const completion = await tryToolFallback();
         if (!completion) return;
         sendJson(res, 200, completion);
