@@ -54,7 +54,7 @@ New projects: duplicate *Project Template* (under Projects & Work), rename and f
 ## Never
 - **Default branch (`main`, or the repo default like `heartbreak-recovery`):** never commit to it, merge to it, delete branches or release publicly without Ivan's OK (the docs-only mirror PR above is the exception).
 - **"merge" / "merge #N" is that OK:** commit finished work, push, merge the PR, pull the local default branch and append the closing entry (`Status: done`) in one step, no extra questions.
-- **Dev/UI:** never edit code directly (`SKILL.md` G4); commit, push or ship only after review and an explicit "push" or "ship" ("pull" only pulls).
+- **Dev/UI:** delegate code edits; edit directly only where `SKILL.md` G4 allows; commit, push or ship only after review and an explicit "push" or "ship" ("pull" only pulls).
 - Read `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files, or `graphify-out/` (except `GRAPH_REPORT.md`).
 - Put secrets, tokens, or personal data in files, logs, or prompts.
 - Send raw research data (interviews, participant details) to any model outside the `SKILL.md` Model menu (G2).
