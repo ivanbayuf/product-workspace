@@ -40,6 +40,8 @@ my $out = join("\n", @l); $out .= "\n" if length $out;
 open(my $o, '>', $f) or die "cannot write $f\n"; print $o $out; close $o;
 my $h = ''; for (@l) { if ($_ =~ /\S/) { $h = $_; last } }
 $h =~ s/^[#*\s]+//; $h =~ s/[|\r]//g; $h = substr($h, 0, 80);
+# substr counts bytes: drop a UTF-8 character cut in half at the end.
+$h =~ s/(?:[\xC0-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF7][\x80-\xBF]{0,2})\z//;
 # A short answer saying it could not read / open / access something is a non-answer, even with a finish marker.
 # Strip critique's "## Confidence" section (which asks "what you couldn't check") and Ponytail "Skipped:" footers
 # before checking, and never flag a valid "VERDICT: pass" critique (PIPE-091).

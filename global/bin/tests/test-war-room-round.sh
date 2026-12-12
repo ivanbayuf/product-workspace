@@ -103,5 +103,10 @@ check 'unknown effort is dropped' 0 "$(printf '%s' "$cmd" | grep -c model_reason
 cmd="$(env -u ORCA_KIT_PROFILE -u M_CODEX MODEL_PROFILE=subscriptions DELEGATE_CODEX_EXEC='codex exec' bash -c '. "$1"; headless_cmd codex /tmp/pf.txt /tmp/out.md read' _ "$LIB")"
 contains 'default codex model unchanged' "-c model='gpt-6.1-terra'" "$cmd"
 
+echo 'case 7: a heading cut at 80 bytes never splits a UTF-8 character'
+printf 'Based on the supplied topic, a fair comparison must account for each president\xe2\x80\x99s time.\n===END===\n' > "$SB/utf8.md"
+check 'cleaner heading is valid UTF-8' ok "$("$WT/global/bin/orca-kit-clean" "$SB/utf8.md" | python3 -c 'import sys; sys.stdin.buffer.read().decode("utf-8"); print("ok")' 2>&1)"
+contains 'debaters are told to use their own knowledge' 'never refuse for lack of supplied evidence' "$(cat "$WT/global/bin/war-room-round")"
+
 echo "checks passed: $PASS, failed: $FAIL"
 [ "$FAIL" -eq 0 ] && echo 'ALL CASES PASS' || { echo 'FAILURES PRESENT'; exit 1; }
