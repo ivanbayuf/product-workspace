@@ -16,10 +16,10 @@ Write only in your area: Product → `docs/product/` · `prd.md` (Parts A, C, D)
 
 ## Product/UX: Notion and git
 Principles:
-1. **Notion is the source of truth** for Product/UX content, always. Read the live Notion page, never the git copy. Workers that need a page fetch it themselves, read-only, each its own part (`delegate --notion`; it keeps only models that can read Notion). If none can, attach a fresh export with `--in`.
+1. **Notion is the source of truth** for Product/UX content. Before a Notion reading task, refresh the machine's private local snapshot with `notion-local-sync`, then use `notion-local-files` to select the relevant pages and pass those files to every worker with `--in`. Give each worker the selected page IDs, scope and any required linked material. Never present a failed, stale or unlisted snapshot as current. For a partial snapshot, inspect its manifest and use `--allow-partial` only if the selected inputs cover the task; report the gaps. Snapshot files remain read-only, outside git. Set `MUSE_SENSITIVE_DATA=1` for every delegate, swarm and critique call carrying raw research or any other material ineligible for Muse; do not rely on a tier's default fallback to enforce content classification.
 2. **Nothing reaches Notion before "push".** Discuss in chat until agreed; "push" is the approval and writes straight away, with no pre-flight or extra checks (the critique status was already shown with the draft, `SKILL.md` G9).
 3. **Push changes only what was agreed.** Update the existing pages in place and keep their format (sections, toggles, callouts, tables, icons; *Project Template* is the example). Never create, delete or archive pages unless asked; delete or archive needs a "go". Flag linked pages the change affects.
-4. **A push only applies.** Before "push", a worker turns the drafts into one clean edit list per page from a fresh fetch of the page: every OLD text appears exactly once, and no two edits touch the same text (merge overlaps). On "push", apply the list as small edits, batched per page.
+4. **A push only applies.** Before "push", a worker turns the drafts into one clean edit list per page from a fresh live fetch of the page (`--notion`): every OLD text appears exactly once, and no two edits touch the same text (merge overlaps). On "push", apply the list as small edits, batched per page.
 5. **Workers never write Notion or edit the mirrored Notion pages in git `docs/product/` / `docs/ux/`.** Their output goes to its own `--out` file (drafts, critiques). When agreed text must go into a file, the worker gets that exact text and inserts it as-is.
 6. **Git is a read-only copy of Notion.** Git `docs/product/` and `docs/ux/` are refreshed daily by the Hermes job and on "sync git" (also before a UI/Dev handoff); never hand-edit them.
 7. **Git never blocks or touches Notion.** "push" touches no git. A failed git step reports in one line and retries at the next sync.
@@ -27,6 +27,7 @@ Principles:
 
 Facts:
 - Write Notion through the Notion connector (Hermes: its own connector via Nous); don't use `notion-update-page`.
+- After a Notion "push", run the local snapshot refresh on that machine. If it fails or reports gaps, the Notion update stands; report the snapshot status and retry before relying on it. Each machine refreshes directly from Notion, independently of the daily Git mirror.
 - Every page update adds `YYYY-MM-DD · what changed` as the first item under `## Log` (newest on top) and keeps the `Related pages:` line. That `## Log` line is the step's log until the next mirror writes `docs/logs/`.
 - The mirror (daily or "sync git") exports pages edited since the last mirror commit, commits pending `docs/logs/`, `docs/context.md` and worker output files, adds `docs/logs/<task-id>.md` entries from the `## Log` lines, then one commit and push of `docs/ux-product`, opens or reuses its PR, merges it and pulls the default branch. "sync git" and the daily job are the merge approval for this docs-only PR.
 

@@ -38,6 +38,8 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 | G9 | When you show Ivan a substantive Product/UX draft in chat, add one line: "critique: <file>" or "no critique: <why>". "push" then writes straight away, with no checks. | you (pushes go through the Notion connector, so no code check) |
 | G10 | The pre-flight covers its steps. Stop when they are done, and earlier before a ★ step, when something needs Ivan, or when a critique fails its second round: short summary, output file, suggested next step. | you |
 
+For calls carrying raw research or other material ineligible for Muse, set `MUSE_SENSITIVE_DATA=1` on each `delegate`, `swarm`, and `critique` invocation, including fallbacks and reviews. Determine eligibility from the content, not the file location or tier name.
+
 ## 2. Principles
 
 1. **Cheapest capable model that does the job well.** Hard picks the tier (Sizing framework); go up one only when the job needs it, and say why.
@@ -145,7 +147,7 @@ Worker order per step (Ivan's map, 2026-12-13, `x > y` = y is the fallback). "Ch
 ## 7. Lessons (max 20; adding one means merging or removing one)
 
 1. Pass every cited source with `--in` on `critique` and review steps (read inputs auto-inline up to 90 KB; omitting `--in` forces slow repo searches).
-2. `gem-app` does read-only attached-input work, and edits only through controlled edits (on by default; with `--edit-auto` the pipeline applies them without asking Ivan, after tests and review; `controlled-edit/README.md`); it never takes a plain `--edit` step or reads Notion. Steps whose worker reads Notion pass `--notion`.
+2. `gem-app` does read-only attached-input work, and edits only through controlled edits (on by default; with `--edit-auto` the pipeline applies them without asking Ivan, after tests and review; `controlled-edit/README.md`); it never takes a plain `--edit` step or fetches Notion itself. For app Product/UX reads, follow `app-AGENTS.md`: refresh the private local snapshot and pass selected files with `--in`. Pass `--notion` when a worker must perform a live Notion check.
 3. A web research chain needs `--web` even when agy leads, or a Claude fallback can't search. Steps that read raw interviews never use `--web`.
 4. Research needs `--timeout 1200`; 540 s split over three models kills all of them.
 5. One `critique` call per draft runs its critics (1 by default, 2 with `--count 2`/`--two`); a second call on the same unchanged draft is refused (round 2 critiques the revised draft).

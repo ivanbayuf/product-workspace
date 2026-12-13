@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Read-only Notion snapshot. See notion-local-sync.md for scope and limitations."""
+import argparse, datetime, fcntl, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.parse, uuid
+
+API = 'https://api.notion.com/v1/'
+MAX_MENTION_PAGES = 200
+MAX_TOTAL_PAGES = 300
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+NOTION_FILE_HOSTS = {'prod-files-secure.s3.us-west-2.amazonaws.com', 'file.notion.so', 'secure.notion-static.com'}
+
+def norm_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r'(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})', value):
+        raise ValueError('Invalid Notion ID')
+    return str(uuid.UUID(value))
+
+def request(token, path, payload=None):
+    # curl uses the OS trust store on macOS. Credentials go through stdin, not argv.
+    config = 'header = "Authorization: Bearer ' + token.replace('\\', '\\\\').replace('"', '\\"') + '"\n'
+    args = ['curl', '--silent', '--show-error', '--globoff', '--write-out', '\n%{http_code}', '--max-time', '60', '--config', '-', '-H', 'Notion-Version: 2022-06-28', '-H', 'Content-Type: application/json', API + path]
+    if payload is not None:
+        args += ['--request', 'POST', '--data-binary', json.dumps(payload)]
+    p = subprocess.run(args, input=config, text=True, capture_output=True)
+    if p.returncode:
+        raise RuntimeError('Notion request failed (curl exit %d)' % p.returncode)
+    body, sep, code = p.stdout.rpartition('\n')
+    if not sep or not code.isdigit(): raise RuntimeError('Notion returned an invalid response')
+    if not 200 <= int(code) < 300: raise RuntimeError('Notion HTTP ' + code)
+    return json.loads(body)
+
+def collect(token, path, post=False):
+    results, cursor = [], None
+    while True:
+        params = {'page_size': 100}
+        if cursor: params['start_cursor'] = cursor
+        data = request(token, path if post else path + '?' + urllib.parse.urlencode(params), params if post else None)
+        results.extend(data.get('results', []))
+        if not data.get('has_more'): return results
+        cursor = data.get('next_cursor')
+        if not cursor: raise RuntimeError('Notion returned an incomplete page without a cursor')
+
+def text(rich):
+    parts = []
+    for item in rich or []:
+        value = item.get('plain_text', '')
+        mention = item.get('mention') or {}
+        if item.get('type') == 'mention' and mention.get('type') == 'page':
+            target = (mention.get('page') or {}).get('id')
+            if target:
+                try: item = dict(item, href=norm_id(target) + '.md')
+                except ValueError: pass
+        if item.get('type') == 'equation': value = '$' + (item.get('equation') or {}).get('expression', value) + '$'
+        a = item.get('annotations') or {}
+        if a.get('code'): value = '`' + value + '`'
+        if a.get('bold'): value = '**' + value + '**'
+        if a.get('italic'): value = '*' + value + '*'
+        if a.get('strikethrough'): value = '~~' + value + '~~'
+        if a.get('underline'): value = '<u>' + value + '</u>'
+        if item.get('href'): value = '[%s](%s)' % (value, item['href'])
+        parts.append(value)
+    return ''.join(parts)
+
+def label(value):
+    return re.sub(r'[\r\n]+', ' ', value).replace(']', '\\]')
+
+def rich_limitations(value):
+    found = set()
+    def visit(node):
+        if isinstance(node, list):
+            for item in node: visit(item)
+        elif isinstance(node, dict):
+            if node.get('type') == 'mention' and (node.get('mention') or {}).get('type') == 'database':
+                found.add('database_mention_not_followed')
+            if node.get('type') == 'mention' and (node.get('mention') or {}).get('type') == 'page':
+                try: norm_id(((node.get('mention') or {}).get('page') or {}).get('id'))
+                except ValueError: found.add('mention_page_id_unavailable')
+            if (node.get('annotations') or {}).get('color', 'default') != 'default':
+                found.add('rich_text_formatting_not_preserved')
+            for child in node.values(): visit(child)
+    visit(value)
+    return found
+
+def page_mentions(value):
+    found = set()
+    def visit(node):
+        if isinstance(node, list):
+            for item in node: visit(item)
+        elif isinstance(node, dict):
+            mention = node.get('mention') or {}
+            if node.get('type') == 'mention' and mention.get('type') == 'page':
+                try: found.add(norm_id((mention.get('page') or {}).get('id')))
+                except ValueError: pass
+            for child in node.values(): visit(child)
+    visit(value)
+    return found
+
+def download_attachment(url, block_id, root):
+    if any(ord(c) < 32 or ord(c) == 127 for c in url): raise ValueError('Invalid attachment URL')
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != 'https' or parsed.hostname not in NOTION_FILE_HOSTS or parsed.username or parsed.password or parsed.port not in (None, 443):
+        raise ValueError('Attachment URL is not a trusted Notion file host')
+    suffix = pathlib.PurePosixPath(urllib.parse.unquote(parsed.path)).suffix.lower()
+    if not re.fullmatch(r'\.[a-z0-9]{1,8}', suffix): suffix = '.bin'
+    assets = root / 'assets'
+    if assets.is_symlink(): raise ValueError('Attachment directory cannot be a symlink')
+    assets.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(assets, 0o700)
+    fd, temporary = tempfile.mkstemp(dir=assets, prefix='.download-')
+    os.close(fd)
+    try:
+        config = 'url = "' + url.replace('\\', '\\\\').replace('"', '\\"') + '"\n'
+        result = subprocess.run(['curl', '--silent', '--show-error', '--fail', '--globoff', '--proto', '=https', '--write-out', '%{http_code}', '--max-time', '60', '--max-filesize', str(MAX_ATTACHMENT_BYTES), '--output', temporary, '--config', '-'], input=config, text=True, capture_output=True)
+        if result.returncode: raise RuntimeError('Attachment download failed (curl exit %d)' % result.returncode)
+        if result.stdout != '200': raise RuntimeError('Attachment download returned non-200 status')
+        if os.path.getsize(temporary) > MAX_ATTACHMENT_BYTES: raise RuntimeError('Attachment exceeds size limit')
+        name = norm_id(block_id) + suffix
+        os.replace(temporary, assets / name)
+        return 'assets/' + name
+    finally:
+        if os.path.exists(temporary): os.unlink(temporary)
+
+def property_text(prop):
+    kind = prop.get('type'); value = prop.get(kind)
+    if kind == 'title': return text(value)
+    if kind == 'rich_text': return text(value)
+    if kind in ('select', 'status'): return value.get('name', '') if value else ''
+    if kind == 'multi_select': return ', '.join(x.get('name', '') for x in value or [])
+    if kind == 'date': return ' – '.join(x for x in ((value or {}).get('start'), (value or {}).get('end')) if x)
+    if kind in ('checkbox', 'number', 'url', 'email', 'phone_number'): return str(value) if value is not None else ''
+    if kind in ('relation', 'people'): return ', '.join(x.get('name') or x.get('id', '') for x in value or [])
+    return None
+
+def title(page):
+    for prop in (page.get('properties') or {}).values():
+        if prop.get('type') == 'title': return text(prop.get('title')) or 'Untitled'
+    return 'Untitled'
+
+def atomic(path, content):
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.sync-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f: f.write(content)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+def write_page_if_changed(path, content):
+    # The status manifest records the latest check; keep the old copy timestamp
+    # when the actual page and its other source metadata are unchanged.
+    def comparable(value):
+        return re.sub(r'(?m)^(> Edited: [^\n]*?) · Copied: [^\n]*$', r'\1', value, count=1)
+    if path.is_symlink(): raise ValueError('Page output cannot be a symlink')
+    if path.is_file() and comparable(path.read_text(encoding='utf-8')) == comparable(content):
+        return False
+    atomic(path, content)
+    return True
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--project-config', required=True, help='existing .notion-update.json with root page IDs')
+    p.add_argument('--output', required=True, help='private output directory outside git')
+    p.add_argument('--follow-mentioned-children', action='store_true', help='include descendants of mentioned pages, subject to the total page limit')
+    p.add_argument('--wait', type=int, default=0, help='seconds to wait for another sync')
+    a = p.parse_args()
+    if not 0 <= a.wait <= 600: raise ValueError('wait must be between 0 and 600 seconds')
+    cfg = json.loads(pathlib.Path(a.project_config).expanduser().read_text())
+    if not isinstance(cfg, dict) or not isinstance(cfg.get('pages'), list) or not all(isinstance(x, dict) and 'page_id' in x for x in cfg['pages']):
+        raise ValueError('Project config must contain a pages list with page IDs')
+    token = os.environ.get('NOTION_TOKEN')
+    if not token:
+        configured = os.environ.get('NOTION_UPDATE_TOKEN_FILE') or cfg.get('token_file')
+        if not configured: raise ValueError('Missing Notion token configuration')
+        path = os.path.expanduser(configured)
+        if not os.path.isabs(path): path = os.path.join(os.path.dirname(os.path.abspath(a.project_config)), path)
+        if pathlib.Path(path).stat().st_mode & 0o077: raise ValueError('Notion token file permissions must be 0600 or stricter')
+        token = pathlib.Path(path).read_text().strip()
+    token = token.strip()
+    if not token or any(ord(c) < 32 or ord(c) == 127 for c in token): raise ValueError('Missing or invalid Notion token')
+    root = pathlib.Path(a.output).expanduser().resolve()
+    # Refuse Git worktrees: snapshots can contain private research.
+    probe = subprocess.run(['git', '-C', str(next((x for x in [root, *root.parents] if x.exists()), root)), 'rev-parse', '--is-inside-work-tree', '--is-inside-git-dir'], capture_output=True, text=True)
+    if probe.returncode == 0 and 'true' in probe.stdout.splitlines(): raise ValueError('Output must be outside a git worktree')
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(root, 0o700)
+    with open(root / '.lock', 'w') as lock:
+        deadline = time.monotonic() + a.wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline: raise RuntimeError('Another sync is running')
+                time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        status = {'started_at': now, 'pages': [], 'errors': [], 'limitations': [], 'complete': False, 'result': 'running',
+                  'scope': 'configured roots and child pages, plus one-hop page mentions; comments and ordinary links are not fetched',
+                  'follow_mentioned_children': a.follow_mentioned_children}
+        atomic(root / 'status.json', json.dumps(status, indent=2) + '\n')
+        try:
+            visited = set()
+            visited_databases = set()
+            mentions = set()
+            nested_mentions = set()
+            def page(pid, parent='configured root', mentioned=False):
+                pid = norm_id(pid)
+                if pid in visited:
+                    if not any(item['id'] == pid for item in status['pages']): raise RuntimeError('Page previously failed in this sync')
+                    return
+                if len(visited) >= MAX_TOTAL_PAGES: raise RuntimeError('Total page limit reached')
+                visited.add(pid)
+                meta = request(token, 'pages/' + pid)
+                (nested_mentions if mentioned else mentions).update(page_mentions(meta.get('properties') or {}))
+                for limitation in sorted(rich_limitations(meta.get('properties') or {})):
+                    status['limitations'].append({'page_id': pid, 'type': limitation})
+                if meta.get('archived') or meta.get('in_trash'):
+                    raise RuntimeError('Page is archived or in trash')
+                icon = meta.get('icon') or {}
+                if icon and icon.get('type') != 'emoji': status['limitations'].append({'page_id': pid, 'type': 'icon_not_exported'})
+                if meta.get('cover'): status['limitations'].append({'page_id': pid, 'type': 'cover_not_exported'})
+                name = re.sub(r'[\r\n]+', ' ', title(meta))
+                props = []
+                for prop_name, prop in (meta.get('properties') or {}).items():
+                    if prop.get('type') == 'title': continue
+                    value = property_text(prop)
+                    if value is None or prop.get('has_more'):
+                        status['limitations'].append({'page_id': pid, 'type': 'property_not_fully_exported', 'property': prop_name})
+                    if value is not None: props.append('> %s: %s' % (prop_name, value.replace('\n', ' ')))
+                lines = ['# ' + (icon.get('emoji', '') + ' ' if icon.get('type') == 'emoji' else '') + name, '', '> Source: ' + meta.get('url', '') + ' · Parent: ' + parent, '> Edited: ' + meta.get('last_edited_time', 'unknown') + ' · Copied: ' + now, '']
+                lines.extend(props + ([''] if props else []))
+                children_to_visit = []
+                active_blocks = set()
+                def blocks(bid, level=0):
+                    bid = norm_id(bid)
+                    if bid in active_blocks: raise RuntimeError('Cyclic synced block')
+                    active_blocks.add(bid)
+                    for b in collect(token, 'blocks/' + bid + '/children'):
+                        kind = b.get('type') or 'unknown'; v = b.get(kind) or {}; rich = text(v.get('rich_text'))
+                        (nested_mentions if mentioned else mentions).update(page_mentions(v))
+                        prefix = '  ' * level
+                        for limitation in sorted(rich_limitations(v)):
+                            status['limitations'].append({'page_id': pid, 'block_id': b['id'], 'type': limitation})
+                        if kind == 'synced_block':
+                            source = v.get('synced_from') or {}
+                            try:
+                                if source.get('block_id'): blocks(source['block_id'], level)
+                                elif b.get('has_children'): blocks(b['id'], level)
+                            except (RuntimeError, ValueError) as e:
+                                if source.get('block_id'):
+                                    try: active_blocks.discard(norm_id(source['block_id']))
+                                    except ValueError: pass
+                                lines.append(prefix + '[Synced content unavailable]')
+                                status['errors'].append({'id': b['id'], 'type': 'synced_block', 'error': str(e)})
+                            continue
+                        if kind == 'child_page':
+                            lines.append(prefix + '[Child page: ' + label(v.get('title', '')) + '](%s.md)' % norm_id(b['id']))
+                            if mentioned and not a.follow_mentioned_children: status['limitations'].append({'id': b['id'], 'type': 'mentioned_page_child_not_followed'})
+                            else: children_to_visit.append(('page', norm_id(b['id']), name, ''))
+                            continue
+                        if kind == 'child_database':
+                            lines.append(prefix + '[Database: ' + label(v.get('title', '')) + '](database-%s.md)' % norm_id(b['id']))
+                            if mentioned and not a.follow_mentioned_children: status['limitations'].append({'id': b['id'], 'type': 'mentioned_page_child_not_followed'})
+                            else: children_to_visit.append(('database', norm_id(b['id']), name, v.get('title', '')))
+                            continue
+                        if kind in ('image', 'file', 'pdf', 'video', 'audio'):
+                            source = v.get(v.get('type', '')) or {}
+                            try:
+                                if v.get('type') != 'file': raise ValueError('External attachments are not downloaded')
+                                asset = download_attachment(source.get('url', ''), b['id'], root)
+                                lines.append(prefix + ('!' if kind == 'image' else '') + '[%s](%s)' % (label(text(v.get('caption')) or kind), asset))
+                                status.setdefault('assets', []).append(asset)
+                            except (ValueError, RuntimeError, OSError) as e:
+                                lines.append(prefix + '[%s unavailable]' % kind)
+                                destination = status['errors'] if v.get('type') == 'file' else status['limitations']
+                                destination.append({'page_id': pid, 'block_id': b['id'], 'type': 'attachment_not_downloaded', 'reason': str(e)})
+                            continue
+                        if kind == 'table_row': lines.append(prefix + '| ' + ' | '.join(text(c).replace('|', '\\|') for c in v.get('cells', [])) + ' |')
+                        elif kind == 'table':
+                            rows = collect(token, 'blocks/' + norm_id(b['id']) + '/children')
+                            (nested_mentions if mentioned else mentions).update(page_mentions(rows))
+                            for limitation in sorted(rich_limitations(rows)):
+                                status['limitations'].append({'page_id': pid, 'block_id': b['id'], 'type': limitation})
+                            if rows and not v.get('has_column_header'):
+                                count = len((rows[0].get('table_row') or {}).get('cells') or [])
+                                lines.extend(['| ' + ' | '.join('' for _ in range(count)) + ' |', '| ' + ' | '.join('---' for _ in range(count)) + ' |'])
+                            for index, row in enumerate(rows):
+                                cells = [text(c).replace('|', '\\|').replace('\n', ' ') for c in ((row.get('table_row') or {}).get('cells') or [])]
+                                lines.append('| ' + ' | '.join(cells) + ' |')
+                                if index == 0 and v.get('has_column_header'): lines.append('| ' + ' | '.join('---' for _ in cells) + ' |')
+                            continue
+                        elif kind.startswith('heading_'): lines.append(prefix + '#' * int(kind[-1]) + ' ' + rich)
+                        elif kind == 'code':
+                            raw = ''.join(x.get('plain_text', '') for x in (v.get('rich_text') or []))
+                            fence = '`' * max(3, max((len(x) for x in re.findall(r'`+', raw)), default=0) + 1)
+                            lines.append(prefix + fence + v.get('language', ''))
+                            lines.extend(prefix + line for line in raw.split('\n'))
+                            lines.append(prefix + fence)
+                            if v.get('caption'): lines.append(prefix + text(v['caption']))
+                        elif kind in ('paragraph','quote','callout','toggle','bulleted_list_item','numbered_list_item','to_do'):
+                            marker = {'quote': '> ', 'callout': '> [Callout] ', 'toggle': '[Toggle] ', 'bulleted_list_item': '- ', 'numbered_list_item': '1. ', 'to_do': '- [%s] ' % ('x' if v.get('checked') else ' '), 'code': '[Code] '}.get(kind, '')
+                            lines.append(prefix + marker + rich)
+                        elif kind == 'divider': lines.append(prefix + '---')
+                        else:
+                            lines.append(prefix + '[Not represented: %s; block %s]' % (kind, b['id']))
+                            status['limitations'].append({'page_id': pid, 'block_id': b['id'], 'type': kind})
+                        if b.get('has_children'): blocks(b['id'], level + 1)
+                    active_blocks.remove(bid)
+                blocks(pid)
+                changed = write_page_if_changed(root / (pid + '.md'), '\n'.join(lines) + '\n')
+                status['pages'].append({'id': pid, 'file': pid + '.md', 'last_edited': meta.get('last_edited_time'), 'changed': changed})
+                for typ, ident, owner, database_title in children_to_visit:
+                    try:
+                        if typ == 'page': page(ident, owner, mentioned=mentioned)
+                        else:
+                            if ident in visited_databases: continue
+                            visited_databases.add(ident)
+                            database_meta = request(token, 'databases/' + ident)
+                            schema = database_meta.get('properties')
+                            if not isinstance(schema, dict):
+                                status['limitations'].append({'id': ident, 'type': 'database_schema_not_exported'})
+                            else:
+                                schema_name = 'database-' + ident + '.schema.json'
+                                atomic(root / schema_name, json.dumps({'id': ident, 'properties': schema}, ensure_ascii=False, indent=2) + '\n')
+                                status.setdefault('indexes', []).append(schema_name)
+                            rows = collect(token, 'databases/' + ident + '/query', post=True)
+                            index = ['# ' + label(database_title), '', '> Source: https://www.notion.so/' + ident + ' · Parent: ' + owner, '> Copied: ' + now, '']
+                            if isinstance(schema, dict): index.extend(['[Database schema](' + schema_name + ')', ''])
+                            for row in rows:
+                                row_id = norm_id(row['id'])
+                                try:
+                                    page(row_id, owner + ' / database ' + ident, mentioned=mentioned)
+                                    index.append('- [%s](%s.md)' % (label(title(row)), row_id))
+                                except Exception as e:
+                                    status['errors'].append({'id': row_id, 'type': 'database_row', 'error': str(e)})
+                                    index.append('- %s (unavailable)' % label(title(row)))
+                            atomic(root / ('database-' + ident + '.md'), '\n'.join(index) + '\n')
+                            status.setdefault('indexes', []).append('database-' + ident + '.md')
+                    except Exception as e: status['errors'].append({'id': ident, 'error': str(e)})
+            for entry in cfg.get('pages', []):
+                try: page(entry['page_id'])
+                except Exception as e: status['errors'].append({'id': entry.get('page_id', 'unknown'), 'error': str(e)})
+            followed = set()
+            while mentions - visited - followed:
+                ident = sorted(mentions - visited - followed)[0]
+                if len(followed) >= MAX_MENTION_PAGES:
+                    status['limitations'].append({'type': 'mention_page_limit_reached', 'remaining': len(mentions - visited - followed)})
+                    break
+                followed.add(ident)
+                try: page(ident, 'mentioned page', mentioned=True)
+                except Exception as e: status['limitations'].append({'id': ident, 'type': 'mentioned_page_unavailable', 'reason': str(e)})
+            for ident in sorted(nested_mentions - visited):
+                status['limitations'].append({'id': ident, 'type': 'nested_mention_not_followed'})
+            status['limitations'] = [item for item in status['limitations'] if not (item.get('type') == 'mentioned_page_child_not_followed' and item.get('id') in visited | visited_databases)]
+            if not cfg.get('pages'): status['errors'].append({'error': 'No configured pages'})
+            current_files = {item['file'] for item in status['pages']} | set(status.get('indexes', []))
+            stale = sorted(x.name for x in root.glob('*.md') if x.name not in current_files)
+            stale.extend(x.name for x in root.glob('database-*.schema.json') if x.name not in current_files)
+            if (root / 'assets').is_dir():
+                stale.extend('assets/' + x.name for x in (root / 'assets').iterdir() if (x.is_file() or x.is_symlink()) and 'assets/' + x.name not in set(status.get('assets', [])))
+            if stale: status['limitations'].append({'type': 'stale_files_present', 'files': stale})
+            status['complete'] = not status['errors'] and not status['limitations']
+            status['result'] = 'failed' if status['errors'] else ('partial' if status['limitations'] else 'complete')
+            status['finished_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            atomic(root / 'status.json', json.dumps(status, indent=2, ensure_ascii=False) + '\n')
+            print('Synced %d pages; %d errors; %d limitations; complete=%s' % (len(status['pages']), len(status['errors']), len(status['limitations']), status['complete']))
+            return 1 if status['errors'] else (2 if status['limitations'] else 0)
+        except Exception:
+            status['result'] = 'failed'
+            status['errors'].append({'type': 'unexpected_sync_failure'})
+            status['finished_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            atomic(root / 'status.json', json.dumps(status, indent=2, ensure_ascii=False) + '\n')
+            raise
+
+
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except Exception as e:
+        print('Sync failed: ' + str(e), file=sys.stderr); sys.exit(1)
