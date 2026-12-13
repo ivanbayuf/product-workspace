@@ -112,11 +112,10 @@ Parallel with UI Phase 3 (screens).
 
 **Goal:** integrate independent contributor work without losing either side.
 
-1. Read branch (`muse/*`, `claude/*`) at pinned commit; never edit it.
-2. Create integration branch.
-3. Run Phase 5 on integration branch.
-4. If change contradicts approved decision: pause dependent work, ask user; redo affected steps only.
-5. User approves merge.
+1. Review the contributor's PR (`muse/*`, `claude/*`) as it stands; never edit their branch.
+2. Run Phase 5 checks on it.
+3. If the change contradicts an approved decision: pause dependent work, ask user; redo affected steps only.
+4. User merges the PR.
 
 ## Phase 8: Release
 

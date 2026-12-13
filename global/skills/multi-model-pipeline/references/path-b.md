@@ -8,7 +8,7 @@ Same rules as Path A: fallbacks follow SKILL.md Tools and the active profile's M
 ### Product, Path B
 | # | Role                                                     | Case     | Tier / routing |
 |---|----------------------------------------------------------|----------|----------------|
-| 1 | Pin commit, create integration branch                    | Medium   | `medium` |
+| 1 | Read the contributor PR as it stands                     | Medium   | `medium` |
 | 2 | Check against approved direction and scope; flag changes | High     | `high` |
 | 3 | Critique ∥                                               | Medium   | Profile-configured critics; `gem-app` only for a known non-Gemini author |
 | 4 | Revise, resolving critiques                              | High     | `high` |
@@ -31,7 +31,7 @@ Data: step 4 critics see raw evidence; every model listed here is paid (SKILL.md
 ### UI, Path B
 | # | Role                                                           | Case     | Tier / routing |
 |---|----------------------------------------------------------------|----------|----------------|
-| 1 | Pin commit, create integration branch                          | Medium   | `medium` |
+| 1 | Read the contributor PR as it stands                           | Medium   | `medium` |
 | 2 | Review direction or screens visually                           |          | user |
 | 3 | Run lint script; if design system touched: consistency check ★ | Critical | `star` (only if touched; Opus first, G3) |
 | 4 | Swarm ∥: integrate, split by screen                            | Medium   | `medium` tier; apply profile swarm limits |

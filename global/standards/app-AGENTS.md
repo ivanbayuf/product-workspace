@@ -59,7 +59,7 @@ New projects: duplicate *Project Template* (under Projects & Work), rename and f
 - Put secrets, tokens, or personal data in files, logs, or prompts.
 - Send raw research data (interviews, participant details) to any model outside the `SKILL.md` Model menu (G2).
 - Change an approved product, UX, or UI decision (flag and ask).
-- Edit a contributor branch (`muse/*`, `claude/*`); integrate on a separate branch.
+- Edit another contributor's branch (`muse/*`, `claude/*`); open your own branch or PR instead.
 
 ## Context and tokens
 - Check `graphify-out/GRAPH_REPORT.md` or query graph before reading many files.
