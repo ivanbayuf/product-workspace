@@ -21,3 +21,9 @@
 - Change: the gather worker only lists `path:START-END` parts (max 20, ~800 lines, up to 10 NOTE lines); new `global/bin/gather-copy` copies the exact numbered lines (refuses paths outside the repo, .git, secret-like files and binaries; redacts inline secrets; 80 KB cap). Gather tier is now `codex agy`, with Codex on `gpt-6-luna` (M_GATHER_CODEX) so Agy quota is used only when luna fails. 180s limit. orca-after-pull copies gather-copy to ~/.orca/bin.
 - Tests: stage 2 210/0 (new: exact lines copied, notes kept, uncopyable list = failed gather); orca-after-pull pass.
 - Open: one test on Ivan's Mac against the Agy-alone answers before any merge.
+
+## 2026-12-13 Test results on Ivan's Mac (GATHER-FAST-001)
+- Gem app Dev plan graded: neon 4/5 in 121s (gathered files incomplete, it guessed); hydrogen 3/5 in 49s. Agy alone: Dev 5/5 in 120s, UX 5/5 in 107s.
+- Fast gathering test: UX gathering failed (luna's list had no end line; backups Agy, Claude, Agy sonnet ran out of time), so Agy did UX alone in 113s, 297s total. Dev: luna listed the files on its second try (83s), Gem app answered in 100s, 185s total against 120s for Agy alone.
+- Found: the end-line and "could not read inputs" checks don't fit a file list, and the quota-pool padding added Claude to the gather chain, against Ivan's goal of saving Claude quota.
+- Open: Ivan to decide whether to remove gathering (Agy for steps that read the repo, Gem app first when material is attached) or keep fixing it. Luna as Agy's solo backup is untested.
