@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# codex-relogin — start a Codex device login and send the link + code to Ivan via `hermes send`.
+# delegate calls it in the background when a codex call fails with "not logged in" / 401.
+# Only acts where `hermes` exists (the Hermes VPS); elsewhere it just prints the command.
+# One login at a time: a lock dir; a lock older than the 15-min code lifetime is stale.
+set -u
+lock="${CODEX_RELOGIN_LOCK:-${TMPDIR:-/tmp}/codex-relogin.lock}"
+codex_bin="${CODEX_RELOGIN_CODEX:-codex}"
+hermes_bin="${CODEX_RELOGIN_HERMES:-hermes}"
+to="${CODEX_RELOGIN_TO:-telegram}"
+
+command -v "$hermes_bin" >/dev/null 2>&1 || { echo "Codex is not logged in on this machine: run codex login --device-auth" >&2; exit 0; }
+command -v "$codex_bin" >/dev/null 2>&1 || exit 0
+
+find "$lock" -maxdepth 0 -mmin +16 -exec rm -rf {} + 2>/dev/null
+mkdir "$lock" 2>/dev/null || exit 0 # a login is already waiting for Ivan
+trap 'rm -rf "$lock"' EXIT
+
+out="$lock/login.out"
+timeout 900 "$codex_bin" login --device-auth >"$out" 2>&1 &
+pid=$!
+url=""; code=""
+for _ in $(seq 1 30); do
+  clean="$(sed 's/\x1b\[[0-9;]*m//g' "$out" 2>/dev/null)"
+  url="$(printf '%s\n' "$clean" | grep -m1 -oE 'https://[^ ]*device[^ ]*')"
+  code="$(printf '%s\n' "$clean" | grep -m1 -oE '\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b')"
+  [ -n "$url" ] && [ -n "$code" ] && break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 1
+done
+if [ -z "$url" ] || [ -z "$code" ]; then
+  kill "$pid" 2>/dev/null
+  "$hermes_bin" send -q -t "$to" "Codex is logged out on the VPS and the auto-login did not start. Run: codex login --device-auth"
+  exit 1
+fi
+"$hermes_bin" send -q -t "$to" "Codex is logged out on the VPS. Open $url and enter $code (expires in 15 min). Next Codex failure sends a new code."
+if wait "$pid" && grep -q "Successfully logged in" "$out"; then
+  "$hermes_bin" send -q -t "$to" "Codex is back on the VPS."
+fi
