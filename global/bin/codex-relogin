@@ -21,11 +21,12 @@ timeout 900 "$codex_bin" login --device-auth >"$out" 2>&1 &
 pid=$!
 url=""; code=""
 for _ in $(seq 1 30); do
+  kill -0 "$pid" 2>/dev/null; alive=$? # checked before reading, so a login that already exited has written all its output
   clean="$(sed 's/\x1b\[[0-9;]*m//g' "$out" 2>/dev/null)"
   url="$(printf '%s\n' "$clean" | grep -m1 -oE 'https://[^ ]*device[^ ]*')"
   code="$(printf '%s\n' "$clean" | grep -m1 -oE '\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b')"
   [ -n "$url" ] && [ -n "$code" ] && break
-  kill -0 "$pid" 2>/dev/null || break
+  [ "$alive" -eq 0 ] || break
   sleep 1
 done
 if [ -z "$url" ] || [ -z "$code" ]; then
