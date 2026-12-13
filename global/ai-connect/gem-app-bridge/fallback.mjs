@@ -146,7 +146,8 @@ function readCodexCredentials() {
 
 async function readResponsesResult(response) {
   const raw = await response.text();
-  if (!response.ok) throw new Error(`Codex upstream HTTP ${response.status}`);
+  const overflow = () => Object.assign(new Error('Codex context window exceeded'), { code: 'CONTEXT_OVERFLOW' });
+  if (!response.ok) throw raw.includes('context_length_exceeded') ? overflow() : new Error(`Codex upstream HTTP ${response.status}`);
   let parsed = null;
   try {
     parsed = JSON.parse(raw);
@@ -159,14 +160,14 @@ async function readResponsesResult(response) {
       try {
         const event = JSON.parse(data);
         if (['response.completed', 'response.done', 'response.incomplete'].includes(event.type)) parsed = event.response ?? event;
-        else if (event.type === 'response.failed' || event.type === 'error') throw new Error('Codex response stream failed');
+        else if (event.type === 'response.failed' || event.type === 'error') throw data.includes('context_length_exceeded') ? overflow() : new Error('Codex response stream failed');
       } catch (err) {
-        if (err.message === 'Codex response stream failed') throw err;
+        if (err.message === 'Codex response stream failed' || err.code === 'CONTEXT_OVERFLOW') throw err;
       }
     }
   }
   if (!parsed) throw new Error('Codex returned no completed response');
-  if (parsed.error || parsed.status === 'failed' || parsed.status === 'error') throw new Error('Codex returned an upstream error');
+  if (parsed.error || parsed.status === 'failed' || parsed.status === 'error') throw JSON.stringify(parsed.error ?? '').includes('context_length_exceeded') ? overflow() : new Error('Codex returned an upstream error');
   return parsed;
 }
 
@@ -535,7 +536,10 @@ export async function runFallbackWithAdapters(body, {
   const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.35));
   try {
     return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, Math.max(1, deadline - Date.now()))) };
-  } catch {}
+  } catch (err) {
+    // agy and Agnes have smaller windows, so an overflow goes back to the client to compact instead.
+    if (err?.code === 'CONTEXT_OVERFLOW') throw err;
+  }
   const agyRemainingMs = deadline - Date.now();
   if (agyRemainingMs <= 0) throw new Error('fallback time budget exhausted');
   try {

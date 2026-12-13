@@ -722,9 +722,15 @@ export function createGemBridgeServer({
       try {
         builtPrompt = buildChatPrompt(body.messages, body);
       } catch (err) {
-        return sendJson(res, err.statusCode || 400, {
-          error: { message: err.message, type: 'invalid_request_error' },
-        });
+        // The direct route sends body.messages in full to the fallback chain; the char caps only guard the gemini-app prompt.
+        if (model === 'gemini-hydrogen' && err.statusCode === 413) {
+          builtPrompt = { prompt: JSON.stringify(body.messages), toolsEnabled: false, tools: [] };
+        } else {
+          console.log(JSON.stringify({ event: 'chat_completion', model, status: err.statusCode || 400, error: err.message }));
+          return sendJson(res, err.statusCode || 400, {
+            error: { message: err.message, type: 'invalid_request_error' },
+          });
+        }
       }
       const { prompt, toolsEnabled, tools } = builtPrompt;
       if (!prompt) {
@@ -771,7 +777,13 @@ export function createGemBridgeServer({
           if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
           return result.completion;
-        } catch {
+        } catch (err) {
+          if (err?.code === 'CONTEXT_OVERFLOW') {
+            // OpenCode and Hermes both compact the history on a 413, so a real overflow must not look like a retryable 502.
+            sendJson(res, 413, { error: { message: 'Input exceeds context window of this model', type: 'invalid_request_error', code: 'context_length_exceeded' } });
+            logCompletionMetadata(413, null);
+            return null;
+          }
           sendJson(res, 502, { error: { message: 'Tool fallback failed.', type: 'server_error' } });
           logCompletionMetadata(502, null);
           return null;
