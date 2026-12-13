@@ -110,7 +110,7 @@ if [ -n "$tier" ]; then
     cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
   esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
-  # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split as the luna-x-gem orchestrator. Codex runs on the
+  # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split the orchestrator (Codex Luna) uses. Codex runs on the
   # luna model (Ivan's large Codex Plus pool; M_STEP_CODEX overrides) for steps that read the repo or edit, gem-app
   # takes steps with files attached, and no extra pool is added, so Claude stays out and Agy is only the backup.
   # Bug-fix tiers (Ivan 2026-12-13) are step tiers too, so codex is luna and terra stays out of bug fixes.
