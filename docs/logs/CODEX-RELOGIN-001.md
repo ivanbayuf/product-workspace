@@ -7,3 +7,8 @@
 - Decided: on-failure trigger instead of a daily cron (Ivan, 2026-12-13)
 - Next: Ivan reviews PR; merge → Hermes pulls itself
 - Status: review
+
+## 2026-12-13 · dev · claude-code (opus 5.5) · merged + deployed
+- Did: PR #125 merged (37fc390); pulled Mac + VPS; linked codex-relogin into ~/.local/bin on both (delegate finds helpers via dirname $0, like orca-kit-clean). No souls/skills change: no soulgen/skills-link.
+- Next: first real Codex logout confirms end to end
+- Status: done
