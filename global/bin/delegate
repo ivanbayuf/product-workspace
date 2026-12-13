@@ -96,7 +96,8 @@ while [ $# -gt 0 ]; do
     --no-inline) inline=0; inline_explicit=0; no_inline=1; shift ;;
     --review-of) [ $# -ge 2 ] || die "$1 requires a value"; is_alias "$2" || die "--review-of: unknown alias '$2'"; review_of="$2"; shift 2 ;;
     --skill)     [ $# -ge 2 ] || die "$1 requires a value"; skl="${skl:-} $2"; shift 2 ;;
-    *) die "unknown option $1" ;;
+    -*) die "unknown option $1" ;;
+    *) die "unexpected word '$1' (each flag takes one value; for two skills use --skill a,b)" ;;
   esac
 done
 [ -n "$out" ] || die "--out <file> is required (where the result is saved)"
@@ -230,6 +231,12 @@ if [ "$advisory_review" -eq 1 ]; then
     [ "$star$web$notion$figma" = 0000 ] ||
     die "--advisory-review requires explicit read-only muse-app with --in files and no --review-of, --edit, --star, --web, --notion, --figma, --tier, or --fallback"
 fi
+# Chat-context note (app-AGENTS.md): attach .pipeline/chat-context/<task>.md when it exists, so callers need no --in for it.
+cc=".pipeline/chat-context/$id.md"
+if [ -n "$id" ] && [ "$controlled_edit" -eq 0 ] && [ -f "$cc" ] && ! printf '%s\n' "$ins_nl" | grep -qxF "$cc"; then
+  ins="$ins $cc"; ins_nl="${ins_nl:+$ins_nl
+}$cc"
+fi
 # --review-of <author> (G6): drop the author's model family from the chain, so a review never comes from the same family.
 # Stage 2: in the subscriptions profile the task log's round mark for the --in file under review (else the latest
 # mark) is the actual post-fallback author, so its family is dropped too when it differs from the --review-of alias.
@@ -296,7 +303,7 @@ dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /
 DELEGATE_SKILLS_DIR="$(cd -P "$(dirname "$dself")/../skills-vendor" 2>/dev/null && pwd)"; export DELEGATE_SKILLS_DIR
 if [ -n "${skl:-}" ]; then
   sk_names=""
-  for s in $skl; do
+  for s in ${skl//,/ }; do
     case "$s" in ''|*/*|.*) die "bad --skill name '$s' (a folder name in global/skills-vendor)" ;; esac
     sf="$DELEGATE_SKILLS_DIR/$s/SKILL.md"
     [ -n "$DELEGATE_SKILLS_DIR" ] && [ -f "$sf" ] || die "unknown skill '$s' (not in global/skills-vendor)"
@@ -378,7 +385,7 @@ done
 if [ -n "$ins_nl" ]; then
   while IFS= read -r i; do
     [ -n "$i" ] || continue
-    [ -e "$i" ] || die "--in path does not exist: $i"
+    [ -e "$i" ] || die "--in path does not exist: $i (looked in $(pwd -P))"
   done <<EOF_IN_EXIST
 $ins_nl
 EOF_IN_EXIST
