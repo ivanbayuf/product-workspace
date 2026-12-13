@@ -632,6 +632,31 @@ rm -rf "$SB/repo/docs/chain" "$SB/repo/docs/short" "$SB/repo/docs/a"
 
 # ---------------------------------------------------------------------------
 say ""
+say "13. Muse opts in by itself only in personal repos (MUSE_PERSONAL_REPOS)"
+# ---------------------------------------------------------------------------
+MP="$SB/muse-personal"; rm -rf "$MP"; mkdir -p "$MP/kit"
+for r in mine sold plain; do mkdir -p "$MP/$r" && ( cd "$MP/$r" && git init -q ); done
+( cd "$MP/mine" && git remote add origin git@github.com:ivanbayuf/mine-app.git )
+( cd "$MP/sold" && git remote add origin https://github.com/ivanbayuf/sold-app )
+mp_probe() { # <repo dir> [VAR=value ...]: prints the three Muse settings after muse_personal_optin
+  r="$1"; shift
+  ( cd "$r" && env -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA -u MUSE_SENSITIVE_DATA \
+      MUSE_PERSONAL_REPOS="mine-app other" "$@" bash -c '. "$1"; [ -n "${MUSE_PERSONAL_REPOS_T+x}" ] && MUSE_PERSONAL_REPOS="$MUSE_PERSONAL_REPOS_T"; muse_personal_optin; printf "%s|%s|%s" "${MUSE_APP_ENABLED:-}" "${MUSE_USAGE_SCOPE:-}" "${MUSE_NO_THIRD_PARTY_DATA:-}"' _ "$LIB" )
+}
+ck "personal repo (ssh origin) opts Muse in" "1|personal|1" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other")"
+ck "repo not on the list stays opted out" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="mine-app other")"
+ck "repo with no origin stays opted out" "||" "$(mp_probe "$MP/plain" MUSE_PERSONAL_REPOS_T="mine-app other")"
+ck "explicit MUSE_APP_ENABLED=0 wins in a personal repo" "0||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other" MUSE_APP_ENABLED=0)"
+ck "MUSE_SENSITIVE_DATA=1 blocks the automatic opt-in" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other" MUSE_SENSITIVE_DATA=1)"
+ck "empty list opts nothing in" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="")"
+ck "a name that only contains a listed name does not match" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine")"
+ck "the shipped list names only Ivan's personal projects" \
+  "portfolio-rebuild dad-joke-battle meeting-transcriber heartbreak-recovery" \
+  "$(sed -n 's/^MUSE_PERSONAL_REPOS="\(.*\)"$/\1/p' "$WT/global/config/models.env")"
+rm -rf "$MP"
+
+# ---------------------------------------------------------------------------
+say ""
 say "8. Bash 3.2 compatibility (static)"
 # ---------------------------------------------------------------------------
 b4="$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^)|&>>|\|&|coproc |local -n|declare -n|;;&' \
