@@ -99,6 +99,12 @@ EOF_SW_IN
       [ "$se_n" -le 16 ] || { SW_WHY="gem-app takes at most 16 files"; return 1; } ;;
     muse-app)
       [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || { SW_WHY="Muse is prohibited when MUSE_SENSITIVE_DATA=1"; return 1; }
+      while IFS= read -r se_f; do  # research copied from Notion by notion-pull never goes to Muse (AGENTS.md rule 6)
+        [ -f "$se_f" ] && head -c 200 "$se_f" 2>/dev/null | grep -q 'notion-copy: research' &&
+          { SW_WHY="$se_f is research from Notion"; return 1; }
+      done <<EOF_SW_IN
+$in_files
+EOF_SW_IN
       [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
         { SW_WHY="not opted in (MUSE_APP_ENABLED=1, MUSE_USAGE_SCOPE=personal, MUSE_NO_THIRD_PARTY_DATA=1)"; return 1; }
       muse_busy && { SW_WHY="busy (every Muse slot in use)"; return 1; } ;;

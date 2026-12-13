@@ -101,6 +101,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$out" ] || die "--out <file> is required (where the result is saved)"
+# Local Notion copy (notion-pull, Ivan 2026-12-14): a page copied from a research part of Notion (Discover, interviews,
+# participants) starts with "<!-- notion-copy: research -->". It is raw research, so Muse never gets it (AGENTS.md rule 6).
+for nc_f in $ins; do
+  [ -f "$nc_f" ] && head -c 200 "$nc_f" 2>/dev/null | grep -q 'notion-copy: research' &&
+    { MUSE_SENSITIVE_DATA=1; export MUSE_SENSITIVE_DATA; echo "note: $nc_f is research from Notion; Muse stays out of this step" >&2; break; }
+done
 case "$tmo" in ''|*[!0-9]*) die "--timeout must be a number of seconds" ;; esac
 # --timeout covers the whole call, fallbacks included, so the caller's shell timeout is one number: --timeout + 60 (PIPE-071).
 deadline=""  # set when the first model starts

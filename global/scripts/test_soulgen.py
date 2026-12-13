@@ -85,7 +85,7 @@ class SoulgenTest(unittest.TestCase):
         app = (soulgen.ROOT / "global" / "standards" / "app-AGENTS.md").read_text(encoding="utf-8")
         for phrase in ('Nothing reaches Notion before "push"', "Git is a read-only copy of Notion",
                        "Git never blocks or touches Notion", "notion-update-page", "## Log",
-                       "merge approval for this docs-only PR"):
+                       "merge approval for this docs-only PR", "notion-pull <app>"):
             self.assertIn(phrase, app)
         souls = soulgen.MANIFEST_PATH.read_text(encoding="utf-8") + soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
         for stale in ("Rule #11", "small-task path", "primary alias", "Dev triage", "take the recommended option"):

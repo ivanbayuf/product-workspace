@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""notion-pull: keep a read-only local copy of an app's Notion pages on this machine.
+
+Usage:
+  notion-pull <app>                 refresh ~/notion/<app>/ from Notion (only changed pages are re-read)
+  notion-pull <app> --full          re-read every page
+  notion-pull <app> --check         check the Notion key and the app's home page, write nothing
+  notion-pull <app> --root <id|url> use this home page instead of global/config/notion-roots.json
+
+Why (Ivan, 2026-12-14): gem-app and Muse have no tools, so they can't read live Notion. Each
+machine (Orca and Hermes) copies Notion into its own folder, straight from Notion. Notion stays
+the canon; the copy is read-only and is never written back. Workers get pages with
+`delegate --in <file>`, one file per page.
+
+What it writes in the copy folder (default ~/notion/<app>, or $NOTION_COPY_DIR/<app>):
+  _home.md                 the app's home page; its child pages sit next to it
+  <page>.md, <page>/...    one file per page, children in a folder named like the page
+  <database>.md            the database's rows as a list; each row is its own file in <database>/
+  INDEX.md                 every file: path, title, size, last edited, research flag
+Every file starts with "<!-- notion-copy -->". Pages under Discover, and pages or databases named
+like research, interviews or participants, start with "<!-- notion-copy: research -->" instead:
+`delegate` leaves Muse out of any step given such a file (AGENTS.md rule 6).
+
+The Notion key (never printed, never written): $NOTION_PULL_TOKEN_FILE (a mode-600 file),
+$NOTION_TOKEN, $NOTION_WORKERS_TOKEN, ~/.config/orca-kit/notion-token (mode 600), then the
+NOTION_WORKERS_TOKEN line of /etc/hermes/.env. The key only sees pages shared with its Notion
+connection; pages it can't see are listed in INDEX.md as not copied.
+"""
+import fcntl, json, os, re, sys, time, unicodedata, urllib.error, urllib.request
+from datetime import datetime, timezone
+
+NV = "2022-06-28"
+UA = "notion-pull/1"
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOTS_FILE = os.path.join(HERE, "..", "config", "notion-roots.json")
+RESEARCH_RE = re.compile(r"discover|research|interview|participant", re.I)
+CALLS = [0]
+
+
+class NotionError(Exception):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status = status
+
+
+def die(msg, code=1):
+    print("✗ notion-pull: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+# ------------------------------------------------------------------ Notion API
+def http(method, url, token, payload=None):
+    """One Notion API call; waits and retries on rate limits and server errors."""
+    for attempt in range(6):
+        req = urllib.request.Request(url, method=method,
+            data=json.dumps(payload).encode() if payload is not None else None,
+            headers={"Authorization": "Bearer " + token, "Notion-Version": NV,
+                     "Content-Type": "application/json", "User-Agent": UA})
+        try:
+            CALLS[0] += 1
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                time.sleep(float(e.headers.get("Retry-After") or 2 ** attempt))
+                continue
+            try:
+                msg = json.load(e).get("message", "")
+            except Exception:
+                msg = ""
+            raise NotionError(e.code, msg or str(e))
+        except urllib.error.URLError as e:
+            if attempt < 2:
+                time.sleep(2)
+                continue
+            raise NotionError(0, "can't reach Notion: %s" % e.reason)
+    raise NotionError(429, "Notion kept asking to slow down")
+
+
+def api(token, method, path, payload=None):
+    return http(method, "https://api.notion.com/v1/" + path, token, payload)
+
+
+def children(token, block_id):
+    out, cursor = [], None
+    while True:
+        path = "blocks/%s/children?page_size=100" % block_id
+        if cursor:
+            path += "&start_cursor=" + cursor
+        r = api(token, "GET", path)
+        out.extend(r.get("results", []))
+        if not r.get("has_more"):
+            return out
+        cursor = r.get("next_cursor")
+
+
+def db_rows(token, db_id):
+    out, cursor = [], None
+    while True:
+        body = {"page_size": 100}
+        if cursor:
+            body["start_cursor"] = cursor
+        r = api(token, "POST", "databases/%s/query" % db_id, body)
+        out.extend(r.get("results", []))
+        if not r.get("has_more"):
+            return out
+        cursor = r.get("next_cursor")
+
+
+# ------------------------------------------------------------------ text
+def plain(rich):
+    return "".join(x.get("plain_text", "") for x in rich or [])
+
+
+def rt_md(rich):
+    parts = []
+    for r in rich or []:
+        t = r.get("plain_text", "")
+        if r.get("type") == "text":
+            a = r.get("annotations", {})
+            if r.get("href"):
+                t = "[%s](%s)" % (t, r["href"])
+            if a.get("code"):
+                t = "`%s`" % t
+            if a.get("bold") and not a.get("code"):
+                t = "**%s**" % t
+            if a.get("italic"):
+                t = "*%s*" % t
+            if a.get("strikethrough"):
+                t = "~~%s~~" % t
+        parts.append(t)
+    return "".join(parts)
+
+
+def page_title(page):
+    for v in (page.get("properties") or {}).values():
+        if isinstance(v, dict) and v.get("type") == "title":
+            return plain(v.get("title")) or "Untitled"
+    return "Untitled"
+
+
+def db_title(db):
+    return plain(db.get("title")) or "Untitled database"
+
+
+def prop_text(v):
+    t = v.get("type")
+    x = v.get(t)
+    if t in ("title", "rich_text"):
+        return plain(x)
+    if t in ("number", "checkbox", "email", "phone_number", "url"):
+        return "" if x is None else str(x)
+    if t in ("select", "status"):
+        return (x or {}).get("name", "")
+    if t == "multi_select":
+        return ", ".join(o.get("name", "") for o in x or [])
+    if t == "date":
+        return "" if not x else (x.get("start") or "") + ((" → " + x["end"]) if x.get("end") else "")
+    if t == "people":
+        return ", ".join(p.get("name", "") or "someone" for p in x or [])
+    if t == "relation":
+        return "%d linked" % len(x or [])
+    if t == "formula":
+        return str((x or {}).get((x or {}).get("type"), "") or "")
+    if t == "rollup":
+        r = x or {}
+        if r.get("type") == "array":
+            return ", ".join(prop_text(i) for i in r.get("array") or [])
+        return str(r.get(r.get("type"), "") or "")
+    if t in ("created_time", "last_edited_time"):
+        return x or ""
+    if t == "files":
+        return ", ".join(f.get("name", "") for f in x or [])
+    return ""
+
+
+def slugify(title, used):
+    s = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:60].strip("-") or "page"
+    base, n = s, 2
+    while s in used:
+        s = "%s-%d" % (base, n)
+        n += 1
+    used.add(s)
+    return s
+
+
+# ------------------------------------------------------------------ blocks -> markdown
+def render_blocks(token, blocks, kids, used, depth=0):
+    """Markdown for a list of blocks. Child pages and databases are not inlined: they are
+    collected in `kids` (in page order) and shown as a link line."""
+    lines = []
+    pad = "  " * depth
+    num = 0
+    for b in blocks:
+        t = b.get("type")
+        d = b.get(t) or {}
+        if t != "numbered_list_item":
+            num = 0
+        inner = lambda: render_blocks(token, children(token, b["id"]), kids, used, depth + 1) \
+            if b.get("has_children") else []
+        if t == "child_page" or t == "child_database":
+            kind = "page" if t == "child_page" else "database"
+            slug = slugify(d.get("title") or "Untitled", used)
+            kids.append({"id": b["id"], "kind": kind, "slug": slug})
+            lines.append("%s→ %s: [%s](%s)" % (pad, kind, d.get("title") or "Untitled", "{DIR}/" + slug + ".md"))
+            continue
+        if t == "paragraph":
+            lines.append(pad + rt_md(d.get("rich_text")))
+        elif t in ("heading_1", "heading_2", "heading_3"):
+            lines.append("")
+            lines.append(pad + "#" * int(t[-1]) + " " + rt_md(d.get("rich_text")))
+            if d.get("is_toggleable"):
+                lines += inner()
+                continue
+        elif t == "bulleted_list_item":
+            lines.append(pad + "- " + rt_md(d.get("rich_text")))
+        elif t == "numbered_list_item":
+            num += 1
+            lines.append(pad + "%d. " % num + rt_md(d.get("rich_text")))
+        elif t == "to_do":
+            lines.append(pad + "- [%s] " % ("x" if d.get("checked") else " ") + rt_md(d.get("rich_text")))
+        elif t == "toggle":
+            lines.append(pad + "▸ " + rt_md(d.get("rich_text")))
+        elif t == "quote":
+            lines.append(pad + "> " + rt_md(d.get("rich_text")))
+        elif t == "callout":
+            icon = (d.get("icon") or {}).get("emoji", "")
+            lines.append(pad + "> " + (icon + " " if icon else "") + rt_md(d.get("rich_text")))
+        elif t == "code":
+            lines += [pad + "```" + (d.get("language") or ""), plain(d.get("rich_text")), pad + "```"]
+        elif t == "equation":
+            lines.append(pad + "$$ %s $$" % d.get("expression", ""))
+        elif t == "divider":
+            lines.append(pad + "---")
+        elif t == "table":
+            rows = children(token, b["id"])
+            for i, r in enumerate(rows):
+                cells = [rt_md(c).replace("|", "\\|").replace("\n", " ") for c in (r.get("table_row") or {}).get("cells", [])]
+                lines.append(pad + "| " + " | ".join(cells) + " |")
+                if i == 0:
+                    lines.append(pad + "|" + "---|" * len(cells))
+            continue
+        elif t in ("image", "video", "audio", "file", "pdf"):
+            cap = plain(d.get("caption"))
+            lines.append(pad + "[%s%s]" % (t, ": " + cap if cap else ""))
+        elif t in ("bookmark", "embed", "link_preview"):
+            lines.append(pad + "[link: %s]" % d.get("url", ""))
+        elif t == "link_to_page":
+            lines.append(pad + "[link to another Notion page]")
+        elif t in ("column_list", "column", "synced_block", "template"):
+            lines += inner()
+            continue
+        elif t in ("table_of_contents", "breadcrumb", "unsupported"):
+            continue
+        else:
+            lines.append(pad + "[%s block not copied]" % t)
+        lines += inner()
+    return lines
+
+
+# ------------------------------------------------------------------ the copy
+class Copy:
+    def __init__(self, token, dest, full=False):
+        self.token, self.dest, self.full = token, dest, full
+        sp = os.path.join(dest, ".state.json")
+        self.old = json.load(open(sp)) if os.path.exists(sp) else {"nodes": {}}
+        self.nodes = {}      # id -> state entry, filled during this run
+        self.changed = 0
+        self.missing = []    # (path, why)
+
+    def _write(self, rel, text):
+        path = os.path.join(self.dest, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+
+    def _header(self, title, url, edited, research):
+        return ["<!-- notion-copy: research -->" if research else "<!-- notion-copy -->",
+                "# " + title, "",
+                "Notion: %s · last edited %s · read-only copy, edit in Notion" % (url, edited), ""]
+
+    def page(self, pid, rel_dir, slug, research, row=None):
+        """Copy one page (or database row) to <rel_dir>/<slug>.md, then its children."""
+        rel = os.path.join(rel_dir, slug + ".md") if rel_dir or slug != "_home" else "_home.md"
+        try:
+            p = row or api(self.token, "GET", "pages/" + pid)
+        except NotionError as e:
+            self.missing.append((rel, "page not shared with this machine's Notion key" if e.status in (403, 404) else str(e)))
+            return
+        if p.get("archived") or p.get("in_trash"):
+            return
+        title, edited = page_title(p), p.get("last_edited_time", "")
+        research = research or bool(RESEARCH_RE.search(title))
+        prev = self.old["nodes"].get(pid)
+        kid_dir = os.path.join(rel_dir, slug) if slug != "_home" else rel_dir
+        if (not self.full and prev and prev.get("edited") == edited and prev.get("path") == rel
+                and prev.get("research") == research and os.path.exists(os.path.join(self.dest, rel))):
+            kids = prev.get("kids", [])
+        else:
+            kids = []
+            used = set()
+            try:
+                body = render_blocks(self.token, children(self.token, pid), kids, used)
+            except NotionError as e:
+                self.missing.append((rel, "page content could not be read (%s); older copy kept if any" % e))
+                if prev and prev.get("path") == rel:
+                    self.nodes[pid] = prev
+                    for k in prev.get("kids", []):
+                        self.page(k["id"], kid_dir, k["slug"], research) if k["kind"] == "page" else \
+                            self.database(k["id"], kid_dir, k["slug"], research)
+                return
+            head = self._header(title, p.get("url", ""), edited, research)
+            if row is not None:
+                props = ["- **%s:** %s" % (k, prop_text(v)) for k, v in (p.get("properties") or {}).items()
+                         if v.get("type") != "title" and prop_text(v)]
+                head += props + ([""] if props else [])
+            text = "\n".join(head + body).replace("{DIR}", slug if slug != "_home" else ".")
+            self._write(rel, re.sub(r"\n{3,}", "\n\n", text).rstrip() + "\n")
+            self.changed += 1
+        self.nodes[pid] = {"kind": "row" if row is not None else "page", "path": rel, "title": title,
+                           "edited": edited, "research": research, "kids": kids}
+        for k in kids:
+            if k["kind"] == "page":
+                self.page(k["id"], kid_dir, k["slug"], research)
+            else:
+                self.database(k["id"], kid_dir, k["slug"], research)
+
+    def database(self, did, rel_dir, slug, research):
+        rel = os.path.join(rel_dir, slug + ".md")
+        try:
+            db = api(self.token, "GET", "databases/" + did)
+            rows = db_rows(self.token, did)
+        except NotionError as e:
+            why = ("linked view or not shared with this machine's Notion key" if e.status in (400, 403, 404)
+                   else str(e))
+            self.missing.append((rel, why))
+            return
+        title, edited = db_title(db), db.get("last_edited_time", "")
+        research = research or bool(RESEARCH_RE.search(title))
+        used, entries = set(), []
+        prev_rows = {k["id"]: k["slug"] for k in (self.old["nodes"].get(did) or {}).get("kids", [])}
+        for r in rows:
+            if r.get("archived") or r.get("in_trash"):
+                continue
+            rs = prev_rows.get(r["id"])
+            if rs and rs not in used:
+                used.add(rs)
+            else:
+                rs = slugify(page_title(r), used)
+            entries.append({"id": r["id"], "kind": "row", "slug": rs, "row": r})
+        lines = self._header(title, db.get("url", ""), edited, research)
+        lines.append("%d rows. Each row is its own file in %s/." % (len(entries), slug))
+        lines.append("")
+        for e in entries:
+            lines.append("- [%s](%s/%s.md)" % (page_title(e["row"]), slug, e["slug"]))
+        text = "\n".join(lines).rstrip() + "\n"
+        path = os.path.join(self.dest, rel)
+        if self.full or not os.path.exists(path) or open(path, encoding="utf-8").read() != text:
+            self._write(rel, text)
+            self.changed += 1
+        self.nodes[did] = {"kind": "database", "path": rel, "title": title, "edited": edited,
+                           "research": research, "kids": [{"id": e["id"], "kind": "row", "slug": e["slug"]} for e in entries]}
+        for e in entries:
+            self.page(e["id"], os.path.join(rel_dir, slug), e["slug"], research, row=e["row"])
+
+    def finish(self, app, root):
+        # Remove files of pages that were deleted, moved out or renamed since the last copy.
+        keep = {n["path"] for n in self.nodes.values()}
+        removed = 0
+        for n in self.old["nodes"].values():
+            if n["path"] not in keep and os.path.exists(os.path.join(self.dest, n["path"])):
+                os.remove(os.path.join(self.dest, n["path"]))
+                removed += 1
+        for dirpath, dirnames, filenames in os.walk(self.dest, topdown=False):
+            if dirpath != self.dest and not os.listdir(dirpath):
+                os.rmdir(dirpath)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        idx = ["# Notion copy: %s" % app, "",
+               "Copied %s on this machine. Read-only: Notion is the canon, edit there." % now,
+               "Give workers single files with `delegate --in` (gem-app: 16 files at most; Muse: about 90 KB in "
+               "total, and never files marked research).", "",
+               "| File | Title | KB | Last edited | Research |", "|---|---|---|---|---|"]
+        for n in sorted(self.nodes.values(), key=lambda n: n["path"]):
+            size = os.path.getsize(os.path.join(self.dest, n["path"])) / 1024
+            idx.append("| %s | %s | %.0f | %s | %s |" % (n["path"], n["title"].replace("|", "/"), size,
+                                                        n["edited"][:16], "yes" if n["research"] else ""))
+        if self.missing:
+            idx += ["", "Not copied:"] + ["- %s: %s" % m for m in self.missing]
+        self._write("INDEX.md", "\n".join(idx) + "\n")
+        self._write(".state.json", json.dumps({"app": app, "root": root, "copied": now, "nodes": self.nodes}, indent=1))
+        return removed
+
+
+# ------------------------------------------------------------------ setup
+def find_token():
+    f = os.environ.get("NOTION_PULL_TOKEN_FILE")
+    if f:
+        return read_token_file(os.path.expanduser(f), "NOTION_PULL_TOKEN_FILE")
+    for var in ("NOTION_TOKEN", "NOTION_WORKERS_TOKEN"):
+        if os.environ.get(var, "").strip():
+            return os.environ[var].strip(), var
+    f = os.path.expanduser("~/.config/orca-kit/notion-token")
+    if os.path.exists(f):
+        return read_token_file(f, f)
+    try:
+        for line in open("/etc/hermes/.env", encoding="utf-8"):
+            m = re.match(r"\s*(?:export\s+)?NOTION_WORKERS_TOKEN\s*=\s*['\"]?([^'\"\s]+)", line)
+            if m:
+                return m.group(1), "/etc/hermes/.env"
+    except OSError:
+        pass
+    die("no Notion key on this machine. Put one in ~/.config/orca-kit/notion-token (chmod 600), "
+        "or set NOTION_PULL_TOKEN_FILE.")
+
+
+def read_token_file(path, label):
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except FileNotFoundError:
+        die("Notion key file not found: " + path)
+    if mode & 0o077:
+        die("Notion key file %s has mode %o; run: chmod 600 %s" % (path, mode, path))
+    return open(path, encoding="utf-8").read().strip(), label
+
+
+def page_id(s):
+    m = re.search(r"([0-9a-f]{32})(?:[?#]|$)", s.replace("-", "").lower())
+    if not m:
+        die("not a Notion page id or link: " + s)
+    h = m.group(1)
+    return "%s-%s-%s-%s-%s" % (h[:8], h[8:12], h[12:16], h[16:20], h[20:])
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    app, full, check, root = None, False, False, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--full":
+            full = True
+        elif a == "--check":
+            check = True
+        elif a == "--root":
+            if i + 1 >= len(argv):
+                die("--root needs a page id or link")
+            root = argv[i + 1]
+            i += 1
+        elif a.startswith("-"):
+            die("unknown option " + a)
+        elif app is None:
+            app = a
+        else:
+            die("one app at a time")
+        i += 1
+    if not app or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", app):
+        die("give the app name in lowercase, like: notion-pull heartbreak-recovery")
+    if root is None:
+        roots = json.load(open(ROOTS_FILE)) if os.path.exists(ROOTS_FILE) else {}
+        root = roots.get(app)
+        if not root:
+            die("no Notion home page for '%s' in global/config/notion-roots.json; add it there or pass --root" % app)
+    root = page_id(root)
+    token, source = find_token()
+    if check:
+        try:
+            p = api(token, "GET", "pages/" + root)
+        except NotionError as e:
+            die("Notion key from %s can't open the home page of %s (%s)" % (source, app, e))
+        print("✓ Notion key from %s opens '%s'" % (source, page_title(p)))
+        return 0
+    base = os.path.expanduser(os.environ.get("NOTION_COPY_DIR") or "~/notion")
+    dest = os.path.join(base, app)
+    os.makedirs(dest, exist_ok=True)
+    lock = open(os.path.join(dest, ".lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("… another notion-pull for %s is running; waiting for it" % app, file=sys.stderr)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    t0 = time.time()
+    c = Copy(token, dest, full)
+    try:
+        c.page(root, "", "_home", False)
+    except NotionError as e:
+        die("copy stopped, nothing removed (%s). The old copy is still there." % e)
+    if root not in c.nodes:
+        die("can't open the home page of %s with the Notion key from %s (%s)"
+            % (app, source, c.missing[0][1] if c.missing else "unknown"))
+    removed = c.finish(app, root)
+    print("✓ %s: %d files, %d updated, %d removed, %d Notion calls, %.0fs → %s/INDEX.md"
+          % (app, len(c.nodes), c.changed, removed, CALLS[0], time.time() - t0, dest))
+    if c.missing:
+        print("⚠ %d not copied (listed in INDEX.md)" % len(c.missing))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
