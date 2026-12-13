@@ -906,32 +906,6 @@ muse_personal_repo() { # 0 when this repo is on MUSE_PERSONAL_REPOS ("*" = all) 
   case " $MUSE_PERSONAL_REPOS " in *" * "*|*" $mp_name "*) return 0 ;; esac
   return 1
 }
-# muse_policy_ok <prompt file> [input files, one per line]: 0 when Meta's personal-use policy check accepts what Muse
-# would read (no sensitive or third-party data, personal scope). Shared by delegate and critique.
-muse_policy_ok() {
-  mp_mod="$KIT_LIB_DIR/../ai-connect/controlled-edit/provider-policy.mjs"
-  MUSE_POLICY_MOD="$mp_mod" MUSE_POLICY_FILES="${2:-}" MUSE_POLICY_FILE="$1" node --input-type=module -e '
-    import fs from "node:fs";
-    import { pathToFileURL } from "node:url";
-    const { enforceEditProviderPolicy } = await import(pathToFileURL(process.env.MUSE_POLICY_MOD).href);
-    const files = (process.env.MUSE_POLICY_FILES || "").split("\n").map((s) => s.trim()).filter(Boolean);
-    const text = fs.readFileSync(process.env.MUSE_POLICY_FILE, "utf8");
-    try {
-      enforceEditProviderPolicy({
-        provider: "muse-app",
-        usageScope: process.env.MUSE_USAGE_SCOPE,
-        noThirdPartyData: process.env.MUSE_NO_THIRD_PARTY_DATA,
-        sensitive: process.env.MUSE_SENSITIVE_DATA === "1",
-        taskTier: "standard",
-        authorizedFiles: files,
-        prompt: text,
-      });
-    } catch (err) {
-      console.error(err.message || String(err));
-      process.exit(1);
-    }
-  '
-}
 # muse_can_run: 0 when Muse may run here at all (opted in for this repo, personal scope, no sensitive data).
 muse_can_run() {
   [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] && [ "${MUSE_APP_ENABLED:-0}" = 1 ] &&

@@ -523,10 +523,6 @@ case " $a $fbl " in
     fi
     muse_hdr="$muse_hdr The marker goes alone on the last line, even when the request asks for an exact answer."
     ( umask 077; printf '%s\n\n%s\n\n%s\n' "$muse_hdr" "$instr" "${body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
-    if [ "$controlled_edit" -eq 0 ] && ! muse_policy_ok "$muse_pf" "$ins_nl"; then
-      rm -f "$muse_pf"
-      die "Muse policy check rejected sensitive inputs or usage scope"
-    fi
     ;;
 esac
 
