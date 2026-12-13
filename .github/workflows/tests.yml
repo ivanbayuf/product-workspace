@@ -38,7 +38,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Python tests
-        run: python -m pytest -q global/scripts global/skills/multi-model-pipeline global/bin/tests/test-notion-update-page.py
+        run: python -m pytest -q global/scripts global/skills/multi-model-pipeline global/bin/tests/test-notion-update-page.py global/bin/tests/test-notion-pull.py
 
       - name: Node tests (ai-connect)
         run: |
