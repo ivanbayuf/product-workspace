@@ -3,7 +3,7 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 SB="$(mktemp -d)"; trap 'rm -rf "$SB"' EXIT
-mkdir -p "$SB/kit/bin" "$SB/kit/skills-vendor/alpha" "$SB/kit/skills-vendor/beta" "$SB/home/.claude/skills" "$SB/home/.codex"
+mkdir -p "$SB/kit/bin" "$SB/kit/skills/multi-model-pipeline" "$SB/kit/skills-vendor/alpha" "$SB/kit/skills-vendor/beta" "$SB/home/.claude/skills" "$SB/home/.codex"
 cp "$here/../skills-link" "$SB/kit/bin/"
 SRC="$(cd -P "$SB/kit/skills-vendor" && pwd)"
 mkdir "$SB/home/.claude/skills/beta"                                  # real folder: must be left alone
@@ -21,6 +21,9 @@ ck "claude alpha linked" "$SRC/alpha" "$(readlink "$SB/home/.claude/skills/alpha
 ck "real folder left alone" 0 "$([ -L "$SB/home/.claude/skills/beta" ] && echo 1 || echo 0)"
 ck "real folder reported" 1 "$(printf '%s' "$out" | grep -c 'skip .*beta: a real folder')"
 ck "codex skills folder created + linked" "$SRC/beta" "$(readlink "$SB/home/.codex/skills/beta")"
+PIPE="$(cd -P "$SB/kit/skills/multi-model-pipeline" && pwd)"
+ck "pipeline skill linked for codex" "$PIPE" "$(readlink "$SB/home/.codex/skills/multi-model-pipeline")"
+ck "pipeline skill linked for claude" "$PIPE" "$(readlink "$SB/home/.claude/skills/multi-model-pipeline")"
 ck "gemini not installed: no folder made" 0 "$([ -e "$SB/home/.gemini" ] && echo 1 || echo 0)"
 ck "dangling link into the repo removed" 0 "$([ -L "$SB/home/.claude/skills/gone" ] && echo 1 || echo 0)"
 ck "someone else's link kept" /tmp "$(readlink "$SB/home/.claude/skills/other")"
