@@ -62,3 +62,8 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-14-*
 - Status: done
+
+## 2026-12-14 02:36 · dev · codex · publish review branch
+- Did: committed implementation as `4d943c7` and opened PR #158 → `https://github.com/ivanbayuf/product-workspace/pull/158`
+- Next: Ivan reviews PR #158 and says “merge” to land it on main
+- Status: in progress
