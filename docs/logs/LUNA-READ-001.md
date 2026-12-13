@@ -5,4 +5,9 @@
 - Did: added Lesson 14 to `global/skills/multi-model-pipeline/SKILL.md` §7 (14 of 20): read the files Ivan names and put the exact facts in the instructions; use Ivan's save path as `--out` for a new document; for an edit, `--out` is the report, never the edited file.
 - Test: Codex Luna high (`codex exec`, read-only, sandbox repo), 4 cases, 1 run each, without vs with the rule. Before 3/4: the edit case set `--out docs/ux/onboarding.md`, which would overwrite the brief. After 4/4: report to a separate file, PRD facts spelled out, the typo and plan item quoted exactly. Time per case 9–19 s either way.
 - Not checked: more runs; the real Orca/Hermes system prompt.
-- Status: review
+- Status: review (closed below)
+
+## 2026-12-13 · dev · claude opus · Merge
+- Ask: Ivan, "merge".
+- Did: closing entry, then `gh pr merge` for PR #150. Both machines pick it up on their next pull.
+- Status: done
