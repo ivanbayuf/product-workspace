@@ -27,3 +27,18 @@
 - Instruction quality (blind A/B, judge claude, 1-5): Luna 57, Gem 59. Wins: Luna 5, Gem 4, ties 7. Gem won by keeping the user's save path in --out (Luna sent it to /tmp twice). Luna won by being leaner where Gem padded or invented requirements.
 - Decided: — (Ivan decides)
 - Status: review
+
+## 2026-12-13 21:41 · dev (delegated) · claude sonnet · Follow the instructions at the top of the attached file and score all 8 items.
+- Read: /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge2-in.md
+- Did: wrote → /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge2-out.md (1380 bytes, 13s)
+- Found: r0c1  A=3  B=4  winner=B  Neither names the typo "teh"; B writes output to /tmp,
+- Decided: —
+- Next: dev owner reviews /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge2-out.md and continues the pipeline
+- Status: done
+- Round: edit claude -> /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge2-out.md
+
+## 2026-12-13 · dev · claude opus · READ action for Gem + benchmark
+- Ask: Ivan, "try option 1 with read and delegate actions".
+- Did: Gem may now answer `READ <relative path>` (max 3 per job). The bridge sends it to the client's shell tool as `head -c 20000 -- '<path>'` and keeps the job by call id. When the client returns the file, the next request goes to Gem with the file, not to Luna. Paths must start with a letter, digit or underscore and use only letters, digits, _ . / - with no `..`; anything else falls back to Luna. New test: READ round trip and unsafe paths. node --test → 30 pass, 2 fail (same hermes-refresh 2 as main).
+- Benchmark (sandbox repo; harness runs read-only commands, records delegate lines; 5 messages × 2 runs × 2 modes): Gem used READ 2/8, both on "implement the next unchecked item". Work median ~2.4 s (Luna) vs ~14 s (Gem), max 30 s with a read. Blind quality, judge claude: Luna 26, Gem 32; wins Gem 4, Luna 2, ties 2. One Luna 1-score was the harness stopping `cat && printf && ls` (printf not on its safe list); without that item, Luna 25 vs Gem 27. Gem's clear win: naming the exact next plan item after reading it. Neither named the exact README typo.
+- Status: review

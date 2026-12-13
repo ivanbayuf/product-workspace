@@ -492,3 +492,36 @@ test('gem_think: Luna hands off, Gem answer goes to the client with no second Lu
     assert.ok(!lunaTools.includes('gem_think'));
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('gem_think READ: file content goes back to Gem, not Luna; unsafe paths fall back to Luna', async () => {
+  const key = 'test-key-12345678';
+  let lunaCalls = 0;
+  const prompts = [];
+  let answers = [];
+  const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], think: true,
+    askFn: async ({ prompt }) => { prompts.push(prompt); return answers.shift() ?? ''; },
+    fallbackFn: async (body) => {
+      lunaCalls++;
+      const handoff = body.tools.some((tool) => tool.function.name === 'gem_think');
+      return { mode: 'fallback_codex', completion: { choices: [handoff
+        ? { message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'gem_think', arguments: '{"task":"fix the typo in README.md"}' } }] }, finish_reason: 'tool_calls' }
+        : { message: { role: 'assistant', content: 'luna alone' }, finish_reason: 'stop' }] } };
+    } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const ask = async (messages) => (await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', tools, messages }) })).json();
+  try {
+    const user = [{ role: 'user', content: 'fix the typo in README.md' }];
+    answers = ['READ README.md', 'delegate codex "Change teh to the on line 3 of README.md" --out fix.md'];
+    const first = (await ask(user)).choices[0].message.tool_calls[0];
+    assert.equal(JSON.parse(first.function.arguments).command, "head -c 20000 -- 'README.md'");
+    const second = await ask([...user, { role: 'assistant', content: null, tool_calls: [first] }, { role: 'tool', tool_call_id: first.id, content: 'line 3: teh app' }]);
+    assert.match(second.choices[0].message.tool_calls[0].function.arguments, /delegate codex/);
+    assert.match(prompts[1], /\[FILE README\.md\]\nline 3: teh app/);
+    assert.equal(lunaCalls, 1);
+    for (const bad of ['READ ../secret', 'READ /etc/passwd', "READ a'b"]) {
+      answers = [bad]; lunaCalls = 0;
+      assert.equal((await ask(user)).choices[0].message.content, 'luna alone');
+      assert.equal(lunaCalls, 2);
+    }
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

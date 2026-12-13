@@ -75,6 +75,7 @@ const MODEL_ALIASES = { 'luna-x-gem': 'gemini-hydrogen' };
 
 // Luna x gem: Luna gets one hidden tool to hand work to Gem app; Gem's answer (a delegate call or text) goes to the client, never back to Luna.
 const THINK_TOOL_NAME = 'gem_think';
+const MAX_GEM_READS = 3; // READ rounds per handed-off job
 const THINK_TOOL = {
   type: 'function',
   function: {
@@ -692,6 +693,8 @@ export function createGemBridgeServer({
   const expectedAuth = `Bearer ${apiKey}`;
 
   // Simple promise queue to serialize `gemini-app ask` calls (single-account safety).
+  // Gem jobs waiting for a READ result, by the tool call id the client will answer.
+  const gemJobs = new Map();
   let queue = Promise.resolve();
   const enqueue = (fn) => {
     const next = queue.then(fn, fn);
@@ -801,32 +804,48 @@ export function createGemBridgeServer({
             result.completion.choices = [result.completion.choices[0]]; // one choice only, so a hidden call cannot hide in another
             return result.completion;
           };
-          // Only an "auto" turn with client tools gets the handoff: Gem needs a client tool to run delegate through.
-          const handoff = think && Array.isArray(body.tools) && body.tools.length > 0 && (body.tool_choice ?? 'auto') === 'auto';
-          const completion = await askLuna(handoff ? { ...body, tools: [...body.tools, THINK_TOOL] } : body);
-          const call = handoff && completion.choices[0].message?.tool_calls?.find((c) => c?.function?.name === THINK_TOOL_NAME);
-          if (!call) return completion;
-          let task = '';
-          try { task = String(JSON.parse(call.function.arguments || '{}').task ?? '').trim(); } catch {}
-          // Gem will not write tool calls, so it writes the delegate line and the bridge wraps it for the client's shell tool.
-          const shell = body.tools.find((tool) => tool?.function?.parameters?.properties?.command?.type === 'string')?.function?.name;
+          // Gem will not write tool calls, so it writes a READ or delegate line and the bridge wraps it for the client's shell tool.
+          const shell = body.tools?.find?.((tool) => tool?.function?.parameters?.properties?.command?.type === 'string')?.function?.name;
+          // A READ result coming back continues Gem's job; Luna never sees it.
+          const last = body.messages?.at?.(-1);
+          let job = think && last?.role === 'tool' ? gemJobs.get(last.tool_call_id) : null;
+          if (job) {
+            gemJobs.delete(last.tool_call_id);
+            job = { ...job, notes: [...job.notes, `[FILE ${job.path}]\n${extractTextContent(last.content).slice(0, 20_000)}`] };
+          } else {
+            // Only an "auto" turn with a client shell tool gets the handoff: Gem needs it to read and run delegate.
+            const handoff = think && shell && (body.tool_choice ?? 'auto') === 'auto';
+            const completion = await askLuna(handoff ? { ...body, tools: [...body.tools, THINK_TOOL] } : body);
+            const call = handoff && completion.choices[0].message?.tool_calls?.find((c) => c?.function?.name === THINK_TOOL_NAME);
+            if (!call) return completion;
+            let task = '';
+            try { task = String(JSON.parse(call.function.arguments || '{}').task ?? '').trim(); } catch {}
+            job = { task, notes: [], reads: 0 };
+          }
           // The client's own instructions carry the routing rules (which worker for which job); Gem cannot see the chat otherwise.
           // shortcut: capped at 20k chars to keep Gem fast; raise it if routing rules sit further down a long system prompt.
           const rules = (body.messages ?? []).filter((m) => m?.role === 'system' || m?.role === 'developer').map((m) => extractTextContent(m.content)).join('\n').slice(0, 20_000);
+          const readsLeft = MAX_GEM_READS - job.reads;
           let answer = '';
           try {
-            if (task && shell) answer = stripGeminiCitations(await enqueue(() => askFn({ model: 'gemini-hydrogen', prompt: `Luna handed you this job. Do not do it yourself. Reply with exactly one line, the command that hands it to a worker: delegate <worker> "<instructions>" --out <file> (workers: codex, claude, agy, gem-app, muse-app). Pick the worker by the routing rules below. Only if you must ask the user something first, reply with that question instead.\n\n[ORCHESTRATOR INSTRUCTIONS]\n${rules}\n\n[JOB]\n${task}`, timeoutSec, stream: false }))).replace(/^```\w*\s*|\s*```$/g, '').trim();
+            if (job.task) answer = stripGeminiCitations(await enqueue(() => askFn({ model: 'gemini-hydrogen', prompt: `Luna handed you this job. Do not do it yourself. Reply with exactly one line, one of:\n- delegate <worker> "<instructions>" --out <file> (workers: codex, claude, agy, gem-app, muse-app), picking the worker by the routing rules below\n${readsLeft > 0 ? `- READ <relative/path> to see a repo file first, only if the instructions depend on what it says (${readsLeft} left)\n` : ''}- a question for the user, only if you cannot go on without the answer\n\n[ORCHESTRATOR INSTRUCTIONS]\n${rules}\n\n[JOB]\n${job.task}${job.notes.length ? `\n\n${job.notes.join('\n\n')}` : ''}`, timeoutSec, stream: false }))).replace(/^```\w*\s*|\s*```$/g, '').trim();
           } catch {}
-          const isDelegate = isSafeDelegateLine(answer);
-          const usable = isDelegate || Boolean(answer && !answer.startsWith('delegate') && !isToolExecutionRefusal(answer));
-          console.log(JSON.stringify({ event: 'think', status: isDelegate ? 'delegate' : usable ? 'text' : 'failed' }));
+          const readPath = readsLeft > 0 ? /^READ ([\w][\w./-]*)$/.exec(answer)?.[1] : null;
+          const read = readPath && !readPath.split('/').includes('..') ? readPath : null;
+          const command = read ? `head -c 20000 -- '${read}'` : isSafeDelegateLine(answer) ? answer : null;
+          const usable = Boolean(command) || Boolean(answer && !/^(delegate|READ)\b/.test(answer) && !isToolExecutionRefusal(answer));
+          console.log(JSON.stringify({ event: 'think', status: read ? 'read' : command ? 'delegate' : usable ? 'text' : 'failed', reads: job.reads }));
           // Gem gave nothing usable: Luna answers the client herself.
           if (!usable) return await askLuna(body);
           executionMode = 'gem_handoff';
-          completion.choices = [isDelegate
-            ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: `call_${crypto.randomBytes(12).toString('hex')}`, type: 'function', function: { name: shell, arguments: JSON.stringify({ command: answer }) } }] }, finish_reason: 'tool_calls' }
-            : { index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }];
-          return completion;
+          const callId = `call_${crypto.randomBytes(12).toString('hex')}`;
+          if (read) {
+            gemJobs.set(callId, { ...job, reads: job.reads + 1, path: read });
+            if (gemJobs.size > 100) gemJobs.delete(gemJobs.keys().next().value); // abandoned jobs must not pile up
+          }
+          return { id, object: 'chat.completion', created, model, usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, choices: [command
+            ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: callId, type: 'function', function: { name: shell, arguments: JSON.stringify({ command }) } }] }, finish_reason: 'tool_calls' }
+            : { index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }] };
         } catch (err) {
           if (err?.code === 'CONTEXT_OVERFLOW') {
             // OpenCode and Hermes both compact the history on a 413, so a real overflow must not look like a retryable 502.
