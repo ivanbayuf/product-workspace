@@ -134,7 +134,7 @@ Quota and blocked-model handling are managed by the routing configuration; check
 - **Dev → code + `review.md`:** code + tests in parallel → build/test fix loop (up to 3 rounds; separate from `ROUND_LIMIT`=2 failed reviews per model, G10) → review (security + PRD acceptance) → ★ for hard bugs → Ivan approves.
 - **Bug fixes and tweaks:** size each item; light fixes on `--tier cheap`, bigger ones on `medium`/`high`; one writer per file at a time; every fix reproduces before and after and gets a read-only review, except a light fix that skips it under Principle 2.
 - **Changing product-workspace:** worktree off `main` → edit + verify (tests in `global/bin/tests/`, `test_*.py`, soulgen check for `global/bots/`) → read-only review → PR → Ivan merges.
-- **Skills:** name worker skills with `--skill` (defaults: Product `create-prd`; UX `user-research research-synthesis`; UI `impeccable antislop-ui`, + `mobile-native` for screens).
+- **Skills:** name worker skills with `--skill` (defaults: Product `create-prd`; UX `user-research research-synthesis`; UI `impeccable antislop-ui`). Each skill adds its whole SKILL.md to the worker call, so add others (`mobile-native`, `emil-design-eng`, `ask-emil`) only on a step that needs them.
 
 ## 7. Lessons (max 20; adding one means merging or removing one)
 

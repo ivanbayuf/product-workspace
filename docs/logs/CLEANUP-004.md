@@ -17,3 +17,7 @@
 ## 2026-12-13 09:00 · dev · claude (Claude Code) · UI skill default kept
 - Did: Ivan (2026-12-13) asked to keep workers' context and to benchmark first. The UI skill default change (impeccable only) is taken out of this PR; UI steps still get impeccable, antislop-ui and mobile-native for screens. No live model benchmark yet: Ivan runs a War Room round on this branch on his Mac and compares it with the 2026-12-12 cats-vs-dogs run.
 - Status: in review
+
+## 2026-12-13 09:05 · dev · claude (Claude Code) · UI skill default: impeccable + antislop-ui
+- Did: Ivan (2026-12-13): "Ui worker is fine without the skill, keep impeccable and antislop, emil and the other can run on call". SKILL.md UI default is now `impeccable antislop-ui`; `mobile-native`, `emil-design-eng` and `ask-emil` only on a step that names them. No skills-vendor folder renamed or deleted.
+- Status: in review
