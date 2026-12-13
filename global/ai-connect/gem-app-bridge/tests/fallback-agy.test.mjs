@@ -525,3 +525,25 @@ test('gem_think READ: file content goes back to Gem, not Luna; unsafe paths fall
     }
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('gem front (trial): Luna tool steps go out at once; otherwise Gem reply or Gem delegate; Gem failure keeps Luna', async () => {
+  const key = 'test-key-12345678';
+  let luna = null;
+  let gem = '';
+  const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], front: true,
+    askFn: async () => gem,
+    fallbackFn: async () => ({ mode: 'fallback_codex', completion: { choices: [luna] } }) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const ask = async () => (await (await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', tools, messages: [{ role: 'user', content: 'hi' }] }) })).json()).choices[0].message;
+  const bash = (command) => ({ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command }) } }] }, finish_reason: 'tool_calls' });
+  try {
+    luna = bash('cat README.md'); gem = 'Gem text';
+    assert.match((await ask()).tool_calls[0].function.arguments, /cat README/);
+    luna = { message: { role: 'assistant', content: 'Luna text' }, finish_reason: 'stop' };
+    assert.equal((await ask()).content, 'Gem text');
+    luna = bash('delegate claude "x" --out a.md'); gem = 'delegate codex "fix it" --out b.md';
+    assert.match((await ask()).tool_calls[0].function.arguments, /delegate codex/);
+    gem = 'delegate codex "x" --out a; rm -rf ~';
+    assert.match((await ask()).tool_calls[0].function.arguments, /delegate claude/);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

@@ -681,6 +681,7 @@ export function createGemBridgeServer({
   fallbackFn = runFallback,
   timeoutSec = 180,
   think = false,
+  front = false,
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -806,8 +807,31 @@ export function createGemBridgeServer({
           };
           // Gem will not write tool calls, so it writes a READ or delegate line and the bridge wraps it for the client's shell tool.
           const shell = body.tools?.find?.((tool) => tool?.function?.parameters?.properties?.command?.type === 'string')?.function?.name;
-          // A READ result coming back continues Gem's job; Luna never sees it.
+          // The client's own instructions carry the routing rules (which worker for which job); Gem cannot see the chat otherwise.
+          // shortcut: capped at 20k chars to keep Gem fast; raise it if routing rules sit further down a long system prompt.
+          const rules = (body.messages ?? []).filter((m) => m?.role === 'system' || m?.role === 'developer').map((m) => extractTextContent(m.content)).join('\n').slice(0, 20_000);
           const last = body.messages?.at?.(-1);
+          // Trial, GEM_BRIDGE_FRONT=1: on a fresh user message Gem and Luna start together. A Luna tool step (not delegate) goes out at once;
+          // otherwise the user gets Gem's reply, or Gem's delegate line run directly. Later tool rounds stay Luna's.
+          if (front && shell && last?.role === 'user' && (body.tool_choice ?? 'auto') === 'auto') {
+            const chat = (body.messages ?? []).filter((m) => m?.role === 'user' || m?.role === 'assistant').slice(-6).map((m) => `${m.role}: ${extractTextContent(m.content)}`).join('\n').slice(-6_000);
+            // shortcut: when Luna's tool step wins, Gem's call still runs to the end and holds the gem-app queue (no cancel hook in askFn).
+            const gemReply = enqueue(() => askFn({ model: 'gemini-hydrogen', prompt: `You are Ivan's assistant; your reply is shown to him. Reply to his last message.\nIf he asks for work to be done (build, fix, write, research, review, plan), reply instead with exactly one line: delegate <worker> "<instructions>" --out <file> (workers: codex, claude, agy, gem-app, muse-app), picking the worker by the routing rules below.\n\n[ORCHESTRATOR INSTRUCTIONS]\n${rules}\n\n[CHAT]\n${chat}`, timeoutSec, stream: false }))
+              .then((text) => stripGeminiCitations(text).replace(/^```\w*\s*|\s*```$/g, '').trim(), () => '');
+            const luna = await askLuna(body);
+            const lunaCommands = (luna.choices[0].message?.tool_calls ?? []).map((c) => { try { return String(JSON.parse(c.function.arguments || '{}').command ?? ''); } catch { return ''; } });
+            if (lunaCommands.length && !lunaCommands.every((c) => /^\s*delegate\b/.test(c))) return luna;
+            const answer = await gemReply;
+            const command = isSafeDelegateLine(answer) ? answer : null;
+            const usable = Boolean(command) || Boolean(answer && !/^delegate\b/.test(answer) && !isToolExecutionRefusal(answer));
+            console.log(JSON.stringify({ event: 'front', status: command ? 'delegate' : usable ? 'text' : 'failed', luna: lunaCommands.length ? 'delegate' : 'text' }));
+            if (!usable) return luna;
+            executionMode = 'gem_front';
+            return { id, object: 'chat.completion', created, model, usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, choices: [command
+              ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: `call_${crypto.randomBytes(12).toString('hex')}`, type: 'function', function: { name: shell, arguments: JSON.stringify({ command }) } }] }, finish_reason: 'tool_calls' }
+              : { index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }] };
+          }
+          // A READ result coming back continues Gem's job; Luna never sees it.
           let job = think && last?.role === 'tool' ? gemJobs.get(last.tool_call_id) : null;
           if (job) {
             gemJobs.delete(last.tool_call_id);
@@ -822,9 +846,6 @@ export function createGemBridgeServer({
             try { task = String(JSON.parse(call.function.arguments || '{}').task ?? '').trim(); } catch {}
             job = { task, notes: [], reads: 0 };
           }
-          // The client's own instructions carry the routing rules (which worker for which job); Gem cannot see the chat otherwise.
-          // shortcut: capped at 20k chars to keep Gem fast; raise it if routing rules sit further down a long system prompt.
-          const rules = (body.messages ?? []).filter((m) => m?.role === 'system' || m?.role === 'developer').map((m) => extractTextContent(m.content)).join('\n').slice(0, 20_000);
           const readsLeft = MAX_GEM_READS - job.reads;
           let answer = '';
           try {
@@ -1031,9 +1052,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const models = parseModels(process.env.GEM_BRIDGE_MODELS || 'gemini-neon');
   const timeoutSec = Number(process.env.GEM_BRIDGE_TIMEOUT_SEC || 180);
   const think = process.env.GEM_BRIDGE_THINK === '1';
+  const front = process.env.GEM_BRIDGE_FRONT === '1'; // trial: Gem answers, Luna does tool steps
   clearCredentialEnvironment(process.env);
 
-  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec, think });
+  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec, think, front });
   server.listen(port, host, () => {
     console.log(
       JSON.stringify({
@@ -1042,6 +1064,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         port,
         models,
         think,
+        front,
       }),
     );
   });
