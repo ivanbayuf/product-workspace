@@ -32,7 +32,9 @@ Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](
    busy, `gem-app` proposes instead (Ivan's order for writing code: Muse, then Gem app, then luna, which the
    caller runs itself when both fail); `CONSUMER_EDIT_BACKUP` overrides and empty turns it off. When a reviewer
    doesn't finish, the next one in the list reviews. A failed review is final and never moves to the backup. A new
-   proposal requires a new approval after any rejection or base change.
+   proposal requires a new approval after any rejection or base change. The check reviews correctness, security and whether the patch does what the task asks, and it counts as
+the change's review in the pipeline (SKILL.md Principle 2, SPEED-001). One `--timeout` covers the whole edit (editor,
+backup, tests and reviewers); while another call can follow, a call keeps back half of what is left (at most 300s).
 
 This path supports UTF-8 text files in clean linked worktrees. A path in `--edit-files` that isn't
 tracked is a new file: it must not exist yet, its parent folders must be plain folders inside the

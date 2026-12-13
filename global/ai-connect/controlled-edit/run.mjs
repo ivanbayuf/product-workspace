@@ -33,6 +33,15 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const encode = (document) => JSON.stringify(document, null, 2) + '\n';
 const inside = (parent, destination) => destination === parent || destination.startsWith(parent + path.sep);
 const options = { timeout: timeout * 1000 + 5000, maxBuffer: 4 * 1024 * 1024 };
+// SPEED-001: one time limit covers the whole controlled edit (editor, its backup, tests and every reviewer),
+// like delegate's --timeout. While another call can follow, a call keeps back half of what is left (at most 300s).
+const deadline = Date.now() + timeout * 1000;
+const secondsLeft = () => Math.floor((deadline - Date.now()) / 1000);
+const share = (more) => {
+  const left = secondsLeft();
+  if (left < 1) throw new Error('Time limit used up (one --timeout covers the whole controlled edit).');
+  return more ? Math.max(1, left - Math.min(Math.floor(left / 2), 300)) : left;
+};
 const sizeLimit = 160 * 1024;
 
 async function readText(file) {
@@ -128,13 +137,14 @@ async function run() {
       '===REPLACE===', 'exact replacement', '<<<END_BLOCK>>>', '<<<END_PATCH>>>',
       'To create a file listed in newFiles, give it one block with an empty SEARCH and the whole file as REPLACE.',
     ].join('\n');
-    const ask = async (alias, instructions, data, reviewOf = []) => {
+    const ask = async (alias, instructions, data, reviewOf = [], more = false) => {
+      const limit = share(more);
       const input = path.join(messages, `${alias}-input.txt`);
       const answer = path.join(messages, `${alias}-answer.txt`);
       await fs.writeFile(input, data, { mode: 0o600, flag: 'wx' });
       const { stdout } = await exec(delegate, [alias, instructions, '--in', input, '--inline',
-        '--out', answer, '--task', 'CONTROLLED-WORKER', '--role', 'dev', '--timeout', seconds,
-        ...reviewOf], { cwd: messages, ...options }).catch(() => {
+        '--out', answer, '--task', 'CONTROLLED-WORKER', '--role', 'dev', '--timeout', String(limit),
+        ...reviewOf], { cwd: messages, ...options, timeout: limit * 1000 + 5000 }).catch(() => {
         throw new Error(`Delegated ${alias} worker did not complete.`);
       });
       const success = stdout.split('\n').find((line) => line.startsWith(`✓ ${alias} done in `));
@@ -171,7 +181,7 @@ async function run() {
     } else {
       ({ text: patch, alias: author } = await withBackup(editor, editorBackup, (alias) => ask(alias,
         'Propose a patch using only the attached files and format. Do not use tools or search.',
-        encode({ task: prompt, files: contents, newFiles, format: contract }))));
+        encode({ task: prompt, files: contents, newFiles, format: contract }), [], true)));
     }
     if (![editor, editorBackup].includes(author)) throw new Error('The proposal names an unexpected author.');
     const blocks = parseSearchReplacePatch(patch);
@@ -188,14 +198,14 @@ async function run() {
     }
     if (approvedFile !== proposal) throw new Error('Proposal does not match the current base and exact patch.');
     policy(encode(preview.diff));
-    await runIsolatedTest(snapshot, test, timeout);
+    await runIsolatedTest(snapshot, test, share(true));
     const checkers = reviewers.filter((alias) => family(alias) !== family(author));
     if (!checkers.length) throw new Error('No independent reviewer is available for this author.');
     let review;
     for (const [index, alias] of checkers.entries()) {
       try {
-        review = { alias, ...(await ask(alias, 'Review the attached patch for correctness and security. End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
-          encode({ task: prompt, diff: preview.diff }), ['--review-of', author])) };
+        review = { alias, ...(await ask(alias, 'Review the attached patch for correctness, security and whether it does what the task asks (its acceptance criteria). End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
+          encode({ task: prompt, diff: preview.diff }), ['--review-of', author], index < checkers.length - 1)) };
         break;
       } catch (error) {
         if (index === checkers.length - 1) throw error;
