@@ -401,6 +401,31 @@ fi
     );
     assert.notEqual(disabledEdit.code, 0);
 
+    // Muse writes by default only in a listed personal repo; the whiteboard app (for sale) is never listed.
+    const optinEnv = { ...baseEnv, MUSE_PERSONAL_REPOS: 'heartbreak-recovery' };
+    for (const key of ['CONSUMER_EDIT_ENABLED', 'MUSE_APP_ENABLED', 'MUSE_USAGE_SCOPE', 'MUSE_NO_THIRD_PARTY_DATA']) {
+      delete optinEnv[key];
+    }
+    const museRepoEdit = async (repo, out) => {
+      await exec('git', ['remote', 'add', 'origin', `https://example.invalid/ivan/${repo}.git`], { cwd: worktreeDir });
+      try {
+        return await runCmd(
+          delegateBin,
+          ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+            '--task', 'PHASE3-TEST', '--out', path.join(outDir, out)],
+          { cwd: worktreeDir, env: { ...optinEnv, STUB_MODE: 'bugfix' } },
+        );
+      } finally {
+        await exec('git', ['remote', 'remove', 'origin'], { cwd: worktreeDir });
+      }
+    };
+    const personalEdit = await museRepoEdit('heartbreak-recovery', 'personal.json');
+    assert.equal(personalEdit.code, 0, `${personalEdit.stderr}\n${personalEdit.stdout}`);
+    assert.equal(JSON.parse(await fs.readFile(path.join(outDir, 'personal.json'), 'utf8')).author, 'muse-app');
+    const whiteboardEdit = await museRepoEdit('whiteboard-practice', 'whiteboard.json');
+    assert.notEqual(whiteboardEdit.code, 0);
+    assert.match(whiteboardEdit.stderr, /Controlled consumer editing is disabled/);
+
     const commercialEdit = await runCmd(
       delegateBin,
       ['muse-app', 'Fix add()', '--edit', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'commercial.json')],

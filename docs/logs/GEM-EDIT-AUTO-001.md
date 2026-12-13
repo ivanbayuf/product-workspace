@@ -11,3 +11,9 @@
 - Found: A failed review stays final; only a worker that doesn't finish moves to its backup.
 - Next: Ivan merges once GitHub tests pass.
 - Status: done
+
+## 2026-12-13 · dev · claude · Muse writes in its personal repos
+- Did: Muse controlled edits are on by default in the repos listed in MUSE_PERSONAL_REPOS (Ivan: "make sure muse can write too"). The personal opt-in now runs before the controlled-edit checks. Elsewhere Muse still needs the explicit opt-ins.
+- Found: The whiteboard practice app is not on the list, so Muse can't write there. Muse's model family is unverified, so a Claude reviewer can't be proven to be from another family.
+- Next: Ivan merges once GitHub tests pass.
+- Status: done

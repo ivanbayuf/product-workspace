@@ -117,11 +117,15 @@ if [ -n "$tier" ]; then
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
+muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh); before controlled edits
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ]; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
-  # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. A proposal applies only with Ivan's --edit-approve digest,
+  # them off. Muse is on by default in its personal repos, elsewhere it needs CONSUMER_EDIT_ENABLED=1. A proposal applies only with Ivan's --edit-approve digest,
   # or in the same call with --edit-auto; either way the sandboxed tests and an independent review gate the write.
+  # Muse writes by default only in Ivan's listed personal repos (its terms: personal, non-commercial; Ivan
+  # 2026-12-13 "make sure muse can write too"). The whiteboard practice app is for sale and is never listed.
   ce_default=0; [ "$a" = gem-app ] && ce_default=1
+  [ "$a" = muse-app ] && muse_personal_repo && ce_default=1
   [ "${CONSUMER_EDIT_ENABLED:-$ce_default}" = 1 ] ||
     die "Controlled consumer editing is disabled"
   case "$a" in
@@ -180,7 +184,6 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
   fi
   controlled_edit=1
 fi
-muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh)
 case " $a $fbl " in
   *" muse-app "*)
     [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"
