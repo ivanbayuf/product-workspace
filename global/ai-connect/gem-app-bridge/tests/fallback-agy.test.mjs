@@ -420,3 +420,81 @@ test('a Codex context overflow returns 413 context_length_exceeded and skips agy
     }
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('Luna gets a hidden gem_think tool that the bridge answers with gem-app', async () => {
+  const key = 'test-key-12345678';
+  const asks = [];
+  const seen = [];
+  let script = [];
+  const think = (task, id = 'call-think') => ({ id, type: 'function', function: { name: 'gem_think', arguments: JSON.stringify({ task }) } });
+  const reply = (message) => ({ mode: 'fallback_codex', completion: { choices: [{ message: { role: 'assistant', content: null, ...message }, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] } });
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async (opts) => { asks.push(opts); if (opts.prompt === 'boom') throw new Error('down'); return 'plan [span_1](start_span)A then B'; },
+    fallbackFn: async (body) => { seen.push(body); return script.shift()(body); },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions';
+  const post = (body, stream = false) => fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', stream, ...body }) });
+  const clientTools = [{ type: 'function', function: { name: 'bash' } }];
+  try {
+    // One think round, then Luna answers: the client never sees gem_think.
+    for (const stream of [false, true]) {
+      asks.length = 0; seen.length = 0;
+      script = [() => reply({ tool_calls: [think('plan this', 'c1')] }), () => reply({ content: 'final' })];
+      const res = await post({ messages: [{ role: 'user', content: 'plan my week' }], tools: clientTools }, stream);
+      const text = await res.text();
+      assert.equal(res.status, 200);
+      assert.match(text, /final/);
+      assert.doesNotMatch(text, /gem_think/);
+      assert.deepEqual(asks.map((a) => [a.model, a.prompt]), [['gemini-neon', 'plan this']]);
+      assert.deepEqual(seen[0].tools.map((t) => t.function.name), ['bash', 'gem_think']);
+      const tail = seen[1].messages.slice(-2);
+      assert.equal(tail[0].tool_calls[0].id, 'c1');
+      assert.deepEqual([tail[1].role, tail[1].tool_call_id, tail[1].content], ['tool', 'c1', 'plan A then B']);
+    }
+    // Plain chat with no client tools still gets gem_think.
+    seen.length = 0;
+    script = [() => reply({ content: 'hi' })];
+    await (await post({ messages: [{ role: 'user', content: 'hi' }] })).json();
+    assert.deepEqual(seen[0].tools.map((t) => t.function.name), ['gem_think']);
+    // tool_choice none / required keep the client's rule: no gem_think.
+    for (const tool_choice of ['none', 'required']) {
+      seen.length = 0;
+      script = [() => reply({ content: 'x' })];
+      await (await post({ messages: [{ role: 'user', content: 'hi' }], tools: clientTools, tool_choice })).json();
+      assert.deepEqual(seen[0].tools.map((t) => t.function.name), ['bash']);
+    }
+    // Gem app failure: Luna is told and carries on; client tool calls in the think reply are dropped.
+    asks.length = 0; seen.length = 0;
+    script = [() => reply({ tool_calls: [think('boom'), { id: 'b1', type: 'function', function: { name: 'bash', arguments: '{}' } }] }), () => reply({ content: 'did it myself' })];
+    const failed = await (await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).json();
+    assert.equal(failed.choices[0].message.content, 'did it myself');
+    assert.match(seen[1].messages.at(-1).content, /failed/);
+    assert.equal(seen[1].messages.at(-2).tool_calls.length, 1);
+    // Luna that never stops thinking: 2 real gem-app calls, a "limit" reply, then gem_think is stripped.
+    asks.length = 0; seen.length = 0;
+    script = [1, 2, 3].map((n) => () => reply({ tool_calls: [think('again ' + n)] }));
+    script.push(() => reply({ content: 'giving up', tool_calls: [think('again 4'), { id: 'b2', type: 'function', function: { name: 'bash', arguments: '{}' } }] }));
+    const looped = await (await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).json();
+    assert.equal(asks.length, 2);
+    assert.equal(seen.length, 4);
+    assert.match(seen[3].messages.at(-1).content, /limit reached/);
+    assert.deepEqual(looped.choices[0].message.tool_calls.map((c) => c.function.name), ['bash']);
+    // Several gem_think calls in one reply still count against the cap of 2 real gem-app calls.
+    asks.length = 0; seen.length = 0;
+    script = [() => reply({ tool_calls: [think('a', 'm1'), think('b', 'm2'), think('c', 'm3')] }), () => reply({ content: 'done' })];
+    const many = await (await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).json();
+    assert.equal(asks.length, 2);
+    assert.match(seen[1].messages.at(-1).content, /limit reached/);
+    assert.equal(many.choices[0].message.content, 'done');
+    // A second choice from the chain never reaches the client.
+    script = [() => { const r = reply({ content: 'one' }); r.completion.choices.push({ message: { role: 'assistant', tool_calls: [think('leak')] } }); return r; }];
+    const single = await (await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).json();
+    assert.equal(single.choices.length, 1);
+    // Only gem_think and nothing to say after the limit: 502.
+    script = [1, 2, 3, 4].map((n) => () => reply({ tool_calls: [think('again ' + n)] }));
+    assert.equal((await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).status, 502);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
