@@ -6,3 +6,8 @@
 - Checks: test-delegate-fallback 429 pass, 1 fail (case 33, same failure on main); new case 76 passes. test-stage2-pipeline 221/0, three runs (swarm case 7e now checks from start and end times that Muse ran alongside Gem app). Stage 1, paperwork pass. Node controlled-edit tests pass except the bubblewrap sandbox test, which needs bwrap (missing in this cloud box, installed in CI).
 - Next: Ivan merges.
 - Status: in review
+
+## 2026-12-13 23:15 · dev · claude-code (Duet thread) · merge
+- Ask: Ivan, "anyway just merge first".
+- Did: merged PR 148 into main. The step runner (fix 5, PR 149) was closed on Ivan's "149 no, i want each steps to review".
+- Status: done
