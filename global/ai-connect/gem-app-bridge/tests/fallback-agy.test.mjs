@@ -367,9 +367,56 @@ test('luna-x-gem alias is listed and routes like gemini-hydrogen', async () => {
     const base = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/';
     const headers = { authorization: 'Bearer ' + key, 'content-type': 'application/json' };
     const list = await (await fetch(base + 'models', { headers })).json();
-    assert.ok(list.data.some((m) => m.id === 'luna-x-gem'));
+    assert.deepEqual(list.data.map((m) => m.id), ['luna-x-gem']);
     const res = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'luna-x-gem', messages: [{ role: 'user', content: 'hi' }] }) });
     assert.equal((await res.json()).choices[0].message.content, 'luna');
     assert.equal(fallbackCalls, 1);
+    const legacy = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'gem-app/gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }] }) });
+    assert.equal((await legacy.json()).choices[0].message.content, 'luna');
+    assert.equal(fallbackCalls, 2);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('long hydrogen runs past the prompt cap reach the fallback in full; neon still gets 413', async () => {
+  const key = 'test-key-12345678';
+  let seen = null;
+  const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen', 'gemini-neon'], askFn: async () => 'no', fallbackFn: async (body) => { seen = body; return { mode: 'fallback_codex', completion: { choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }] } }; } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/';
+    const headers = { authorization: 'Bearer ' + key, 'content-type': 'application/json' };
+    // One short user turn followed by many large tool calls: nothing after the user turn can be trimmed.
+    const messages = [{ role: 'user', content: 'run the benchmark' }];
+    for (let i = 0; i < 30; i += 1) {
+      messages.push({ role: 'assistant', content: '', tool_calls: [{ id: `c${i}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'x'.repeat(3000) }) } }] });
+      messages.push({ role: 'tool', tool_call_id: `c${i}`, content: 'ok' });
+    }
+    for (const stream of [false, true]) {
+      const res = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'luna-x-gem', stream, tools, messages }) });
+      assert.equal(res.status, 200);
+      assert.match(await res.text(), /done/);
+      assert.equal(seen.messages.length, messages.length);
+    }
+    const neon = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'gemini-neon', tools, messages }) });
+    assert.equal(neon.status, 413);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('a Codex context overflow returns 413 context_length_exceeded and skips agy and agnes', async () => {
+  const overflow = () => Object.assign(new Error('overflow'), { code: 'CONTEXT_OVERFLOW' });
+  let later = 0;
+  await assert.rejects(runFallbackWithAdapters({ messages: [] }, { codex: async () => { throw overflow(); }, agy: async () => { later++; }, agnes: async () => { later++; } }), { code: 'CONTEXT_OVERFLOW' });
+  assert.equal(later, 0);
+  const key = 'test-key-12345678';
+  const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], askFn: async () => 'no', fallbackFn: async () => { throw overflow(); } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/';
+    const headers = { authorization: 'Bearer ' + key, 'content-type': 'application/json' };
+    for (const stream of [false, true]) {
+      const res = await fetch(base + 'chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'luna-x-gem', stream, tools, messages: [{ role: 'user', content: 'hi' }] }) });
+      assert.equal(res.status, 413);
+      assert.equal((await res.json()).error.code, 'context_length_exceeded');
+    }
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
