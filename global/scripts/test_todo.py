@@ -652,3 +652,93 @@ def test_digest_treats_done_with_notes_and_deployed_as_done(tmp_path):
     assert "DEPLOY-017" not in out
     assert "OPEN-001" in out
     assert todo._normalize_status("done_check") == "done_check"
+
+
+def _sync_clones(tmp_path):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(bare)], check=True)
+    clones = []
+    for name in ("mac", "server"):
+        c = tmp_path / name
+        subprocess.run(["git", "clone", "-q", str(bare), str(c)], check=True, capture_output=True)
+        for cfg in (["user.email", "test@example.com"], ["user.name", "Test"]):
+            subprocess.run(["git", "-C", str(c), "config", *cfg], check=True)
+        clones.append(c)
+    mac, server = clones
+    subprocess.run(["git", "-C", str(mac), "checkout", "-q", "-b", "main"], check=True)
+    (mac / "a.txt").write_text("one\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(mac), "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(mac), "commit", "-q", "-m", "First change"], check=True)
+    subprocess.run(["git", "-C", str(mac), "push", "-q", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(server), "pull", "-q", "--ff-only", "origin", "main"], check=True, capture_output=True)
+    return mac, server
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+
+def test_sync_status_up_to_date_with_pulls_and_pushes(tmp_path):
+    mac, server = _sync_clones(tmp_path)
+    tz = dt.timezone.utc
+    _git(mac, "checkout", "-q", "-b", "claude/feature")
+    (mac / "b.txt").write_text("two\n", encoding="utf-8")
+    _git(mac, "add", "b.txt")
+    _git(mac, "commit", "-q", "-m", "Feature")
+    _git(mac, "push", "-q", "-u", "origin", "claude/feature")
+    _git(mac, "checkout", "-q", "main")
+    (mac / "a.txt").write_text("two\n", encoding="utf-8")
+    _git(mac, "commit", "-q", "-am", "Second change")
+    _git(mac, "push", "-q", "origin", "main")
+    _git(server, "pull", "-q", "--ff-only", "origin", "main")
+
+    lines = todo.sync_status(mac, now=dt.datetime.now(tz), tz=tz)
+    assert lines[0].startswith("• Main: up to date with GitHub (")
+    assert "Second change" in lines[0]
+    assert lines[1] == "• Pulled today: none yet"
+    assert lines[2].startswith("• Pushed today: ")
+    assert set(lines[2].split(": ", 1)[1].split(", ")) == {"main", "claude/feature"}
+
+    server_lines = todo.sync_status(server, now=dt.datetime.now(tz), tz=tz)
+    assert server_lines[1].startswith("• Pulled today: 1 time, last at ")
+    assert len(server_lines) == 2  # nothing pushed from the server
+
+
+def test_sync_status_behind_blocked_and_stale_fetch(tmp_path):
+    mac, server = _sync_clones(tmp_path)
+    tz = dt.timezone.utc
+    (mac / "a.txt").write_text("changed on mac\n", encoding="utf-8")
+    _git(mac, "commit", "-q", "-am", "Second change")
+    _git(mac, "push", "-q", "origin", "main")
+    _git(server, "fetch", "-q", "origin")
+    (server / "a.txt").write_text("local edit\n", encoding="utf-8")
+
+    lines = todo.sync_status(server, now=dt.datetime.now(tz), tz=tz)
+    assert lines[0] == "• Main: 1 update behind GitHub; local changes are blocking the pull"
+
+    later = dt.datetime.now(tz) + dt.timedelta(hours=3)
+    stale = todo.sync_status(server, now=later, tz=tz)
+    assert "; last checked GitHub at " in stale[0]
+
+
+def test_sync_status_ahead_and_absent_without_origin(tmp_path):
+    mac, _server = _sync_clones(tmp_path)
+    tz = dt.timezone.utc
+    (mac / "a.txt").write_text("unpushed\n", encoding="utf-8")
+    _git(mac, "commit", "-q", "-am", "Not pushed")
+    lines = todo.sync_status(mac, now=dt.datetime.now(tz), tz=tz)
+    assert lines[0].startswith("• Main: 1 commit not pushed to GitHub yet")
+
+    lone = tmp_path / "lone"
+    _init_git_repo(lone)
+    assert todo.sync_status(lone, tz=tz) is None
+    assert todo.sync_status(tmp_path / "not-a-repo", tz=tz) is None
+
+
+def test_digest_shows_sync_section_last(tmp_path):
+    mac, _server = _sync_clones(tmp_path)
+    _seed_workspace(mac)
+    out, _ = todo.cmd_digest(mac, mode="morning", today=dt.date(2026, 11, 29))
+    assert "🔄 *Sync*" in out
+    assert out.index("🔄 *Sync*") < out.index("Reply naturally")
+    assert "• Main: up to date with GitHub" in out
