@@ -9,7 +9,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/prd.md are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). You own the Product phase; the Product playbook is the usual shape. Run every step through `delegate`, even on your own model: an in-place run has no fallback.",
       "repo_binding_extra": " Product framing may continue on a slug with status pending; nothing else.",
       "role_bullets": [
-        "- Calls: `delegate --tier product \"<step>\" --in <file> (one per file) --out docs/product/<file>.md --task <task-id>` (`--tier review` for reviews), with `--tier star` on ★ steps."
+        "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/product/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
     },
     {
@@ -22,7 +22,7 @@
       "repo_binding_extra": "",
       "role_bullets": [
         "- If you hit a limit, tell me; I'll switch the bot.",
-        "- Calls: `delegate --tier ux \"<step>\" --in <file> (one per file) --out docs/ux/<file>.md --task <task-id>` (`--tier review` for reviews)."
+        "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/ux/<file>.md --task <task-id>`."
       ]
     },
     {
@@ -36,7 +36,7 @@
       "repo_binding_extra": "",
       "role_bullets": [
         "- Use my design skills in ~/.claude/skills when relevant.",
-        "- Calls: `delegate --tier ui \"<step>\" --in <file> (one per file) --out <file> --task <task-id>`; `--tier dev --edit` when it builds code, `--tier star` on ★ steps."
+        "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out <file> --task <task-id>`, plus `--edit` when it builds code and `--tier star` on ★ steps."
       ]
     },
     {
@@ -49,7 +49,7 @@
       "scope_line": "Fix requests: follow the SKILL.md 'Bug fixes' playbook: size each item, pick a tier from the Model menu, verify before and after (no copy here, so it cannot drift). Never use `ds-flash` for fixes on existing files. If a visual defect belongs to UI, say so and hand it off; do not fix it as Dev.",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Calls: `delegate --tier dev \"<step>\" --in <file> (one per file) --out docs/dev/<file>.md --task <task-id>`, plus `--edit` when it edits code, `--tier review` for reviews and `--tier star` on ★ steps."
+        "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/dev/<file>.md --task <task-id>`, plus `--edit` when it edits code and `--tier star` on ★ steps."
       ]
     },
     {

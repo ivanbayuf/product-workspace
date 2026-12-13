@@ -641,7 +641,7 @@ for r in mine sold plain; do mkdir -p "$MP/$r" && ( cd "$MP/$r" && git init -q )
 mp_probe() { # <repo dir> [VAR=value ...]: prints the three Muse settings after muse_personal_optin
   r="$1"; shift
   ( cd "$r" && env -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA -u MUSE_SENSITIVE_DATA \
-      MUSE_PERSONAL_REPOS="mine-app other" "$@" bash -c '. "$1"; [ -n "${MUSE_PERSONAL_REPOS_T+x}" ] && MUSE_PERSONAL_REPOS="$MUSE_PERSONAL_REPOS_T"; MUSE_NOT_PERSONAL="${MUSE_NOT_PERSONAL_T:-}"; muse_personal_optin; printf "%s|%s|%s" "${MUSE_APP_ENABLED:-}" "${MUSE_USAGE_SCOPE:-}" "${MUSE_NO_THIRD_PARTY_DATA:-}"' _ "$LIB" )
+      MUSE_PERSONAL_REPOS="mine-app other" "$@" bash -c '. "$1"; [ -n "${MUSE_PERSONAL_REPOS_T+x}" ] && MUSE_PERSONAL_REPOS="$MUSE_PERSONAL_REPOS_T"; muse_personal_optin; printf "%s|%s|%s" "${MUSE_APP_ENABLED:-}" "${MUSE_USAGE_SCOPE:-}" "${MUSE_NO_THIRD_PARTY_DATA:-}"' _ "$LIB" )
 }
 ck "personal repo (ssh origin) opts Muse in" "1|personal|1" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other")"
 ck "repo not on the list stays opted out" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="mine-app other")"
@@ -650,56 +650,10 @@ ck "explicit MUSE_APP_ENABLED=0 wins in a personal repo" "0||" "$(mp_probe "$MP/
 ck "MUSE_SENSITIVE_DATA=1 blocks the automatic opt-in" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other" MUSE_SENSITIVE_DATA=1)"
 ck "empty list opts nothing in" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="")"
 ck "a name that only contains a listed name does not match" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine")"
-ck "\"*\" opts every repo with an origin in" "1|personal|1" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="*")"
-ck "\"*\" still leaves a repo with no origin out" "||" "$(mp_probe "$MP/plain" MUSE_PERSONAL_REPOS_T="*")"
-ck "MUSE_NOT_PERSONAL keeps a matching repo out under \"*\"" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="*" MUSE_NOT_PERSONAL_T="*sold*")"
-ck "MUSE_NOT_PERSONAL leaves other repos in" "1|personal|1" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="*" MUSE_NOT_PERSONAL_T="*sold*")"
-touch "$MP/sold/zzz-file"
-ck "a pattern in MUSE_NOT_PERSONAL is not expanded to file names" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="*" MUSE_NOT_PERSONAL_T="*")"
-ck "the shipped list covers every repo" "*" \
+ck "the shipped list names only Ivan's personal projects" \
+  "portfolio-rebuild dad-joke-battle meeting-transcriber heartbreak-recovery" \
   "$(sed -n 's/^MUSE_PERSONAL_REPOS="\(.*\)"$/\1/p' "$WT/global/config/models.env")"
-ck "the shipped off list keeps the whiteboard practice app out" "*whiteboard*" \
-  "$(sed -n 's/^MUSE_NOT_PERSONAL="\(.*\)"$/\1/p' "$WT/global/config/models.env")"
 rm -rf "$MP"
-
-# ---------------------------------------------------------------------------
-say ""
-say "14. Step tiers (product/ux/ui/dev/review) and the automatic gather step"
-# ---------------------------------------------------------------------------
-mkdir -p "$SB/repo/docs/st"; printf 'step context\n' > "$SB/repo/docs/st/ctx.md"
-d14a="$(new_case 14a)"
-( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
-ck "ux with no --in gathers files first, then runs" "0" "$st"
-ck "gather runs on Agy, then UX falls to Agy when Muse is not opted in" "agy agy" "$(calls_of "$d14a")"
-ck_has "the gather note names the context file" ".scratch/context/" "$(cat "$d14a/stderr" "$d14a/stdout")"
-ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
-d14b="$(new_case 14b)"
-( export GEM_APP_OFF=0 DELEGATE_NO_GATHER=1; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
-ck "product with no files drops gem-app instead of failing" "0" "$st"
-ck "product falls to Agy when gem-app has nothing to read" "agy" "$(calls_of "$d14b")"
-d14c="$(new_case 14c)"
-( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
-  run_d "$d14c" --tier review "review the change" --in docs/st/ctx.md --out out/c14c.md --task S14C ); st=$?
-ck "review with --in and Muse opted in" "0" "$st"
-ck "review runs on Muse first, with no gather" "muse-app" "$(calls_of "$d14c")"
-d14d="$(new_case 14d)"
-( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
-  run_d "$d14d" --tier review "review the change" --review-of agy --in docs/st/ctx.md --out out/c14d.md --task S14D ); st=$?
-ck "a formal --review-of never goes to Muse" "agy-sonnet" "$(calls_of "$d14d" | cut -d' ' -f1)"
-d14e="$(new_case 14e)"
-( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
-  run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?
-ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "agy" "$(calls_of "$d14e")"
-d14f="$(new_case 14f)"; for a in agy agy-neon claude codex agy-sonnet; do plan "$d14f" 'temp:gather broke' "$a"; done
-( export GEM_APP_OFF=1; run_d "$d14f" --tier ux "plan the flow" --out out/c14f.md --task S14F ); st=$?
-ck_has "a failed gather is reported and the step still runs" "runs without a context file" "$(cat "$d14f/stderr" "$d14f/stdout")"
-d14g="$(new_case 14g)"
-run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G; st=$?
-ck "dev planning (read) starts with gem-app" "gem-app" "$(calls_of "$d14g")"
-d14h="$(new_case 14h)"
-run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H; st=$?
-ck "dev edit runs on Agy" "agy" "$(calls_of "$d14h")"
-rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------
 say ""

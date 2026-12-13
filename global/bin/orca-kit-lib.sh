@@ -1021,7 +1021,7 @@ EOF_INS
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
-      gsys="-s 'You cannot open files or run tools. Everything you get is included in this message (attached files or text below the instructions). Skip any instruction to open, read or check a file that is not included, and do not count that as a reason to fail; do the step with what you have. When your answer is complete, end it with one last line that says only GEMINI_ANSWER_END.'"
+      gsys="-s 'You cannot open files or run tools. Everything you get is included in this message (attached files or text below the instructions). Skip any instruction to open, read or check a file that is not included, and do not count that as a reason to fail; do the step with what you have.'"
       gf=""
       # UI/Dev steps (ponytail on, PIPE-063): also attach the ponytail skill and the repo's graphify summary (PIPE-075).
       gx=""
@@ -1049,11 +1049,8 @@ $ins_arg
 $gx
 EOF_GEM
       # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
-      # --stream: on long answers Gemini finishes but never sends its done signal, so gemini-app
-      # fails with NATIVE_TURN_TIMEOUT and --no-stream throws the answer away (GEM-STREAM-001).
-      # Streaming keeps the text; a failed run counts only if the answer ends with GEMINI_ANSWER_END.
-      # Then strip the marker and Gemini's [span_N](start_span) citation markers.
-      echo "( gemini-app ask -m $gmodel --stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -q 'GEMINI_ANSWER_END' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/GEMINI_ANSWER_END/d' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      # Strip Gemini's [span_N](start_span) citation markers from the answer.
+      echo "gemini-app ask -m $gmodel --no-stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out' && sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     luna-oc|ds-flash|hy4-flash|glm-flash|glm)
       case "$a" in
         luna-oc)   oc_m="$M_LUNA" ;;
@@ -1116,9 +1113,8 @@ round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really
   else printf -- "- Round: edit %s\n" "$2" >> "$1"; fi
 }
 # Personal projects (MUSE_PERSONAL_REPOS in models.env): Muse is opted in automatically when this repo's origin is
-# one of them, so callers need no per-call MUSE_* prefix there. "*" means every repo with an origin. A repo whose
-# name matches a pattern in MUSE_NOT_PERSONAL (shell globs, e.g. *whiteboard*) is never opted in. An explicit
-# MUSE_APP_ENABLED (even 0) and MUSE_SENSITIVE_DATA=1 always win. Every other repo keeps the per-call opt-in.
+# one of them, so callers need no per-call MUSE_* prefix there. An explicit MUSE_APP_ENABLED (even 0) and
+# MUSE_SENSITIVE_DATA=1 always win. Every other repo keeps the per-call opt-in.
 muse_personal_optin() {
   [ -z "${MUSE_APP_ENABLED+x}" ] || return 0
   [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || return 0
@@ -1126,16 +1122,8 @@ muse_personal_optin() {
   mp_url="$(git remote get-url origin 2>/dev/null)" || return 0
   mp_name="${mp_url%/}"; mp_name="${mp_name##*/}"; mp_name="${mp_name##*:}"; mp_name="${mp_name%.git}"
   [ -n "$mp_name" ] || return 0
-  mp_glob=1; case "$-" in *f*) mp_glob=0 ;; esac; set -f  # patterns must not expand to file names
-  mp_skip=0
-  for mp_pat in ${MUSE_NOT_PERSONAL:-}; do
-    # shellcheck disable=SC2254
-    case "$mp_name" in $mp_pat) mp_skip=1; break ;; esac
-  done
-  [ "$mp_glob" -eq 1 ] && set +f
-  [ "$mp_skip" -eq 0 ] || return 0
   case " $MUSE_PERSONAL_REPOS " in
-    *" * "*|*" $mp_name "*) export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 ;;
+    *" $mp_name "*) export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 ;;
   esac
   return 0
 }
