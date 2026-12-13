@@ -4,13 +4,16 @@ One page for who approves what, branches, commits, parallel work and where docs 
 
 ## Ivan approves
 - Product direction, scope, PRD, UX findings, visual direction and finished deliverables.
-- Anything reaching `main` (or the repo's default branch): his "merge" in chat. Passing checks or a worker's "done" are not approval. The merged PR is the record; nothing else needs writing.
-- Notion writes: his "push", after review (`app-AGENTS.md`). Public portfolio releases: a separate explicit OK.
+- Two words: **"push" = write to Notion**, **"merge" = put work on `main`** (or the repo's default branch). Passing checks or a worker's "done" are not approval. The merged PR is the record; nothing else needs writing.
+- Saving work needs no OK: commit to a work branch, push the branch and open the PR yourself once its checks pass. Only "merge" reaches `main`.
+- Pre-approved merges: the daily docs-only Notion mirror PR (`app-AGENTS.md`) and `indexes/todos.md` via `todo.py --sync`.
+- Notion writes need "push", after review (`app-AGENTS.md`). Public releases and portfolio deploys need a separate explicit OK; merging is not releasing.
+- UI: Ivan reviews screens himself; no model critique on UI design. UI code gets a Sonnet code review (`SKILL.md` Principle 2).
 - No agent approves its own work or moves a gated stage forward. An orchestrator may recommend; that is not approval.
 - A change to scope or to an approved decision goes back to Ivan before dependent work continues.
 
 ## Branches
-- `main` (or the repo's default branch): no agent commits to it directly. Exceptions: `indexes/todos.md` via `todo.py --sync`; Claude Code when Ivan authorizes that specific change.
+- `main` (or the repo's default branch): no agent commits to it directly. Exceptions: `indexes/todos.md` via `todo.py --sync`; the docs-only Notion mirror PR; Claude Code when Ivan authorizes that specific change.
 - `hermes/work`: shared Hermes branch. `muse/<topic>`, `claude/<topic>`: independent work, merged through a PR on Ivan's "merge".
 - Don't edit another contributor's branch or unfinished work; open your own branch or PR instead.
 - Never force-push, never rewrite history, never push stale work over a newer `main` (pull first).

@@ -43,8 +43,8 @@ Reviewer fails any pass without pasted verification output (`[BLOCKING]`). Round
 ## Stage 6: Log, then stop
 
 1. Worker edits working tree (`--edit`); `delegate` logs to `docs/logs/<task-id>.md`. Keep `.pipeline/pending/<run_id>.diff` as `critique` record (`references/run-log.md`), never applied.
-2. Post summary (tier, model run, files changed, repro before/after, verdict, stale items) and stop (SKILL.md G10). Nothing is committed or pushed yet.
-3. Only on Ivan's "push" or "ship": commit on a fix branch, push, open PR (`main` blocked); run `graphify update .` after code changes. On "ship" also: `pipeline-log.py append-run` only for approved-artifact fixes, with inputs/refs (`references/run-log.md`); deploy if applicable; no `git apply`, re-verify, or sha256 check.
+2. Commit on a fix branch, push it and open the PR without asking (`main` blocked); run `graphify update .` after code changes.
+3. Post summary (tier, model run, files changed, repro before/after, verdict, stale items, PR link) and stop (SKILL.md G10). On Ivan's "merge": merge the PR, and for approved-artifact fixes run `pipeline-log.py append-run` with inputs/refs (`references/run-log.md`). Deploy only on Ivan's separate release OK. No `git apply`, re-verify, or sha256 check.
 
 ## Fallbacks during a fix
 
