@@ -78,18 +78,21 @@ def fetch(args):
     if args.model == "muse-app":
         viewer = gh_api("user").get("login")
         if not viewer:
-            raise FetchError("Could not confirm the authenticated GitHub account for Muse's public-repository guard.")
+            raise FetchError("Could not confirm the authenticated GitHub account for Muse's repository ownership guard.")
 
-    def muse_repo_guard(repo, data):
+    def muse_repo_guard(repo, data, source):
         if args.model != "muse-app":
             return
         owner = data.get("owner") or {}
-        if data.get("visibility") != "public" or data.get("fork") is True or owner.get("type") != "User" or owner.get("login", "").lower() != viewer.lower():
-            raise FetchError("Muse GitHub context is limited to your own public user repositories.")
+        visibility = data.get("visibility")
+        if visibility not in ("public", "private") or data.get("fork") is True or owner.get("type") != "User" or owner.get("login", "").lower() != viewer.lower():
+            raise FetchError("Muse GitHub context is limited to your own public or private, non-fork user repositories.")
+        if visibility == "private" and source in ("repo", "pr"):
+            raise FetchError("For private repositories, Muse accepts explicitly selected files or your own issues; full repo and PR snapshots are blocked.")
 
     for repo in args.repo:
         data = repo_data(repo, cache)
-        muse_repo_guard(repo, data)
+        muse_repo_guard(repo, data, "repo")
         summary = (
             f"Repository: {data.get('full_name', repo)}\n"
             f"URL: {data.get('html_url', '')}\n"
@@ -110,7 +113,7 @@ def fetch(args):
     for ref in args.issue:
         repo, number = split_numbered(ref, "issue")
         data = repo_data(repo, cache)
-        muse_repo_guard(repo, data)
+        muse_repo_guard(repo, data, "issue")
         issue = gh_api(f"repos/{repo}/issues/{number}")
         if args.model == "muse-app" and (issue.get("user") or {}).get("login", "").lower() != viewer.lower():
             raise FetchError("Muse can receive only issues authored by your GitHub account.")
@@ -147,7 +150,7 @@ def fetch(args):
     for ref in args.pr:
         repo, number = split_numbered(ref, "pr")
         data = repo_data(repo, cache)
-        muse_repo_guard(repo, data)
+        muse_repo_guard(repo, data, "pr")
         pr = gh_api(f"repos/{repo}/pulls/{number}")
         if args.model == "muse-app" and (pr.get("user") or {}).get("login", "").lower() != viewer.lower():
             raise FetchError("Muse can receive only pull requests authored by your GitHub account.")
@@ -206,7 +209,7 @@ def fetch(args):
         if any(part in ("", ".", "..") for part in path.split("/")) or "\\" in path:
             raise FetchError("file paths must be relative repository paths without dot segments")
         data = repo_data(repo, cache)
-        muse_repo_guard(repo, data)
+        muse_repo_guard(repo, data, "file")
         encoded_path = urllib.parse.quote(path, safe="/-._")
         result = gh_api(f"repos/{repo}/contents/{encoded_path}")
         if (

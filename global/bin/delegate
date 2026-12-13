@@ -45,7 +45,7 @@ Without it, a failure still stops the step. --star marks a ★ step (runs Opus f
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
 --inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; read steps with --in auto-inline up to ${INLINE_MAX}B unless --no-inline, --notion, --figma, or --web is passed.
---github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. Add --github-muse-safe for Muse; public, owned content only, under its personal/non-commercial and no-third-party-data rules.
+--github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. Add --github-muse-safe for Muse; it may read owned public repos, and only selected files or own issues in private repos, under its personal/non-commercial and no-third-party-data rules.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
 --timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
@@ -240,7 +240,7 @@ if [ "$github_on" -eq 1 ]; then
   [ "$mode" = read ] && [ "$controlled_edit" -eq 0 ] && [ "$star$web$notion$figma$advisory_review" = 00000 ] ||
     die "--github-* supports read-only calls without --web, --notion, --figma, --star, or advisory review"
   if [ "$a" = muse-app ]; then
-    [ "$github_muse_safe" -eq 1 ] || die "muse-app GitHub snapshots require --github-muse-safe to attest the selected public content contains no raw research, private, sensitive, third-party, or proprietary data"
+    [ "$github_muse_safe" -eq 1 ] || die "muse-app GitHub snapshots require --github-muse-safe to attest the selected content contains no raw research or interview data, personal or sensitive data, third-party data, or proprietary material; check private files for secrets and third-party code"
   elif [ "$github_muse_safe" -eq 1 ]; then
     die "--github-muse-safe is only for muse-app calls"
   fi
