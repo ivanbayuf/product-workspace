@@ -157,6 +157,7 @@ Worker order per step (Ivan's map, 2026-12-13, `x > y` = y is the fallback). "Ch
 11. Same-file items run one after another, never two writers at once.
 12. Claude runs at normal effort, never max.
 13. Figma reads need Figma desktop open with the Desktop Bridge plugin, so Figma steps run on Orca only (`--figma`; unavailable and refused on Hermes). Never read whole files over the Figma API: the Starter plan allowance runs out after a few reads (429 for about a day).
+14. Before you delegate, read the files Ivan names and put the exact facts in the instructions (the exact typo, the next unchecked item, the lines to change): the worker can't see the chat. When Ivan names where a new document goes, use that path as `--out`; for an edit, `--out` is the report, never the file being edited (LUNAXGEM-007 benchmark).
 
 ## 8. References and maintenance
 
