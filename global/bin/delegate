@@ -163,8 +163,8 @@ case " $a $fbl " in
   *" muse-app "*)
     [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
-    { [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] ||
-      die "Muse supports only non-critical read-only, advisory review, or controlled-edit requests without web or MCP tools"
+    { [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && { [ "$web" -eq 0 ] || { [ "$mode" = read ] && [ "$advisory_review" -eq 0 ]; }; } ||
+      die "Muse supports only non-critical read-only (web allowed), advisory review, or controlled-edit requests without MCP tools"
     [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
       die "Muse requires MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1 for non-commercial inputs"
     ;;
@@ -233,7 +233,7 @@ if [ "$mode" = edit ]; then
   done
 fi
 if [ "$web" -eq 1 ]; then
-  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|codex|gem-app|gem-app-hydrogen) ;; *) die "--web works with claude, claude-opus, agy, codex or gem-app models only." ;; esac
+  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|codex|gem-app|gem-app-hydrogen|muse-app) ;; *) die "--web works with claude, claude-opus, agy, codex, gem-app or muse-app models only." ;; esac
 fi
 
 user_ins="$ins"; user_ins_nl="$ins_nl"  # the caller's own --in files, before --skill adds SKILL.md files
@@ -454,6 +454,8 @@ case " $a $fbl " in
   *" muse-app "*)
     muse_pf="$pf.muse"
     muse_hdr="Answer this personal, non-commercial request using only the text below. You have no tools or file access. Never invent facts. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+    # Muse searches the web itself; the adapter lists its source links (MUSE-LINKS-001).
+    [ "$web" -eq 1 ] && muse_hdr="Answer this personal, non-commercial request using the text below and web search. You have no file access. Never invent facts or sources. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
     if [ "$advisory_review" -eq 1 ]; then
       muse_hdr="Perform a read-only, non-blocking advisory code review for this personal, non-commercial request using only the text below. This is advisory feedback only (not a formal G6 cross-family review). Do not invent facts or claim tool/file access. Structure findings clearly with severity (note/suggestion/risk) and end with ===END=== on success or ===FAILED=== if the evidence is insufficient."
     fi
