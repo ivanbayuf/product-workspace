@@ -3,6 +3,7 @@
 # Links every skill in global/skills-vendor/ into each worker's skill folder on this machine, so the repo is the
 # one source of truth on the Mac and the Hermes VPS: a `git pull` of main updates every worker's skills.
 #   ~/.claude/skills (claude, OpenCode), ~/.codex/skills (codex), ~/.gemini/config/skills + ~/.gemini/skills (agy)
+# Also links global/skills/multi-model-pipeline into ~/.claude/skills and ~/.codex/skills: the Orca bots run on Codex.
 # Only touches links: a real folder of the same name is left alone and reported. Links into the vendor folder whose
 # skill was removed from the repo are deleted. --check changes nothing and exits 1 when something would change.
 # Exit 1 also when a real folder blocks a link (that worker keeps its own copy, so it is out of sync).
@@ -16,6 +17,7 @@ if [ "$check" -eq 0 ] && gd="$(git -C "$src" rev-parse --git-dir 2>/dev/null)" &
    [ "$(cd "$src" && cd "$gd" && pwd -P)" != "$(cd "$src" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" ]; then
   echo "skills-link: $src is in a git worktree; run the main checkout's global/bin/skills-link (--check is fine here)" >&2; exit 2
 fi
+pipe="$(cd -P "$src/../skills/multi-model-pipeline" 2>/dev/null && pwd)" || pipe=""
 targets=""
 for t in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills" "$HOME/.gemini/skills"; do
   [ -d "$(dirname "$t")" ] && targets="$targets $t"   # only for tools installed on this machine
@@ -25,8 +27,9 @@ changes=0; skipped=0
 act() { changes=$((changes + 1)); if [ "$check" -eq 1 ]; then echo "would $1"; else echo "$1"; fi; }
 for t in $targets; do
   [ -d "$t" ] || { act "create $t"; [ "$check" -eq 1 ] || mkdir -p "$t"; }
-  for d in "$src"/*/; do
-    s="$(basename "$d")"; want="$src/$s"; dest="$t/$s"
+  extra=""; case "$t" in "$HOME/.claude/skills"|"$HOME/.codex/skills") [ -n "$pipe" ] && extra="$pipe/" ;; esac
+  for d in "$src"/*/ $extra; do
+    s="$(basename "$d")"; want="${d%/}"; dest="$t/$s"
     if [ -L "$dest" ]; then
       [ "$(readlink "$dest")" = "$want" ] && continue
       act "relink $dest -> $want (was $(readlink "$dest"))"
