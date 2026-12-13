@@ -19,8 +19,10 @@ for r in $(seq 1 "$rounds"); do
   n=0
   for a in "$@"; do
     n=$((n + 1)); w="$(word "$r")"; o="$dir/$a-$r-$n.md"
-    "$del" "$a" "Reply with only this word on the first line, nothing else: $w" --out "$o" --task "TWO-AT-ONCE-$r-$n" \
-      --timeout 240 --no-summary >"$o.log" 2>&1 &
+    # Gem app needs an attached file (it can't read the repo), so the secret word goes in one.
+    printf 'The secret word is %s\n' "$w" > "$o.in.md"
+    "$del" "$a" "The attached file holds a secret word. Reply with only that word on the first line, nothing else." \
+      --in "$o.in.md" --out "$o" --task "TWO-AT-ONCE-$r-$n" --timeout 240 --no-summary >"$o.log" 2>&1 &
     pids="$pids $!"; jobs="$jobs $a:$w:$o"
   done
   for p in $pids; do wait "$p"; done

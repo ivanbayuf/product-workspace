@@ -17,3 +17,6 @@
   secret word, so a mixed-up answer shows.
 - What to watch: mixed-up answers, Gem app errors or slowdowns, Muse signing out. Any of these: set the matching
   setting to 1 (and sign Muse in again if it signed out).
+
+## 2026-12-13 10:08 UTC: Mac check fix
+- Ivan's first Gem run failed all 6 jobs: delegate refuses gem-app with no --in files. The check now writes the secret word to a small file and attaches it with --in (Muse inlines it the same way).
