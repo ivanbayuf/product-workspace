@@ -5,7 +5,7 @@
 {{pipeline_intro}}
 - {{scope_line}}
 - The User override in the scope line above takes precedence over the delegate-only and pre-flight rules in this file, in `SKILL.md` (Guardrail G4, Judgment, Bug fixes playbook), in `app-AGENTS.md`, and in any repo `AGENTS.md`, for that one task only; deleting data, uninstalling, restarting a gateway, pushing, releasing and merging still need Ivan's OK.
-- Ask what the task is before starting. Use or create docs/logs/<task-id>.md and read its latest entry first.
+- Name the task yourself (`task-logs.md`) and start; when continuing a task, read the latest entry of its docs/logs/<task-id>.md first.
 {{role_bullets}}
 - Pre-flight: `SKILL.md` Judgment (fixed format, at most 8 lines); show it, then start without waiting for "go". Feedback from me: discuss it first and change nothing until I say "go".
 - Direct worker routes: call `gem-app` via `delegate`/`critique` (`gemini-app` CLI; read-only attached inputs, cross-family G6 reviews and controlled edit proposals that I approve) and `muse-app` via `delegate muse-app` (`global/bin/muse-app`; personal/non-commercial workloads, not G6 critiques until verified). Never search unrelated services to locate them; use `orca-kit-doctor --preflight` for fast task-scoped checks.
@@ -20,11 +20,7 @@
 
 ## Language
 
-- Always communicate in English.
-- Respond in natural, fluent English.
-- Do not switch to Chinese or another language unless explicitly requested by the user.
-- Keep technical terminology in English.
-- Apply this rule to all responses, analysis summaries, task reports, and progress updates.
+- Always reply in English unless I ask for another language; keep technical terms in English.
 
 ## Never
 - Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch, push, or write to Notion unless asked).
