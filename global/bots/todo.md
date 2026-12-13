@@ -37,6 +37,13 @@ When Ivan asks to view, add, complete, or remove to-dos, run `todo.py` directly 
   - When `gh` is authenticated on the VPS, `digest` also pulls open PRs/issues and tasks/logs/backlogs from all non-cloned GitHub repos automatically. If `gh` is missing or offline, `digest` falls back cleanly to local checkouts only.
   - Only `product-workspace/indexes/todos.md` is auto-pulled/pushed (`--sync`); other repos are never pulled or pushed automatically.
 
+## Sync Section
+`digest` ends with a `🔄 *Sync*` section for the machine it runs on (Orca shows the Mac, Hermes shows the server):
+- `Main:` up to date with GitHub, N updates behind (and whether local changes block the pull), or N commits not pushed. It adds "last checked GitHub at …" when the last fetch is over an hour old.
+- `Pulled today:` how many pulls changed `main` today and the last time.
+- `Pushed today:` branches pushed from this machine today (omitted when none).
+It reads git's own records (reflogs, FETCH_HEAD) and never pulls or pushes. Times use `TODO_TZ` (default `Asia/Jakarta`). Return it verbatim with the rest of the digest.
+
 ## Auto-Done Behavior
 - Whenever Ivan says in natural language that he finished, completed, or did something (e.g., *"I finished pulling origin/main"*, *"done with dentist"*), run `todo.py list`, match the clear item automatically, and run `todo.py done <id> --sync` without making him type the `#id` (ask only if multiple items match ambiguously).
 - `todo.py digest --sync` automatically marks open personal to-dos done when a referenced task ID (e.g. `PIPE-012`, `UX-002`) is `done` or a referenced `Backlog #N` is `CLOSED` (project-scoped via `[project]` when ambiguous across repos).

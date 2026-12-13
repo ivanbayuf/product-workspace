@@ -16,6 +16,9 @@ Usage:
   todo.py list
   todo.py digest [--mode morning|evening] [--no-pull] [--sync]
   todo.py sync
+
+The digest ends with a Sync section for this machine's product-workspace checkout:
+main vs GitHub, today's pulls and today's pushes, read from git's own records (reflogs).
 """
 import argparse
 import datetime as dt
@@ -25,6 +28,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None
 
 ITEM_RE = re.compile(r"^- \[( |x)\] #(\d+)\s+(.+)$")
 BACKLOG_ITEM_RE = re.compile(r"^(\d+)\.\s+\*\*(.+?)\*\*")
@@ -755,6 +763,136 @@ def unpushed_notice(root, repos=None):
     return f"Unpushed task/log changes in: {', '.join(dirty_names)}."
 
 
+SYNC_PULL_RE = re.compile(r"^(pull\b|merge (refs/remotes/)?origin/main\b)")
+SYNC_STALE_FETCH_SECONDS = 3600
+SYNC_MAX_BRANCHES = 5
+
+
+def _sync_tz():
+    name = os.environ.get("TODO_TZ", "Asia/Jakarta")
+    if ZoneInfo is not None:
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    return dt.datetime.now().astimezone().tzinfo
+
+
+def _read_reflog(path):
+    """Yield (old, new, timestamp, message) from one reflog file; skip unreadable lines."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        head, _, msg = line.partition("\t")
+        parts = head.split(" ")
+        if len(parts) < 4:
+            continue
+        try:
+            ts = int(parts[-2])
+        except ValueError:
+            continue
+        entries.append((parts[0], parts[1], ts, msg.strip()))
+    return entries
+
+
+def _last_fetch_time(common):
+    """Newest FETCH_HEAD across the main checkout and its worktrees (None if never fetched)."""
+    candidates = [common / "FETCH_HEAD"]
+    wt_dir = common / "worktrees"
+    if wt_dir.is_dir():
+        candidates.extend(p / "FETCH_HEAD" for p in wt_dir.iterdir())
+    times = []
+    for c in candidates:
+        try:
+            times.append(c.stat().st_mtime)
+        except OSError:
+            continue
+    return max(times) if times else None
+
+
+def _plural(n, word):
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def sync_status(root, now=None, tz=None):
+    """Lines for the digest's Sync section, or None when root has no main tracking origin/main."""
+    tz = tz or _sync_tz()
+    now = now or dt.datetime.now(tz)
+    today = now.astimezone(tz).date()
+    common = _git_common_dir(root)
+    if common is None:
+        return None
+    if _run_git(root, ["rev-parse", "-q", "--verify", "refs/heads/main"], check=False).returncode != 0:
+        return None
+    if _run_git(root, ["rev-parse", "-q", "--verify", "refs/remotes/origin/main"], check=False).returncode != 0:
+        return None
+
+    def _count(rng):
+        res = _run_git(root, ["rev-list", "--count", rng], check=False)
+        try:
+            return int(res.stdout.strip()) if res.returncode == 0 else 0
+        except ValueError:
+            return 0
+
+    behind = _count("refs/heads/main..refs/remotes/origin/main")
+    ahead = _count("refs/remotes/origin/main..refs/heads/main")
+    if behind and ahead:
+        main_line = f"• Main: {behind} behind and {ahead} ahead of GitHub; needs a manual look"
+    elif behind:
+        main_line = f"• Main: {_plural(behind, 'update')} behind GitHub"
+        head = _run_git(root, ["rev-parse", "--abbrev-ref", "HEAD"], check=False).stdout.strip()
+        dirty = _run_git(root, ["status", "--porcelain", "--untracked-files=no"], check=False).stdout.strip()
+        if head == "main" and dirty:
+            main_line += "; local changes are blocking the pull"
+    elif ahead:
+        main_line = f"• Main: {_plural(ahead, 'commit')} not pushed to GitHub yet"
+    else:
+        info = _run_git(root, ["log", "-1", "--format=%h %s", "refs/heads/main"], check=False).stdout.strip()
+        main_line = f"• Main: up to date with GitHub ({_short_next(info, limit=60)})" if info else "• Main: up to date with GitHub"
+
+    fetched = _last_fetch_time(common)
+    if fetched is None:
+        main_line += "; never checked GitHub"
+    elif now.timestamp() - fetched > SYNC_STALE_FETCH_SECONDS:
+        when = dt.datetime.fromtimestamp(fetched, tz)
+        stamp = when.strftime("%H:%M") if when.date() == today else when.strftime("%Y-%m-%d %H:%M")
+        main_line += f"; last checked GitHub at {stamp}"
+
+    def _is_today(ts):
+        return dt.datetime.fromtimestamp(ts, tz).date() == today
+
+    pulls = [
+        ts for old, new, ts, msg in _read_reflog(common / "logs" / "refs" / "heads" / "main")
+        if old != new and SYNC_PULL_RE.match(msg) and _is_today(ts)
+    ]
+    if pulls:
+        last = dt.datetime.fromtimestamp(max(pulls), tz).strftime("%H:%M")
+        pull_line = f"• Pulled today: {_plural(len(pulls), 'time')}, last at {last}"
+    else:
+        pull_line = "• Pulled today: none yet"
+
+    pushed = {}
+    remotes = common / "logs" / "refs" / "remotes" / "origin"
+    if remotes.is_dir():
+        for f in remotes.rglob("*"):
+            if not f.is_file():
+                continue
+            branch = f.relative_to(remotes).as_posix()
+            for _old, _new, ts, msg in _read_reflog(f):
+                if msg.startswith("update by push") and _is_today(ts):
+                    pushed[branch] = max(ts, pushed.get(branch, 0))
+    lines = [main_line, pull_line]
+    if pushed:
+        names = [b for b, _ in sorted(pushed.items(), key=lambda kv: kv[1], reverse=True)]
+        shown = ", ".join(names[:SYNC_MAX_BRANCHES])
+        extra = len(names) - SYNC_MAX_BRANCHES
+        lines.append(f"• Pushed today: {shown}" + (f" (+{extra} more)" if extra > 0 else ""))
+    return lines
+
+
 def cmd_digest(root, mode="morning", today=None, include_external=True):
     today_iso = today_str(today)
     local_repos = discover_local_repos(
@@ -790,6 +928,10 @@ def cmd_digest(root, mode="morning", today=None, include_external=True):
     active_tasks = [t for s in repo_states for t in s["active"]]
     backlog_counts = [(s["name"], len(s["open_backlog"])) for s in repo_states if s["open_backlog"]]
     notice = unpushed_notice(root, repos=local_repos)
+    try:
+        sync_lines = sync_status(root)
+    except OSError:
+        sync_lines = None
 
     header = "Morning To-Do Digest" if mode == "morning" else "Evening To-Do Wrap-Up"
     out = [f"*{header} ({today_iso})*", ""]
@@ -807,6 +949,7 @@ def cmd_digest(root, mode="morning", today=None, include_external=True):
         bot_items=bot_items,
         github_items=github_items,
         notice=notice,
+        sync_lines=sync_lines,
     )
     return text, bool(auto_done)
 
@@ -828,6 +971,7 @@ def _format_digest(
     bot_items=None,
     github_items=None,
     notice=None,
+    sync_lines=None,
 ):
     due_today = [i for i in open_todos if i["due"] and i["due"] <= today_iso]
     later = [i for i in open_todos if not i["due"] or i["due"] > today_iso]
@@ -916,6 +1060,11 @@ def _format_digest(
 
     if notice:
         out.append(f"⚠️ *Heads-up:* {notice}")
+
+    if sync_lines:
+        out.append("")
+        out.append("🔄 *Sync*")
+        out.extend(sync_lines)
 
     out.extend(["", "Reply naturally: \"add ...\", \"finished ...\", \"done #1\", or \"remove #1\"."])
     return "\n".join(out)
