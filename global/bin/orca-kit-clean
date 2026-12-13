@@ -23,6 +23,8 @@ pop @l while @l && $l[-1] =~ /^\s*$/;
 my $marker = 'missing';
 if (@l && $l[-1] =~ /^\s*===END===\s*$/) { pop @l; $marker = 'ok'; pop @l while @l && $l[-1] =~ /^\s*$/; }
 elsif (@l && $l[-1] =~ /^\s*===FAILED===\s*$/) { pop @l; $marker = 'failed'; pop @l while @l && $l[-1] =~ /^\s*$/; }
+# Codex Luna glues the marker onto its last sentence ("...accordingly. ===END==="); a cut-off answer never reaches it.
+elsif (@l && $l[-1] =~ s/\s*===END===\s*$//) { $marker = 'ok'; }
 else {
   # A short note after the marker (e.g. a "Skipped: ..." footer from a plugin or skill) still means the answer
   # finished; a cut-off answer never reaches the marker. Keep the note, drop the marker line (PIPE-063).
