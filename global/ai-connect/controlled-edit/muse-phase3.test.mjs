@@ -319,7 +319,21 @@ test('delegate muse-app --edit: controlled code writing, bug fixing, approval di
 alias_name="$1"
 out_file="$2"
 if [ "$alias_name" = "muse-app" ]; then
-  if [ "\${STUB_MODE:-bugfix}" = "write" ]; then
+  if [ "\${STUB_MODE:-bugfix}" = "newfile" ]; then
+    cat > "$out_file" <<'EOF'
+<<<EDIT_PATCH>>>
+FILE: src/sub/subtract.mjs
+<<<SEARCH>>>
+
+===REPLACE===
+export function subtract(a, b) {
+  return a - b;
+}
+<<<END_BLOCK>>>
+<<<END_PATCH>>>
+===END===
+EOF
+  elif [ "\${STUB_MODE:-bugfix}" = "write" ]; then
     cat > "$out_file" <<'EOF'
 <<<EDIT_PATCH>>>
 FILE: src/math.mjs
@@ -441,7 +455,7 @@ fi
     assert.match(writeRes.stdout, new RegExp(`Approval required for SHA-256 ${writeSha}`));
     const writeProposal = JSON.parse(writeRaw);
     assert.equal(writeProposal.editor, 'muse-app');
-    assert.equal(writeProposal.reviewer, 'claude');
+    assert.equal(writeProposal.reviewer, 'codex');
     assert.match(JSON.stringify(writeProposal.diff), /export function subtract/);
 
     // 2) Controlled bug fixing proposal
@@ -489,6 +503,41 @@ fi
     );
     assert.notEqual(badApprove.code, 0);
     assert.match(badApprove.stderr, /Approval does not match the proposal digest/i);
+
+    // New files (GEM-EDIT-AUTO-001): an untracked path in --edit-files is created by an empty SEARCH block
+    const newProposalPath = path.join(outDir, 'new-proposal.json');
+    const newRes = await runCmd(
+      delegateBin,
+      ['muse-app', 'Add a subtract module', '--edit', '--edit-files', 'src/sub/subtract.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', newProposalPath],
+      { cwd: worktreeDir, env: { ...baseEnv, STUB_MODE: 'newfile' } },
+    );
+    assert.equal(newRes.code, 0, `new-file proposal failed: ${newRes.stderr}\n${newRes.stdout}`);
+    const newProposal = JSON.parse(await fs.readFile(newProposalPath, 'utf8'));
+    assert.deepEqual(newProposal.newFiles, ['src/sub/subtract.mjs']);
+    assert.equal(newProposal.diff[0].created, true);
+    await assert.rejects(fs.lstat(path.join(worktreeDir, 'src/sub')), { code: 'ENOENT' });
+
+    // --edit-auto refuses a caller-supplied approval, then approves its own proposal (GEM-EDIT-AUTO-001)
+    const autoWithApproval = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+        '--edit-patch', bugfixProposalPath, '--edit-approve', bugfixSha, '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'auto-bad.txt')],
+      { cwd: worktreeDir, env: baseEnv },
+    );
+    assert.notEqual(autoWithApproval.code, 0);
+    assert.match(autoWithApproval.stderr, /--edit-auto makes and applies its own proposal/);
+
+    const autoOut = path.join(outDir, 'auto-applied.txt');
+    const autoRes = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', autoOut],
+      { cwd: worktreeDir, env: { ...baseEnv, STUB_MODE: 'bugfix' } },
+    );
+    const autoRaw = await fs.readFile(`${autoOut}.proposal.json`, 'utf8');
+    const autoSha = createHash('sha256').update(autoRaw).digest('hex');
+    assert.match(autoRes.stdout, new RegExp(`Auto-approving ${autoSha}`), `${autoRes.stderr}\n${autoRes.stdout}`);
   } finally {
     await fs.rm(baseDir, { recursive: true, force: true });
   }

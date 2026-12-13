@@ -15,20 +15,26 @@ Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](
    `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`).
 2. Inspect the proposal and its exact before/after content. After the user approves the proposal
    and base commit, repeat the call with a new external `--out` and add `--edit-patch <proposal.json>
-   --edit-approve <approved SHA-256>`. An orchestrator must wait for the user's approval.
+   --edit-approve <approved SHA-256>`. Or add `--edit-auto` to the first call (Ivan, 2026-12-13): the
+   pipeline approves its own proposal (kept at `<out>.proposal.json`) and applies it in the same call,
+   with steps 3 and 4 still gating the write. Without `--edit-auto`, an orchestrator waits for approval.
 3. The approved patch is tested in a disposable snapshot with network isolation and a clean
    environment. The only test runner in this release is Node's built-in runner. Linux needs
    Bubblewrap with unprivileged user namespaces. macOS needs `sandbox-exec`. The step fails
    if the sandbox or tests fail.
 4. An independent `delegate --review-of <editor>` call must pass before writes to the real
-   checkout. The operator can pin `CONSUMER_EDIT_REVIEWER` to `claude` (default), `codex`, or
+   checkout. The default reviewer is `codex` on the luna model (`M_STEP_CODEX` overrides it); the
+   operator can pin `CONSUMER_EDIT_REVIEWER` to `claude`, `codex`, or
    `agy-sonnet` when it is routed to verified Claude Sonnet. Muse cannot serve as a formal G6
    reviewer (`--review-of` / `critique` / `CONSUMER_EDIT_REVIEWER`) until its model identity is
    verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>` for
    non-blocking advisory code review. This review runs with no fallback. A new proposal requires
    a new approval after any rejection or base change.
 
-This path supports existing UTF-8 files in clean linked worktrees. It rejects symlinks and
+This path supports UTF-8 text files in clean linked worktrees. A path in `--edit-files` that isn't
+tracked is a new file: it must not exist yet, its parent folders must be plain folders inside the
+worktree, and the worker creates it with one empty `<<<SEARCH>>>` block (missing folders are made
+and removed again on rollback). It rejects symlinks and
 submodules, explicit capabilities and fallbacks, and critical work. The proposal and result
 must remain outside the checkout. Apply output is a summary and the working tree stays
 uncommitted for normal review. The pipeline applies its existing operator data restrictions.
