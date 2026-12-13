@@ -34,3 +34,10 @@
 - Important repo work (Critical 3) runs on agy, then claude (Ivan: "use agy or claude whenever need to read repo, but only if it's important"); star keeps Agy opus > Claude opus.
 - Writing code with known files: muse-app first, gem-app backup (PR 132), then the edit tier. Whiteboard app starts with gem-app.
 - Tests: Stage 2 205/205; orca-after-pull pass.
+
+## 2026-12-13 09:15 UTC: hand controlled edits back to PR 132
+- CI on e1c34fd failed: muse-phase3 expected reviewer `claude`, PR 129 still had an older `--edit-auto` with Codex (luna) as the edit reviewer. Ivan: luna is not a reviewer.
+- Removed PR 129's own `--edit-auto` and Codex reviewer; delegate's controlled-edit block is main's again. PR 132 owns `--edit-auto`, Muse > Gem app editor backup and the agy-sonnet reviewer. Merge PR 132 first: SKILL.md's step-tier rule names `--edit-auto`.
+- Removed the leftover `gather` tier from delegate's usage and tier check.
+- Ivan: Muse is not a Gemini model, so Gem app hydrogen may review Muse's code. Muse's family stays unverified in code (no formal G6 review by Muse).
+- Tests: Stage 2 205/205; muse-phase3 passes (local bwrap sandbox test can't run here, needs bwrap).

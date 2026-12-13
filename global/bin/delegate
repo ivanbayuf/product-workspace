@@ -39,7 +39,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier product|ux|ui|dev|review|gather|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier product|ux|ui|dev|review|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -54,7 +54,7 @@ exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bin
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
 tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
-  case "$tier" in product|ux|ui|dev|review|gather|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, gather, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
+  case "$tier" in product|ux|ui|dev|review|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
 else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
 if [ -z "$tier" ]; then
   profile_allows_alias "$a" || die "$a is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"
@@ -65,7 +65,7 @@ instr="$1"; shift || usage
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
 review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; want_summary=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
-edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; edit_auto=0; controlled_edit=0
+edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -79,7 +79,6 @@ while [ $# -gt 0 ]; do
     --edit-test) [ $# -ge 2 ] || usage; edit_test="$2"; shift 2 ;;
     --edit-patch) [ $# -ge 2 ] || usage; edit_patch="$2"; shift 2 ;;
     --edit-approve) [ $# -ge 2 ] || usage; edit_approval="$2"; shift 2 ;;
-    --edit-auto) edit_auto=1; shift ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
     --notion)    notion=1; shift ;;
@@ -123,7 +122,7 @@ if [ -n "$tier" ]; then
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
-if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ]; then
+if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
   # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. Every proposal still needs Ivan's approval before it applies.
   ce_default=0; [ "$a" = gem-app ] && ce_default=1
@@ -149,16 +148,12 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
   [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
     die "Controlled edits require --task, --edit-files and --edit-test"
-  # --edit-auto (WORKER-SPLIT-001, Ivan 2026-12-13): the pipeline approves its own proposal and applies it in the
-  # same call. The base-commit check, sandboxed tests and the independent review still gate every write.
-  [ "$edit_auto" = 1 ] && [ -n "$edit_patch$edit_approval" ] &&
-    die "--edit-auto makes and applies its own proposal; leave out --edit-patch and --edit-approve"
   if [ -n "$edit_patch$edit_approval" ]; then
     [ -n "$edit_patch" ] && [[ "$edit_approval" =~ ^[0-9a-f]{64}$ ]] ||
       die "Applying requires --edit-patch and the user-approved --edit-approve digest"
     case "$edit_patch" in /*) ;; *) edit_patch="$(pwd -P)/$edit_patch" ;; esac
   fi
-  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-codex}"
+  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-claude}"
   case "$controlled_reviewer" in
     codex|claude) ;;
     agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
@@ -720,24 +715,9 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  # Codex reviews Gemini's patch on the luna model (Ivan's large Codex Plus pool) unless M_CODEX is pinned.
-  [ "$controlled_reviewer" = codex ] && export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}"
-  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
-    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
-  if [ "$edit_auto" = 1 ]; then
-    proposal="$outabs.proposal.json"
-    pout="$(cedit "$proposal" "" "")"; status=$?
-    printf '%s\n' "$pout"
-    digest="$(printf '%s\n' "$pout" | sed -n 's/^Approval required for SHA-256 \([0-9a-f]\{64\}\)\.$/\1/p' | tail -1)"
-    if [ "$status" -eq 0 ] && [ -n "$digest" ]; then
-      echo "Auto-approving $digest (--edit-auto); tests and review still gate the write."
-      cedit "$outabs" "$proposal" "$digest"; status=$?
-    elif [ "$status" -eq 0 ]; then
-      echo "✗ --edit-auto: no proposal digest" >&2; status=1
-    fi
-  else
-    cedit "$outabs" "$edit_patch" "$edit_approval"; status=$?
-  fi
+  CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$outabs" \
+    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$edit_patch" "$edit_approval"
+  status=$?
   rm -f "$prompt_input"
   exit "$status"
 fi
