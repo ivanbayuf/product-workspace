@@ -75,7 +75,7 @@ const MODEL_ALIASES = { 'luna-x-gem': 'gemini-hydrogen' };
 
 // Luna x gem: Luna (the fallback chain) gets one extra tool; the bridge answers it with gem-app and never shows it to the client.
 const THINK_TOOL_NAME = 'gem_think';
-const THINK_MODEL = 'gemini-neon';
+const THINK_MODEL = 'gemini-hydrogen'; // gem-app model, not the luna-x-gem route (askFn calls gemini-app directly)
 const MAX_THINK_CALLS = 2; // real gem-app calls per client turn
 const THINK_END = 'GEMINI_ANSWER_END';
 const THINK_RESERVE_MS = 30_000; // left for Luna's last round after a gem-app call

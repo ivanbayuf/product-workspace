@@ -456,7 +456,7 @@ test('Luna gets a hidden gem_think tool that the bridge answers with gem-app', a
       assert.equal(res.status, 200);
       assert.match(text, /final/);
       assert.doesNotMatch(text, /gem_think/);
-      assert.deepEqual(asks.map((a) => [a.model, a.stream, a.prompt.startsWith('plan this\n\n'), /GEMINI_ANSWER_END/.test(a.prompt)]), [['gemini-neon', true, true, true]]);
+      assert.deepEqual(asks.map((a) => [a.model, a.stream, a.prompt.startsWith('plan this\n\n'), /GEMINI_ANSWER_END/.test(a.prompt)]), [['gemini-hydrogen', true, true, true]]);
       assert.ok(seen[1].timeoutMs <= seen[0].timeoutMs && seen[0].timeoutMs <= 180000);
       assert.deepEqual(seen[0].tools.map((t) => t.function.name), ['bash', 'gem_think']);
       const tail = seen[1].messages.slice(-2);
