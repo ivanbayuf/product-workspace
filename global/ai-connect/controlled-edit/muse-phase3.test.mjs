@@ -617,7 +617,7 @@ fi
   }
 });
 
-test('delegate muse-app: quota errors, token revocation, and authorization failures stop delegation without retry or fallback', async () => {
+test('delegate muse-app: a failed Muse call is never retried and the step moves to the next model; account problems block Muse', async () => {
   const { baseDir, worktreeDir, kitHome, outDir } = await setupLinkedWorktree('muse-stop-');
   try {
     const callLog = path.join(baseDir, 'calls.log');
@@ -663,8 +663,11 @@ esac
       MUSE_NO_THIRD_PARTY_DATA: '1',
     };
 
+    const blocksFile = path.join(kitHome, 'model-blocks.env');
+    const blocked = { quota: true, revoked: true, auth: false, unknown_gateway: false, unknown_transport: false };
     for (const mode of ['quota', 'revoked', 'auth', 'unknown_gateway', 'unknown_transport']) {
       await fs.rm(callLog, { force: true });
+      await fs.rm(blocksFile, { force: true });
       const res = await runCmd(
         delegateBin,
         [
@@ -677,10 +680,15 @@ esac
         ],
         { cwd: worktreeDir, env: { ...baseEnv, STUB_FAIL_MODE: mode } },
       );
+      // The stub fails every model, so the step still ends in failure, but only after the next model was tried.
       assert.notEqual(res.code, 0, `expected failure for ${mode}`);
-      assert.match(res.stdout + res.stderr, /without retry or fallback/i);
+      assert.match(res.stdout + res.stderr, /no retry/i);
       const calls = (await fs.readFile(callLog, 'utf8')).trim().split('\n').filter(Boolean);
-      assert.deepEqual(calls, ['muse-app'], `expected single muse-app attempt with zero retry/fallback for ${mode}, got ${calls.join(',')}`);
+      assert.equal(calls[0], 'muse-app', `Muse goes first for ${mode}, got ${calls.join(',')}`);
+      assert.equal(calls.filter((c) => c === 'muse-app').length, 1, `Muse is never retried for ${mode}, got ${calls.join(',')}`);
+      assert.ok(calls.includes('claude'), `the step moves to the next model for ${mode}, got ${calls.join(',')}`);
+      const blocks = await fs.readFile(blocksFile, 'utf8').catch(() => '');
+      assert.equal(/^muse-app=/m.test(blocks), blocked[mode], `Muse blocked after ${mode}: expected ${blocked[mode]}`);
     }
   } finally {
     await fs.rm(baseDir, { recursive: true, force: true });

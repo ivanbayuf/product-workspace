@@ -57,6 +57,8 @@ case "$mode" in
   pass)    printf '## Issues\nNone.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out" ;;
   quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+  setup:*) printf '%s\n' "${mode#setup:}" >&2; exit 78 ;;
+  list:*)  printf '%b\n' "${mode#list:}" > "$out" ;;
   *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
 esac
 EOS
@@ -459,8 +461,29 @@ ck "release by the holder frees it" "free" "$(lk "$K9" 'kit_lock_take muse-app; 
 d9a="$(new_case 9a)"; mkdir -p "$d9a/kit/locks"; hold_start; ln -s "$HOLD" "$d9a/kit/locks/muse-app.lock"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=1; run_d "$d9a" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9b.md --task C9A ); st=$?
 hold_stop
-ck "direct delegate muse-app with the lock busy: no Muse call, fails closed (Muse never falls back)" "1|" "$st|$(calls_of "$d9a")"
+ck "direct delegate muse-app with the lock busy: no Muse call, the step moves to the next model" "0|codex" "$st|$(calls_of "$d9a")"
 ck_has "busy Muse is named" "muse-app busy (one Muse call at a time)" "$(cat "$d9a/stdout")"
+# A failed Muse call is never retried: the step moves to the next model (Muse > Gem app > luna).
+m_env() { export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=1; }
+d9m="$(new_case 9m)"; plan "$d9m" "temp:502 Bad Gateway from muse gateway" muse-app
+( m_env; run_d "$d9m" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9m.md --task C9M ); st=$?
+ck "Muse fails: one Muse call, no retry, the next model finishes the step" "0|muse-app codex" "$st|$(calls_of "$d9m")"
+ck "a passing Muse failure blocks nothing" "no" "$(grep -q '^muse-app=' "$d9m/kit/model-blocks.env" 2>/dev/null && echo yes || echo no)"
+d9n="$(new_case 9n)"; plan "$d9n" "$Q429" muse-app
+( m_env; run_d "$d9n" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9n.md --task C9N ); st=$?
+ck "Muse quota: one Muse call, the next model finishes the step" "0|muse-app codex" "$st|$(calls_of "$d9n")"
+ck "Muse quota blocks Muse until the reset" "yes" "$(grep -q '^muse-app=' "$d9n/kit/model-blocks.env" 2>/dev/null && echo yes || echo no)"
+: > "$d9n/calls"
+( m_env; run_d "$d9n" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9n2.md --task C9N2 ); st=$?
+ck "while blocked, Muse is skipped and not called" "0|codex" "$st|$(calls_of "$d9n")"
+d9o="$(new_case 9o)"; plan "$d9o" "setup:Muse live access requires the configured credential owner" muse-app
+( m_env; run_d "$d9o" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9o.md --task C9O ); st=$?
+ck "Muse setup problem: the next model finishes, Muse is not blocked" "0|muse-app codex|no" \
+  "$st|$(calls_of "$d9o")|$(grep -q '^muse-app=' "$d9o/kit/model-blocks.env" 2>/dev/null && echo yes || echo no)"
+ck_has "a setup problem is named for Ivan" "muse-app is not set up on this machine" "$(cat "$d9o/stderr")"
+d9p="$(new_case 9p)"; plan "$d9p" "temp:502 Bad Gateway from muse gateway" muse-app
+( m_env; run_d "$d9p" muse-app "summarise" --in docs/ux/m.md --out out/c9p.md --task C9P ); st=$?
+ck "Muse as the only model: one call, then the step stops" "1|muse-app" "$st|$(calls_of "$d9p")"
 # Two at once (MUSE_MAX_CONCURRENT=2): slot 1 held -> Muse runs in slot 2 and frees it; both held -> named as busy.
 d9b="$(new_case 9b)"; mkdir -p "$d9b/kit/locks"; hold_start; ln -s "$HOLD" "$d9b/kit/locks/muse-app.lock"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=2; run_d "$d9b" muse-app "summarise" --in docs/ux/m.md --out out/c9b2.md --task C9B ); st=$?
@@ -655,7 +678,7 @@ for r in mine sold plain; do mkdir -p "$MP/$r" && ( cd "$MP/$r" && git init -q )
 mp_probe() { # <repo dir> [VAR=value ...]: prints the three Muse settings after muse_personal_optin
   r="$1"; shift
   ( cd "$r" && env -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA -u MUSE_SENSITIVE_DATA \
-      MUSE_PERSONAL_REPOS="mine-app other" "$@" bash -c '. "$1"; [ -n "${MUSE_PERSONAL_REPOS_T+x}" ] && MUSE_PERSONAL_REPOS="$MUSE_PERSONAL_REPOS_T"; muse_personal_optin; printf "%s|%s|%s" "${MUSE_APP_ENABLED:-}" "${MUSE_USAGE_SCOPE:-}" "${MUSE_NO_THIRD_PARTY_DATA:-}"' _ "$LIB" )
+      MUSE_PERSONAL_REPOS="mine-app other" "$@" bash -c '. "$1"; [ -n "${MUSE_PERSONAL_REPOS_T+x}" ] && MUSE_PERSONAL_REPOS="$MUSE_PERSONAL_REPOS_T"; MUSE_NOT_PERSONAL="${MUSE_NOT_PERSONAL_T:-}"; muse_personal_optin; printf "%s|%s|%s" "${MUSE_APP_ENABLED:-}" "${MUSE_USAGE_SCOPE:-}" "${MUSE_NO_THIRD_PARTY_DATA:-}"' _ "$LIB" )
 }
 ck "personal repo (ssh origin) opts Muse in" "1|personal|1" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other")"
 ck "repo not on the list stays opted out" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="mine-app other")"
@@ -664,10 +687,53 @@ ck "explicit MUSE_APP_ENABLED=0 wins in a personal repo" "0||" "$(mp_probe "$MP/
 ck "MUSE_SENSITIVE_DATA=1 blocks the automatic opt-in" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine-app other" MUSE_SENSITIVE_DATA=1)"
 ck "empty list opts nothing in" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="")"
 ck "a name that only contains a listed name does not match" "||" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="mine")"
-ck "the shipped list names only Ivan's personal projects" \
-  "portfolio-rebuild dad-joke-battle meeting-transcriber heartbreak-recovery" \
+ck "\"*\" opts every repo with an origin in" "1|personal|1" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="*")"
+ck "\"*\" still leaves a repo with no origin out" "||" "$(mp_probe "$MP/plain" MUSE_PERSONAL_REPOS_T="*")"
+ck "MUSE_NOT_PERSONAL keeps a matching repo out under \"*\"" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="*" MUSE_NOT_PERSONAL_T="*sold*")"
+ck "MUSE_NOT_PERSONAL leaves other repos in" "1|personal|1" "$(mp_probe "$MP/mine" MUSE_PERSONAL_REPOS_T="*" MUSE_NOT_PERSONAL_T="*sold*")"
+touch "$MP/sold/zzz-file"
+ck "a pattern in MUSE_NOT_PERSONAL is not expanded to file names" "||" "$(mp_probe "$MP/sold" MUSE_PERSONAL_REPOS_T="*" MUSE_NOT_PERSONAL_T="*")"
+ck "the shipped list covers every repo" "*" \
   "$(sed -n 's/^MUSE_PERSONAL_REPOS="\(.*\)"$/\1/p' "$WT/global/config/models.env")"
+ck "the shipped off list keeps the whiteboard practice app out" "*whiteboard*" \
+  "$(sed -n 's/^MUSE_NOT_PERSONAL="\(.*\)"$/\1/p' "$WT/global/config/models.env")"
 rm -rf "$MP"
+
+# ---------------------------------------------------------------------------
+say ""
+say "14. Step tiers (product/ux/ui/dev/review)"
+# ---------------------------------------------------------------------------
+mkdir -p "$SB/repo/docs/st"; printf 'step context\n' > "$SB/repo/docs/st/ctx.md"
+d14a="$(new_case 14a)"
+( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
+ck "ux with no files reads the repo itself" "0" "$st"
+ck "with no files, luna (codex) reads the repo, with no gather step" "codex" "$(calls_of "$d14a")"
+ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
+d14b="$(new_case 14b)"
+( export GEM_APP_OFF=0; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
+ck "product with no files drops gem-app instead of failing" "0" "$st"
+ck "product falls to luna (codex) when gem-app has nothing to read" "codex" "$(calls_of "$d14b")"
+d14c="$(new_case 14c)"
+( export GEM_APP_OFF=1
+  run_d "$d14c" --tier review "review the change" --in docs/st/ctx.md --out out/c14c.md --task S14C ); st=$?
+ck "review with files and Gem app off" "0" "$st"
+ck "review goes to Agy sonnet, never luna" "agy-sonnet" "$(calls_of "$d14c")"
+d14d="$(new_case 14d)"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
+  run_d "$d14d" --tier review "review the change" --review-of agy --in docs/st/ctx.md --out out/c14d.md --task S14D ); st=$?
+ck "a formal --review-of never goes to Muse" "agy-sonnet" "$(calls_of "$d14d" | cut -d' ' -f1)"
+d14e="$(new_case 14e)"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
+  run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?
+ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "codex" "$(calls_of "$d14e")"
+d14g="$(new_case 14g)"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1
+  run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G ); st=$?
+ck "dev planning starts with Muse" "muse-app" "$(calls_of "$d14g")"
+d14h="$(new_case 14h)"
+run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H; st=$?
+ck "dev edit runs on luna (codex)" "codex" "$(calls_of "$d14h")"
+rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------
 say ""

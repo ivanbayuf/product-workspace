@@ -39,7 +39,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier product|ux|ui|dev|review|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -54,7 +54,7 @@ exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bin
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
 tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
-  case "$tier" in cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
+  case "$tier" in product|ux|ui|dev|review|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
 else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
 if [ -z "$tier" ]; then
   profile_allows_alias "$a" || die "$a is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"
@@ -112,6 +112,12 @@ if [ -n "$tier" ]; then
     cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
   esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
+  # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split as the luna-x-gem orchestrator. Codex runs on the
+  # luna model (Ivan's large Codex Plus pool; M_STEP_CODEX overrides) for steps that read the repo or edit, gem-app
+  # takes steps with files attached, and no extra pool is added, so Claude stays out and Agy is only the backup.
+  case "$tier" in product|ux|ui|dev|review)
+    export ORCA_RESOLVE_EXTEND=0 M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
+  esac
   # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
   # one qualified model per uncovered shared quota pool (cross-provider failover), from models.env metadata.
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
@@ -187,6 +193,25 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
     profile_allows_alias "$controlled_editor_backup" || controlled_editor_backup=""
   fi
   controlled_edit=1
+fi
+# On a step tier Muse is one choice in the chain, not the caller's pick: when this step can't use it (not opted in,
+# a G6 review, sensitive data, ★, web, MCP tools, no input files), leave it out with a note instead of failing.
+if [ -n "$tier" ]; then
+  case " $a $fbl " in *" muse-app "*)
+    mt_why=""
+    [ -z "$review_of" ] || mt_why="formal review (Muse's model family is unverified)"
+    [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || mt_why="MUSE_SENSITIVE_DATA=1"
+    { [ "$mode" = read ] && [ "$star$notion$figma$web" = 0000 ]; } || mt_why="${mt_why:-edit, ★, web or MCP step}"
+    [ -n "$ins" ] || mt_why="${mt_why:-no --in files}"
+    { [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ]; } ||
+      mt_why="${mt_why:-this repo is not on the Muse personal list}"
+    if [ -n "$mt_why" ]; then
+      mt_keep=""; for mt_m in $a $fbl; do [ "$mt_m" = muse-app ] || mt_keep="$mt_keep $mt_m"; done
+      set -- $mt_keep; [ $# -gt 0 ] || die "muse-app cannot run this step ($mt_why) and the $tier chain has no other model"
+      a="$1"; shift; fbl="$*"; set --
+      echo "note: muse-app left out ($mt_why)"
+    fi ;;
+  esac
 fi
 case " $a $fbl " in
   *" muse-app "*)
@@ -329,7 +354,10 @@ if [ "$gem_ok" -eq 1 ]; then
   esac
 else
   case " $a $fbl " in *" gem-app "*|*" gem-app-hydrogen "*)
-    { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && die "$a cannot run this step ($gem_why)"
+    if [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; then
+      { [ -n "$tier" ] && [ -n "$fbl" ]; } || die "$a cannot run this step ($gem_why)"
+      set -- $fbl; a="$1"; shift; fbl="$*"
+    fi
     fbl="$(echo " $fbl " | sed 's/ gem-app / /g;s/ gem-app-hydrogen / /g')"; fbl="$(echo $fbl)"
     echo "note: gem-app left out ($gem_why)" ;;
   esac
@@ -413,7 +441,13 @@ fi
 case " $a $fbl " in
   *" muse-app "*)
     if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
-      die "Muse requires inlined inputs"
+      if [ -n "$tier" ] && [ -n "$(echo " $a $fbl " | sed 's/ muse-app / /g')" ] && [ "$(echo $a $fbl)" != muse-app ]; then
+        mi_keep=""; for mi_m in $a $fbl; do [ "$mi_m" = muse-app ] || mi_keep="$mi_keep $mi_m"; done
+        set -- $mi_keep; a="$1"; shift; fbl="$*"; set --
+        echo "note: muse-app left out (inputs too big to inline)"
+      else
+        die "Muse requires inlined inputs"
+      fi
     fi
     ;;
 esac
@@ -1159,15 +1193,51 @@ while [ "$i" -lt "${#models[@]}" ]; do
       park_die "$m" "$A_FAIL"
     fi
 
-    # Muse failures (quota, revocation, authorization, policy, or unknown provider/gateway errors)
-    # must fail closed immediately without automatic retry or fallback.
+    # Muse failures are never retried (one call per step protects Ivan's Muse account).
+    # Account problems (quota, revocation, authorization, policy) also block Muse: until the
+    # quota resets, or 7 days for the rest. A setup problem on this machine (exit 78) or a usage
+    # policy refusal of one request blocks nothing. Either way the step moves to the next model in the list (Gem app, then luna on
+    # step tiers); Muse stops the step only when it is the last model left.
     if [ "$m" = muse-app ]; then
-      dispose_failed
-      if [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] || [ "$A_ST" -eq 78 ] ||
+      next="${models[$((i + 1))]:-}"
+      if [ "$A_ST" -eq 78 ]; then
+        # Setup problem on this machine (gateway route, lock helper, config): not the account,
+        # so no block; it works again as soon as the setup is fixed.
+        echo "⚠ muse-app is not set up on this machine; using the next model. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'muse|error' | cut -c1-200)" >&2
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse setup problem on this machine (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse setup problem, no retry: $A_FAIL"
+      elif printf '%s' "$A_ERR" | grep -q 'USAGE_POLICY_REJECTED'; then
+        # Muse refused this one request (not personal, or sensitive data): not the account, so no block.
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse refused this step under its usage policy (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse refused this step under its usage policy, no retry: $A_FAIL"
+      elif [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] ||
          printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|USAGE_POLICY_REJECTED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; then
-        park_die "$m" "Muse authorization, revocation, quota, or policy failure (stopped without retry or fallback): $A_FAIL"
+        if [ "$A_CLASS" = quota ]; then
+          mb_until="$(quota_block_reset "$A_ERR")"
+        else
+          mb_until=$(( $(now_epoch) + 7 * 86400 ))
+          echo "⚠ muse-app account problem; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|denied|revok|quota|auth|policy' | cut -c1-200)" >&2
+        fi
+        block_set muse-app "$mb_until" "${next:-none}"
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse authorization, revocation, quota, or policy failure (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse account problem, blocked until $(iso_utc "$mb_until"), no retry [security/stop-or-skip-no-retry]: $A_FAIL"
+      else
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse provider or gateway failure (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse failed, no retry: $A_FAIL"
       fi
-      park_die "$m" "Muse provider or gateway failure (failed closed without retry or fallback): $A_FAIL"
+      A_CLASS=skip
     fi
 
     # gem-app warning signs (sign-in, terms, unusual activity): stop using it for 7 days and say so loudly.
