@@ -41,3 +41,7 @@
 - Removed the leftover `gather` tier from delegate's usage and tier check.
 - Ivan: Muse is not a Gemini model, so Gem app hydrogen may review Muse's code. Muse's family stays unverified in code (no formal G6 review by Muse).
 - Tests: Stage 2 205/205; muse-phase3 passes (local bwrap sandbox test can't run here, needs bwrap).
+
+## 2026-12-13 18:40 · Dev · claude-code · Muse fallback
+- Ivan's "yes do it": a failed Muse call now moves the step to the next model (Muse > Gem app > luna), never retrying Muse. Account problems block Muse (quota until reset, others 7 days); setup problems (exit 78) block nothing. Muse alone still stops. War Room unchanged.
+- Tests: Stage 2 216/216, Stage 1 90/90, War Room 31/31, pytest 91. test-delegate-fallback has 1 failure (SCP origin slug) that also fails on main.

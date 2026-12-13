@@ -57,6 +57,7 @@ case "$mode" in
   pass)    printf '## Issues\nNone.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out" ;;
   quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+  setup:*) printf '%s\n' "${mode#setup:}" >&2; exit 78 ;;
   list:*)  printf '%b\n' "${mode#list:}" > "$out" ;;
   *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
 esac
@@ -460,8 +461,29 @@ ck "release by the holder frees it" "free" "$(lk "$K9" 'kit_lock_take muse-app; 
 d9a="$(new_case 9a)"; mkdir -p "$d9a/kit/locks"; hold_start; ln -s "$HOLD" "$d9a/kit/locks/muse-app.lock"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=1; run_d "$d9a" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9b.md --task C9A ); st=$?
 hold_stop
-ck "direct delegate muse-app with the lock busy: no Muse call, fails closed (Muse never falls back)" "1|" "$st|$(calls_of "$d9a")"
+ck "direct delegate muse-app with the lock busy: no Muse call, the step moves to the next model" "0|codex" "$st|$(calls_of "$d9a")"
 ck_has "busy Muse is named" "muse-app busy (one Muse call at a time)" "$(cat "$d9a/stdout")"
+# A failed Muse call is never retried: the step moves to the next model (Muse > Gem app > luna).
+m_env() { export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=1; }
+d9m="$(new_case 9m)"; plan "$d9m" "temp:502 Bad Gateway from muse gateway" muse-app
+( m_env; run_d "$d9m" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9m.md --task C9M ); st=$?
+ck "Muse fails: one Muse call, no retry, the next model finishes the step" "0|muse-app codex" "$st|$(calls_of "$d9m")"
+ck "a passing Muse failure blocks nothing" "no" "$(grep -q '^muse-app=' "$d9m/kit/model-blocks.env" 2>/dev/null && echo yes || echo no)"
+d9n="$(new_case 9n)"; plan "$d9n" "$Q429" muse-app
+( m_env; run_d "$d9n" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9n.md --task C9N ); st=$?
+ck "Muse quota: one Muse call, the next model finishes the step" "0|muse-app codex" "$st|$(calls_of "$d9n")"
+ck "Muse quota blocks Muse until the reset" "yes" "$(grep -q '^muse-app=' "$d9n/kit/model-blocks.env" 2>/dev/null && echo yes || echo no)"
+: > "$d9n/calls"
+( m_env; run_d "$d9n" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9n2.md --task C9N2 ); st=$?
+ck "while blocked, Muse is skipped and not called" "0|codex" "$st|$(calls_of "$d9n")"
+d9o="$(new_case 9o)"; plan "$d9o" "setup:Muse live access requires the configured credential owner" muse-app
+( m_env; run_d "$d9o" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9o.md --task C9O ); st=$?
+ck "Muse setup problem: the next model finishes, Muse is not blocked" "0|muse-app codex|no" \
+  "$st|$(calls_of "$d9o")|$(grep -q '^muse-app=' "$d9o/kit/model-blocks.env" 2>/dev/null && echo yes || echo no)"
+ck_has "a setup problem is named for Ivan" "muse-app is not set up on this machine" "$(cat "$d9o/stderr")"
+d9p="$(new_case 9p)"; plan "$d9p" "temp:502 Bad Gateway from muse gateway" muse-app
+( m_env; run_d "$d9p" muse-app "summarise" --in docs/ux/m.md --out out/c9p.md --task C9P ); st=$?
+ck "Muse as the only model: one call, then the step stops" "1|muse-app" "$st|$(calls_of "$d9p")"
 # Two at once (MUSE_MAX_CONCURRENT=2): slot 1 held -> Muse runs in slot 2 and frees it; both held -> named as busy.
 d9b="$(new_case 9b)"; mkdir -p "$d9b/kit/locks"; hold_start; ln -s "$HOLD" "$d9b/kit/locks/muse-app.lock"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=2; run_d "$d9b" muse-app "summarise" --in docs/ux/m.md --out out/c9b2.md --task C9B ); st=$?

@@ -1145,15 +1145,44 @@ while [ "$i" -lt "${#models[@]}" ]; do
       park_die "$m" "$A_FAIL"
     fi
 
-    # Muse failures (quota, revocation, authorization, policy, or unknown provider/gateway errors)
-    # must fail closed immediately without automatic retry or fallback.
+    # Muse failures are never retried (one call per step protects Ivan's Muse account).
+    # Account problems (quota, revocation, authorization, policy) also block Muse: until the
+    # quota resets, or 7 days for the rest. A setup problem on this machine (exit 78) blocks
+    # nothing. Either way the step moves to the next model in the list (Gem app, then luna on
+    # step tiers); Muse stops the step only when it is the last model left.
     if [ "$m" = muse-app ]; then
-      dispose_failed
-      if [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] || [ "$A_ST" -eq 78 ] ||
+      next="${models[$((i + 1))]:-}"
+      if [ "$A_ST" -eq 78 ]; then
+        # Setup problem on this machine (gateway route, lock helper, config): not the account,
+        # so no block; it works again as soon as the setup is fixed.
+        echo "⚠ muse-app is not set up on this machine; using the next model. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'muse|error' | cut -c1-200)" >&2
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse setup problem on this machine (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse setup problem, no retry: $A_FAIL"
+      elif [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] ||
          printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|USAGE_POLICY_REJECTED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; then
-        park_die "$m" "Muse authorization, revocation, quota, or policy failure (stopped without retry or fallback): $A_FAIL"
+        if [ "$A_CLASS" = quota ]; then
+          mb_until="$(quota_block_reset "$A_ERR")"
+        else
+          mb_until=$(( $(now_epoch) + 7 * 86400 ))
+          echo "⚠ muse-app account problem; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|denied|revok|quota|auth|policy' | cut -c1-200)" >&2
+        fi
+        block_set muse-app "$mb_until" "${next:-none}"
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse authorization, revocation, quota, or policy failure (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse account problem, blocked until $(iso_utc "$mb_until"), no retry [security/stop-or-skip-no-retry]: $A_FAIL"
+      else
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse provider or gateway failure (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse failed, no retry: $A_FAIL"
       fi
-      park_die "$m" "Muse provider or gateway failure (failed closed without retry or fallback): $A_FAIL"
+      A_CLASS=skip
     fi
 
     # gem-app warning signs (sign-in, terms, unusual activity): stop using it for 7 days and say so loudly.

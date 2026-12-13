@@ -80,7 +80,7 @@ Tier: <step: tier from H, "∥ ×n" for parallel parts (B)> — <why, one line>
 Asks: <anything that needs Ivan, or "none">
 ```
 
-**Run:** run all the steps in the pre-flight, fall back without asking, one line per switch (except `muse-app`: any Muse failure stops without retry or fallback, enforced by `delegate`); a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain. Park only when no allowed model is left. Stop per G10.
+**Run:** run all the steps in the pre-flight, fall back without asking, one line per switch (`muse-app` is never retried: `delegate` moves a failed Muse call straight to the next model, blocks Muse on account problems, and stops only when Muse is the last model left); a failed critique gets one revise + re-critique round without asking. A call that fails with its fallback list used up is re-run through `delegate` with the rest of the tier's default chain. Park only when no allowed model is left. Stop per G10.
 
 **Report:** `Step · Model` + up to 5 lines: what ran, which model actually ran, output file, verification, verdict.
 
