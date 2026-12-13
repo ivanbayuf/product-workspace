@@ -8,4 +8,22 @@
 - Live (Mac, spare port 41999, not the running bridge): "hey" → Luna alone, 1 s. PRD → delegate claude, 14 s. Typo fix → delegate codex, 10 s. Competitor research → delegate gem-app, 11 s.
 - Not checked: the shell tool name and its `command` field in the real Orca and Hermes tool lists (the test used a `bash` tool with `command`).
 - Hosts: GEM_BRIDGE_THINK=1 is already set in both run-bridge.sh files, so a merge turns this on for Orca and Hermes at once.
+- Status: review (see benchmark below)
+
+## 2026-12-13 21:33 · dev (delegated) · claude sonnet · Follow the instructions at the top of the attached file and score all 16 items.
+- Read: /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge-in.md
+- Did: wrote → /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge-out.md (2150 bytes, 17s)
+- Found: r0c4  A=5  B=2  winner=A  A writes to the requested docs/prd/habit.md via --out;
+- Decided: —
+- Next: dev owner reviews /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge-out.md and continues the pipeline
+- Status: done
+- Round: edit claude -> /private/tmp/claude-501/-Users-ivanbayu-code-product-workspace/dee0e274-13f6-4cc9-80dc-472b1c40db03/scratchpad/judge-out.md
+
+## 2026-12-13 · dev · claude opus · Benchmark: Luna alone vs Luna → Gem → delegate
+- Ask: Ivan, "benchmark it which is faster and more accurate", "pass the routing rules to gem too", "compare the instruction quality too".
+- Did: the same branch code on two spare ports, GEM_BRIDGE_THINK=0 vs =1. 12 messages (4 chat, 8 work), 2 runs each, order alternated, same orchestrator system prompt with routing rules. Gem now gets the client's system instructions (first 20k chars).
+- Speed: chat median 1.35 s (Luna) vs 1.55 s (Gem). Work median 2.45 s vs 11.6 s (max 3.8 vs 14.0).
+- Routing: chat 8/8 both. Work 14/16 (Luna) vs 15/16 (Gem). Luna once read README itself instead of delegating the typo fix. On "review the PRD" both picked gem-app instead of gem-app-hydrogen, both runs. Gem handed off 15/16; once Luna delegated directly.
+- Instruction quality (blind A/B, judge claude, 1-5): Luna 57, Gem 59. Wins: Luna 5, Gem 4, ties 7. Gem won by keeping the user's save path in --out (Luna sent it to /tmp twice). Luna won by being leaner where Gem padded or invented requirements.
+- Decided: — (Ivan decides)
 - Status: review
