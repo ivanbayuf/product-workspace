@@ -33,3 +33,11 @@
 - Live (Mac, port 41999, GEM_BRIDGE_THINK=1): comparison prompt → gem_think status ok, 31 s total.
 - Next: Ivan says merge → add `export GEM_BRIDGE_THINK=1` to ~/.orca/gem-app-bridge/run-bridge.sh (Mac only, not in repo), restart, /health; try for a day; then turn on Hermes in its gem-app-bridge.service env.
 - Status: review
+
+## 2026-12-13 · dev · claude opus · Merged and turned on for Orca and Hermes
+- Did: merged PR #130 → main 4091667 (CI: Node bridge tests pass; shell job fails only on test-codex-relogin.sh, same as the last 3 main merges). Ivan: "just turn both orca and hermes", so no Mac-only trial day.
+- Orca: orca-after-pull installed the new server.mjs; added `export GEM_BRIDGE_THINK="${GEM_BRIDGE_THINK:-1}"` to ~/.orca/gem-app-bridge/run-bridge.sh (backup run-bridge.sh.bak-pre-think), kickstarted; /health ok, process env has GEM_BRIDGE_THINK=1.
+- Hermes: hermes-refresh installed 4091667; same line added to ~/.hermes/gem-app-bridge/run-bridge.sh (backup .bak-pre-think), service restarted; /health ok, startup line shows "think":true.
+- Off switch: set GEM_BRIDGE_THINK=0 in that host's run-bridge.sh and restart the bridge.
+- Next: —
+- Status: done
