@@ -9,7 +9,7 @@
 #   agy, agy-med, agy-neon, and agy-sonnet are allowed on --edit or read; agy-opus may --edit only on ★ steps (--star);
 #   gem-app and muse-app propose controlled patches only with --edit --edit-files and --edit-test, when enabled;
 #   muse-app also supports read-only, non-blocking --advisory-review (explicitly non-G6) on personal, non-sensitive inputs.
-#   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds
+#   --web lets claude / claude-opus search the web (codex gets live search; gem-app searches by itself; agy models search with their own tools; --web adds
 #   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
 #   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
 #   Safety: a step is stopped after 600s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
@@ -233,7 +233,7 @@ if [ "$mode" = edit ]; then
   done
 fi
 if [ "$web" -eq 1 ]; then
-  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus) ;; *) die "--web works with claude, claude-opus or agy models only." ;; esac
+  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|codex|gem-app|gem-app-hydrogen) ;; *) die "--web works with claude, claude-opus, agy, codex or gem-app models only." ;; esac
 fi
 
 user_ins="$ins"; user_ins_nl="$ins_nl"  # the caller's own --in files, before --skill adds SKILL.md files
@@ -366,6 +366,7 @@ if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
 $body"
       ctxline=""  # the worker opens no files, so no repo / task-log pointers
       readline="Base the answer only on the inputs above. Do not open files or run tools."
+      [ "$web" -eq 1 ] && readline="Base the answer on the inputs above and on web search. Do not open files or run other tools."
     else
       echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
     fi

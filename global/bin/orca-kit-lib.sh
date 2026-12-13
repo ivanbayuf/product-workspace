@@ -553,7 +553,7 @@ alias_model() {
 # Headless command. Writes the model's final answer to $3.
 # $4 = "edit" lets the model change files in the repo; otherwise read-only (where the tool supports it).
 # $5 = optional run-log file: codex's banner (which names the model it really used) is saved there.
-# DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch (desk research).
+# DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch, and codex live web search (desk research).
 sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
@@ -1000,9 +1000,11 @@ EOF_INS
     # Allowlist: the value is spliced into an eval'd command line.
     case "${M_CODEX_EFFORT:-}" in low|medium|high|xhigh) cx_effort="$M_CODEX_EFFORT" ;; esac
   fi
+  # Codex searches a cached index by default; --web steps get live results.
+  cx_web=""; [ "${DELEGATE_WEB:-0}" = 1 ] && cx_web=" -c web_search='\"live\"'"
   # codex: --sandbox read-only (not --add-dir) enforces read-only for read steps.
   case "$a" in
-    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'}${cx_effort:+ -c model_reasoning_effort='$cx_effort'} $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'}${cx_effort:+ -c model_reasoning_effort='$cx_effort'}$cx_web $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-ds)    echo "${sc}$cxe $cx$add_dirs --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-glm)   echo "${sc}$cxe $cx$add_dirs --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl$add_dirs -p $p > '$q_out'" ;;

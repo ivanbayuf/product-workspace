@@ -46,6 +46,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - Ivan's challenge is a claim like any other: test it. If it is wrong, say so and why. Never agree with it just because he made it.
 - Don't accept the last answer by default; find what is weak in it.
 - No praise, no "great point". Mark every substantive claim `based on ...` or `assumption` (internal only; the reply says it in plain words).
+- Search the web for published sources and cite each with its URL; never invent a source. Debaters and critics run with `delegate --web` (Codex gets live search); Muse has no tools and never searches; the synthesizer works only from the answers.
 - Max `internal_answer_max_words` words. Never re-ask or shorten an answer that runs over; pass it on as is.
 
 ## What the script does (for reference)
@@ -61,6 +62,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - Answer first: the first 2 sentences give the answer, so Ivan gets it even if he stops there.
 - Short paragraphs, one idea each, plain words, no jargon; explain any term that is needed.
 - No citation clutter: no file names, row IDs or `based on`/`assumption` tags; say it naturally ("the studies show…", "this is a guess").
+- Keep the source links the answers give for research claims, as a short link after the sentence; never add one they did not give.
 - Bold the 2–3 key points.
 - When Ivan's challenge holds, say so plainly and show what it changed. When it doesn't, say why.
 - Mention what is still unsure only when there is real uncertainty.

@@ -1376,6 +1376,8 @@ ck "cut-off answer -> missing" "missing" "$mk64b"
 ck "marker glued to last sentence (codex-luna) -> ok" "ok" "$mk64d"
 ck "glued marker stripped" "answer
 last sentence." "$body64d"
+ck_has "codex --web gets live search" "-c web_search='\"live\"'" "$(DELEGATE_WEB=1 bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null')"
+ck "codex without --web keeps default search" "0" "$(bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null' | grep -c web_search)"
 ck "long text after marker -> missing" "missing" "$mk64c"
 ck_has "claude gets ponytail off" "\"ponytail@ponytail\":false" "$cmd64_on"
 ck_has "opencode gets clean config home (Product/UX)" "XDG_CONFIG_HOME=" "$cmd64_on"
