@@ -18,6 +18,9 @@ const [, , delegate, rootArg, out, task, promptFile, testArg, fileList, seconds,
 const timeout = Number(seconds);
 const editor = process.env.CONTROLLED_EDITOR_ALIAS || 'gem-app';
 const reviewer = process.env.CONTROLLED_REVIEWER_ALIAS;
+// Same-family backups (Ivan, 2026-12-13): gem-app falls back to Gemini on Agy, agy-sonnet to Claude Sonnet.
+const editorBackup = process.env.CONTROLLED_EDITOR_BACKUP || '';
+const reviewerBackup = process.env.CONTROLLED_REVIEWER_BACKUP || '';
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const encode = (document) => JSON.stringify(document, null, 2) + '\n';
 const inside = (parent, destination) => destination === parent || destination.startsWith(parent + path.sep);
@@ -34,6 +37,12 @@ async function run() {
   if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('Expected a positive timeout.');
   if (!['gem-app', 'muse-app'].includes(editor)) throw new Error('Select an eligible controlled consumer editor.');
   if (!['claude', 'codex', 'agy-sonnet'].includes(reviewer)) throw new Error('Select an eligible independent native reviewer.');
+  if (editorBackup && (editor !== 'gem-app' || !['agy-neon', 'agy'].includes(editorBackup))) {
+    throw new Error('Only gem-app has a backup editor, and it must be Gemini on Agy.');
+  }
+  if (reviewerBackup && (!['claude', 'codex', 'agy-sonnet'].includes(reviewerBackup) || reviewerBackup === reviewer)) {
+    throw new Error('Select an eligible backup reviewer.');
+  }
   const root = await fs.realpath(rootArg);
   const { branch } = await assertIsolatedWorktree(root);
   const git = async (args, cwd = root) => (await exec('git', args, { cwd, ...options })).stdout.trim();
@@ -127,19 +136,38 @@ async function run() {
         codex: /^codex \(gpt-[a-z0-9.-]+\)$/i,
         claude: /^claude (?:claude-)?(?:sonnet|opus|haiku)[a-z0-9.-]*$/i,
         'agy-sonnet': /^antigravity \(claude-sonnet-5-5-medium\)$/,
+        'agy-neon': /^antigravity \(gemini-[a-z0-9.-]+\)$/,
+        agy: /^antigravity \(gemini-[a-z0-9.-]+\)$/,
       };
       if (!model || !expected[alias].test(model)) throw new Error('Delegate did not attest a verified worker family.');
       return { text: await readText(answer), model };
     };
     const approvedFile = approval ? await readText(patchFile) : null;
     if (approvedFile && sha256(approvedFile) !== approval) throw new Error('Approval does not match the proposal digest.');
-    const patch = approvedFile ? JSON.parse(approvedFile).patch : (await ask(editor,
-      'Propose a patch using only the attached files and format. Do not use tools or search.',
-      encode({ task: prompt, files: contents, newFiles, format: contract }))).text;
+    // Try the primary, then its same-family backup when the worker itself didn't finish.
+    const withBackup = async (primary, backup, call) => {
+      try {
+        return { alias: primary, ...(await call(primary)) };
+      } catch (error) {
+        if (!backup) throw error;
+        console.log(`${primary} did not finish; ${backup} (same model family) takes over.`);
+        return { alias: backup, ...(await call(backup)) };
+      }
+    };
+    let patch;
+    let author = editor;
+    if (approvedFile) {
+      ({ patch, author = editor } = JSON.parse(approvedFile));
+    } else {
+      ({ text: patch, alias: author } = await withBackup(editor, editorBackup, (alias) => ask(alias,
+        'Propose a patch using only the attached files and format. Do not use tools or search.',
+        encode({ task: prompt, files: contents, newFiles, format: contract }))));
+    }
+    if (![editor, editorBackup].includes(author)) throw new Error('The proposal names an unexpected author.');
     const blocks = parseSearchReplacePatch(patch);
     const preview = await applyPatchTransactional({ worktreeRoot: snapshot, authorizedFiles: files, blocks, newFiles });
     if (!preview.modifiedFiles.length) throw new Error('The patch is empty.');
-    const proposal = encode({ root, branch, base, task, editor, reviewer, files, newFiles, test, taskHash: sha256(prompt),
+    const proposal = encode({ root, branch, base, task, editor, author, reviewer, files, newFiles, test, taskHash: sha256(prompt),
       patch, diff: preview.diff });
     if (Buffer.byteLength(proposal) > sizeLimit) throw new Error('Proposal exceeds the safe size limit.');
     if (!approval) {
@@ -151,8 +179,9 @@ async function run() {
     if (approvedFile !== proposal) throw new Error('Proposal does not match the current base and exact patch.');
     policy(encode(preview.diff));
     await runIsolatedTest(snapshot, test, timeout);
-    const { text: verdict, model: reviewModel } = await ask(reviewer, 'Review the attached patch for correctness and security. End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
-      encode({ task: prompt, diff: preview.diff }), ['--review-of', editor]);
+    const { text: verdict, model: reviewModel, alias: reviewedBy } = await withBackup(reviewer, reviewerBackup,
+      (alias) => ask(alias, 'Review the attached patch for correctness and security. End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
+        encode({ task: prompt, diff: preview.diff }), ['--review-of', author]));
     if (verdict.match(/^VERDICT: .*$/gm)?.length !== 1 || !/^VERDICT: pass$/m.test(verdict) ||
         verdict.includes('[BLOCKING]')) throw new Error('Independent native review did not pass.');
     await verifyBase();
@@ -161,7 +190,7 @@ async function run() {
     let published = false;
     try {
       if (encode(applied.diff) !== encode(preview.diff)) throw new Error('Applied diff changed after approval.');
-      await fs.writeFile(output, `Applied approved patch ${approval}. Isolated tests and ${reviewer} review passed.\n`, {
+      await fs.writeFile(output, `Applied approved patch ${approval}. Isolated tests and ${reviewedBy} review passed.\n`, {
         flag: 'wx', mode: 0o600,
       });
       published = true;
@@ -177,7 +206,7 @@ async function run() {
       try {
         const info = await handle.stat();
         if (!info.isFile() || info.nlink !== 1) throw new Error('Task log is not a regular file.');
-        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${editor} · controlled edit\n- Did: Applied approved patch ${approval} to base ${base}.\n- Found: Isolated Node tests and independent ${reviewModel} review passed.\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
+        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${approval} to base ${base}.\n- Found: Isolated Node tests and independent ${reviewModel} review passed.\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
       } finally { await handle.close(); }
     } catch (error) {
       try {

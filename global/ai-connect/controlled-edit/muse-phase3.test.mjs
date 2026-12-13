@@ -318,7 +318,9 @@ test('delegate muse-app --edit: controlled code writing, bug fixing, approval di
       `#!/usr/bin/env bash
 alias_name="$1"
 out_file="$2"
-if [ "$alias_name" = "muse-app" ]; then
+if [ "$alias_name" = "gem-app" ] && [ "\${STUB_MODE:-}" = "gemfail" ]; then
+  exit 1
+elif [ "$alias_name" = "muse-app" ] || [ "$alias_name" = "agy-neon" ]; then
   if [ "\${STUB_MODE:-bugfix}" = "newfile" ]; then
     cat > "$out_file" <<'EOF'
 <<<EDIT_PATCH>>>
@@ -455,7 +457,8 @@ fi
     assert.match(writeRes.stdout, new RegExp(`Approval required for SHA-256 ${writeSha}`));
     const writeProposal = JSON.parse(writeRaw);
     assert.equal(writeProposal.editor, 'muse-app');
-    assert.equal(writeProposal.reviewer, 'codex');
+    assert.equal(writeProposal.reviewer, 'agy-sonnet');
+    assert.equal(writeProposal.author, 'muse-app');
     assert.match(JSON.stringify(writeProposal.diff), /export function subtract/);
 
     // 2) Controlled bug fixing proposal
@@ -540,6 +543,33 @@ fi
     const autoRaw = await fs.readFile(`${autoOut}.proposal.json`, 'utf8');
     const autoSha = createHash('sha256').update(autoRaw).digest('hex');
     assert.match(autoRes.stdout, new RegExp(`Auto-approving ${autoSha}`), `${autoRes.stderr}\n${autoRes.stdout}`);
+
+    // Same-family backups (Ivan, 2026-12-13): gem-app -> Gemini neon on Agy, agy-sonnet -> Claude Sonnet
+    const fakeBin = path.join(baseDir, 'fake-bin');
+    await fs.mkdir(fakeBin);
+    await fs.writeFile(path.join(fakeBin, 'gemini-app'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const gemEnv = { ...baseEnv, PATH: `${fakeBin}:${process.env.PATH}`, STUB_MODE: 'gemfail' };
+    const backupOut = path.join(outDir, 'gem-backup.json');
+    const backupRes = await runCmd(
+      delegateBin,
+      ['gem-app', 'Fix off-by-one bug in add()', '--edit', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', backupOut],
+      { cwd: worktreeDir, env: gemEnv },
+    );
+    assert.equal(backupRes.code, 0, `${backupRes.stderr}\n${backupRes.stdout}`);
+    assert.match(backupRes.stdout, /gem-app did not finish; agy-neon \(same model family\) takes over/);
+    const backupProposal = JSON.parse(await fs.readFile(backupOut, 'utf8'));
+    assert.equal(backupProposal.editor, 'gem-app');
+    assert.equal(backupProposal.author, 'agy-neon');
+
+    const noBackup = await runCmd(
+      delegateBin,
+      ['gem-app', 'Fix add()', '--edit', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+        '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'gem-nobackup.json')],
+      { cwd: worktreeDir, env: { ...gemEnv, CONSUMER_EDIT_BACKUP: '' } },
+    );
+    assert.notEqual(noBackup.code, 0);
+    assert.match(noBackup.stderr, /Delegated gem-app worker did not complete/);
   } finally {
     await fs.rm(baseDir, { recursive: true, force: true });
   }

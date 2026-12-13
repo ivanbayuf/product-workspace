@@ -153,7 +153,13 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
       die "Applying requires --edit-patch and the user-approved --edit-approve digest"
     case "$edit_patch" in /*) ;; *) edit_patch="$(pwd -P)/$edit_patch" ;; esac
   fi
-  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-codex}"
+  # Reviewer: agy-sonnet, then Claude Sonnet; gem-app's backup editor is Gemini neon on Agy (Ivan, 2026-12-13:
+  # "use the same family"). CONSUMER_EDIT_REVIEWER, CONSUMER_EDIT_REVIEWER_BACKUP and CONSUMER_EDIT_BACKUP override.
+  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-agy-sonnet}"
+  if [ -n "${CONSUMER_EDIT_REVIEWER_BACKUP+x}" ]; then controlled_reviewer_backup="$CONSUMER_EDIT_REVIEWER_BACKUP"
+  elif [ "$controlled_reviewer" = agy-sonnet ]; then controlled_reviewer_backup=claude
+  else controlled_reviewer_backup=""; fi
+  controlled_editor_backup=""; [ "$a" = gem-app ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-agy-neon}"
   case "$controlled_reviewer" in
     codex|claude) ;;
     agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
@@ -162,6 +168,16 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
   esac
   [ "$(family "$controlled_reviewer")" != "$(family "$a")" ] &&
     profile_allows_alias "$controlled_reviewer" || die "Independent reviewer is unavailable"
+  if [ -n "$controlled_reviewer_backup" ]; then
+    case "$controlled_reviewer_backup" in codex|claude|agy-sonnet) ;; *) die "Backup reviewer must be claude, codex or agy-sonnet" ;; esac
+    [ "$controlled_reviewer_backup" != "$controlled_reviewer" ] &&
+      [ "$(family "$controlled_reviewer_backup")" != "$(family "$a")" ] &&
+      profile_allows_alias "$controlled_reviewer_backup" || die "Backup reviewer is unavailable"
+  fi
+  if [ -n "$controlled_editor_backup" ]; then
+    case "$controlled_editor_backup" in agy|agy-neon) ;; *) die "gem-app's backup editor must be agy or agy-neon" ;; esac
+    profile_allows_alias "$controlled_editor_backup" || controlled_editor_backup=""
+  fi
   controlled_edit=1
 fi
 muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh)
@@ -687,9 +703,8 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  # Codex reviews the consumer patch on the luna model (Ivan's large Codex Plus pool) unless M_STEP_CODEX says otherwise.
-  [ "$controlled_reviewer" = codex ] && export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}"
-  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
+  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" \
+    CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" CONTROLLED_REVIEWER_BACKUP="$controlled_reviewer_backup" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
     "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
   if [ "$edit_auto" = 1 ]; then
     proposal="$outabs.proposal.json"

@@ -23,13 +23,16 @@ Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](
    Bubblewrap with unprivileged user namespaces. macOS needs `sandbox-exec`. The step fails
    if the sandbox or tests fail.
 4. An independent `delegate --review-of <editor>` call must pass before writes to the real
-   checkout. The default reviewer is `codex` on the luna model (`M_STEP_CODEX` overrides it); the
-   operator can pin `CONSUMER_EDIT_REVIEWER` to `claude`, `codex`, or
-   `agy-sonnet` when it is routed to verified Claude Sonnet. Muse cannot serve as a formal G6
-   reviewer (`--review-of` / `critique` / `CONSUMER_EDIT_REVIEWER`) until its model identity is
-   verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>` for
-   non-blocking advisory code review. This review runs with no fallback. A new proposal requires
-   a new approval after any rejection or base change.
+   checkout. The default reviewer is `agy-sonnet` (verified Claude Sonnet on Agy), with
+   `claude` (Claude Sonnet) as its backup; `CONSUMER_EDIT_REVIEWER` and
+   `CONSUMER_EDIT_REVIEWER_BACKUP` pin `claude`, `codex`, or `agy-sonnet`. Muse cannot serve as a
+   formal G6 reviewer (`--review-of` / `critique` / `CONSUMER_EDIT_REVIEWER`) until its model
+   identity is verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>`
+   for non-blocking advisory code review. Backups stay in the same model family: when `gem-app`
+   doesn't finish its proposal, Gemini neon on Agy (`agy-neon`, `CONSUMER_EDIT_BACKUP` overrides,
+   empty turns it off) proposes instead and the proposal records it as `author`; when the reviewer
+   doesn't finish, its backup reviews. A failed review is final and never moves to the backup. A new
+   proposal requires a new approval after any rejection or base change.
 
 This path supports UTF-8 text files in clean linked worktrees. A path in `--edit-files` that isn't
 tracked is a new file: it must not exist yet, its parent folders must be plain folders inside the
