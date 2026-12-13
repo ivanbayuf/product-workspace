@@ -7,3 +7,8 @@
 - Decided: shared cleaner fix (also used by critique), since a cut-off answer never reaches the marker
 - Next: merge PR (approved by Ivan)
 - Status: done
+
+## 2026-12-13 18:15 · dev · claude-code (opus 5.5) · merged
+- Did: PR #138 squash-merged (40e111b), main checkout pulled; ~/.local/bin/orca-kit-clean is the symlinked repo copy, so it is live on the Mac. Hermes picks it up via hermes-refresh.sh.
+- Next: next War Room round with codex-luna confirms
+- Status: done
