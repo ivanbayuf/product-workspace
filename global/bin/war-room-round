@@ -10,8 +10,10 @@ Options: --deep (deep_mode debaters) · --a/--b/--c/--synth <alias> (override on
 Models, lengths and fallbacks come from the settings block in global/bots/war-room.md.
 Files in <run_dir>/context/ are passed to every model every round; <run_dir>/decisions.md
 (agreed terms and settled points) is kept up to date by the synthesizer and passed every round.
-Prints the reply to send Ivan on stdout. Exit 0 ok, 2 usage, 3 a model failed twice (message says
-which and its fallback; rerun with --a/--b/--c/--synth <fallback>).
+Prints the reply to send Ivan on stdout. A debater that fails (any model; Muse after one call, others after
+one retry) is dropped for that round and the debate goes on with the rest ("note:" lines on stderr say who).
+Exit 0 ok, 2 usage, 3 the synthesizer failed twice or fewer than 2 debaters answered (message says which;
+for the synthesizer rerun with --synth <fallback>).
 """
 import json, os, random, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +22,7 @@ from pathlib import Path
 SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
 DECISIONS_MARK = "---DECISIONS---"
 CODEX_LUNA = ["gpt-6-luna", "high"]
+NOTES = []  # one line per dropped debater step; printed for the bot and kept in state.json
 MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|codex|gpt|luna|terra|hydrogen|neon)\b", re.I)
 
 
@@ -108,14 +111,22 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
     return ok, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
 
 
-def run_model(run_dir, alias, instr, ins, out, task, fb, web=False):
+def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=False):
+    """optional (debater steps): on failure drop this step and return False; the debate goes on with the rest."""
     attempts = (1,) if alias == "muse-app" else (1, 2)
     for attempt in attempts:
         if Path(out).exists():
             Path(out).unlink()
         ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}", web)
         if ok:
-            return
+            return True
+    if optional:
+        if Path(out).exists():
+            Path(out).unlink()
+        note = f"{alias} failed on {Path(out).name} ({why[0].strip()}); skipped, the debate goes on without it."
+        print(f"note: {note}", file=sys.stderr)
+        NOTES.append(note)
+        return False
     if alias == "muse-app":
         die(f"muse-app failed ({why[0]}). Stopped without automatic retry or fallback.", 3)
     die(f"{alias} failed twice ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
@@ -254,11 +265,13 @@ def main(argv):
               "never refuse for lack of supplied evidence.\n\n" + rules(n, cfg["max_words"]))
 
     # 1. All debaters in parallel (serial when Muse is one of them).
-    parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb, True)
+    parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb, True, True)
               for k, al in debaters.items()])
+    order = [k for k in debaters if (rd / f"answer-{k}.md").exists()]
+    if len(order) < 2:
+        die(f"only {len(order)} of {len(debaters)} debaters answered; no debate this round. " + " ".join(NOTES), 3)
 
     # 2. Strip model names, relabel at random (mapping only in state.json).
-    order = list(debaters)
     random.shuffle(order)
     labels = [str(i + 1) for i in range(len(order))]
     for label, src in zip(labels, order):
@@ -275,11 +288,12 @@ def main(argv):
             other = labels[(i + 1) % len(labels)]
             jobs.append((run_model, run_dir, debaters[author], cinstr.format(f=f"answer-{other}.md"),
                          [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
-                         f"WR-{slug}-{n}C{other}", fb, True))
+                         f"WR-{slug}-{n}C{other}", fb, True, True))
         parallel(jobs)
-        for k in labels:
+        done = [k for k in labels if (rd / f"critique-of-{k}-raw.md").exists()]  # a failed critique is skipped
+        for k in done:
             (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))
-        synth_ins += [rd / f"critique-of-{k}.md" for k in labels]
+        synth_ins += [rd / f"critique-of-{k}.md" for k in done]
 
     # 4. Synthesis: the reply Ivan reads.
     extra = [p for p in base if p.name != "topic.md"]
@@ -294,6 +308,8 @@ def main(argv):
     reply = read_reply(rd / "reply.md")
 
     state.update(rounds=n, mode="deep" if flags["--deep"] else "normal", run_dir=str(run_dir))
+    if NOTES:
+        state.setdefault("skipped", {})[str(n)] = NOTES
     state_f.write_text(json.dumps(state, indent=2))
     print(reply)
     return 0

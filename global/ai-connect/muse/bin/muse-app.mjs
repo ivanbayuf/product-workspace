@@ -98,9 +98,8 @@ try {
     if (typeof text !== 'string' || !text.trim() || /(?:^|\n)\s*===FAILED===\s*$/.test(text)) {
       throw new MuseAdapterError('WORKER_REFUSED', 'Muse could not complete the request.');
     }
-    if (args.pipelineOutput && !/(?:^|\n)===END===\s*$/.test(text)) {
-      throw new MuseAdapterError('MISSING_COMPLETION_MARKER', 'Muse response omitted its completion marker.');
-    }
+    // A reply without ===END=== is passed through: delegate/critique/swarm check the marker themselves and keep
+    // the text as <out>.partial, so Ivan can see what Muse said (MUSE-PARTIAL-001).
   };
   const options = { prompt, taskTier: args.taskTier, usageScope: args.usageScope, sensitive: args.sensitive };
   const gateway = process.env.MUSE_GATEWAY_SSH;

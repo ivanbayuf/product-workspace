@@ -94,12 +94,26 @@ check 'deep Codex Luna failure exits 3' 3 "$rc"
 contains 'deep Codex Luna falls back to Claude Opus' 'Fallback: claude-opus' "$out3b"
 rm "$SB/fail/codex"
 
-echo 'case 5: Muse failure stops after one call without retry or fallback'
+echo 'case 5: any failed debater is dropped and the debate goes on with the other two'
 : > "$STUB_CALLS"; touch "$SB/fail/muse-app"; MR="$SB/war-room/muse-failure"
 out4="$("$WR" "$MR" 'Personal question' 2>&1)"; rc=$?
-check 'Muse failure exits 3' 3 "$rc"
-contains 'Muse failure says no automatic retry or fallback' 'without automatic retry or fallback' "$out4"
-check 'Muse attempted once' 1 "$(grep -c '^muse-app$' "$STUB_CALLS")"
+check 'Muse failure: round still exits 0' 0 "$rc"
+check 'Muse called once, never retried, not asked to critique after failing' 1 "$(grep -c '^muse-app$' "$STUB_CALLS")"
+contains 'bot is told Muse was skipped' 'muse-app failed on answer-a.md' "$out4"
+check 'two answers and two critiques reach the synthesizer' 4 "$(ls "$MR"/round-1/answer-[123].md "$MR"/round-1/critique-of-[123].md 2>/dev/null | wc -l | tr -d ' ')"
+check 'round has a reply' 1 "$([ -s "$MR/round-1/reply.md" ] && echo 1 || echo 0)"
+check 'skip recorded in state.json' 1 "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["skipped"]["1"]))' "$MR/state.json")"
+rm "$SB/fail/muse-app"
+: > "$STUB_CALLS"; touch "$SB/fail/codex"; CR="$SB/war-room/codex-failure"
+out5="$("$WR" "$CR" 'Personal question' 2>&1)"; rc=$?
+check 'Codex Luna failure: round still exits 0' 0 "$rc"
+check 'failed Codex Luna gets its one retry, then is dropped' 2 "$(grep -c '^codex:gpt-6-luna:high$' "$STUB_CALLS")"
+contains 'bot is told Codex Luna was skipped' 'codex-luna failed on answer-c.md' "$out5"
+touch "$SB/fail/muse-app"; NR="$SB/war-room/two-failures"
+out6="$("$WR" "$NR" 'Personal question' 2>&1)"; rc=$?
+check 'only one debater left: exits 3' 3 "$rc"
+contains 'says too few debaters answered' 'only 1 of 3 debaters answered' "$out6"
+rm "$SB/fail/codex" "$SB/fail/muse-app"
 
 echo 'case 6: subscriptions codex route takes the Luna model and an allowlisted effort'
 LIB="$WT/global/bin/orca-kit-lib.sh"

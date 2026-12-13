@@ -347,11 +347,10 @@ test('gateway transports prompts through stdin after local usage checks', async 
   assert.equal(passed.status, 0);
   assert.equal(passed.stdout, 'Synthetic message.');
   assert.equal(invoke('commercial').status, 77);
+  // No marker: the reply is passed through so the caller can keep it as .partial (MUSE-PARTIAL-001).
   const incomplete = invoke('personal', { flags: ['--pipeline-output'] });
-  assert.equal(incomplete.status, 1);
-  assert.equal(incomplete.stdout, '');
-  assert.match(incomplete.stderr, /\[muse-app:MISSING_COMPLETION_MARKER\]/);
-  assert.doesNotMatch(incomplete.stderr, /Synthetic message/);
+  assert.equal(incomplete.status, 0);
+  assert.equal(incomplete.stdout, 'Synthetic message.');
   const complete = invoke('personal', { flags: ['--pipeline-output'], input: 'ok\n===END===\n' });
   assert.equal(complete.status, 0);
   assert.equal(complete.stdout, 'ok\n===END===');

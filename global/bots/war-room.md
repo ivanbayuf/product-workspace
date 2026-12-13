@@ -35,7 +35,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - **Each challenge from Ivan:** `war-room-round <run_dir> "<his challenge, verbatim>"`.
 - **Quick questions** (a fact, a clarification, "what did you mean"): answer directly from the last reply, no round.
 - **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-*.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
-- **Failures:** the script retries each model once silently. Exit 3 names the failed model and its fallback; Muse failures stop after one call with no fallback. For other models, if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--c`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
+- **Failures:** a debater that fails (any model: Muse after its one call, the others after one silent retry) is dropped for that step and the debate goes on with the rest; the script prints a `note:` line for each. Tell Ivan in one line which model missed which step. Fewer than 2 answers stops the round (exit 3). The synthesizer is not dropped: exit 3 names it and its fallback; if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--synth <fallback>`. Never pass `--fallback` to `delegate`.
 - **Shell timeout:** run every `war-room-round` call with the shell tool timeout set to `round_shell_timeout_seconds` (ms = ×1000). A round takes minutes; the default shell limit (often 120s) kills it mid-round and the work is lost. Never report a killed round as a debate result.
 - Remember the active `run_dir` (also `/tmp/war-room/latest`).
 
@@ -76,6 +76,6 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 
 - Never pass `--fallback` to `delegate` (it would switch models behind Ivan's back).
 - `timeout_seconds: 60` in settings is the wait for Ivan's fallback reply, not `delegate --timeout`.
-- If a `delegate` call fails, retry the failed model silently `retry_before_fallback` times (per settings), except Muse: Muse gets one attempt, with no automatic retry or fallback.
-- If it fails again, tell Ivan which model failed and suggest its configured fallback from `fallbacks`.
+- If a debater's `delegate` call fails, retry it silently `retry_before_fallback` times (Muse: one call, never retried), then drop it for that step and continue with the others (at least 2 answers).
+- If the synthesizer fails again, tell Ivan and suggest its configured fallback from `fallbacks`.
 - Record `fallback_asked_at` (UTC epoch seconds) in `state.json`. If Ivan does not reply within `timeout_seconds`, or on his next message that time has passed with no explicit choice, proceed with the configured fallback in one line.
