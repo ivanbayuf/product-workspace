@@ -10,3 +10,8 @@
 - Repo (this PR): bridge code moved to `global/archive/gem-app-bridge/` with a README. `hermes-refresh.sh` moved to `global/scripts/` without its bridge step. `orca-after-pull` lost its bridge step and its test was updated (ALL CASES PASS). AGENTS.md merge line and two comments updated. PR #145 closed.
 - Still open for Ivan: Orca's default chat (no role bot) still uses its app setting "OpenCode (default)". Set it to Codex in Orca Settings; I found no file for it.
 - Status: review
+
+## 2026-12-13 · dev · claude opus · Merge
+- Ask: Ivan, "merge".
+- Did: closing entry, then `gh pr merge` for PR #147. Both machines pick it up on their next pull.
+- Status: done
