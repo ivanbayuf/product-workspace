@@ -103,7 +103,7 @@ fi
 # cheap gate: skip whole cycle when origin/main tip is unchanged
 old_tip=$(cat "$TIP" 2>/dev/null || true)
 remote_tip=$(timeout 20 git -C "$REPO" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1{print $1}')
-if [ -n "$remote_tip" ] && [ -n "$old_tip" ] && [ "$old_tip" = "$remote_tip" ] && cmp -s "${BRIDGE_SOURCE:-$REPO/global/ai-connect/gem-app-bridge}/server.mjs" "${BRIDGE_DEST:-$HOME/.hermes/gem-app-bridge}/server.mjs" && cmp -s "${BRIDGE_SOURCE:-$REPO/global/ai-connect/gem-app-bridge}/fallback.mjs" "${BRIDGE_DEST:-$HOME/.hermes/gem-app-bridge}/fallback.mjs"; then
+if [ -n "$remote_tip" ] && [ -n "$old_tip" ] && [ "$old_tip" = "$remote_tip" ]; then
   clear_skip
   log "no remote change (${remote_tip:0:12}); nothing to do"
   report_recovered
@@ -117,67 +117,6 @@ if [ "$rc" -ne 0 ]; then
 fi
 clear_skip
 log "pull ok: $(printf '%s' "$pull_out" | tr '\n' ' ' | cut -c1-200)"
-
-# Update the bridge only after both source files pass validation.
-BRIDGE_SOURCE=${BRIDGE_SOURCE:-$REPO/global/ai-connect/gem-app-bridge}
-BRIDGE_DEST=${BRIDGE_DEST:-$HOME/.hermes/gem-app-bridge}
-NODE_BIN=${NODE_BIN:-node}
-SYSTEMCTL_BIN=${SYSTEMCTL_BIN:-systemctl}
-CURL_BIN=${CURL_BIN:-curl}
-BRIDGE_HEALTH_URL=${BRIDGE_HEALTH_URL:-http://127.0.0.1:41937/health}
-if ! cmp -s "$BRIDGE_SOURCE/server.mjs" "$BRIDGE_DEST/server.mjs" || ! cmp -s "$BRIDGE_SOURCE/fallback.mjs" "$BRIDGE_DEST/fallback.mjs"; then
-  bridge_sig=$(sha256sum "$BRIDGE_SOURCE/server.mjs" "$BRIDGE_SOURCE/fallback.mjs" 2>/dev/null | sha256sum | awk '{print $1}')
-  failed_bridge_sig="$STATE/failed-bridge-sha"
-  if [ -s "$failed_bridge_sig" ] && [ "$(cat "$failed_bridge_sig")" = "$bridge_sig" ]; then
-    log "bridge update skipped: source previously failed"
-    exit 1
-  fi
-  if ! "$NODE_BIN" --check "$BRIDGE_SOURCE/server.mjs" >/dev/null 2>&1 || ! "$NODE_BIN" --check "$BRIDGE_SOURCE/fallback.mjs" >/dev/null 2>&1; then
-    fail_alert "bridge validation" 1 "Bridge syntax check failed" "update failed" "bridge" "bridge"
-  fi
-  if ! mkdir -p "$BRIDGE_DEST"; then
-    fail_alert "bridge install" 1 "Bridge directory unavailable" "update failed" "bridge" "bridge"
-  fi
-  stage=$(mktemp -d "$BRIDGE_DEST/.update.XXXXXXXX") || fail_alert "bridge install" 1 "Cannot stage bridge" "update failed" "bridge" "bridge"
-  if ! cp "$BRIDGE_SOURCE/server.mjs" "$BRIDGE_SOURCE/fallback.mjs" "$stage/"; then
-    rm -rf "$stage"
-    fail_alert "bridge install" 1 "Cannot stage bridge files" "update failed" "bridge" "bridge"
-  fi
-  # Keep old files for rollback if installation, restart, or health verification fails.
-  for file in server.mjs fallback.mjs; do
-    if [ -e "$BRIDGE_DEST/$file" ]; then cp -p "$BRIDGE_DEST/$file" "$stage/$file.old" || { rm -rf "$stage"; fail_alert "bridge backup" 1 "Cannot back up bridge" "update failed" "bridge" "bridge"; }; fi
-  done
-  bridge_ok=1
-  for file in server.mjs fallback.mjs; do
-    mv -f "$stage/$file" "$BRIDGE_DEST/$file" || bridge_ok=0
-  done
-  if [ "$bridge_ok" -eq 1 ]; then
-    if "$SYSTEMCTL_BIN" --user restart gem-app-bridge.service >/dev/null 2>&1; then
-      bridge_ok=0
-      for attempt in 1 2 3 4 5; do
-        if "$CURL_BIN" --fail --silent --show-error --max-time 2 "$BRIDGE_HEALTH_URL" 2>/dev/null | "$NODE_BIN" -e 'let s=""; process.stdin.on("data", c => s += c); process.stdin.on("end", () => { try { process.exit(JSON.parse(s)?.ok === true ? 0 : 1); } catch { process.exit(1); } });' >/dev/null 2>&1; then
-          bridge_ok=1
-          break
-        fi
-        [ "$attempt" -eq 5 ] || sleep 1
-      done
-    else
-      bridge_ok=0
-    fi
-  fi
-  if [ "$bridge_ok" -ne 1 ]; then
-    for file in server.mjs fallback.mjs; do
-      if [ -e "$stage/$file.old" ]; then mv -f "$stage/$file.old" "$BRIDGE_DEST/$file" || log "bridge rollback failed"; else rm -f "$BRIDGE_DEST/$file"; fi
-    done
-    "$SYSTEMCTL_BIN" --user restart gem-app-bridge.service >/dev/null 2>&1 || log "bridge rollback restart failed"
-    rm -rf "$stage"
-    printf '%s\n' "$bridge_sig" > "$failed_bridge_sig"
-    fail_alert "bridge update" 1 "Bridge install, restart, or health check failed" "update failed" "bridge" "bridge"
-  fi
-  rm -rf "$stage"
-  rm -f "$failed_bridge_sig"
-  log "bridge updated and healthy"
-fi
 
 # --- 2) SOUL files ---
 gen_out=$(python3 "$REPO/global/scripts/soulgen.py" --platform hermes 2>&1)
