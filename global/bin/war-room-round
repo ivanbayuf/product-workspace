@@ -42,6 +42,7 @@ def settings():
     first = lambda v: v.split()[0]
     deep = dict(re.findall(r"(debater_[abc]|synthesizer)\s*=\s*([\w-]+)", s.get("deep_mode", "")))
     fb = dict(re.findall(r"([\w-]+)\s*->\s*([\w-]+)", s.get("fallbacks", "")))
+    deep_fb = dict(re.findall(r"([\w-]+)\s*->\s*([\w-]+)", s.get("deep_fallbacks", "")))
     return {
         "debaters": {k: first(s[f"debater_{k}"]) for k in "abc" if s.get(f"debater_{k}")},
         "deep_debaters": {k: deep[f"debater_{k}"] for k in "abc" if deep.get(f"debater_{k}")},
@@ -53,6 +54,7 @@ def settings():
         "reply_words": s.get("round_reply_words", "400-600"),
         "solution_words": s.get("solution_words", "700-900"),
         "fallbacks": fb,
+        "deep_fallbacks": {**fb, **deep_fb},
     }
 
 
@@ -184,7 +186,7 @@ def main(argv):
     CODEX_LUNA = cfg["codex_luna"]
     if not all(re.fullmatch(r"[\w.-]+", v) for v in CODEX_LUNA):
         die("codex_luna setting must be '<model> [effort]'")
-    fb = cfg["fallbacks"]
+    fb = cfg["deep_fallbacks"] if flags["--deep"] else cfg["fallbacks"]
     debaters = dict(cfg["deep_debaters"] if flags["--deep"] else cfg["debaters"])
     for k in "abc":
         if over.get(k):

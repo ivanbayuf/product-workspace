@@ -14,7 +14,7 @@ One page for who approves what, branches, commits, parallel work and where docs 
 
 ## Branches
 - `main` (or the repo's default branch): no agent commits to it directly. Exceptions: `indexes/todos.md` via `todo.py --sync`; the docs-only Notion mirror PR; Claude Code when Ivan authorizes that specific change.
-- `hermes/work`: shared Hermes branch. `muse/<topic>`, `claude/<topic>`: independent work, merged through a PR on Ivan's "merge".
+- `hermes/work`: shared Hermes branch. `claude/<topic>`: independent work, merged through a PR on Ivan's "merge".
 - Don't edit another contributor's branch or unfinished work; open your own branch or PR instead.
 - Never force-push, never rewrite history, never push stale work over a newer `main` (pull first).
 

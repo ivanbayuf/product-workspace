@@ -9,7 +9,8 @@ debater_a: muse-app
 debater_b: gem-app-hydrogen
 debater_c: codex-luna                 # War Room-only name: the codex route with the model/effort below
 codex_luna: gpt-6-luna high           # <model> <effort> for codex-luna
-deep_mode: debater_a = claude-opus, debater_b = agy-neon, synthesizer = codex # commercial, sensitive, or high-stakes topics
+deep_mode: debater_a = claude-opus, debater_b = agy-neon, synthesizer = codex-luna # commercial, sensitive, or high-stakes topics
+deep_fallbacks: codex-luna -> claude-opus   # deep topics never fall back to gem-app or Muse
 synthesizer: gem-app
 legacy_synthesizer: gem-app
 ivan: challenger (his points are tested, not accepted; nobody judges)
@@ -23,7 +24,7 @@ retry_before_fallback: 1
 fallbacks: gem-app -> gem-app-hydrogen, gem-app-hydrogen -> gem-app, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus, codex-luna -> gem-app-hydrogen
 ```
 
-Standard mode uses Muse, the gem-app Gemini aliases and Codex Luna (high effort), so it uses some Codex quota but no Claude or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex without Muse.
+Standard mode uses Muse, the gem-app Gemini aliases and Codex Luna (high effort), so it uses some Codex quota but no Claude or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex Luna without Muse or gem-app.
 
 ## How it works
 

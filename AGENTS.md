@@ -1,6 +1,6 @@
 # product-workspace — agent rules
 
-Shared Git-centered documentation workspace for multi-product dev via Orca bots (`~/.orca/bots`), Hermes workers (Product → UX → UI → Dev), and independent Muse/Claude Code contributions. Context: `README.md`.
+Shared Git-centered documentation workspace for multi-product dev via Orca bots (`~/.orca/bots`), Hermes workers (Product → UX → UI → Dev), and independent Claude Code contributions. Muse is a worker model with no tools: it answers through `delegate`, never on its own branch. Context: `README.md`.
 
 ## Layout
 
@@ -15,7 +15,6 @@ Shared Git-centered documentation workspace for multi-product dev via Orca bots 
   - **On Ivan's "merge" (one step):** add the closing task-log entry (`Status: done`) to the PR branch, then `gh pr merge`; nothing is pushed to `main` by hand. Both machines then update themselves: the Mac pulls main every 30s and its post-merge hook runs `global/bin/orca-after-pull` (refreshes `~/.orca/bin` copies, reinstalls the gem-app bridge when it changed, runs `soulgen.py --platform orca` + `--check`, runs `skills-link`); Hermes does the same via `hermes-refresh.sh`. Run `global/bin/orca-after-pull` by hand only if a Mac banner says it failed.
   - **To-Do Bot exception:** `indexes/todos.md` may be committed/pushed directly to `main` via `python3 global/scripts/todo.py ... --sync` so Orca (laptop) and Hermes (mobile) stay synced without approval prompts.
 - `hermes/work` — shared Hermes worker branch; task-scoped commits only, never force-pushed.
-- `muse/<topic>` — independent Muse proposals; user review before integration.
 - `claude/<topic>` — independent Claude Code work; direct `main` changes only with explicit user authorization.
 
 ## Checkout and worktrees
