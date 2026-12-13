@@ -264,21 +264,30 @@ EOF
     );
     assert.notEqual(blockedCommercial.code, 0);
 
-    // Blocks --review-of on Muse (no formal G6 role)
-    const blockedG6 = await runCmd(
+    // Muse is its own family (Ivan 2026-12-13), so it may check another family's work (--review-of claude)
+    const museG6 = await runCmd(
       delegateBin,
       [
         'muse-app',
         'Formal review',
         '--review-of', 'claude',
         '--in', 'src/math.mjs',
-        '--out', path.join(outDir, 'g6-blocked.md'),
+        '--out', path.join(outDir, 'g6-muse.md'),
         '--task', 'PHASE3-TEST',
       ],
       { cwd: worktreeDir, env: baseEnv },
     );
-    assert.notEqual(blockedG6.code, 0);
-    assert.match(blockedG6.stderr + blockedG6.stdout, /formal cross-family reviewer/i);
+    assert.doesNotMatch(museG6.stderr + museG6.stdout, /formal cross-family reviewer/i);
+
+    // ...but never its own family's work
+    const museSelf = await runCmd(
+      delegateBin,
+      ['muse-app', 'Self review', '--review-of', 'muse-app', '--in', 'src/math.mjs',
+        '--out', path.join(outDir, 'g6-self.md'), '--task', 'PHASE3-TEST'],
+      { cwd: worktreeDir, env: baseEnv },
+    );
+    assert.notEqual(museSelf.code, 0);
+    assert.match(museSelf.stderr + museSelf.stdout, /author's family/i);
 
     // Allows native reviewer (claude) to review Muse-authored work (--review-of muse-app)
     const nativeReviewOut = path.join(outDir, 'native-review.md');
@@ -296,14 +305,14 @@ EOF
     );
     assert.equal(nativeReview.code, 0, `expected claude --review-of muse-app to succeed: ${nativeReview.stderr}`);
 
-    // critique still hard-blocks muse-app
+    // critique skips Muse where it may not run (sensitive data)
     const blockedCritique = await runCmd(
       critiqueBin,
-      ['src/math.mjs', '--only', 'muse-app', '--task', 'PHASE3-TEST'],
-      { cwd: worktreeDir, env: baseEnv },
+      ['src/math.mjs', '--only', 'muse-app', '--review-of', 'claude', '--task', 'PHASE3-TEST'],
+      { cwd: worktreeDir, env: { ...baseEnv, MUSE_SENSITIVE_DATA: '1' } },
     );
     assert.notEqual(blockedCritique.code, 0);
-    assert.match(blockedCritique.stderr + blockedCritique.stdout, /Muse cannot participate in critiques until its model family is verified/i);
+    assert.match(blockedCritique.stderr + blockedCritique.stdout, /skipping critic muse-app \(Muse is not allowed here/i);
   } finally {
     await fs.rm(baseDir, { recursive: true, force: true });
   }
@@ -484,7 +493,7 @@ fi
     assert.match(writeRes.stdout, new RegExp(`Approval required for SHA-256 ${writeSha}`));
     const writeProposal = JSON.parse(writeRaw);
     assert.equal(writeProposal.editor, 'muse-app');
-    assert.equal(writeProposal.reviewer, 'agy-sonnet');
+    assert.deepEqual(writeProposal.reviewers, ['gem-app-hydrogen', 'agy-sonnet', 'claude']);
     assert.equal(writeProposal.author, 'muse-app');
     assert.match(JSON.stringify(writeProposal.diff), /export function subtract/);
 

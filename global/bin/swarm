@@ -23,6 +23,8 @@
 # succeed.
 # Prints one ✓/✗ line per worker plus each worker's summary block (see delegate), then the merged path.
 . "$(dirname "$0")/orca-kit-lib.sh"
+# Swarm runs codex on luna, like the step tiers (models.env M_SWARM_CODEX; Ivan 2026-12-13 "luna is cheap").
+[ -z "${M_SWARM_CODEX:-}" ] || export M_CODEX="$M_SWARM_CODEX"
 sw_t0="$(date +%s)"
 usage_sw='usage: swarm "<instructions>" --out <merged.md> --task <id> [--aliases "a b c" [--replace]] [--workers N] [--role r] [--in file]... [--skill name]... [--timeout secs] [--min N] [--fresh]'
 instr="${1:-}"; shift || true
@@ -82,8 +84,8 @@ sw_eligible() { # <alias>; sets SW_WHY when not eligible
   SW_WHY=""
   SW_WHY="$(alias_available "$1" --reason)" && SW_WHY="" || return 1
   case "$1" in
-    gem-app)
-      [ -n "$in_files" ] || { SW_WHY="gem-app needs --in files"; return 1; }
+    gem-app|gem-app-hydrogen)
+      [ -n "$in_files" ] || { SW_WHY="$1 needs --in files"; return 1; }
       se_n=0
       while IFS= read -r se_f; do
         [ -n "$se_f" ] || continue

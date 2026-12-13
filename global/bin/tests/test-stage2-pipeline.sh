@@ -92,7 +92,7 @@ ck "every alias has exactly one metadata row" "$(lib_sh "$SB/k0" 'for a in $ALIA
   "$(printf '%s\n' "$meta_env" | awk '{ print $1 }' | sort | tr '\n' ' ')"
 ck "capability/effort/security read from metadata (agy-neon)" "gemini 3 high full" \
   "$(lib_sh "$SB/k0" 'echo $(model_meta agy-neon family) $(model_meta agy-neon cap) $(model_meta agy-neon effort) $(model_meta agy-neon sec)')"
-ck "family() comes from metadata" "claude gemini gpt unverified deepseek" \
+ck "family() comes from metadata (Muse is its own family)" "claude gemini gpt muse deepseek" \
   "$(lib_sh "$SB/k0" 'echo $(family agy-opus) $(family gem-app) $(family codex) $(family muse-app) $(family codex-ds)')"
 ck "unknown alias has no metadata (exit 1)" 1 "$(lib_sh "$SB/k0" 'model_meta nope cap >/dev/null; echo $?')"
 cons="$(lib_sh "$SB/k0" '
@@ -263,9 +263,12 @@ crit() { # <dir> <critique args...>
       KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=30 \
       STUB_CALLS="$d/calls" STUB_PLAN="$d/plan" PATH="$SB/bin:$PATH" GEM_APP_OFF=0 "$CRITIQUE" "$@" ) > "$d/out" 2>&1
 }
-d6a="$(new_case 6a)"; for a in claude agy-neon codex gem-app; do plan "$d6a" pass "$a"; done
-crit "$d6a" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
-ck "dev critique of a claude-requested, agy-neon-written draft: claude and agy-neon both excluded" "0|codex" "$st|$(calls_of "$d6a")"
+d6a="$(new_case 6a)"; for a in claude agy-neon codex gem-app gem-app-hydrogen agy-sonnet muse-app; do plan "$d6a" pass "$a"; done
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 crit "$d6a" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
+ck "dev critique of a claude-requested, agy-neon-written draft: claude and Gemini families skipped, Muse checks" "0|muse-app" "$st|$(calls_of "$d6a")"
+d6a2="$(new_case 6a2)"; for a in claude agy-neon codex gem-app gem-app-hydrogen agy-sonnet; do plan "$d6a2" pass "$a"; done
+crit "$d6a2" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
+ck "same draft with Muse off: no checker of another family is left, so it stops" "1|" "$st|$(calls_of "$d6a2")"
 ck_has "critique says why (post-fallback author)" "last edit by agy-neon" "$(cat "$d6a/out")"
 d6b="$(new_case 6b)"; plan "$d6b" pass gem-app
 printf '#!/bin/sh\nexit 0\n' > "$SB/bin/gemini-app"; chmod +x "$SB/bin/gemini-app"
@@ -279,28 +282,31 @@ ck_has "delegate says why" "last edit by agy-neon (after fallback)" "$(cat "$d6c
 # No fallback: the requested author is the real author, so only that family is excluded (no over-blocking).
 d6d="$(new_case 6d)"
 run_d "$d6d" claude "draft 2" --task S2Y --role ux --out docs/ux/flow2.md
-d6e="$(new_case 6e)"; for a in claude agy-neon codex; do plan "$d6e" pass "$a"; done
+d6e="$(new_case 6e)"; for a in claude agy-neon codex gem-app-hydrogen agy-sonnet; do plan "$d6e" pass "$a"; done
 crit "$d6e" docs/ux/flow2.md --role dev --task S2Y --review-of claude; st=$?
-ck "no fallback: agy-neon may review claude's draft" "0|agy-neon" "$st|$(calls_of "$d6e")"
+ck "no fallback: hydrogen checks claude's draft first" "0|gem-app-hydrogen" "$st|$(calls_of "$d6e")"
 d6g="$(new_case 6g)"
 run_d "$d6g" codex "summarise the research" --task S2X --role ux --out out/c6g.md
 ck "a later step by codex is logged on the same task" "codex" "$(awk '/^- Round: edit / { a = $4 } END { print a }' "$SB/repo/docs/logs/S2X.md")"
-d6h="$(new_case 6h)"; for a in claude agy-neon codex gem-app; do plan "$d6h" pass "$a"; done
-crit "$d6h" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
-ck "G6 follows the file under review, not the log's latest line: agy-neon still excluded" "0|codex" "$st|$(calls_of "$d6h")"
+d6h="$(new_case 6h)"; for a in claude agy-neon codex gem-app gem-app-hydrogen agy-sonnet muse-app; do plan "$d6h" pass "$a"; done
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 crit "$d6h" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
+ck "G6 follows the file under review, not the log's latest line: Gemini still excluded" "0|muse-app" "$st|$(calls_of "$d6h")"
 ck_has "round mark records the file written" "- Round: edit agy-neon -> docs/ux/flow.md" "$(cat "$SB/repo/docs/logs/S2X.md")"
 d6i="$(new_case 6i)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6i" ok "$a"; done
 run_d "$d6i" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow.md --out out/c6i.md; st=$?
 ck "delegate --review-of with --in also matches the file's real author" "0|codex" "$st|$(calls_of "$d6i")"
-d6j="$(new_case 6j)"; for a in claude agy-neon codex; do plan "$d6j" pass "$a"; done
+d6j="$(new_case 6j)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6j" pass "$a"; done
 crit "$d6j" docs/ux/flow.md --role dev --task S2X --review-of muse-app; st=$?
-ck "critique of a Muse-authored draft is refused for every family (no critic runs)" "1|" "$st|$(calls_of "$d6j")"
-ck_has "refusal names Muse" "Muse cannot participate in critiques" "$(cat "$d6j/out")"
+ck "critique of a Muse-requested, agy-neon-written draft: Muse and Gemini skipped, Claude family checks" "0|agy-sonnet" "$st|$(calls_of "$d6j")"
+ck_no "Muse is no longer refused as an author" "Muse cannot participate" "$(cat "$d6j/out")"
 printf -- '- Round: edit muse-app -> docs/ux/flow3.md\n' >> "$SB/repo/docs/logs/S2X.md"; : > "$SB/repo/docs/ux/flow3.md"
-d6k="$(new_case 6k)"; for a in claude agy-neon codex; do plan "$d6k" pass "$a"; done
+d6k="$(new_case 6k)"; for a in claude agy-neon codex gem-app-hydrogen; do plan "$d6k" pass "$a"; done
 crit "$d6k" docs/ux/flow3.md --role dev --task S2X --review-of claude; st=$?
-ck "post-fallback author muse-app: critique refused too" "1|" "$st|$(calls_of "$d6k")"
-ck_has "refusal says G6 cannot be shown" "G6 cannot be shown: the author's model family is unverified" "$(cat "$d6k/out")"
+ck "post-fallback author muse-app: Muse and claude skipped, hydrogen checks" "0|gem-app-hydrogen" "$st|$(calls_of "$d6k")"
+d6l="$(new_case 6l)"; plan "$d6l" pass muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 crit "$d6l" docs/ux/flow3.md --role dev --task S2X --review-of claude --only muse-app; st=$?
+ck "Muse never checks a draft Muse last wrote" "1|" "$st|$(calls_of "$d6l")"
+ck_has "the skip names the muse family and the real author" "same family (muse) as the author: claude, last edit by muse-app" "$(cat "$d6l/out")"
 d6f="$(new_case 6f)"; for a in hy4-flash glm-flash luna-oc agy-neon claude; do plan "$d6f" pass "$a"; done
 PROFILE=legacy crit "$d6f" docs/ux/flow.md --role ux --task S2X --review-of glm-flash; st=$?
 ck_no "legacy profile keeps its own author rule (no post-fallback note)" "last edit by" "$(cat "$d6f/out")"
@@ -584,12 +590,12 @@ ck "repo_rel matches a file when the repo is reached through a symlink" "sub/f.m
   "$(cd "$T10/lnk" && env -u ORCA_KIT_HOME KIT_HOME="$K10" GIT_CEILING_DIRECTORIES="$T10" bash -c '. "$1"; repo_rel "$2"' _ "$LIB" "$T10/lnk/sub/f.md")"
 rm -rf "$T10"
 
-# delegate --review-of when the file's real author is Muse (unverified family): no G6 claim.
+# delegate --review-of when the file's real author is Muse (its own family): Muse is excluded.
 d10u="$(new_case 10u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d10u" ok "$a"; done
 run_d "$d10u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow3.md --out out/c10u.md; st=$?
 ck "delegate --review-of with a Muse-written file still runs (Phase 3 controlled review)" "0" "$st"
-ck_has "it says the author is unverified and G6 is not shown" "whose model family is unverified, so this review does not show G6 independence" "$(cat "$d10u/stdout")"
-ck_no "it does not claim G6 excludes the author's family" "G6 also excludes" "$(cat "$d10u/stdout")"
+ck_has "it says G6 excludes the muse family" "so G6 also excludes the muse family" "$(cat "$d10u/stdout")"
+ck_no "it no longer calls Muse unverified" "whose model family is unverified" "$(cat "$d10u/stdout")"
 
 # ---------------------------------------------------------------------------
 say ""
@@ -624,7 +630,7 @@ ck "repo_rel follows a final symlink to the real file" "docs/ux/flow3.md" \
   "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel docs/ux/alias3.md' _ "$LIB")"
 d11u="$(new_case 11u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d11u" ok "$a"; done
 run_d "$d11u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/alias3.md --out out/c11u.md; st=$?
-ck_has "--in through a symlink to a Muse-written file still says G6 is not shown" "whose model family is unverified" "$(cat "$d11u/stdout")"
+ck_has "--in through a symlink to a Muse-written file still finds Muse as the author" "G6 also excludes the muse family" "$(cat "$d11u/stdout")"
 rm -f "$SB/repo/docs/ux/alias3.md"
 : > "$SB/repo/docs/ux/CaseFile.md"
 if [ -e "$SB/repo/docs/ux/casefile.md" ]; then
@@ -721,7 +727,7 @@ ck "review goes to Agy sonnet, never luna" "agy-sonnet" "$(calls_of "$d14c")"
 d14d="$(new_case 14d)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
   run_d "$d14d" --tier review "review the change" --review-of agy --in docs/st/ctx.md --out out/c14d.md --task S14D ); st=$?
-ck "a formal --review-of never goes to Muse" "agy-sonnet" "$(calls_of "$d14d" | cut -d' ' -f1)"
+ck "a formal --review-of may go to Muse (its own family, first after hydrogen)" "muse-app" "$(calls_of "$d14d" | cut -d' ' -f1)"
 d14e="$(new_case 14e)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
   run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?

@@ -38,4 +38,4 @@ Moved from SKILL.md (old §8). Read when the user describes a problem without a 
 | A bug in one feature           | SKILL.md 'Bug fixes' playbook   | review per bug-fix-pipeline.md Stage 5 |
 | Feature behaviour must change  | Step 1, that feature (code + tests)  | 2, 3 |
 | Security issue                 | Step 3 review (with note)            | 2 if a fix is needed, then 3 on the diff |
-| Still failing after 3 rounds   | Step 4 ★ (agy-opus → claude-opus)    | 3 on the diff |
+| Still failing after 2 rounds   | Step 4 ★ (agy-opus → claude-opus)    | 3 on the diff |

@@ -21,9 +21,9 @@ case "$MODEL_PROFILE" in
     TIER_HIGH_READ='claude agy-neon codex' TIER_HIGH_EDIT='claude agy-neon codex'
     TIER_STAR_READ='agy-opus claude-opus agy-neon' TIER_STAR_EDIT='agy-opus claude-opus agy-neon'
     CHEAP_MODELS=''
-    CRITICS_PRODUCT='claude agy-neon' CRITICS_UX='claude agy-neon' CRITICS_DEV='claude agy-neon'
-    CRITIC_FALLBACK_PRODUCT='codex agy-neon claude' CRITIC_FALLBACK_UX='codex agy-neon claude'
-    CRITIC_FALLBACK_DEV='agy-neon codex gem-app' ;;
+    CRITICS_PRODUCT='gem-app-hydrogen agy-sonnet' CRITICS_UX='gem-app-hydrogen agy-sonnet' CRITICS_DEV='gem-app-hydrogen agy-sonnet'
+    CRITIC_FALLBACK_PRODUCT='muse-app agy-sonnet claude' CRITIC_FALLBACK_UX='muse-app agy-sonnet claude'
+    CRITIC_FALLBACK_DEV='muse-app agy-sonnet claude' ;;
   legacy)
     ROLE_PRODUCT=ds-flash ROLE_UX=claude ROLE_UI=claude ROLE_DEV=ds-flash
     CODEX_FALLBACK=agy-neon
@@ -66,7 +66,7 @@ agy-opus     claude     3   medium full     1  star star
 claude-opus  claude     3   high   full     1  1    star
 gem-app      gemini     2   high   bot      0  0    named
 gem-app-hydrogen gemini  2   high   bot      0  0    named
-muse-app     unverified 2   medium personal 0  0    named
+muse-app     muse       2   medium personal 0  0    named
 luna-oc      gpt        1   low    full     0  1    any
 ds-flash     deepseek   1   low    full     0  1    any
 codex-ds     deepseek   1   low    full     0  1    any
@@ -418,7 +418,8 @@ family() {
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app|gem-app-hydrogen) echo gemini ;;
     luna-oc|codex)                          echo gpt ;;
-    muse-app|unresolved-path)              echo unverified ;;
+    muse-app)                               echo muse ;;
+    unresolved-path)                        echo unverified ;;
     glm-flash|glm|codex-glm)                echo glm ;;
     ds-flash|codex-ds)                      echo deepseek ;;
     hy4-flash)                              echo hy4 ;;
@@ -1136,6 +1137,37 @@ muse_personal_repo() { # 0 when this repo is on MUSE_PERSONAL_REPOS ("*" = all) 
   [ "$mp_skip" -eq 0 ] || return 1
   case " $MUSE_PERSONAL_REPOS " in *" * "*|*" $mp_name "*) return 0 ;; esac
   return 1
+}
+# muse_policy_ok <prompt file> [input files, one per line]: 0 when Meta's personal-use policy check accepts what Muse
+# would read (no sensitive or third-party data, personal scope). Shared by delegate and critique.
+muse_policy_ok() {
+  mp_mod="$KIT_LIB_DIR/../ai-connect/controlled-edit/provider-policy.mjs"
+  MUSE_POLICY_MOD="$mp_mod" MUSE_POLICY_FILES="${2:-}" MUSE_POLICY_FILE="$1" node --input-type=module -e '
+    import fs from "node:fs";
+    import { pathToFileURL } from "node:url";
+    const { enforceEditProviderPolicy } = await import(pathToFileURL(process.env.MUSE_POLICY_MOD).href);
+    const files = (process.env.MUSE_POLICY_FILES || "").split("\n").map((s) => s.trim()).filter(Boolean);
+    const text = fs.readFileSync(process.env.MUSE_POLICY_FILE, "utf8");
+    try {
+      enforceEditProviderPolicy({
+        provider: "muse-app",
+        usageScope: process.env.MUSE_USAGE_SCOPE,
+        noThirdPartyData: process.env.MUSE_NO_THIRD_PARTY_DATA,
+        sensitive: process.env.MUSE_SENSITIVE_DATA === "1",
+        taskTier: "standard",
+        authorizedFiles: files,
+        prompt: text,
+      });
+    } catch (err) {
+      console.error(err.message || String(err));
+      process.exit(1);
+    }
+  '
+}
+# muse_can_run: 0 when Muse may run here at all (opted in for this repo, personal scope, no sensitive data).
+muse_can_run() {
+  [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] && [ "${MUSE_APP_ENABLED:-0}" = 1 ] &&
+    [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ]
 }
 muse_personal_optin() {
   [ -z "${MUSE_APP_ENABLED+x}" ] || return 0

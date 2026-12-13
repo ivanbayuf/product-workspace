@@ -17,10 +17,18 @@ const lockTool = fileURLToPath(new URL('../../scripts/tasklock.py', import.meta.
 const [, , delegate, rootArg, out, task, promptFile, testArg, fileList, seconds, patchFile, approval] = process.argv;
 const timeout = Number(seconds);
 const editor = process.env.CONTROLLED_EDITOR_ALIAS || 'gem-app';
-const reviewer = process.env.CONTROLLED_REVIEWER_ALIAS;
-// Same-family backups (Ivan, 2026-12-13): gem-app falls back to Gemini on Agy, agy-sonnet to Claude Sonnet.
+// One checker rule (Ivan, 2026-12-13): try CONTROLLED_REVIEWERS in order (hydrogen > Muse > Agy sonnet > Claude),
+// skipping the family of whoever actually wrote the patch. The older single reviewer and backup still work.
+const reviewers = (process.env.CONTROLLED_REVIEWERS ||
+  [process.env.CONTROLLED_REVIEWER_ALIAS, process.env.CONTROLLED_REVIEWER_BACKUP].filter(Boolean).join(' '))
+  .split(/\s+/).filter(Boolean);
+// Same-family backup editor (Ivan, 2026-12-13): a Gem app model falls back to Gemini on Agy, Muse to Gem app.
 const editorBackup = process.env.CONTROLLED_EDITOR_BACKUP || '';
-const reviewerBackup = process.env.CONTROLLED_REVIEWER_BACKUP || '';
+const gemEditors = ['gem-app', 'gem-app-hydrogen'];
+const family = (alias) => ({
+  'gem-app': 'gemini', 'gem-app-hydrogen': 'gemini', 'agy-neon': 'gemini', agy: 'gemini',
+  'muse-app': 'muse', 'agy-sonnet': 'claude', claude: 'claude', codex: 'gpt',
+})[alias] || 'unknown';
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const encode = (document) => JSON.stringify(document, null, 2) + '\n';
 const inside = (parent, destination) => destination === parent || destination.startsWith(parent + path.sep);
@@ -35,13 +43,14 @@ async function readText(file) {
 
 async function run() {
   if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('Expected a positive timeout.');
-  if (!['gem-app', 'muse-app'].includes(editor)) throw new Error('Select an eligible controlled consumer editor.');
-  if (!['claude', 'codex', 'agy-sonnet'].includes(reviewer)) throw new Error('Select an eligible independent native reviewer.');
-  if (editorBackup && !((editor === 'gem-app' && ['agy-neon', 'agy'].includes(editorBackup)) || (editor === 'muse-app' && editorBackup === 'gem-app'))) {
-    throw new Error('Backup editor must be Gemini on Agy for gem-app, or gem-app for muse-app.');
+  if (![...gemEditors, 'muse-app'].includes(editor)) throw new Error('Select an eligible controlled consumer editor.');
+  if (!reviewers.length || new Set(reviewers).size !== reviewers.length ||
+      reviewers.some((alias) => !['gem-app-hydrogen', 'muse-app', 'claude', 'codex', 'agy-sonnet'].includes(alias))) {
+    throw new Error('Select eligible independent reviewers.');
   }
-  if (reviewerBackup && (!['claude', 'codex', 'agy-sonnet'].includes(reviewerBackup) || reviewerBackup === reviewer)) {
-    throw new Error('Select an eligible backup reviewer.');
+  if (!reviewers.some((alias) => family(alias) !== family(editor))) throw new Error('Select an independent reviewer.');
+  if (editorBackup && !((gemEditors.includes(editor) && ['agy-neon', 'agy'].includes(editorBackup)) || (editor === 'muse-app' && editorBackup === 'gem-app'))) {
+    throw new Error('Backup editor must be Gemini on Agy for a Gem app model, or gem-app for muse-app.');
   }
   const root = await fs.realpath(rootArg);
   const { branch } = await assertIsolatedWorktree(root);
@@ -132,6 +141,7 @@ async function run() {
       const model = success?.match(/\[model: ([^\]]+)\]$/)?.[1];
       const expected = {
         'gem-app': /^gemini app \(/,
+        'gem-app-hydrogen': /^gemini app \(/,
         'muse-app': /^Muse consumer \(model and quota unverified\)$/,
         codex: /^codex \(gpt-[a-z0-9.-]+\)$/i,
         claude: /^claude (?:claude-)?(?:sonnet|opus|haiku)[a-z0-9.-]*$/i,
@@ -167,7 +177,7 @@ async function run() {
     const blocks = parseSearchReplacePatch(patch);
     const preview = await applyPatchTransactional({ worktreeRoot: snapshot, authorizedFiles: files, blocks, newFiles });
     if (!preview.modifiedFiles.length) throw new Error('The patch is empty.');
-    const proposal = encode({ root, branch, base, task, editor, author, reviewer, files, newFiles, test, taskHash: sha256(prompt),
+    const proposal = encode({ root, branch, base, task, editor, author, reviewers, files, newFiles, test, taskHash: sha256(prompt),
       patch, diff: preview.diff });
     if (Buffer.byteLength(proposal) > sizeLimit) throw new Error('Proposal exceeds the safe size limit.');
     if (!approval) {
@@ -179,9 +189,20 @@ async function run() {
     if (approvedFile !== proposal) throw new Error('Proposal does not match the current base and exact patch.');
     policy(encode(preview.diff));
     await runIsolatedTest(snapshot, test, timeout);
-    const { text: verdict, model: reviewModel, alias: reviewedBy } = await withBackup(reviewer, reviewerBackup,
-      (alias) => ask(alias, 'Review the attached patch for correctness and security. End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
-        encode({ task: prompt, diff: preview.diff }), ['--review-of', author]));
+    const checkers = reviewers.filter((alias) => family(alias) !== family(author));
+    if (!checkers.length) throw new Error('No independent reviewer is available for this author.');
+    let review;
+    for (const [index, alias] of checkers.entries()) {
+      try {
+        review = { alias, ...(await ask(alias, 'Review the attached patch for correctness and security. End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
+          encode({ task: prompt, diff: preview.diff }), ['--review-of', author])) };
+        break;
+      } catch (error) {
+        if (index === checkers.length - 1) throw error;
+        console.log(`${alias} did not finish; ${checkers[index + 1]} checks instead.`);
+      }
+    }
+    const { text: verdict, model: reviewModel, alias: reviewedBy } = review;
     if (verdict.match(/^VERDICT: .*$/gm)?.length !== 1 || !/^VERDICT: pass$/m.test(verdict) ||
         verdict.includes('[BLOCKING]')) throw new Error('Independent native review did not pass.');
     await verifyBase();
