@@ -7,3 +7,9 @@
 - Decided: web always on for War Room debaters/critics (Ivan: "war room should be able to browse the web"); Muse stays tool-free
 - Next: Ivan approves merge
 - Status: review
+
+## 2026-12-13 18:33 · dev · claude-code (opus 5.5) · merged
+- Did: PR #139 squash-merged (1a3eb9d), main pulled (orca-after-pull ok); war-room-round, delegate, orca-kit-lib.sh are symlinked repo copies, so live on the Mac; Hermes via hermes-refresh.sh
+- Found: Muse test calls (2): Muse searches the web (correct live HN #1, found Morris et al. study) but URLs are missing from its output; follow-up MUSE-LINKS-001
+- Next: first web-enabled War Room round confirms
+- Status: done
