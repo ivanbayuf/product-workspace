@@ -85,6 +85,11 @@ printf 'SECRET-LINE-42\n' > docs/ux/in1.md
 p="$(cat "$(latest delegate-luna-oc)")"
 has "inline: file text in prompt" "SECRET-LINE-42" "$p"
 has "inline: told not to open files" "Do not open files or run tools." "$p"
+has "summary block asked for by default" "===SUMMARY===" "$p"
+"$BIN/delegate" luna-oc "sum it" --out out/i1s.md --task T5 --in docs/ux/in1.md --inline --no-summary >/dev/null 2>&1
+p="$(cat "$(latest delegate-luna-oc)")"
+ck "--no-summary: no summary block asked for" 0 "$(printf '%s' "$p" | grep -c '===SUMMARY===')"
+has "--no-summary: end marker still asked for" "make your last line exactly ===END===" "$p"
 "$BIN/delegate" luna-oc "sum it" --out out/i1b.md --task T5 --in docs/ux/in1.md >/dev/null 2>&1
 has "auto-inline: read step with --in embeds text by default" "SECRET-LINE-42" "$(cat "$(latest delegate-luna-oc)")"
 "$BIN/delegate" luna-oc "sum it" --out out/i2.md --task T5 --in docs/ux/in1.md --no-inline >/dev/null 2>&1

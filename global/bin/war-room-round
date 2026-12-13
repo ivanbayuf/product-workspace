@@ -72,13 +72,17 @@ def pipeline_profile():
 
 
 CRITICAL = """Rules:
-- Be critical, never validate. Agreement must be earned with evidence; say what evidence.
-- Critical, not contrarian: disagree only with a concrete reason.
-- Ivan's challenge is a claim like any other: test it. If it is wrong, say so and why. Never agree just because he said it.
-- Don't accept the last answer by default; find what is weak in it.
-- Follow decisions.md (agreed terms and settled points) unless you give a concrete reason to reopen one.
+- Be critical, not contrarian: agree or disagree only with evidence or a concrete reason, and say which.{challenge}
+- Follow decisions.md (agreed terms, settled points) unless you give a concrete reason to reopen one.
 - No praise. Mark every substantive claim `based on ...` or `assumption`.
 - Max {max_words} words. Do not name any model."""
+# Rounds 2+ only: round 1 has no challenge and no last answer to test.
+CHALLENGE = ("\n- Test Ivan's challenge and the last answer like any claim: say what is weak or wrong and why; "
+             "never agree just because he said it.")
+
+
+def rules(n, max_words):
+    return CRITICAL.format(max_words=max_words, challenge=CHALLENGE if n > 1 else "")
 
 WRITING = """How to write (Ivan reads this on his phone):
 - One voice ("we" / the answer). Never mention two answers, sides, models, or internal disagreements.
@@ -101,11 +105,13 @@ def delegate(run_dir, alias, instr, ins, out, task):
         env = os.environ.copy()
         env.update(M_CODEX=model, M_CODEX_EFFORT=effort)
         alias = "codex"
-    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline"]
+    # --no-summary: War Room reads every answer in full, so the pipeline SUMMARY block is wasted tokens.
+    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline", "--no-summary"]
     for f in ins:
         cmd += ["--in", str(f)]
+    env = env or os.environ.copy()
+    env["DELEGATE_NO_PONYTAIL"] = "1"  # a debate is writing, not coding: no ponytail skill or plugin for any worker
     if alias == "muse-app":
-        env = os.environ.copy()
         env.update(MUSE_APP_ENABLED="1", MUSE_USAGE_SCOPE="personal", MUSE_NO_THIRD_PARTY_DATA="1")
     r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        stdin=subprocess.DEVNULL, env=env)
@@ -234,7 +240,7 @@ def main(argv):
     rd.mkdir(exist_ok=True)
     if n == 1:
         (run_dir / "topic.md").write_text(text.strip() + "\n")
-        task = "Answer Ivan's topic in topic.md independently."
+        task = "Answer Ivan's topic in topic.md."
         base = [run_dir / "topic.md"]
     else:
         (rd / "challenge.md").write_text(text.strip() + "\n")
@@ -243,12 +249,11 @@ def main(argv):
         last = run_dir / f"round-{n - 1}" / "reply.md"
         base = [run_dir / "topic.md", rd / "challenge.md"] + ([] if flags["--fresh"] or not last.exists() else [last])
     ins = base + [decisions] + context
-    names = ", ".join(p.name for p in ins)
     count = {2: "two", 3: "three"}.get(len(debaters), str(len(debaters)))
-    dinstr = (f"You are one of {count} independent debaters. {task} Read ONLY your --in files ({names}); "
-              "do not read any task log, other file or repo. The files hold the question, not all the evidence: "
-              "answer from your own knowledge and mark it `based on general knowledge` or `assumption`; "
-              "never refuse for lack of supplied evidence.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
+    # The inputs are inlined and delegate --inline already says not to open files or run tools.
+    dinstr = (f"You are one of {count} independent debaters. {task} The files hold the question, not all the "
+              "evidence: answer from your own knowledge, marked `based on general knowledge` or `assumption`; "
+              "never refuse for lack of supplied evidence.\n\n" + rules(n, cfg["max_words"]))
 
     # 1. All debaters in parallel (serial when Muse is one of them).
     parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb)
@@ -265,9 +270,8 @@ def main(argv):
 
     # 3. Round 1 only: blind cross-critique; each author critiques the next answer in a ring.
     if n == 1:
-        cinstr = ("Critique the answer in your --in file ({f}) only; do not read any task log or other file. "
-                  "Give at least 3 concrete weaknesses, the strongest case against its main point, and one fix "
-                  "each. No praise.\n\n" + CRITICAL.format(max_words=cfg["max_words"]))
+        cinstr = ("Critique the answer in {f}. Give at least 3 concrete weaknesses, the strongest case against "
+                  "its main point, and one fix each.\n\n" + rules(n, cfg["max_words"]))
         jobs = []
         for i, author in enumerate(order):
             other = labels[(i + 1) % len(labels)]
@@ -285,7 +289,7 @@ def main(argv):
     sinstr = ("You write the War Room reply for Ivan from the topic, "
               + ("Ivan's challenge, the last reply, " if n > 1 else "")
               + "the debaters' answers" + (" and critiques" if n == 1 else "")
-              + " and decisions.md. Read ONLY your --in files; do not read any task log.\n\n"
+              + " and decisions.md.\n\n"
               + WRITING.format(tail=tail, mark=DECISIONS_MARK))
     run_model(run_dir, synth, sinstr, [run_dir / "topic.md", *extra, decisions, *context, *synth_ins],
               rd / "reply.md", f"WR-{slug}-{n}S", fb)
