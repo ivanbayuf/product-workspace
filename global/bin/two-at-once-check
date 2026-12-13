@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# two-at-once-check: run 2 Gem app jobs and 2 Muse jobs at the same time, 3 rounds, and check every answer.
+# Each job gets its own secret word and must answer with exactly that word, so a mixed-up answer shows at once.
+# Usage (on the Mac, from product-workspace): global/bin/two-at-once-check [gem|muse|both] [rounds]
+# Muse runs on the Hermes VPS, so "muse" only shows 2 at once after the VPS has pulled this change.
+# If anything fails, set GEM_APP_MAX=1 and/or MUSE_MAX_CONCURRENT=1 in global/config/models.env.
+set -u
+cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 1
+which="${1:-both}"; rounds="${2:-3}"
+case "$which" in gem) set -- gem-app gem-app ;; muse) set -- muse-app muse-app ;; both) set -- gem-app gem-app muse-app muse-app ;;
+  *) echo "usage: two-at-once-check [gem|muse|both] [rounds]" >&2; exit 2 ;; esac
+dir=".scratch/two-at-once/$(date +%Y%m%d-%H%M%S)"; mkdir -p "$dir"
+export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_EPHEMERAL_NEW_SESSION=1
+del="global/bin/delegate"; pass=0; fail=0
+word() { printf 'WORD%s%s' "$1" "$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"; }
+for r in $(seq 1 "$rounds"); do
+  echo "Round $r of $rounds: $* at once"
+  pids=""; jobs=""
+  n=0
+  for a in "$@"; do
+    n=$((n + 1)); w="$(word "$r")"; o="$dir/$a-$r-$n.md"
+    # Gem app needs an attached file (it can't read the repo), so the secret word goes in one.
+    printf 'The secret word is %s\n' "$w" > "$o.in.md"
+    "$del" "$a" "The attached file holds a secret word. Reply with only that word on the first line, nothing else." \
+      --in "$o.in.md" --out "$o" --task "TWO-AT-ONCE-$r-$n" --timeout 240 --no-summary >"$o.log" 2>&1 &
+    pids="$pids $!"; jobs="$jobs $a:$w:$o"
+  done
+  for p in $pids; do wait "$p"; done
+  for j in $jobs; do
+    a="${j%%:*}"; rest="${j#*:}"; w="${rest%%:*}"; o="${rest#*:}"
+    first="$(grep -m1 -v '^\s*$' "$o" 2>/dev/null | tr -d '*`# \r')"
+    if [ "$first" = "$w" ]; then echo "  ok   $a"; pass=$((pass + 1))
+    elif grep -q "busy" "$o.log" 2>/dev/null; then echo "  FAIL $a was refused as busy (should not happen with 2 slots)"; fail=$((fail + 1))
+    else echo "  FAIL $a: expected $w, got '${first:-nothing}' (log: $o.log)"; fail=$((fail + 1)); fi
+  done
+done
+rm -f docs/logs/TWO-AT-ONCE-*.md  # the task logs delegate made; the answers stay in $dir
+echo "Done: $pass ok, $fail failed. Answers kept in $dir"
+[ "$fail" -eq 0 ]
