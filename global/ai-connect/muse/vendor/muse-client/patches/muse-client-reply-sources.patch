@@ -1,0 +1,35 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 016c8bf..2e98d65 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -827,12 +827,13 @@ var MuseTurn = class {
+ 				messageId: id,
+ 				text: "",
+ 				streamed: "",
++				sources: [],
+ 				done: false,
+ 				bound: false
+ 			};
+ 		}
+ 		const bound = reply.bound || !!this.options.ownsChat || !!parent && (this.userIds.has(parent) || this.messages.get(parent)?.bound === true);
+-		let { text, streamed, done } = reply;
++		let { text, streamed, done, sources } = reply;
+ 		if (event.event === "delta.text_append" && typeof p.text === "string" && !done) {
+ 			const delta = clean(p.text);
+ 			text += delta;
+@@ -845,6 +846,7 @@ var MuseTurn = class {
+ 				if (!final && typeof p.transcript !== "string") final = p.content;
+ 			}
+ 			if (typeof final === "string") text = clean(final);
++			if (Array.isArray(p.resources)) sources = Object.freeze(p.resources.map(record).filter((r) => typeof r?.uri === "string" && /^https?:\/\//.test(r.uri)).slice(0, 20).map((r) => Object.freeze({ label: typeof r.label === "string" ? clean(r.label) : "", uri: clean(r.uri) })));
+ 			if (event.event === "delta.message_done" || p.display_text_ready !== false) done = true;
+ 		}
+ 		if (Buffer.byteLength(text) > MAX_TEXT_BYTES || Buffer.byteLength(streamed) > MAX_TEXT_BYTES) throw new MuseProtocolError("Muse returned more than 64 KiB of reply text");
+@@ -853,6 +855,7 @@ var MuseTurn = class {
+ 			messageId: id,
+ 			text,
+ 			streamed,
++			sources,
+ 			done,
+ 			bound
+ 		});

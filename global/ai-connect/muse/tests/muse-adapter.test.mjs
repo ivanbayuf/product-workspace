@@ -14,6 +14,7 @@ import {
   resolveCredentialsDir,
   resolveLockDir,
   redactMuseSecrets,
+  appendMuseSources,
   MuseAdapterError,
   PHASE1_MAX_CONCURRENT,
   PINNED_MUSE_CLIENT_DIST_DIR,
@@ -633,4 +634,20 @@ test('muse-app [two at once]: two slots, a third job is refused, sign-ins never 
   const slot2 = ra.slot === 2 ? ra : rb;
   assert.equal(slot2.sharedSession, false);
   assert.notEqual(sentSessions[0], sentSessions[1]);
+});
+
+test('appendMuseSources lists Muse web links above the finish marker', () => {
+  const src = [
+    { label: 'Science Daily', uri: 'https://www.sciencedaily.com/a.htm' },
+    { label: '', uri: 'https://example.org/b' },
+    { label: 'dup', uri: 'https://example.org/b' },
+    { label: 'already cited', uri: 'https://cited.org/c' },
+  ];
+  assert.equal(appendMuseSources('Answer. https://cited.org/c\n===END===', src),
+    'Answer. https://cited.org/c\n\nSources:\n- Science Daily: https://www.sciencedaily.com/a.htm\n- https://example.org/b\n===END===');
+  assert.equal(appendMuseSources('Answer. ===END===', src.slice(0, 1)),
+    'Answer.\n\nSources:\n- Science Daily: https://www.sciencedaily.com/a.htm\n===END===');
+  assert.equal(appendMuseSources('Answer.', src.slice(0, 1)),
+    'Answer.\n\nSources:\n- Science Daily: https://www.sciencedaily.com/a.htm');
+  assert.equal(appendMuseSources('Answer.\n===END===', []), 'Answer.\n===END===');
 });

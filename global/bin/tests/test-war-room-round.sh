@@ -70,7 +70,7 @@ check 'Muse never overlaps another Muse call' 0 "$(grep -c '^overlap$' "$STUB_CA
 check 'other debaters run while Muse runs' yes "$([ -s "$WITH_MUSE" ] && echo yes || echo no)"
 check 'no plain Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|claude-opus|agy|agy-neon)$' "$STUB_CALLS" || true)"
 check 'Muse opt-in flags reached both calls' 2 "$(wc -l < "$MUSE_ENV_OK" | tr -d ' ')"
-check 'debaters and critics search the web; Muse and the synthesizer do not' 'codex codex gem-app-hydrogen gem-app-hydrogen' "$(sort "$WEB_CALLS" | tr '\n' ' ' | sed 's/ $//')"
+check 'debaters and critics search the web (Muse too); the synthesizer does not' 'codex codex gem-app-hydrogen gem-app-hydrogen muse-app muse-app' "$(sort "$WEB_CALLS" | tr '\n' ' ' | sed 's/ $//')"
 
 echo 'case 3: gem-app synthesis fallback is hydrogen'
 : > "$STUB_CALLS"; touch "$SB/fail/gem-app"

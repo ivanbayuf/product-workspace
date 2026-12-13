@@ -46,7 +46,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - Ivan's challenge is a claim like any other: test it. If it is wrong, say so and why. Never agree with it just because he made it.
 - Don't accept the last answer by default; find what is weak in it.
 - No praise, no "great point". Mark every substantive claim `based on ...` or `assumption` (internal only; the reply says it in plain words).
-- Search the web for published sources and cite each with its URL; never invent a source. Debaters and critics run with `delegate --web` (Codex gets live search); Muse has no tools and never searches; the synthesizer works only from the answers.
+- Search the web for published sources and cite each with its URL; never invent a source. Debaters and critics run with `delegate --web` (Codex gets live search; Muse searches itself and its links are listed under "Sources:"); the synthesizer works only from the answers.
 - Max `internal_answer_max_words` words. Never re-ask or shorten an answer that runs over; pass it on as is.
 
 ## What the script does (for reference)

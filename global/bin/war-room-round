@@ -110,7 +110,7 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
     cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline", "--no-summary"]
     for f in ins:
         cmd += ["--in", str(f)]
-    if web and alias != "muse-app":  # Muse has no tools and gets no outside data
+    if web:
         cmd.append("--web")
     env = env or os.environ.copy()
     env["DELEGATE_NO_PONYTAIL"] = "1"  # a debate is writing, not coding: no ponytail skill or plugin for any worker
