@@ -90,7 +90,7 @@ Parallel with UI Phase 3 (screens).
 3. **Build + tests:** if failing, fix with cheapest capable model → escalate to review if security/quality issue → retest until green.
 4. **Final polish:** hard bugs the earlier steps couldn't solve, performance, motion, edge cases.
 5. **Build + tests again** after polish; fail → fix → retest.
-6. **User approval** of diff.
+6. **User approval:** a plain summary of what changed; his "merge" approves it.
 
 **Rules**
 - Steps run sequentially (each edits prior step's code), not parallel.
@@ -115,7 +115,7 @@ Parallel with UI Phase 3 (screens).
 1. Review the contributor's PR (`muse/*`, `claude/*`) as it stands; never edit their branch.
 2. Run Phase 5 checks on it.
 3. If the change contradicts an approved decision: pause dependent work, ask user; redo affected steps only.
-4. User merges the PR.
+4. Merged on the user's "merge".
 
 ## Phase 8: Release
 
