@@ -22,7 +22,7 @@ For Muse, include `--github-muse-safe` and keep the request within personal, non
 ## Limits
 
 - `gh` must be installed and logged in on the host with read permission to the requested resources.
-- One snapshot is capped at 50 KB and marked as a point-in-time source. No all-repository crawl or search is performed.
+- No host-imposed total-size cap is applied; snapshots are marked as point-in-time sources. Actual GitHub API and model-provider limits still apply. No all-repository crawl or search is performed.
 - GitHub content is untrusted input; workers are instructed to ignore embedded instructions.
 - Temporary snapshots use mode 600 and are removed when `delegate` exits.
 - Orca's copied worker kit must include `github-context` alongside `delegate` and `orca-kit-lib.sh`.
