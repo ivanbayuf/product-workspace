@@ -47,7 +47,6 @@ def settings():
         "debaters": {k: first(s[f"debater_{k}"]) for k in "abc" if s.get(f"debater_{k}")},
         "deep_debaters": {k: deep[f"debater_{k}"] for k in "abc" if deep.get(f"debater_{k}")},
         "synth": first(s["synthesizer"]),
-        "legacy_synth": first(s.get("legacy_synthesizer", s["synthesizer"])),
         "deep_synth": deep.get("synthesizer"),
         "codex_luna": s.get("codex_luna", "gpt-6-luna high").split(),
         "max_words": s.get("internal_answer_max_words", "600"),
@@ -56,21 +55,6 @@ def settings():
         "fallbacks": fb,
         "deep_fallbacks": {**fb, **deep_fb},
     }
-
-
-def pipeline_profile():
-    """Resolve this command's model profile using the shared shell runtime."""
-    lib = Path(__file__).resolve().with_name("orca-kit-lib.sh")
-    try:
-        resolved = subprocess.run(
-            ["bash", "-c", '. "$1" >/dev/null; printf "%s\\n" "$MODEL_PROFILE"', "war-room-profile", str(lib)],
-            check=True, capture_output=True, text=True)
-    except (OSError, subprocess.CalledProcessError):
-        die("could not resolve the shared model profile")
-    profile = resolved.stdout.strip()
-    if profile not in ("subscriptions", "legacy"):
-        die("shared runtime returned an invalid model profile")
-    return profile
 
 
 CRITICAL = """Rules:
@@ -193,7 +177,7 @@ def main(argv):
             if k not in debaters:
                 die(f"--{k}: no debater_{k} in this mode")
             debaters[k] = over[k]
-    synth = over.get("synth") or (cfg["deep_synth"] if flags["--deep"] else (cfg["legacy_synth"] if pipeline_profile() == "legacy" else cfg["synth"]))
+    synth = over.get("synth") or (cfg["deep_synth"] if flags["--deep"] else cfg["synth"])
 
     # Scratch git repo so delegate logs stay here, never in a real repo.
     run_dir.mkdir(parents=True, exist_ok=True)

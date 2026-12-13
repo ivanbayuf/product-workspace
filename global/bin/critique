@@ -43,7 +43,7 @@ if [ -n "$c_crit" ]; then
   case "$c_crit" in 1|2|3) ;; *) die "--criticality must be 1, 2, or 3 (got '$c_crit')" ;; esac
 fi
 for f in $fbl_opt; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
-for f in $only $swap $fbl_opt; do [ -z "$f" ] || profile_allows_alias "$f" || die "$f is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"; done
+for f in $only $swap $fbl_opt; do [ -z "$f" ] || profile_allows_alias "$f" || die "$f is not a known model"; done
 
 if [ -n "$c_ins_nl" ]; then
   while IFS= read -r ci; do
@@ -88,7 +88,7 @@ if [ "$c_crit" = 3 ] && [ "$c_count" -eq 1 ]; then
   echo "note: criticality=3 uses 1 independent critic by default; pair with deterministic security validation (pass --count 2 if risk warrants a second critic)"
 fi
 
-# Skills (PIPE-077): critics on OpenCode no longer browse skills themselves, so the review gets them here.
+# Skills (PIPE-077): critics don't browse skills themselves, so the review gets them here.
 if [ -z "$skl" ]; then
   case "$r" in product) skl="create-prd" ;; ux) skl="user-research research-synthesis" ;; esac
 fi
@@ -108,7 +108,6 @@ focus() {
     product:agy*)  echo "other perspectives, overlooked users, feasibility and implementation constraints" ;;
     product:codex) echo "evidence gaps, scope clarity, requirements structure" ;;
     ux:agy*)       echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
-    ux:ds-flash|ux:hy4-flash|ux:glm-flash) echo "alternative interpretations, overlooked users, contradictions, accessibility, edge cases" ;;
     ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
     dev:codex|dev:agy-neon|dev:agy-sonnet) echo "security, code quality, patterns, defects" ;;
     dev:agy*)      echo "architecture and testability" ;;
@@ -219,7 +218,7 @@ is_auth_fam() { case "$auth_fams" in *" $1 "*) return 0 ;; esac; return 1; }
 if [ -n "$review_of" ]; then
   auth_fam="$(family "$review_of")"
   auth_add "$auth_fam"
-  if [ "$MODEL_PROFILE" = subscriptions ] && [ -f "$log" ]; then
+  if [ -f "$log" ]; then
     post_ed="$(post_author "$log" "$(repo_rel "$target")")"
     if [ -n "$post_ed" ] && [ "$(family "$post_ed")" != "$auth_fam" ]; then
       auth_add "$(family "$post_ed")"
@@ -227,15 +226,11 @@ if [ -n "$review_of" ]; then
     fi
   fi
 elif [ -f "$log" ]; then
-  # In subscriptions the latest edit author informs both routing stages (including --only, closing G6 bypass); legacy keeps it fallback-only.
+  # The latest edit author informs both routing stages (including --only, closing G6 bypass).
   last_ed="$(post_author "$log" "$(repo_rel "$target")")"
   if [ -n "$last_ed" ]; then
-    if [ "$MODEL_PROFILE" = subscriptions ]; then
-      review_of="$last_ed"
-      auth_fam="$(family "$last_ed")"; auth_add "$auth_fam"
-    elif [ -z "$only" ]; then
-      fb_auth_fam="$(family "$last_ed")"
-    fi
+    review_of="$last_ed"
+    auth_fam="$(family "$last_ed")"; auth_add "$auth_fam"
   fi
 fi
 
@@ -254,7 +249,7 @@ EOF_GEM_CHK
 if [ "$gem_in_ok" -eq 1 ] && [ "$gem_in_n" -gt 16 ]; then
   gem_in_ok=0; gem_in_why="more than 16 files (gemini-app limit)"
 fi
-if [ -z "$auth_fam" ] && [ -z "$review_of" ] && [ -z "$only" ] && [ "$MODEL_PROFILE" = subscriptions ]; then
+if [ -z "$auth_fam" ] && [ -z "$review_of" ] && [ -z "$only" ]; then
   role_author=""
   case "$r" in
     product) role_author="$ROLE_PRODUCT" ;;
@@ -548,12 +543,6 @@ run_critic_slot() { # <slot_idx> "<chain>"
     [ -s "$out" ] || rm -f "$out"
     c_class="$(classify_failure "$cerr" "$st")"
     c_action="$(failure_recovery "$c_class")"
-    c_perm_msg=""
-    if [ "$c_class" != quota ]; then
-      case "$c" in
-        luna-oc|ds-flash|hy4-flash|glm-flash|glm) c_perm_msg="$(opencode_perm_rejected_msg "$cerr" || true)" ;;
-      esac
-    fi
     if is_gem "$c" && is_gem_account_warning "$cerr"; then
       c_reset=$(( $(now_epoch) + 7 * 86400 ))
       block_set "$c" "$c_reset" none
@@ -565,8 +554,6 @@ run_critic_slot() { # <slot_idx> "<chain>"
       why="quota, blocked until $(iso_utc "$c_reset")"
     elif [ "$st" -eq 142 ]; then
       why="timed out after ${c_lim}s [$c_class/$c_action]"
-    elif [ -n "$c_perm_msg" ]; then
-      why="$c_perm_msg [$c_class/$c_action]"
     elif [ -e "$out.partial" ]; then
       why="not a real critique (kept as ${out#"$root/"}.partial) [$c_class/$c_action]"
     else
@@ -579,7 +566,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       s_i=$((s_i + 1))
       continue
     fi
-    if [ "$st" -eq 142 ] || [ -n "$c_perm_msg" ]; then
+    if [ "$st" -eq 142 ]; then
       echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
     else
       echo "✗ $c failed (limit, login, or model ID). Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"

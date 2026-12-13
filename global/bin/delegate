@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--force-round] [--inline|--no-inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
@@ -14,7 +14,7 @@
 #   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
 #   Safety: a step is stopped after 600s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
 #   end with a finish marker, otherwise the step counts as failed and the text is kept as <file>.partial
-#   (--no-marker turns that check off). A short answer saying it could not read or access its inputs also counts as failed; terminal junk, the opencode banner and a wrapping ```fence are
+#   (--no-marker turns that check off). A short answer saying it could not read or access its inputs also counts as failed; terminal junk and a wrapping ```fence are
 #   removed; an existing --out is never overwritten (a -v2 file is written).
 #   Repo guard: --edit steps run repo-guard check for the profile before any model
 #   (unless --no-guard). Two different outcomes:
@@ -27,7 +27,6 @@
 #   An Orca session sets ORCA_AGENT_SESSION_ID, so --edit steps skip the guard with a one-line note (the Orca project and worktree are the binding there).
 #   Round limit (every role): a step with --task is refused (exit 10) once ROUND_LIMIT (default 2) review rounds
 #     in a row failed after work by the same alias; escalate to another alias or pass --force-round (only when Ivan says so).
-#   Policy: ds-flash (and codex-ds) may only create new files on --edit steps; edits to existing tracked files are reverted and the step fails unless you pass --allow-existing.
 #
 # Run it in the foreground and read the output file only after the ✓/✗ line appears.
 # One --in per file. If `delegate` isn't found: ~/.local/bin/delegate
@@ -39,11 +38,10 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
---allow-existing lets ds-flash/codex-ds edit existing files on --edit steps; default is new files only (edits to existing tracked files are reverted and the step fails).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
 --inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; read steps with --in auto-inline up to ${INLINE_MAX}B unless --no-inline, --notion, --figma, or --web is passed.
@@ -55,16 +53,17 @@ exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bin
 tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
   case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, bug-light, bug-normal, bug-heavy, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
-else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
+else a="${1:-}"; shift || usage
+  is_alias "$a" || { case "$a" in ""|-*) usage ;; *) die "$a is not a known model (known: $ALIASES)" ;; esac; }; fi
 if [ -z "$tier" ]; then
-  profile_allows_alias "$a" || die "$a is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"
+  profile_allows_alias "$a" || die "$a is not a known model"
 fi
 instr="$1"; shift || usage
 [ -n "$instr" ] || usage
 # @<file>: read long instructions from a file (no shell quoting, PIPE-069).
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
-review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; want_summary=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
+review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; want_summary=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
 edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; edit_auto=0; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -92,7 +91,6 @@ while [ $# -gt 0 ]; do
     --project)   [ $# -ge 2 ] || die "$1 requires a value"; proj="$2"; shift 2 ;;
     --profile)   [ $# -ge 2 ] || die "$1 requires a value"; profile_opt="$2"; shift 2 ;;
     --no-guard)  no_guard=1; shift ;;
-    --allow-existing) allow_existing=1; shift ;;
     --force-round) force_round=1; shift ;;
     --inline)    inline=1; inline_explicit=1; no_inline=0; shift ;;
     --no-inline) inline=0; inline_explicit=0; no_inline=1; shift ;;
@@ -151,7 +149,7 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
       ;;
   esac
   [ "$mode" = edit ] && [ -z "$tier$fbl$review_of$ins_nl${skl:-}" ] &&
-    [ "$advisory_review$star$web$notion$figma$allow_existing$no_guard$force_round" = 00000000 ] ||
+    [ "$advisory_review$star$web$notion$figma$no_guard$force_round" = 0000000 ] ||
     die "Controlled edits require explicit gem-app, gem-app-hydrogen or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
   [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
@@ -256,7 +254,7 @@ if [ -n "$review_of" ]; then
   set -- $keep; [ $# -gt 0 ] || die "--review-of $review_of: every model in the chain is the author's family ($fam); pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
-for mchk in "$a" $fbl; do profile_allows_alias "$mchk" || die "$mchk is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"; done
+for mchk in "$a" $fbl; do profile_allows_alias "$mchk" || die "$mchk is not a known model"; done
 # --notion (PIPE-089): the worker fetches Notion pages itself, so drop models that can't: gem-app (no tools)
 # and agy models where agy has no Notion MCP server configured (any server name: the VPS calls it "Workers").
 if [ "$notion" -eq 1 ]; then
@@ -274,12 +272,10 @@ if [ "$figma" -eq 1 ]; then
   set -- $keep; [ $# -gt 0 ] || die "--figma: gem-app cannot run Figma tools; pick another tier or alias"
   a="$1"; shift; fbl="$*"
 fi
-# Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in times out on Cheap models or short limits. Refuse before any model runs.
+# Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in needs a long limit. Refuse before any model runs.
 in_bytes=0
 for f in $ins; do [ -f "$f" ] && in_bytes=$((in_bytes + $(wc -c < "$f"))); done  # files only: folders are checked by their own guard
 if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
-  big_cheap=""; for m in $a $fbl; do case " ${CHEAP_MODELS:-ds-flash glm-flash hy4-flash luna-oc} " in *" $m "*) big_cheap="$big_cheap $m" ;; esac; done
-  [ -z "$big_cheap" ] || die "inputs are $((in_bytes / 1024)) KB (Big) and the chain has Cheap models ($(echo $big_cheap)). Split the step into parts under ~100 KB and run them in parallel, or use --tier medium/high with --timeout 1200 in the background."
   [ "$tmo" -ge 900 ] || die "inputs are $((in_bytes / 1024)) KB (Big): use --timeout 1200 and run it in the background, or split the step into parts under ~100 KB."
 fi
 for f in $fbl; do is_alias "$f" || die "--fallback contains unknown alias '$f'"; done
@@ -799,15 +795,6 @@ attempt_run() {
   ar_watch=""; case "$ar_alias" in agy*) ar_watch="$ar_out" ;; esac
   echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${ar_lim}s; ${ar_left}s left of ${tmo}s) → $rel"
   ar_start=$(date +%s)
-  # Policy guard: ds-flash builds new files only. Snapshot the tree before the
-  # model runs so the post-check can tell its edits from pre-existing dirt.
-  nf_guard=0; nf_pre=""
-  if [ "$mode" = edit ] && [ "$allow_existing" -eq 0 ]; then
-    case "$ar_alias" in
-      ds-flash|codex-ds) nf_guard=1 ;;
-    esac
-  fi
-  [ "$nf_guard" -eq 1 ] && nf_pre="$(git -C "$root" status --porcelain -uall 2>/dev/null || true)"
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
   ( cd "$root" && run_limited "$ar_lim" "$ar_cmd" "$ar_watch" ) 2>"$ar_errlog" &
   ar_pid=$!
@@ -819,16 +806,12 @@ attempt_run() {
   A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
   case "$ar_alias" in
-    codex|codex-ds|codex-glm)
+    codex)
       am="$(grep -m1 -i -E '^model:' "$ar_runlog" 2>/dev/null | sed 's/^[Mm]odel:[[:space:]]*//')"
       [ -n "$am" ] && A_ACTUAL="$ar_alias ($am)" ;;
   esac
   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
   A_FAIL=""; A_CLASS=""; A_FCLASS=""; A_RECOVERY=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
-  ar_perm_msg=""
-  case "$ar_alias" in
-    luna-oc|ds-flash|hy4-flash|glm-flash|glm) ar_perm_msg="$(opencode_perm_rejected_msg "$A_ERR" || true)" ;;
-  esac
   if [ "$A_ST" -eq 142 ]; then
     A_FCLASS="environment"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
     A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=temporary
@@ -837,8 +820,6 @@ attempt_run() {
     if [ "$A_FCLASS" = quota ]; then
       A_CLASS=quota
       A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
-    elif [ -n "$ar_perm_msg" ]; then
-      A_FAIL="$ar_perm_msg [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
     elif [ "$ar_alias" = codex ] && printf '%s' "$A_ERR" | grep -qiE '401 unauthorized|not logged in|missing bearer'; then
       # Logged out: start a device login that texts Ivan the code (Hermes VPS only; see codex-relogin).
       nohup "$(dirname "$0")/codex-relogin" </dev/null >/dev/null 2>&1 &
@@ -850,8 +831,7 @@ attempt_run() {
       A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
     fi
   elif [ ! -s "$ar_out" ]; then
-    A_FAIL="${ar_perm_msg:-no output}"
-    [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
+    A_FAIL="no output"; A_CLASS=temporary
   else
     # Worker output can be owned by a different account (Hermes pipeline-codex).
     # Clean a caller-owned sibling copy before replacing the worker file.
@@ -880,79 +860,14 @@ attempt_run() {
     if [ "$mk" = failed ]; then
       # The model itself reported it cannot do the step (e.g. a missing tool): the same model again won't help (PIPE-089).
       A_PARTIAL=1; A_CLASS=skip
-      A_FAIL="${ar_perm_msg:-the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial}"
+      A_FAIL="the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial"
     elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
-      A_PARTIAL=1; [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
-      A_FAIL="${ar_perm_msg:-no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)}"
+      A_PARTIAL=1; A_CLASS=temporary
+      A_FAIL="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
-      A_PARTIAL=1; [ -n "$ar_perm_msg" ] && A_CLASS=skip || A_CLASS=temporary
-      A_FAIL="${ar_perm_msg:-the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)}"
+      A_PARTIAL=1; A_CLASS=temporary
+      A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
     fi
-    fi
-  fi
-  # Policy post-check: only for ds-flash builds without --allow-existing, regardless
-  # of exit status. A violation is a change to an already tracked file (status has
-  # M/D/R/C and is not a new A file); one that was already dirty in the pre
-  # snapshot is not the model's doing. Revert best effort and fail the attempt;
-  # the retry exists for temporary failures, not for breaking this rule.
-  if [ "$nf_guard" -eq 1 ]; then
-    nf_revert() { git -C "$root" restore --source=HEAD --staged --worktree -- "$1" 2>/dev/null || git -C "$root" checkout HEAD -- "$1" 2>/dev/null; }
-    nf_post="$(git -C "$root" status --porcelain -uall 2>/dev/null || true)"
-    nf_has_rc=0
-    while IFS= read -r nf_line; do
-      [ -n "$nf_line" ] || continue
-      nf_code="${nf_line%"${nf_line#??}"}"
-      case "$nf_code" in *R*|*C*) nf_has_rc=1; break ;; esac
-    done <<EOF
-$nf_post
-EOF
-    if [ "$nf_has_rc" -eq 1 ]; then
-      echo "✗ policy: ds-flash renamed or copied tracked files; nothing reverted, check git status"
-      A_FAIL="policy: ds-flash renamed or copied tracked files; nothing reverted, check git status"
-      A_CLASS=policy; A_PARTIAL=0
-    else
-      nf_pre_paths=""
-      [ -n "$nf_pre" ] && nf_pre_paths="$(printf '%s\n' "$nf_pre" | sed -e 's/^...//' -e 's/.* -> //')"
-      nf_all=0; nf_shown=0; nf_bad=""; nf_revert_err=0
-      while IFS= read -r nf_line; do
-        [ -n "$nf_line" ] || continue
-        nf_code="${nf_line%"${nf_line#??}"}"
-        nf_path="${nf_line#???}"
-        case "$nf_code" in '??'|'A '|'A?'|'AM') continue ;; esac
-        case "$nf_code" in *M*|*D*) ;; *) continue ;; esac
-        if [ -n "$nf_pre_paths" ] && printf '%s\n' "$nf_pre_paths" | grep -Fxq -- "$nf_path"; then continue; fi
-        nf_all=$((nf_all + 1))
-        if [ -z "$nf_bad" ]; then nf_bad="$nf_path"
-        elif [ "$nf_shown" -lt 3 ]; then nf_bad="$nf_bad, $nf_path"
-        fi
-        nf_shown=$((nf_shown + 1))
-        if git -C "$root" cat-file -e "HEAD:$nf_path" 2>/dev/null; then
-          nf_revert "$nf_path" || nf_revert_err=1
-        else
-          git -C "$root" rm -f -- "$nf_path" 2>/dev/null || rm -f -- "$root/$nf_path" || nf_revert_err=1
-        fi
-      done <<EOF
-$nf_post
-EOF
-      if [ "$nf_all" -gt 0 ]; then
-        if [ "$nf_revert_err" -ne 0 ]; then
-          nf_rev_msg="Revert failed (check git status)"
-          nf_rev_log="revert failed; check git status"
-        else
-          nf_rev_msg="Reverted"
-          nf_rev_log="changes reverted"
-        fi
-        nf_first="${nf_bad%%, *}"
-        if [ "$nf_all" -gt 1 ]; then
-          echo "✗ policy: $ar_alias may only create new files; it modified $nf_first (+$((nf_all - 1)) more). $nf_rev_msg. Re-run the step with glm-flash, or pass --allow-existing."
-        else
-          echo "✗ policy: $ar_alias may only create new files; it modified $nf_first. $nf_rev_msg. Re-run the step with glm-flash, or pass --allow-existing."
-        fi
-        nf_more=$((nf_all - 3))
-        [ "$nf_more" -gt 0 ] && nf_bad="$nf_bad +$nf_more more"
-        A_FAIL="policy: $ar_alias modified existing files ($nf_bad); $nf_rev_log"
-        A_CLASS=policy; A_PARTIAL=0
-      fi
     fi
   fi
 }
@@ -1226,9 +1141,8 @@ while [ "$i" -lt "${#models[@]}" ]; do
       A_FAIL="$m account warning; blocked 7 days [security/stop-or-skip-no-retry]"; A_CLASS=skip
     fi
 
-    # Policy failure (ds-flash broke the new-file rule) is never retried: the retry
-    # exists for temporary failures only, and re-running the same model would just
-    # break the rule again. Move to the next model, or park when none is left.
+    # Policy and skip failures are never retried: the retry exists for temporary
+    # failures only. Move to the next model, or park when none is left.
     if [ "$A_CLASS" = policy ] || [ "$A_CLASS" = skip ]; then
       next="${models[$((i + 1))]:-}"
       if [ -n "$next" ]; then

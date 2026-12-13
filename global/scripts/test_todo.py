@@ -41,7 +41,7 @@ def _seed_workspace(root: Path):
                 "tasks": [
                     {"id": "PIPE-001", "status": "done", "owner": "claude", "files": []},
                     {"id": "PIPE-002", "status": "in_progress", "owner": "claude", "files": []},
-                    {"id": "DEV-003", "status": "in_review", "owner": "ds-flash", "files": []},
+                    {"id": "DEV-003", "status": "in_review", "owner": "codex", "files": []},
                 ],
                 "locks": [],
             }
@@ -49,7 +49,7 @@ def _seed_workspace(root: Path):
         encoding="utf-8",
     )
     (root / "docs" / "logs" / "PIPE-002.md").write_text(
-        "## 2026-11-29 09:00 · dev · ds-flash · step\n- Next: Run final smoke test\n- Status: in_progress\n",
+        "## 2026-11-29 09:00 · dev · codex · step\n- Next: Run final smoke test\n- Status: in_progress\n",
         encoding="utf-8",
     )
     (root / "docs" / "logs" / "DEV-003.md").write_text(
@@ -214,7 +214,7 @@ def test_auto_done_reconciles_done_tasks_logs_and_closed_backlog(tmp_path):
     _seed_workspace(tmp_path)
     today = dt.date(2026, 11, 29)
     (tmp_path / "docs" / "logs" / "PIPE-002.md").write_text(
-        "## 2026-11-29 11:00 · dev · ds-flash · close\n- Next: —\n- Status: done\n",
+        "## 2026-11-29 11:00 · dev · codex · close\n- Next: —\n- Status: done\n",
         encoding="utf-8",
     )
     todo.cmd_add(tmp_path, "Finish PIPE-001", source="orca", today=today)
@@ -462,7 +462,7 @@ def test_graceful_fallback_when_orca_and_gh_missing_on_hermes(tmp_path, monkeypa
     _init_git_repo(sib)
     (sib / "docs" / "logs").mkdir(parents=True)
     (sib / "docs" / "logs" / "UX-004.md").write_text(
-        "## 2026-11-29 12:00 · UX · luna-oc · work\n- Next: Await report\n- Status: in progress\n",
+        "## 2026-11-29 12:00 · UX · agy · work\n- Next: Await report\n- Status: in progress\n",
         encoding="utf-8",
     )
 
@@ -599,7 +599,7 @@ def test_follow_up_todos_never_auto_close(tmp_path):
     _seed_workspace(tmp_path)
     today = dt.date(2026, 11, 29)
     (tmp_path / "docs" / "logs" / "PIPE-002.md").write_text(
-        "## 2026-11-29 11:00 · dev · ds-flash · close\n- Next: —\n- Status: done\n",
+        "## 2026-11-29 11:00 · dev · codex · close\n- Next: —\n- Status: done\n",
         encoding="utf-8",
     )
     todo.cmd_add(tmp_path, "Finish PIPE-001", today=today)

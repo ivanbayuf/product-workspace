@@ -65,7 +65,7 @@ def append_run(tmp_path, run_id, key=None, extra=()):
 
 class TestStateKeyValidation:
     def test_valid_two_part_keys(self, isolated):
-        for key in ["ui.6/checkout-screen", "smoke.call/luna-oc"]:
+        for key in ["ui.6/checkout-screen", "smoke.call/codex"]:
             r = append_run(isolated, f"r-{1000 + abs(hash(key)) % 9000:04d}",
                            key=key)
             assert r.returncode == 0, r.stderr
@@ -104,7 +104,7 @@ class TestRunIdOverwrite:
 
 class TestRunsJsonl:
     def test_one_line_per_run_unique_ids(self, isolated):
-        keys = ["ui.6/checkout-screen", "smoke.call/luna-oc"]
+        keys = ["ui.6/checkout-screen", "smoke.call/codex"]
         for i, key in enumerate(keys):
             r = append_run(isolated, f"r-{1000 + i:04d}", key=key)
             assert r.returncode == 0, r.stderr
@@ -120,9 +120,9 @@ class TestRunsJsonl:
 
 class TestNewStateEntryFromAppendRun:
     def test_new_entry_gets_run_id_and_done(self, isolated):
-        r = append_run(isolated, "r-0014", key="smoke.call/luna-oc")
+        r = append_run(isolated, "r-0014", key="smoke.call/codex")
         assert r.returncode == 0, r.stderr
-        entry = read_state(isolated)["smoke.call/luna-oc"]
+        entry = read_state(isolated)["smoke.call/codex"]
         assert entry["run_id"] == "r-0014"
         assert entry["status"] == "done"
 

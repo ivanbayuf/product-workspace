@@ -16,7 +16,7 @@ state.json, one entry per step, or per item where a step works per screen or per
   "ui.6/checkout-screen": {
     "status": "done",
     "approved": "full",
-    "model": "ds-flash",
+    "model": "codex",
     "run_id": "r-0042",
     "output": "screens/checkout.tsx",
     "output_hash": "…",
