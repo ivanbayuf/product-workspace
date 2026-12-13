@@ -455,7 +455,7 @@ test('gem_think: Luna hands off, Gem answer goes to the client with no second Lu
   let lunaTools = [];
   let gemAnswer = '';
   const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], think: true,
-    askFn: async ({ prompt }) => { assert.match(prompt, /fix the login bug/); return gemAnswer; },
+    askFn: async ({ prompt }) => { assert.match(prompt, /fix the login bug/); assert.match(prompt, /ROUTE-RULES/); return gemAnswer; },
     fallbackFn: async (body) => {
       lunaCalls++;
       lunaTools = body.tools.map((tool) => tool.function.name);
@@ -465,7 +465,7 @@ test('gem_think: Luna hands off, Gem answer goes to the client with no second Lu
         : { message: { role: 'assistant', content: 'luna alone' }, finish_reason: 'stop' }] } };
     } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const ask = async (stream) => (await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', stream, tools, messages: [{ role: 'user', content: 'fix the login bug' }] }) })).text();
+  const ask = async (stream) => (await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', stream, tools, messages: [{ role: 'system', content: 'ROUTE-RULES' }, { role: 'user', content: 'fix the login bug' }] }) })).text();
   try {
     gemAnswer = 'delegate codex "fix login" --out out.md';
     for (const stream of [false, true]) {

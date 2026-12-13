@@ -810,9 +810,12 @@ export function createGemBridgeServer({
           try { task = String(JSON.parse(call.function.arguments || '{}').task ?? '').trim(); } catch {}
           // Gem will not write tool calls, so it writes the delegate line and the bridge wraps it for the client's shell tool.
           const shell = body.tools.find((tool) => tool?.function?.parameters?.properties?.command?.type === 'string')?.function?.name;
+          // The client's own instructions carry the routing rules (which worker for which job); Gem cannot see the chat otherwise.
+          // shortcut: capped at 20k chars to keep Gem fast; raise it if routing rules sit further down a long system prompt.
+          const rules = (body.messages ?? []).filter((m) => m?.role === 'system' || m?.role === 'developer').map((m) => extractTextContent(m.content)).join('\n').slice(0, 20_000);
           let answer = '';
           try {
-            if (task && shell) answer = stripGeminiCitations(await enqueue(() => askFn({ model: 'gemini-hydrogen', prompt: `Luna handed you this job. Do not do it yourself. Reply with exactly one line, the command that hands it to a worker: delegate <worker> "<instructions>" --out <file> (workers: codex, claude, agy, gem-app, muse-app). Only if you must ask the user something first, reply with that question instead.\n\n[JOB]\n${task}`, timeoutSec, stream: false }))).replace(/^```\w*\s*|\s*```$/g, '').trim();
+            if (task && shell) answer = stripGeminiCitations(await enqueue(() => askFn({ model: 'gemini-hydrogen', prompt: `Luna handed you this job. Do not do it yourself. Reply with exactly one line, the command that hands it to a worker: delegate <worker> "<instructions>" --out <file> (workers: codex, claude, agy, gem-app, muse-app). Pick the worker by the routing rules below. Only if you must ask the user something first, reply with that question instead.\n\n[ORCHESTRATOR INSTRUCTIONS]\n${rules}\n\n[JOB]\n${task}`, timeoutSec, stream: false }))).replace(/^```\w*\s*|\s*```$/g, '').trim();
           } catch {}
           const isDelegate = isSafeDelegateLine(answer);
           const usable = isDelegate || Boolean(answer && !answer.startsWith('delegate') && !isToolExecutionRefusal(answer));
