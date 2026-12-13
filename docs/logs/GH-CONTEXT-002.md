@@ -35,3 +35,8 @@
 - Did: committed as `ed3172a`; `git diff --check` passed, no test suite run → PR #159
 - Next: Ivan reviews PR #159 and says “merge” to land it on main
 - Status: in progress
+
+## 2026-12-14 03:18 · dev · codex · close cap-removal change
+- Did: removed host total-size truncation; two read-only reviews passed and GitHub Actions passed on PR head `2b6e8fd` → PR #159
+- Next: Codex merges PR #159 via GitHub
+- Status: done
