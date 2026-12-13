@@ -38,7 +38,7 @@ Operational content moved from the old worker-routing skill (Variant A, general 
 
 ## Codex sandbox & pipeline-codex wrapper (this server)
 
-- **`pipeline-codex` wrapper** (`/usr/local/bin/pipeline-codex <codex exec args...>`): sources `/etc/hermes/.env` (shared managed API keys, e.g. `OPENCODE_API_KEY` for provider fallbacks), then runs codex as the dedicated `codexrun` user (`sudo -u codexrun`, HOME=/home/codexrun) with cwd `/home/pipeline-work`. Pipeline Codex work goes through this wrapper, never as the ubuntu user.
+- **`pipeline-codex` wrapper** (`/usr/local/bin/pipeline-codex <codex exec args...>`): sources `/etc/hermes/.env` (shared managed API keys), then runs codex as the dedicated `codexrun` user (`sudo -u codexrun`, HOME=/home/codexrun) with cwd `/home/pipeline-work`. Pipeline Codex work goes through this wrapper, never as the ubuntu user.
 - **Sandbox quirk**: `codex exec --sandbox read-only` FAILS on this server — the bundled bwrap cannot set up loopback networking. Do not fight it, do not install bubblewrap. Use `--sandbox danger-full-access` with the guard moved into the prompt: `codex exec --sandbox danger-full-access "STRICT REVIEW-ONLY..."` (review-only instruction is the guard). For WRITER passes (file-ownership model) the guard becomes the prompt's file scope — "you may ONLY modify <owned files>; do not touch the rest". Do NOT pass `-m gpt-5.1-codex` — ChatGPT-account Codex rejects it with 'model is not supported'; use the account default.
 
 ## RTK + Graphify MCP Integration (Token Optimization)

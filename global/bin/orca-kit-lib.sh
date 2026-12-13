@@ -20,24 +20,10 @@ case "$MODEL_PROFILE" in
     TIER_MEDIUM_READ='claude agy-sonnet codex' TIER_MEDIUM_EDIT='claude agy-sonnet codex'
     TIER_HIGH_READ='claude agy-neon codex' TIER_HIGH_EDIT='claude agy-neon codex'
     TIER_STAR_READ='agy-opus claude-opus agy-neon' TIER_STAR_EDIT='agy-opus claude-opus agy-neon'
-    CHEAP_MODELS=''
     CRITICS_PRODUCT='gem-app-hydrogen agy-sonnet' CRITICS_UX='gem-app-hydrogen agy-sonnet' CRITICS_DEV='gem-app-hydrogen agy-sonnet'
     CRITIC_FALLBACK_PRODUCT='muse-app agy-sonnet claude' CRITIC_FALLBACK_UX='muse-app agy-sonnet claude'
     CRITIC_FALLBACK_DEV='muse-app agy-sonnet claude' ;;
-  legacy)
-    ROLE_PRODUCT=ds-flash ROLE_UX=claude ROLE_UI=claude ROLE_DEV=ds-flash
-    CODEX_FALLBACK=agy-neon
-    TIER_CHEAP_READ='glm-flash hy4-flash agy' TIER_CHEAP_EDIT='glm-flash agy claude'
-    TIER_CHEAP_EXTRACT_READ='luna-oc glm-flash agy' TIER_CHEAP_EXTRACT_EDIT='luna-oc glm-flash agy'
-    TIER_CHEAP_NEWCODE_READ='glm-flash hy4-flash agy' TIER_CHEAP_NEWCODE_EDIT='ds-flash glm-flash agy'
-    TIER_MEDIUM_READ='agy agy-neon claude' TIER_MEDIUM_EDIT='agy agy-sonnet claude'
-    TIER_HIGH_READ='agy-sonnet agy-neon claude' TIER_HIGH_EDIT='agy-sonnet agy-neon claude'
-    TIER_STAR_READ='agy-opus claude-opus agy-neon' TIER_STAR_EDIT='agy-opus claude-opus agy-neon'
-    CHEAP_MODELS='ds-flash glm-flash hy4-flash luna-oc'
-    CRITICS_PRODUCT='hy4-flash glm-flash' CRITICS_UX='hy4-flash glm-flash' CRITICS_DEV=agy-neon
-    CRITIC_FALLBACK_PRODUCT='luna-oc agy-neon claude' CRITIC_FALLBACK_UX='luna-oc agy-neon claude'
-    CRITIC_FALLBACK_DEV='glm-flash hy4-flash claude' ;;
-  *) echo "error: MODEL_PROFILE must be subscriptions or legacy (got '$MODEL_PROFILE')" >&2; exit 2 ;;
+  *) echo "error: MODEL_PROFILE must be subscriptions (got '$MODEL_PROFILE')" >&2; exit 2 ;;
 esac
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/keys.env" ] && { set -a; . "$KIT_HOME/keys.env"; set +a; }
@@ -67,24 +53,17 @@ claude-opus  claude     3   high   full     1  1    star
 gem-app      gemini     2   high   bot      0  0    named
 gem-app-hydrogen gemini  2   high   bot      0  0    named
 muse-app     muse       2   medium personal 0  0    named
-luna-oc      gpt        1   low    full     0  1    any
-ds-flash     deepseek   1   low    full     0  1    any
-codex-ds     deepseek   1   low    full     0  1    any
-hy4-flash    hy4        1   low    full     0  1    any
-glm-flash    glm        1   low    full     0  1    any
-codex-glm    glm        1   low    full     0  1    any
-glm          glm        2   medium full     0  1    any
 "
 : "${MODEL_META:=$MODEL_META_DEFAULT}"
 # Tier chains (PIPE-088, PIPE-091): defaults when models.env doesn't set them; models.env is where Ivan changes them.
-: "${TIER_CHEAP_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_EDIT:=glm-flash agy claude}"
-: "${TIER_CHEAP_EXTRACT_READ:=luna-oc glm-flash agy}" "${TIER_CHEAP_EXTRACT_EDIT:=luna-oc glm-flash agy}"
-: "${TIER_CHEAP_NEWCODE_READ:=glm-flash hy4-flash agy}" "${TIER_CHEAP_NEWCODE_EDIT:=ds-flash glm-flash agy}"
-: "${TIER_MEDIUM_READ:=agy agy-neon claude}" "${TIER_MEDIUM_EDIT:=agy agy-sonnet claude}"
-: "${TIER_HIGH_READ:=agy-sonnet agy-neon claude}" "${TIER_HIGH_EDIT:=agy-sonnet agy-neon claude}"
+: "${TIER_CHEAP_READ:=codex agy claude}" "${TIER_CHEAP_EDIT:=codex claude agy}"
+: "${TIER_CHEAP_EXTRACT_READ:=codex agy claude}" "${TIER_CHEAP_EXTRACT_EDIT:=codex claude agy}"
+: "${TIER_CHEAP_NEWCODE_READ:=codex agy claude}" "${TIER_CHEAP_NEWCODE_EDIT:=codex claude agy}"
+: "${TIER_MEDIUM_READ:=claude agy-sonnet codex}" "${TIER_MEDIUM_EDIT:=claude agy-sonnet codex}"
+: "${TIER_HIGH_READ:=claude agy-neon codex}" "${TIER_HIGH_EDIT:=claude agy-neon codex}"
 : "${TIER_STAR_READ:=agy-opus claude-opus agy-neon}" "${TIER_STAR_EDIT:=agy-opus claude-opus agy-neon}"
-: "${CHEAP_MODELS:=ds-flash glm-flash hy4-flash luna-oc}" "${BIG_INPUT_KB:=100}"
-: "${CRITIC_FALLBACK_PRODUCT:=luna-oc agy-neon claude}" "${CRITIC_FALLBACK_UX:=luna-oc agy-neon claude}" "${CRITIC_FALLBACK_DEV:=glm-flash hy4-flash claude}"
+: "${BIG_INPUT_KB:=100}"
+: "${CRITIC_FALLBACK_PRODUCT:=muse-app agy-sonnet claude}" "${CRITIC_FALLBACK_UX:=muse-app agy-sonnet claude}" "${CRITIC_FALLBACK_DEV:=muse-app agy-sonnet claude}"
 
 # run_limited <seconds> "<command string>" [watch-file]
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
@@ -258,11 +237,10 @@ block_clear() {
 }
 
 # Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex codex-ds codex-glm luna-oc ds-flash hy4-flash glm-flash glm agy agy-med agy-neon agy-sonnet agy-opus gem-app gem-app-hydrogen muse-app"
+ALIASES="claude-opus claude codex agy agy-med agy-neon agy-sonnet agy-opus gem-app gem-app-hydrogen muse-app"
 
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
 profile_allows_alias() {
-  [ "$MODEL_PROFILE" = legacy ] && return 0
   case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app|gem-app-hydrogen|muse-app) return 0 ;; esac
   return 1
 }
@@ -271,11 +249,10 @@ profile_allows_alias() {
 alias_cli_bin() {
   case "$1" in
     claude|claude-opus) echo "claude" ;;
-    codex|codex-ds|codex-glm) echo "codex" ;;
+    codex) echo "codex" ;;
     agy|agy-med|agy-neon|agy-sonnet|agy-opus) echo "agy" ;;
     gem-app|gem-app-hydrogen) echo "gemini-app" ;;
     muse-app) echo "$KIT_LIB_DIR/muse-app" ;;
-    luna-oc|ds-flash|hy4-flash|glm-flash|glm) echo "opencode" ;;
     *) return 1 ;;
   esac
 }
@@ -417,12 +394,9 @@ family() {
   case "$1" in
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app|gem-app-hydrogen) echo gemini ;;
-    luna-oc|codex)                          echo gpt ;;
+    codex)                                  echo gpt ;;
     muse-app)                               echo muse ;;
     unresolved-path)                        echo unverified ;;
-    glm-flash|glm|codex-glm)                echo glm ;;
-    ds-flash|codex-ds)                      echo deepseek ;;
-    hy4-flash)                              echo hy4 ;;
     *)                                      echo "$1" ;;
   esac
 }
@@ -532,13 +506,6 @@ alias_model() {
     claude-opus) echo "claude $CLAUDE_OPUS_MODEL" ;;
     claude)      echo "claude $CLAUDE_MODEL" ;;
     codex)       echo "Codex subscription" ;;
-    codex-ds)    echo "codex + $CODEX_DS_MODEL (OpenCode Go)" ;;
-    codex-glm)   echo "codex + $CODEX_GLM_MODEL (OpenCode Go)" ;;
-    luna-oc)     echo "$M_LUNA" ;;
-    ds-flash)    echo "$M_DS_FLASH" ;;
-    hy4-flash)   echo "${M_HY4_FLASH:-opencode-go/hy4-flash}" ;;
-    glm-flash)   echo "$M_GLM_FLASH" ;;
-    glm)         echo "$M_GLM" ;;
     agy-med)     echo "antigravity (${M_AGY_MED:-gemini-4-hydrogen-medium})" ;;
     agy)         echo "antigravity (${M_AGY:-gemini-4-hydrogen-high})" ;;
     agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
@@ -559,7 +526,7 @@ sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
 
-opencode_in_folders() {
+in_folders() {
   oc_in="${1:-}"
   [ -n "$oc_in" ] || return 0
   if [ -d "$oc_in" ]; then
@@ -601,7 +568,7 @@ opencode_in_folders() {
   fi
 }
 
-opencode_in_suggest() {
+in_suggest() {
   oc_in_path="${1:-}"
   oc_repo_dir="${2:-}"
   oc_repo_dir="${oc_repo_dir%/}"
@@ -669,179 +636,16 @@ guard_in_paths() {
         oc_reason="contains .env"
       fi
       if [ -n "$oc_reason" ]; then
-        oc_sug="$(opencode_in_suggest "$oc_in" "$oc_repo_root")"
+        oc_sug="$(in_suggest "$oc_in" "$oc_repo_root")"
         die "refusing --in $oc_in: granted folder $oc_cand is $oc_reason; copy the needed file to $oc_sug and pass $oc_sug instead"
       fi
     done <<EOF_DIRS
-$(opencode_in_folders "$oc_in")
+$(in_folders "$oc_in")
 EOF_DIRS
   done <<EOF_INS
 $oc_ins_list
 EOF_INS
 }
-
-opencode_perm_json() {
-  oc_mode="${1:-read}"
-  oc_ins="${2:-}"
-  oc_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  oc_root="${oc_top:-$(pwd)}"
-  oc_root_real="$(cd "$oc_root" 2>/dev/null && pwd -P || printf '%s' "$oc_root")"
-  oc_global="${PROCESS_DIR:-${CODE_DIR:-$HOME/code}/product-workspace/global}"
-  oc_global="${oc_global%/}"
-  case "$oc_global" in */global/process) oc_global="${oc_global%/process}" ;; esac
-  oc_tmp="${TMPDIR:-}"; oc_tmp="${oc_tmp%/}"
-  oc_ext=""
-  oc_add_ext() {
-    oc_entry="\"$(json_esc "$1")\":\"allow\""
-    case ",$oc_ext," in *,"$oc_entry",*) return 0 ;; esac
-    oc_ext="${oc_ext:+$oc_ext,}$oc_entry"
-  }
-  for oc_p in "$oc_global" "/tmp" "$oc_tmp"; do
-    [ -n "$oc_p" ] || continue
-    oc_pr="$(cd "$oc_p" 2>/dev/null && pwd -P || true)"
-    for oc_cand in "$oc_p" "$oc_pr"; do
-      [ -n "$oc_cand" ] || continue
-      oc_add_ext "$oc_cand/*"
-    done
-  done
-  [ -d /private/tmp ] && oc_add_ext "/private/tmp/*"
-  oc_gcd="$(git -C "$oc_root" rev-parse --git-common-dir 2>/dev/null || true)"
-  if [ -n "$oc_gcd" ]; then
-    case "$oc_gcd" in /*) ;; *) oc_gcd="$oc_root/$oc_gcd" ;; esac
-    oc_gcd="$(cd "$oc_gcd" 2>/dev/null && pwd -P || printf '%s' "${oc_gcd%/}")"
-    case "$oc_gcd" in
-      "$oc_root_real"|"$oc_root_real"/*) ;;
-      *) oc_add_ext "$oc_gcd/*" ;;
-    esac
-  fi
-  if [ -n "$oc_ins" ]; then
-    while IFS= read -r oc_in; do
-      [ -n "$oc_in" ] || continue
-      while IFS= read -r oc_cand; do
-        [ -n "$oc_cand" ] || continue
-        [ "$oc_cand" = "/" ] && oc_add_ext "/*" || oc_add_ext "$oc_cand/*"
-      done <<EOF_DIRS
-$(opencode_in_folders "$oc_in")
-EOF_DIRS
-    done <<EOF
-$oc_ins
-EOF
-  fi
-  if [ "$oc_mode" = edit ]; then
-    if [ -n "$oc_top" ]; then
-      oc_edit='{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}'
-    elif [ -n "$oc_gcd" ]; then
-      oc_edit='"deny"'
-    elif [ "$oc_root_real" = "/" ]; then
-      oc_edit='"deny"'
-    else
-      oc_edit="{\"*\":\"deny\",\"$(json_esc "${oc_root_real#/}")/*\":\"allow\""
-      [ "$oc_root" != "$oc_root_real" ] && [ "$oc_root" != "/" ] && oc_edit="$oc_edit,\"$(json_esc "${oc_root#/}")/*\":\"allow\""
-      oc_edit="$oc_edit}"
-    fi
-  else
-    oc_edit='"deny"'
-  fi
-  # shortcut: OpenCode bash rules match command prefixes (not resolved paths/redirections), and read-mode external_directory allows path-checked bash commands
-  oc_bash=',"bash":{"git commit *":"deny","git push *":"deny","git -* commit *":"deny","git -* push *":"deny","rtk git commit *":"deny","rtk git push *":"deny","rtk git -* commit *":"deny","rtk git -* push *":"deny"}'
-  printf '{"external_directory":{%s},"edit":%s%s}' "$oc_ext" "$oc_edit" "$oc_bash"
-}
-
-# Cached, parallel-safe headless OpenCode config home (PIPE-063, PIPE-091).
-# Strips interactive-only plugins (status, markdown-memory, plus ponytail when DELEGATE_NO_PONYTAIL=1)
-# from both opencode.json(c) and ~/.config/opencode/plugin(s)/, and disables global MCP servers unless
-# requested (DELEGATE_NOTION=1 enables notion/Workers; DELEGATE_FIGMA=1 on Orca enables figma-console,
-# never on Hermes). Cached per variant by mtime with atomic mv so parallel workers never race on rm -rf.
-headless_xdg() {
-  hx_src="${XDG_CONFIG_HOME:-$HOME/.config}"; hx_oc="$hx_src/opencode"
-  hx_cfg="$hx_oc/opencode.json"; [ -f "$hx_cfg" ] || hx_cfg="$hx_oc/opencode.jsonc"  # Hermes uses .jsonc
-  [ -f "$hx_cfg" ] || return 1
-  hx_np="${DELEGATE_NO_PONYTAIL:-0}"
-  hx_nt="${DELEGATE_NOTION:-0}"
-  hx_fg="${DELEGATE_FIGMA:-0}"
-  is_hermes_runtime && hx_fg=0
-  hx_var="p$((1 - hx_np))-n${hx_nt}-f${hx_fg}"
-  hx_d="$KIT_HOME/headless-xdg/$hx_var"
-  hx_out="$hx_d/opencode/opencode.json"
-  hx_rebuild=0
-  if [ ! -s "$hx_out" ] || [ "$hx_cfg" -nt "$hx_out" ] || [ "$hx_oc" -nt "$hx_out" ]; then
-    hx_rebuild=1
-  else
-    for hx_pd in "$hx_oc/plugin" "$hx_oc/plugins"; do
-      [ -d "$hx_pd" ] && [ "$hx_pd" -nt "$hx_out" ] && { hx_rebuild=1; break; }
-    done
-  fi
-  if [ "$hx_rebuild" -eq 0 ]; then
-    printf '%s' "$hx_d"; return 0
-  fi
-  mkdir -p "$hx_d/opencode" || return 1
-  for hx_e in "$hx_src"/* "$hx_src"/.[!.]*; do
-    [ -e "$hx_e" ] || continue
-    hx_b="${hx_e##*/}"; [ "$hx_b" = opencode ] && continue
-    [ -L "$hx_d/$hx_b" ] || ln -s "$hx_e" "$hx_d/$hx_b" 2>/dev/null || true
-  done
-  for hx_e in "$hx_oc"/* "$hx_oc"/.[!.]*; do
-    [ -e "$hx_e" ] || continue
-    hx_b="${hx_e##*/}"
-    case "$hx_b" in
-      opencode.json|opencode.jsonc) continue ;;
-      plugin|plugins)
-        [ -L "$hx_d/opencode/$hx_b" ] && rm -f "$hx_d/opencode/$hx_b"
-        mkdir -p "$hx_d/opencode/$hx_b" || continue
-        for hx_pe in "$hx_e"/* "$hx_e"/.[!.]*; do
-          [ -e "$hx_pe" ] || continue
-          hx_pb="${hx_pe##*/}"
-          hx_pbl="$(printf '%s' "$hx_pb" | tr 'A-Z' 'a-z')"
-          case "$hx_pbl" in
-            *status*|*markdown-memory*) rm -f "$hx_d/opencode/$hx_b/$hx_pb"; continue ;;
-            *ponytail*) [ "$hx_np" = 1 ] && { rm -f "$hx_d/opencode/$hx_b/$hx_pb"; continue; } ;;
-          esac
-          ln -sfn "$hx_pe" "$hx_d/opencode/$hx_b/$hx_pb" 2>/dev/null || true
-        done
-        for hx_pl in "$hx_d/opencode/$hx_b"/* "$hx_d/opencode/$hx_b"/.[!.]*; do
-          [ -L "$hx_pl" ] && [ ! -e "$hx_pl" ] && rm -f "$hx_pl"
-        done
-        continue ;;
-    esac
-    [ -L "$hx_d/opencode/$hx_b" ] || ln -s "$hx_e" "$hx_d/opencode/$hx_b" 2>/dev/null || true
-  done
-  hx_tmp="$hx_out.tmp.$$"
-  python3 - "$hx_cfg" "$hx_tmp" "$hx_np" "$hx_nt" "$hx_fg" <<'EOPY' || { rm -f "$hx_tmp"; return 1; }
-import json, re, sys
-cfg_p, out_p, no_pony, want_notion, want_figma = sys.argv[1:6]
-t = open(cfg_p, encoding="utf-8").read()
-# JSONC: drop comments and trailing commas outside strings.
-t = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda m: m.group(0) if m.group(0)[0] == '"' else '', t, flags=re.S)
-t = re.sub(r'"(?:\\.|[^"\\])*"|,(\s*[}\]])', lambda m: m.group(0) if m.group(0)[0] == '"' else m.group(1), t)
-c = json.loads(t)
-if isinstance(c.get("plugin"), list):
-    keep_p = []
-    for p in c["plugin"]:
-        ps = str(p).lower()
-        if "status" in ps or "markdown-memory" in ps:
-            continue
-        if no_pony == "1" and "ponytail" in ps:
-            continue
-        keep_p.append(p)
-    c["plugin"] = keep_p
-if isinstance(c.get("mcp"), dict):
-    for k, v in c["mcp"].items():
-        if not isinstance(v, dict):
-            continue
-        kl = k.lower()
-        allow = (
-            (want_notion == "1" and ("notion" in kl or "workers" in kl))
-            or (want_figma == "1" and "figma" in kl and "figcraft" not in kl)
-        )
-        v["enabled"] = bool(allow)
-with open(out_p, "w", encoding="utf-8") as fh:
-    json.dump(c, fh, indent=2)
-EOPY
-  mv "$hx_tmp" "$hx_out" || { rm -f "$hx_tmp"; return 1; }
-  printf '%s' "$hx_d"
-}
-
-nopony_xdg() { DELEGATE_NO_PONYTAIL=1 headless_xdg; }
 
 # Cached, parallel-safe CLI flag check: cli_has_flag <bin> <flag>.
 # Refreshes cache when filesystem identity metadata or resolved path/target changes.
@@ -932,7 +736,7 @@ headless_cmd() {
         seen_dirs="${seen_dirs:+$seen_dirs$nl}$oc_cand"
         add_dirs="$add_dirs --add-dir '$(sq "$oc_cand")'"
       done <<EOF_DIRS
-$(opencode_in_folders "$oc_in")
+$(in_folders "$oc_in")
 EOF_DIRS
     done <<EOF_INS
 $ins_arg
@@ -963,14 +767,9 @@ EOF_INS
   fi
   [ "${DELEGATE_WEB:-0}" = 1 ] && oc_add_ct "WebSearch,WebFetch"
   [ -n "$ct" ] && cl="$cl --allowedTools '$ct'"
-  oxe=""
   if [ "${DELEGATE_NO_PONYTAIL:-0}" = 1 ]; then
     cl="$cl --settings '{\"enabledPlugins\":{\"ponytail@ponytail\":false}}'"
   fi
-  case "$a" in
-    luna-oc|ds-flash|hy4-flash|glm-flash|glm)
-      oxd="$(headless_xdg 2>/dev/null)" && oxe="XDG_CONFIG_HOME='$(sq "$oxd")' " ;;
-  esac
   case "$a" in
     claude|claude-opus)
       for cl_f in --disable-slash-commands --no-session-persistence --no-chrome; do
@@ -1006,8 +805,6 @@ EOF_INS
   # codex: --sandbox read-only (not --add-dir) enforces read-only for read steps.
   case "$a" in
     codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'}${cx_effort:+ -c model_reasoning_effort='$cx_effort'}$cx_web $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
-    codex-ds)    echo "${sc}$cxe $cx$add_dirs --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
-    codex-glm)   echo "${sc}$cxe $cx$add_dirs --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl$add_dirs -p $p > '$q_out'" ;;
     claude-opus) echo "${ce}claude --model $CLAUDE_OPUS_MODEL $cl$add_dirs -p $p > '$q_out'" ;;
     agy-med)     echo "agy --model ${M_AGY_MED:-gemini-4-hydrogen-medium} $ag$add_dirs --print $p > '$q_out'" ;;
@@ -1057,37 +854,8 @@ EOF_GEM
       # Streaming keeps the text; a failed run counts only if the answer ends with GEMINI_ANSWER_END.
       # Then strip the marker and Gemini's [span_N](start_span) citation markers.
       echo "( gemini-app ask -m $gmodel --stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -q 'GEMINI_ANSWER_END' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/GEMINI_ANSWER_END/d' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
-    luna-oc|ds-flash|hy4-flash|glm-flash|glm)
-      case "$a" in
-        luna-oc)   oc_m="$M_LUNA" ;;
-        ds-flash)  oc_m="$M_DS_FLASH" ;;
-        hy4-flash) oc_m="${M_HY4_FLASH:-opencode-go/hy4-flash}" ;;
-        glm-flash) oc_m="$M_GLM_FLASH" ;;
-        glm)       oc_m="$M_GLM" ;;
-      esac
-      printf '%s\n' "${oxe}OPENCODE_PERMISSION='$(sq "$(opencode_perm_json "$mode" "$ins_arg")")' opencode run --model $oc_m $p > '$q_out'" ;;
     *)           return 1 ;;
   esac
-}
-
-# Extract a concise permission-rejection message from OpenCode runlog+stderr output.
-opencode_perm_rejected_msg() {
-  case "$1" in
-    *"The user rejected permission to use this specific tool call"*)
-      pr_line="$(printf '%s\n' "$1" | grep -E 'permission requested: [^[:space:]]+ \(.*\); auto-rejecting' | tail -n 1)"
-      if [ -n "$pr_line" ]; then
-        pr_tool="$(printf '%s\n' "$pr_line" | sed -nE 's/.*permission requested: ([^[:space:]]+) \((.*)\); auto-rejecting.*/\1/p')"
-        pr_path="$(printf '%s\n' "$pr_line" | sed -nE 's/.*permission requested: ([^[:space:]]+) \((.*)\); auto-rejecting.*/\2/p')"
-        if [ -n "$pr_tool" ] && [ -n "$pr_path" ]; then
-          printf 'permission rejected: %s %s\n' "$pr_tool" "$pr_path"
-          return 0
-        fi
-      fi
-      printf 'permission rejected\n'
-      return 0
-      ;;
-  esac
-  return 1
 }
 
 # Find the task log: explicit id, else the most recently changed log in this repo.
@@ -1313,7 +1081,7 @@ edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may
     1) return 0 ;;
     star) [ "$2" = 1 ] && return 0; echo "$1 may --edit only on ★ steps (pass --star)" ;;
     0) [ "$3" = 1 ] && return 0
-      echo "$1 can only run read-only steps here; use ds-flash, glm-flash, agy-med, agy, agy-neon, agy-sonnet, or claude for --edit" ;;
+      echo "$1 can only run read-only steps here; use codex, claude, agy-med, agy, agy-neon or agy-sonnet for --edit" ;;
     *) echo "$1 has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" ;;
   esac
   return 1

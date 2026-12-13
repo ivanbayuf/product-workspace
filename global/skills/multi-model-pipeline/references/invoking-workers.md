@@ -1,6 +1,6 @@
 # Invoking worker models headless
 
-Practical patterns for calling worker models during a pipeline step. Use `delegate --tier <tier>` so `models.env` selects the active profile: subscriptions defaults to native Codex, Claude and agy, while legacy retains specialist and OpenCode routing. `ORCA_KIT_PROFILE` overrides `MODEL_PROFILE` for one invocation. Running tests, writing scratch tests, verifying and diffing are WORKER jobs: an orchestrator puts these requirements in the worker's note and only relays the pasted results (SKILL.md G4, G5).
+Practical patterns for calling worker models during a pipeline step. Use `delegate --tier <tier>` so `models.env` picks the models (native Codex, Claude and agy). Running tests, writing scratch tests, verifying and diffing are WORKER jobs: an orchestrator puts these requirements in the worker's note and only relays the pasted results (SKILL.md G4, G5).
 
 ## Calling pipeline workers
 
@@ -26,8 +26,8 @@ Practical patterns for calling worker models during a pipeline step. Use `delega
 ## Fix loop protocol (test failures)
 
 - Triage each failing test as TEST BUG or CODE GAP before fixing anything: wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap.
-- Send test-bug failures in NEW tests back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use. Changing existing tests needs reviewer approval (SKILL.md Lesson 8). Keep the round budget; do not widen scope.
-- Delegate code-gap fixes to a profile-aware tier sized from the SKILL.md Model menu, or fix them yourself (G4); whoever fixes reruns the full suite and pastes the output before the round is closed. New-code-only specialists in the legacy profile never receive fixes on existing files and never sit in a fix fallback list.
+- Send test-bug failures in NEW tests back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use. Changing existing tests needs reviewer approval (SKILL.md Lesson 7). Keep the round budget; do not widen scope.
+- Delegate code-gap fixes to a tier sized from the SKILL.md Model menu, or fix them yourself (G4); whoever fixes reruns the full suite and pastes the output before the round is closed.
 
 ## Passing JSON arguments to pipeline-log.py
 

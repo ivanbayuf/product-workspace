@@ -13,7 +13,7 @@ DELEGATE="$WT/global/bin/delegate"
 LIB="$WT/global/bin/orca-kit-lib.sh"
 SB="$WT/.scratch/pipe007-tests"
 export GEM_APP_OFF=1  # gem-app (PIPE-074) only where a case turns it on
-export ORCA_KIT_PROFILE=legacy  # this suite's fixtures exercise the legacy OpenCode aliases
+
 cleanup() { rm -rf "$SB" "${PLAIN_DIR:-}"; }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -107,32 +107,32 @@ case "$got" in "$HOME"/.config/*) fail "KIT_HOME escaped to \$HOME/.config";; es
 end_case
 
 # 1 quota error with a parseable reset time.
-d="$(new_case 1)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00Z" codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c1.md --task C1 --fallback "luna-oc"
+d="$(new_case 1)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00Z" codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c1.md --task C1 --fallback "agy"
 st=$?
 begin_case 1 "quota, parseable far reset -> capped at 30m, next model, switch logged"
 ck "exit 0" 0 "$st"
-ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+ck "next model ran" "codex agy" "$(calls_of "$d")"
 ck "note capped at now+30m" "$CAP_EPOCH" "$(block_epoch "$d" codex)"
-ck "note remembers who took over" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
-ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $CAP_ISO)" "$(cat "$d/stdout")"
+ck "note remembers who took over" "agy" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
+ck_has "switch line" "fallback: codex -> agy (quota, blocked until $CAP_ISO)" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c1.md" ] && echo ok || echo missing )"
 end_case
 
 # 2 after the reset date: original tried first, note cleared, return logged.
-d="$(new_case 2)"; note "$d" "$FUTURE_EPOCH" codex luna-oc; plan "$d" ok codex; plan "$d" ok luna-oc
-run_d "$d" "$((FUTURE_EPOCH + 60))" codex "do the step" --out out/c2.md --task C2 --fallback "luna-oc"
+d="$(new_case 2)"; note "$d" "$FUTURE_EPOCH" codex agy; plan "$d" ok codex; plan "$d" ok agy
+run_d "$d" "$((FUTURE_EPOCH + 60))" codex "do the step" --out out/c2.md --task C2 --fallback "agy"
 st=$?
 begin_case 2 "reset passed (fake clock) -> original first, note cleared, return logged"
 ck "exit 0" 0 "$st"
 ck "original ran alone" "codex" "$(calls_of "$d")"
 ck "note cleared" "no" "$( block_has "$d" codex && echo yes || echo no )"
-ck_has "return line" "return: luna-oc -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
+ck_has "return line" "return: agy -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
 end_case
 
 # 3 quota error with no parseable reset -> 30 minutes.
-d="$(new_case 3)"; plan "$d" "quota:quota exceeded for codex, please wait" codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c3.md --task C3 --fallback "luna-oc"
+d="$(new_case 3)"; plan "$d" "quota:quota exceeded for codex, please wait" codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c3.md --task C3 --fallback "agy"
 st=$?
 begin_case 3 "quota, unparseable reset -> note expires in 30m"
 ck "exit 0" 0 "$st"
@@ -141,31 +141,31 @@ ck_has "switch line shows the 30m deadline" "blocked until $CAP_ISO" "$(cat "$d/
 end_case
 
 # 4 temporary 5xx -> retry same once, then next for this call only, no note.
-d="$(new_case 4)"; plan "$d" "temp:503 Service Unavailable" codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c4.md --task C4 --fallback "luna-oc"
+d="$(new_case 4)"; plan "$d" "temp:503 Service Unavailable" codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c4.md --task C4 --fallback "agy"
 st=$?
 begin_case 4 "temporary 5xx -> one retry, then next for this call, no note"
 ck "exit 0" 0 "$st"
-ck "codex retried once then luna" "codex codex luna-oc" "$(calls_of "$d")"
+ck "codex retried once then luna" "codex codex agy" "$(calls_of "$d")"
 ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
 ck_has "retry line" "retry: codex" "$(cat "$d/stdout")"
-ck_has "switch line" "fallback: codex -> luna-oc (temporary, no note)" "$(cat "$d/stdout")"
+ck_has "switch line" "fallback: codex -> agy (temporary, no note)" "$(cat "$d/stdout")"
 end_case
 
 # 5 unknown error -> treated as temporary.
-d="$(new_case 5)"; plan "$d" "temp:frobnicator exploded unexpectedly" codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c5.md --task C5 --fallback "luna-oc"
+d="$(new_case 5)"; plan "$d" "temp:frobnicator exploded unexpectedly" codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c5.md --task C5 --fallback "agy"
 st=$?
 begin_case 5 "unknown error -> treated as temporary"
 ck "exit 0" 0 "$st"
-ck "retry then next" "codex codex luna-oc" "$(calls_of "$d")"
+ck "retry then next" "codex codex agy" "$(calls_of "$d")"
 ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
 end_case
 
 # 7 guard (b): ★ step, primary claude-opus -> park, never switch.
 d="$(new_case 7)"; plan "$d" "quota:usage limit reached; resets 2027-01-20T09:30:00Z" claude-opus
-plan "$d" ok luna-oc
-run_d "$d" "$NOW" claude-opus "do the step" --out out/c7.md --task C7 --star --fallback "luna-oc"
+plan "$d" ok agy
+run_d "$d" "$NOW" claude-opus "do the step" --out out/c7.md --task C7 --star --fallback "agy"
 st=$?
 begin_case 7 "guard (b): ★ step, claude-opus fails -> park, no switch"
 ck "non-zero exit" "nonzero" "$( [ "$st" -ne 0 ] && echo nonzero || echo zero )"
@@ -175,9 +175,9 @@ ck "no answer written" "missing" "$( [ -e "$SB/repo/out/c7.md" ] && echo present
 end_case
 
 # 8 guard (c): every list entry blocked -> park, non-zero exit.
-d="$(new_case 8)"; note "$d" "$((NOW + 99999))" codex none; note "$d" "$((NOW + 99999))" luna-oc none
-plan "$d" ok codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c8.md --task C8 --fallback "luna-oc"
+d="$(new_case 8)"; note "$d" "$((NOW + 99999))" codex none; note "$d" "$((NOW + 99999))" agy-gemini none
+plan "$d" ok codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c8.md --task C8 --fallback "agy"
 st=$?
 begin_case 8 "guard (c): all entries blocked -> park, non-zero exit"
 ck "non-zero exit" "nonzero" "$( [ "$st" -ne 0 ] && echo nonzero || echo zero )"
@@ -198,62 +198,63 @@ ck "no answer written" "missing" "$( [ -e "$SB/repo/out/c9.md" ] && echo present
 end_case
 
 # 10 a model already blocked at call start is skipped without a failed attempt.
-d="$(new_case 10)"; note "$d" "$((NOW + 99999))" codex none; plan "$d" ok codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c10.md --task C10 --fallback "luna-oc"
+d="$(new_case 10)"; note "$d" "$((NOW + 99999))" codex none; plan "$d" ok codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c10.md --task C10 --fallback "agy"
 st=$?
 begin_case 10 "blocked model skipped at call start"
 ck "exit 0" 0 "$st"
-ck "only luna ran (no failed codex attempt)" "luna-oc" "$(calls_of "$d")"
+ck "only luna ran (no failed codex attempt)" "agy" "$(calls_of "$d")"
 ck_has "skip line" "skipping codex (pool codex blocked until" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c10.md" ] && echo ok || echo missing )"
 end_case
 
 # 11 reset time with a numeric offset (>30m away) -> capped at 30m in delegate block.
-d="$(new_case 11)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00+02:00" codex; plan "$d" ok luna-oc
-run_d "$d" "$NOW" codex "do the step" --out out/c11.md --task C11 --fallback "luna-oc"
+d="$(new_case 11)"; plan "$d" "quota:quota exceeded for codex; resets 2027-01-20T09:30:00+02:00" codex; plan "$d" ok agy
+run_d "$d" "$NOW" codex "do the step" --out out/c11.md --task C11 --fallback "agy"
 st=$?
 OFFSET_EPOCH="$(date -u -d "2027-01-20 07:30:00" "+%s" 2>/dev/null || date -u -j -f "%Y-%m-%d %H:%M:%S" "2027-01-20 07:30:00" "+%s")"
 begin_case 11 "quota, far numeric offset -> capped at 30m in delegate block"
 ck "exit 0" 0 "$st"
 ck "note capped at now+30m" "$CAP_EPOCH" "$(block_epoch "$d" codex)"
 ck_has "switch line shows 30m cap" "blocked until $CAP_ISO" "$(cat "$d/stdout")"
-ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+ck "next model ran" "codex agy" "$(calls_of "$d")"
 end_case
 
 # 12 codex's real usage-limit wording (month name + 12h clock, >30m away) -> quota, capped at 30m,
-#    switch to luna-oc.
+#    switch to agy.
 EXACT_ERR="You've hit your usage limit ... or try again at Dec 15th, 2026 3:24 PM."
 RESET_EPOCH="$(date -d "2026-12-15 15:24:00" "+%s" 2>/dev/null || date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-15 15:24:00" "+%s")"
 CAP12_EPOCH=$((1765000000 + 1800))
 CAP12_UTC="$(date -u -d "@$CAP12_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$CAP12_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
-d="$(new_case 12)"; plan "$d" "quota:$EXACT_ERR" codex; plan "$d" ok luna-oc
-run_d "$d" 1765000000 codex "do the step" --out out/c12.md --task C12 --fallback "luna-oc"
+d="$(new_case 12)"; plan "$d" "quota:$EXACT_ERR" codex; plan "$d" ok agy
+run_d "$d" 1765000000 codex "do the step" --out out/c12.md --task C12 --fallback "agy"
 st=$?
 begin_case 12 "codex real usage-limit line -> quota, capped at 30m, switch"
 ck "exit 0" 0 "$st"
 ck "note capped at now+30m" "$CAP12_EPOCH" "$(block_epoch "$d" codex)"
-ck "note remembers who took over" "luna-oc" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
-ck_has "switch line" "fallback: codex -> luna-oc (quota, blocked until $CAP12_UTC)" "$(cat "$d/stdout")"
+ck "note remembers who took over" "agy" "$(sed -n 's/^codex=[0-9]*|//p' "$d/kit/model-blocks.env")"
+ck_has "switch line" "fallback: codex -> agy (quota, blocked until $CAP12_UTC)" "$(cat "$d/stdout")"
 ck "answer kept" "ok" "$( [ -s "$SB/repo/out/c12.md" ] && echo ok || echo missing )"
 end_case
 
 # 13 the case 12 codex block, rerun after the reset (faked clock): codex first, note
 #    cleared, the takeover model was not called, and the return is logged.
-d="$(new_case 13)"; note "$d" "$RESET_EPOCH" codex luna-oc; plan "$d" ok codex; plan "$d" ok luna-oc
-run_d "$d" "$((RESET_EPOCH + 60))" codex "do the step" --out out/c13.md --task C13 --fallback "luna-oc"
+d="$(new_case 13)"; note "$d" "$RESET_EPOCH" codex agy; plan "$d" ok codex; plan "$d" ok agy
+run_d "$d" "$((RESET_EPOCH + 60))" codex "do the step" --out out/c13.md --task C13 --fallback "agy"
 st=$?
 begin_case 13 "case 12 rerun after the reset (faked clock) -> codex first, note cleared, return logged"
 ck "exit 0" 0 "$st"
 ck "codex ran alone" "codex" "$(calls_of "$d")"
 ck "note cleared" "no" "$( block_has "$d" codex && echo yes || echo no )"
-ck_has "return line" "return: luna-oc -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
+ck_has "return line" "return: agy -> codex (block expired, note cleared)" "$(cat "$d/stdout")"
 end_case
 
 # 14 the codex command override: DELEGATE_CODEX_EXEC rewrites the codex exec prefix.
 d="$(new_case 14)"
 got="$(KIT_HOME="$d/kit" DELEGATE_CODEX_EXEC="pipeline-codex" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null')"
 begin_case 14 "DELEGATE_CODEX_EXEC override -> codex alias runs via pipeline-codex"
-ck_has "prefix swapped" "pipeline-codex --sandbox read-only --output-last-message '/tmp/out.md'" "$got"
+ck_has "prefix swapped" "pipeline-codex --ignore-user-config" "$got"
+ck_has "read sandbox and output kept" "--sandbox read-only --output-last-message '/tmp/out.md'" "$got"
 ck_no "plain codex exec gone" "codex exec" "$got"
 end_case
 
@@ -282,19 +283,19 @@ d="$(new_case 14c)"
 mkdir -p "$d/bin"; printf '#!/bin/sh\n' > "$d/bin/pipeline-codex"; chmod +x "$d/bin/pipeline-codex"
 got="$(env -u DELEGATE_CODEX_EXEC PATH="$d/bin:$PATH" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read')"
 begin_case 14c "pipeline-codex on PATH is ignored without DELEGATE_CODEX_EXEC"
-ck_has "plain codex exec" "codex exec --sandbox read-only" "$got"
+ck_has "plain codex exec" "codex exec --ignore-user-config" "$got"
 ck_no "no pipeline-codex" "pipeline-codex" "$got"
 end_case
 
 # 15 lowercase am/pm with an ordinal day (>30m away) -> capped at 30m in delegate block.
-d="$(new_case 15)"; plan "$d" "quota:You've hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok luna-oc
-run_d "$d" 1765000000 codex "do the step" --out out/c15.md --task C15 --fallback "luna-oc"
+d="$(new_case 15)"; plan "$d" "quota:You've hit your usage limit. Try again at Dec 3rd, 2026 3:24 pm." codex; plan "$d" ok agy
+run_d "$d" 1765000000 codex "do the step" --out out/c15.md --task C15 --fallback "agy"
 st=$?
 LOWER_EPOCH="$(date -d "2026-12-03 15:24:00" "+%s" 2>/dev/null || date -j -f "%Y-%m-%d %H:%M:%S" "2026-12-03 15:24:00" "+%s")"
 begin_case 15 "codex line lowercase pm (ordinal day) -> capped at 30m in delegate block"
 ck "exit 0" 0 "$st"
 ck "note capped at now+30m" "$CAP12_EPOCH" "$(block_epoch "$d" codex)"
-ck "next model ran" "codex luna-oc" "$(calls_of "$d")"
+ck "next model ran" "codex agy" "$(calls_of "$d")"
 end_case
 
 # 16 agy* headless_cmd generation (model flags + edit permissions for agy only).
@@ -310,10 +311,10 @@ ck_has "agy edit passes accept-edits + skip-perms" "--mode accept-edits --danger
 end_case
 
 # 17 PIPE-091: agy-neon allowed on --edit (primary and fallback), gem-app still rejected.
-d="$(new_case 17)"; plan "$d" "temp:503" ds-flash; plan "$d" ok agy-neon; plan "$d" ok agy
+d="$(new_case 17)"; plan "$d" "temp:503" codex; plan "$d" ok agy-neon; plan "$d" ok agy
 run_d "$d" "$NOW" agy-neon "edit code" --out out/c17a.md --task C17 --edit --no-guard
 st_pri=$?
-run_d "$d" "$NOW" ds-flash "edit code" --out out/c17b.md --task C17 --edit --no-guard --fallback "agy-neon"
+run_d "$d" "$NOW" codex "edit code" --out out/c17b.md --task C17 --edit --no-guard --fallback "agy-neon"
 st_fb=$?
 run_d "$d" "$NOW" gem-app "edit code" --out out/c17c.md --task C17 --edit --no-guard
 st_gem=$?
@@ -326,13 +327,13 @@ ck "gem-app --edit rejected" "nonzero" "$( [ "$st_gem" -ne 0 ] && echo nonzero |
 end_case
 
 # 18 agy fallback runs on product without --redacted.
-d="$(new_case 18)"; plan "$d" "temp:503 down" ds-flash; plan "$d" ok agy; plan "$d" ok claude
-run_d "$d" "$NOW" ds-flash "frame prd" --out docs/product/c18-prd.md --task C18 --role product --fallback "agy claude"
+d="$(new_case 18)"; plan "$d" "temp:503 down" codex; plan "$d" ok agy; plan "$d" ok claude
+run_d "$d" "$NOW" codex "frame prd" --out docs/product/c18-prd.md --task C18 --role product --fallback "agy claude"
 st_prd=$?
 calls_prd="$(calls_of "$d")"
 begin_case 18 "agy allowed on product without --redacted"
 ck "product agy exit 0" 0 "$st_prd"
-ck "product used agy fallback" "ds-flash ds-flash agy" "$calls_prd"
+ck "product used agy fallback" "codex codex agy" "$calls_prd"
 end_case
 
 # 20 agy-med allowed on --edit and emits gemini-4-hydrogen-medium with accept-edits.
@@ -766,8 +767,8 @@ end_case
 
 # 39 PIPE-025: a new --task id gets its log created before the model runs (the prompt tells the worker to read it).
 d="$(new_case 39)"
-plan "$d" "needlog:$SB/repo/docs/logs/C39.md" glm-flash
-run_d "$d" "$NOW" glm-flash "fix css" --out out/c39.md --task C39 --role ui
+plan "$d" "needlog:$SB/repo/docs/logs/C39.md" agy-sonnet
+run_d "$d" "$NOW" agy-sonnet "fix css" --out out/c39.md --task C39 --role ui
 st_39=$?
 begin_case 39 "new task id: log exists before the model runs, one header"
 ck "step succeeds" 0 "$st_39"
@@ -860,211 +861,18 @@ ck "exit non-zero" "nonzero" "$( [ "$st_46" -ne 0 ] && echo nonzero || echo zero
 ck_has "requires a value message" "--role requires a value" "$out_46"
 end_case
 
-# 47 OPENCODE-PERMS-001: headless_cmd emits OPENCODE_PERMISSION for OpenCode aliases only.
-d="$(new_case 47)"
-mkdir -p "$d/kit" "$d/main-repo"
-cat > "$d/kit/models.env" <<'EOF'
-M_DS_FLASH=opencode-go/deepseek-v4.1-flash
-M_GLM_FLASH=opencode-go/glm-4.5-flash
-M_GLM=opencode-go/glm-4.5
-M_LUNA=opencode-go/luna-oc-1
-EOF
-( cd "$d/main-repo" && git init -q && git config user.email t@t.test && git config user.name t && : > f && git add f && git commit -qm init && git worktree add -q "$d/linked-wt" -b wt47 )
-main_real_47="$(cd "$d/main-repo" && pwd -P)"
-cmd_oc_read="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_oc_edit="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md edit /dev/null')"
-cmd_oc_glm="$(cd "$SB/repo" && PROCESS_DIR="$WT/global" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd glm-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_oc_glm2="$(cd "$SB/repo" && PROCESS_DIR="$WT/global" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd glm /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_oc_luna="$(cd "$SB/repo" && PROCESS_DIR="$WT/global" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd luna-oc /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_oc_wt="$(cd "$d/linked-wt" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_cx_47="$(cd "$SB/repo" && KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_cl_47="$(cd "$SB/repo" && KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_ag_47="$(cd "$SB/repo" && KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy /tmp/pf.txt /tmp/out.md read /dev/null')"
-bash -n -c "$cmd_oc_read" 2>/dev/null; st_47r=$?
-bash -n -c "$cmd_oc_edit" 2>/dev/null; st_47e=$?
-bash_deny_47='"bash":{"git commit *":"deny","git push *":"deny","git -* commit *":"deny","git -* push *":"deny","rtk git commit *":"deny","rtk git push *":"deny","rtk git -* commit *":"deny","rtk git -* push *":"deny"}'
-begin_case 47 "OPENCODE-PERMS-001: OpenCode aliases emit OPENCODE_PERMISSION; others do not"
-ck "read cmd is valid bash" 0 "$st_47r"
-ck "edit cmd is valid bash" 0 "$st_47e"
-ck_has "ds-flash read has OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_oc_read"
-ck_has "ds-flash passes --model" "--model opencode-go/deepseek-v4.1-flash " "$cmd_oc_read"
-ck_has "glm-flash passes --model" "--model opencode-go/glm-4.5-flash " "$cmd_oc_glm"
-ck_has "glm passes --model" "--model opencode-go/glm-4.5 " "$cmd_oc_glm2"
-ck_has "luna-oc passes --model" "--model opencode-go/luna-oc-1 " "$cmd_oc_luna"
-ck_has "read allows global/*" "\"$WT/global/*\":\"allow\"" "$cmd_oc_read"
-ck_has "read allows /tmp/*" "\"/tmp/*\":\"allow\"" "$cmd_oc_read"
-ck_no "normal clone omits in-repo .git/*" "$SB_REAL/.git/*" "$cmd_oc_read"
-ck_has "linked worktree allows main <git-common-dir>/*" "\"$main_real_47/.git/*\":\"allow\"" "$cmd_oc_wt"
-ck_has "read denies edit" '"edit":"deny"' "$cmd_oc_read"
-ck_has "read restricts git commit/push in bash" "$bash_deny_47" "$cmd_oc_read"
-ck_no "read bash does not emit *:allow" '"bash":{"*":"allow"' "$cmd_oc_read"
-ck_has "edit mode allows worktree edits and denies .. and .git" '"edit":{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}' "$cmd_oc_edit"
-ck_has "edit mode also restricts git commit/push in bash" "$bash_deny_47" "$cmd_oc_edit"
-ck_has "glm-flash accepts PROCESS_DIR=/global" "\"$WT/global/*\":\"allow\"" "$cmd_oc_glm"
-ck_has "luna-oc has OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_oc_luna"
-ck_no "codex has no OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_cx_47"
-ck_no "claude has no OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_cl_47"
-ck_no "agy has no OPENCODE_PERMISSION" "OPENCODE_PERMISSION=" "$cmd_ag_47"
-end_case
-
-# 48 OPENCODE-PERMS-001: quote/space-safe paths (valid bash + valid JSON), custom PROCESS_DIR, and non-git dir.
-d="$(new_case 48)"
-mkdir -p "$d/bin" "$d/kit" "$d/nongit" "$d/custom-proc"
-printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
-printf 'prompt\n' > "$d/pf.txt"
-printf '#!/bin/sh\nprintf "%%s\\n" "$OPENCODE_PERMISSION"\n' > "$d/bin/opencode"
-chmod +x "$d/bin/opencode"
-q_proc="$d/it's \"my\"\\dir/global/process"
-q_tmp="$d/tmp 'q'"
-mkdir -p "$q_proc" "$q_tmp"
-esc_48="$(bash -c '. "'"$LIB"'"; json_esc "$1"' _ $'a\\b\tc\nd')"
-cmd_48q="$(cd "$SB/repo" && PROCESS_DIR="$q_proc" TMPDIR="$q_tmp/" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash "'"$d"'/pf.txt" "'"$d"'/out48.json" read /dev/null')"
-bash -n -c "$cmd_48q" 2>/dev/null; st_48n=$?
-PATH="$d/bin:$PATH" bash -c "$cmd_48q"
-st_48run=$?
-py_48="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); ext=d["external_directory"]; assert ext.get(sys.argv[2])=="allow"; assert ext.get(sys.argv[3])=="allow"; assert ext.get("/tmp/*")=="allow"; assert "*" not in d["bash"]; assert d["bash"].get("git -* commit *")=="deny"; assert d["bash"].get("rtk git -* push *")=="deny"; print("ok")' "$d/out48.json" "$d/it's \"my\"\\dir/global/*" "$q_tmp/*" 2>&1 || true)"
-cmd_48cp="$(cd "$SB/repo" && PROCESS_DIR="$d/custom-proc" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
-cmd_48ng="$(cd "$d/nongit" && GIT_CEILING_DIRECTORIES="$d" PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
-st_48ng=$?
-cmd_48nge="$(cd "$d/nongit" && GIT_CEILING_DIRECTORIES="$d" PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md edit /dev/null')"
-st_48nge=$?
-nongit_real_48="$(cd "$d/nongit" && pwd -P)"
-tmp_real_48="$(cd /tmp 2>/dev/null && pwd -P || true)"
-begin_case 48 "OPENCODE-PERMS-001: quote/space-safe JSON + bash quoting, custom PROCESS_DIR, and non-git dir"
-ck "json_esc escapes backslash, tab, newline" 'a\\b\u0009c\u000ad' "$esc_48"
-ck "quoted cmd passes bash -n" 0 "$st_48n"
-ck "quoted cmd executes cleanly" 0 "$st_48run"
-ck_has "quoted cmd passes --model from models.env" "--model opencode-go/deepseek-v4.1-flash " "$cmd_48q"
-ck "mock opencode received valid JSON with escaped paths and bash rules" "ok" "$py_48"
-ck_has "custom PROCESS_DIR (non-/global) is allowed" "\"$d/custom-proc/*\":\"allow\"" "$cmd_48cp"
-if [ "$tmp_real_48" = "/private/tmp" ]; then
-  ck_has "/tmp resolves to /private/tmp/*" '"/private/tmp/*":"allow"' "$cmd_48cp"
-fi
-ck "non-git dir read exits 0" 0 "$st_48ng"
-ck_has "non-git dir still allows global/*" "\"$WT/global/*\":\"allow\"" "$cmd_48ng"
-ck_no "non-git dir has no .git/*" ".git/*" "$cmd_48ng"
-ck "non-git dir edit exits 0" 0 "$st_48nge"
-ck_has "non-git dir edit confines edits to nongit dir" "\"edit\":{\"*\":\"deny\",\"${nongit_real_48#/}/*\":\"allow\"" "$cmd_48nge"
-end_case
-
-# 49 OPENCODE-PERMS-001: symlinked non-git dir edit keeps logical+canonical paths; .git dir edit fails closed.
-d="$(new_case 49)"
-mkdir -p "$d/kit" "$d/real-nongit" "$d/repo49"
-printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
-ln -s "$d/real-nongit" "$d/link-nongit"
-( cd "$d/repo49" && git init -q && git config user.email t@t.test && git config user.name t && : > f && git add f && git commit -qm init )
-link_real_49="$(cd "$d/real-nongit" && pwd -P)"
-link_log_49="$(cd -L "$d/link-nongit" && pwd)"
-perm_49sym="$(cd -L "$d/link-nongit" && GIT_CEILING_DIRECTORIES="$d" PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit')"
-perm_49git="$(cd "$d/repo49/.git" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit')"
-begin_case 49 "OPENCODE-PERMS-001: symlinked non-git dir and .git dir edit mode"
-ck_has "symlinked non-git edit allows canonical path" "\"${link_real_49#/}/*\":\"allow\"" "$perm_49sym"
-ck_has "symlinked non-git edit allows logical path" "\"${link_log_49#/}/*\":\"allow\"" "$perm_49sym"
-ck_has ".git dir edit mode denies edits" '"edit":"deny"' "$perm_49git"
-end_case
-
-# 50 DEEPSEEK-002: --in paths outside the repo (file, folder, relative, symlink) are allowed in external_directory.
-d="$(new_case 50)"
-mkdir -p "$d/bin" "$d/kit" "$d/outside-real/sub" "$d/outside-folder"
-printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
-printf 'secret-free input\n' > "$d/outside-real/sub/spec.md"
-ln -s "$d/outside-real" "$d/outside-link"
-ln -s "$d/outside-folder" "$d/outside-folder-link"
-cat > "$d/bin/opencode" <<'EOS'
-#!/bin/sh
-printf '%s\n' "$OPENCODE_PERMISSION" > "$MOCK_OC_PERM_OUT"
-printf '# done\n\nRead inputs.\n\n===END===\n'
-EOS
-chmod +x "$d/bin/opencode"
-out_f_dir_real_50="$(cd -P "$d/outside-real/sub" && pwd -P)"
-out_f_dir_log_50="$(cd -L "$d/outside-link/sub" && pwd)"
-out_d_real_50="$(cd -P "$d/outside-folder" && pwd -P)"
-rel_in_50="../c50/outside-link/sub/spec.md"
-( cd "$SB/repo" &&
-  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
-      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d/kit" PATH="$d/bin:$PATH" MOCK_OC_PERM_OUT="$d/perm50.json" \
-      "$DELEGATE" ds-flash "read external" --in "$rel_in_50" --in "$d/outside-folder-link" --in "$d/outside-folder-link" --out out/c50.md --task C50 ) >"$d/stdout" 2>"$d/stderr"
-st_50=$?
-py_50="$(python3 -c 'import json,sys
-raw=open(sys.argv[1]).read()
-d=json.loads(raw)
-ext=d["external_directory"]
-assert ext.get(sys.argv[2]+"/*")=="allow", ("missing resolved file parent/*", sys.argv[2]+"/*", ext)
-assert ext.get(sys.argv[3]+"/*")=="allow", ("missing logical file parent/*", sys.argv[3]+"/*", ext)
-assert ext.get(sys.argv[4]+"/*")=="allow", ("missing dir/*", sys.argv[4]+"/*", ext)
-assert ext.get(sys.argv[4]) is None, ("dir without /* should not be added", ext)
-assert raw.count(sys.argv[4]+"/*")==1, ("duplicate dir/* entry", raw)
-print("ok")' "$d/perm50.json" "$out_f_dir_real_50" "$out_f_dir_log_50" "$out_d_real_50" 2>&1 || true)"
-begin_case 50 "DEEPSEEK-002: --in outside file and folder (relative + symlink) added to external_directory"
-ck "delegate with --in exits 0" 0 "$st_50"
-ck "OPENCODE_PERMISSION has file parent/* (logical+resolved), resolved dir/*, and no duplicates" "ok" "$py_50"
-end_case
-
-# 51 DEEPSEEK-002: non---in outside paths are still rejected; critique adds no external_directory entries.
-d="$(new_case 51)"
-mkdir -p "$d/kit" "$d/allowed-in" "$d/not-allowed-out"
-printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
-printf 'x\n' > "$d/allowed-in/a.md"
-printf 'y\n' > "$d/not-allowed-out/b.md"
-cmd_51d="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null "'"$d"'/allowed-in/a.md"')"
-cmd_51c="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd ds-flash /tmp/pf.txt /tmp/out.md read /dev/null')"
-begin_case 51 "DEEPSEEK-002: non---in outside path stays absent and critique gains no external_directory"
-ck_has "allowed --in file parent/* is present" "\"$d/allowed-in/*\":\"allow\"" "$cmd_51d"
-ck_no "non---in outside dir is absent" "not-allowed-out" "$cmd_51d"
-ck_no "critique (no --in) omits allowed-in" "allowed-in" "$cmd_51c"
-end_case
-
-# 52 DEEPSEEK-002: edits outside the repo are still denied even with --in outside paths.
-d="$(new_case 52)"
-mkdir -p "$d/kit" "$d/outside-edit-check"
-printf 'M_DS_FLASH=opencode-go/deepseek-v4.1-flash\n' > "$d/kit/models.env"
-printf 'x\n' > "$d/outside-edit-check/f.md"
-perm_52r="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json read "'"$d"'/outside-edit-check/f.md"')"
-perm_52e="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" TMPDIR="/tmp" KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; opencode_perm_json edit "'"$d"'/outside-edit-check/f.md"')"
-begin_case 52 "DEEPSEEK-002: edit rules stay unchanged with --in outside paths"
-ck_has "read mode still denies all edits" '"edit":"deny"' "$perm_52r"
-ck_has "edit mode keeps exact repo-only edit rule" '"edit":{"*":"allow","..":"deny","../*":"deny",".git":"deny",".git/*":"deny"}' "$perm_52e"
-end_case
-
-# 53 DEEPSEEK-002: permission-rejected message in delegate and critique.
-d53="$(new_case 53)"
-mkdir -p "$d53/kit" "$SB/repo/docs/dev"
-printf 'diff\n' > "$SB/repo/docs/dev/c53.diff"
-plan "$d53" "perm:external_directory|/tmp/*" ds-flash
-run_d "$d53" "$NOW" ds-flash "do step" --out out/c53.md --task C53
-st_53d=$?
-d53b="$(new_case 53b)"; plan "$d53b" "perm_nopath" ds-flash
-run_d "$d53b" "$NOW" ds-flash "do step" --out out/c53b.md --task C53B
-st_53b=$?
-( cd "$SB/repo" &&
-  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
-      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d53/kit" DELEGATE_TEST_RUN="$STUB" \
-      DELEGATE_TIMEOUT=10 STUB_CALLS="$d53/calls-crit" STUB_PLAN="$d53/plan" \
-      "$WT/global/bin/critique" docs/dev/c53.diff --role dev --only ds-flash --task C53C ) >"$d53/c_stdout" 2>"$d53/c_stderr"
-st_53c=$?
-begin_case 53 "DEEPSEEK-002: permission-rejected reports tool and path in delegate and critique"
-ck "delegate exits non-zero" 1 "$st_53d"
-ck_has "delegate stdout shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$d53/stdout")"
-ck_has "delegate log Found shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$SB/repo/docs/logs/C53.md")"
-ck "delegate no-path exits non-zero" 1 "$st_53b"
-ck_has "delegate no-path reports permission rejected" "permission rejected" "$(cat "$d53b/stdout")"
-ck "critique exits non-zero" 1 "$st_53c"
-ck_has "critique stdout shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$d53/c_stdout")"
-ck_has "critique log Found shows permission rejected: tool path" "permission rejected: external_directory /tmp/*" "$(cat "$SB/repo/docs/logs/C53C.md")"
-end_case
-
 # 54 DEEPSEEK-002: timeout reports 'timed out after <N>s' in delegate and critique.
 d="$(new_case 54)"
 mkdir -p "$d/kit" "$SB/repo/docs/dev"
 printf 'diff\n' > "$SB/repo/docs/dev/c54.diff"
-plan "$d" "sleep:5" ds-flash
-run_d "$d" "$NOW" ds-flash "do step" --out out/c54.md --task C54 --timeout 1
+plan "$d" "sleep:5" codex
+run_d "$d" "$NOW" codex "do step" --out out/c54.md --task C54 --timeout 1
 st_54d=$?
 ( cd "$SB/repo" &&
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
       ORCA_AGENT_SESSION_ID=test KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=1 STUB_CALLS="$d/calls-crit" STUB_PLAN="$d/plan" \
-      "$WT/global/bin/critique" docs/dev/c54.diff --role dev --only ds-flash --task C54C ) >"$d/c_stdout" 2>"$d/c_stderr"
+      "$WT/global/bin/critique" docs/dev/c54.diff --role dev --only codex --task C54C ) >"$d/c_stdout" 2>"$d/c_stderr"
 st_54c=$?
 begin_case 54 "DEEPSEEK-002: timeout reports 'timed out after <N>s' in delegate and critique"
 ck "delegate timeout exits non-zero" 1 "$st_54d"
@@ -1076,13 +884,13 @@ ck_has "critique stdout shows timed out after 1s" "timed out after 1s" "$(cat "$
 ck_has "critique log Found shows timed out after 1s" "timed out after 1s" "$(cat "$SB/repo/docs/logs/C54C.md")"
 end_case
 
-# 55 DEEPSEEK-002: non-OpenCode alias with permission phrase + 429 is classified quota/blocked, not permission rejected; quota also wins for OpenCode aliases.
+# 55 DEEPSEEK-002: permission phrase + 429 is classified quota/blocked, not permission rejected.
 d55="$(new_case 55)"
 mkdir -p "$d55/kit" "$SB/repo/docs/dev"
 printf 'diff\n' > "$SB/repo/docs/dev/c55.diff"
 plan "$d55" "quota:permission requested: external_directory (/tmp/*); auto-rejecting | Error: The user rejected permission to use this specific tool call. | 429 Too Many Requests" codex
-plan "$d55" "ok" luna-oc
-run_d "$d55" "$NOW" codex "do step" --fallback "luna-oc" --out out/c55.md --task C55
+plan "$d55" "ok" agy
+run_d "$d55" "$NOW" codex "do step" --fallback "agy" --out out/c55.md --task C55
 st_55d=$?
 ( cd "$SB/repo" &&
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
@@ -1090,58 +898,49 @@ st_55d=$?
       DELEGATE_TIMEOUT=10 STUB_CALLS="$d55/calls-crit" STUB_PLAN="$d55/plan" \
       "$WT/global/bin/critique" docs/dev/c55.diff --role dev --only codex --task C55C ) >"$d55/c_stdout" 2>"$d55/c_stderr"
 st_55c=$?
-d55b="$(new_case 55b)"
-plan "$d55b" "quota:permission requested: external_directory (/tmp/*); auto-rejecting | Error: The user rejected permission to use this specific tool call. | 429 Too Many Requests" ds-flash
-plan "$d55b" "ok" luna-oc
-run_d "$d55b" "$NOW" ds-flash "do step" --fallback "luna-oc" --out out/c55b.md --task C55B
-st_55b=$?
-begin_case 55 "DEEPSEEK-002: permission phrase + 429 on non-OpenCode (and OpenCode) reports quota/blocked, not permission rejected"
+begin_case 55 "DEEPSEEK-002: permission phrase + 429 reports quota/blocked, not permission rejected"
 ck "codex delegate falls back and exits 0" 0 "$st_55d"
 ck_no "codex delegate stdout omits permission rejected" "permission rejected" "$(cat "$d55/stdout")"
 ck_has "codex delegate stdout shows quota blocked" "quota, blocked until" "$(cat "$d55/stdout")"
 ck "codex is blocked as quota" 0 "$(block_has "$d55" codex; echo $?)"
-ck "codex called once without temporary retry" "codex luna-oc" "$(calls_of "$d55")"
+ck "codex called once without temporary retry" "codex agy" "$(calls_of "$d55")"
 ck "codex critique exits non-zero" 1 "$st_55c"
 ck_no "codex critique stdout omits permission rejected" "permission rejected" "$(cat "$d55/c_stdout")"
-ck "ds-flash with permission phrase + 429 falls back and exits 0" 0 "$st_55b"
-ck_no "ds-flash with 429 omits permission rejected" "permission rejected" "$(cat "$d55b/stdout")"
-ck_has "ds-flash with 429 shows quota blocked" "quota, blocked until" "$(cat "$d55b/stdout")"
-ck "ds-flash is blocked as quota" 0 "$(block_has "$d55b" ds-flash; echo $?)"
 end_case
 
 # 56 DEEPSEEK-002: refuse --in when granted folder is /, $HOME, or contains .env, suggest safe in-repo copy, and verify suggested copy is accepted.
 d56a="$(new_case 56a)"
-plan "$d56a" "ok" ds-flash
-run_d "$d56a" "$NOW" ds-flash "read root" --in "/" --out out/c56a.md --task C56A
+plan "$d56a" "ok" codex
+run_d "$d56a" "$NOW" codex "read root" --in "/" --out out/c56a.md --task C56A
 st_56a=$?
 
 d56b="$(new_case 56b)"
 mkdir -p "$d56b/fake-home"
 printf 'hi\n' > "$d56b/fake-home/notes.md"
 ln -s "$d56b/fake-home" "$d56b/home-link"
-plan "$d56b" "ok" ds-flash
+plan "$d56b" "ok" codex
 ( cd "$SB/repo" &&
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
       HOME="$d56b/home-link" KIT_HOME="$d56b/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" \
       STUB_CALLS="$d56b/calls" STUB_PLAN="$d56b/plan" \
       HERMES_HOME="$SB/isolated-hermes" \
-      "$DELEGATE" ds-flash "read home" --in "$d56b/fake-home" --out out/c56b.md --task C56B ) >"$d56b/stdout" 2>"$d56b/stderr"
+      "$DELEGATE" codex "read home" --in "$d56b/fake-home" --out out/c56b.md --task C56B ) >"$d56b/stdout" 2>"$d56b/stderr"
 st_56b=$?
 
 d56c="$(new_case 56c)"
 mkdir -p "$d56c/env-dir"
 printf 'SECRET_TEST_TOKEN=never_print_this\n' > "$d56c/env-dir/.env"
 printf 'spec\n' > "$d56c/env-dir/spec.md"
-plan "$d56c" "ok" ds-flash
-run_d "$d56c" "$NOW" ds-flash "read env dir" --in "$d56c/env-dir/spec.md" --out out/c56c.md --task C56C
+plan "$d56c" "ok" codex
+run_d "$d56c" "$NOW" codex "read env dir" --in "$d56c/env-dir/spec.md" --out out/c56c.md --task C56C
 st_56c=$?
 
 d56d="$(new_case 56d)"
 mkdir -p "$SB/repo/.scratch/in"
 cp "$d56c/env-dir/spec.md" "$SB/repo/.scratch/in/spec.md"
-plan "$d56d" "ok" ds-flash
-run_d "$d56d" "$NOW" ds-flash "read safe copy" --in "$SB/repo/.scratch/in/spec.md" --out out/c56d.md --task C56D
+plan "$d56d" "ok" codex
+run_d "$d56d" "$NOW" codex "read safe copy" --in "$SB/repo/.scratch/in/spec.md" --out out/c56d.md --task C56D
 st_56d=$?
 rm -rf "$SB/repo/.scratch"
 
@@ -1159,10 +958,10 @@ ck_has "env-dir refusal names path and reason contains .env" "refusing --in $d56
 ck_has "env-dir refusal suggests concrete in-repo copy" " is contains .env; copy the needed file to $SB_REAL/.scratch/in/spec.md and pass $SB_REAL/.scratch/in/spec.md instead" "$(cat "$d56c/stderr")"
 ck_no "env-dir refusal never leaks .env contents" "never_print_this" "$(cat "$d56c/stdout" "$d56c/stderr")"
 ck "suggested safe path exits 0" 0 "$st_56d"
-ck "suggested safe path calls ds-flash" "ds-flash" "$(calls_of "$d56d")"
+ck "suggested safe path calls codex" "codex" "$(calls_of "$d56d")"
 end_case
 
-# 57 DEEPSEEK-002: guard only OpenCode aliases (including --fallback), skip in-repo paths even with root .env, and refuse $HOME ancestors.
+# 57 DEEPSEEK-002: skip in-repo paths even with root .env, refuse an outside .env folder for any model, and refuse $HOME ancestors.
 printf 'REPO_SECRET=dont_leak\n' > "$SB/repo/.env"
 printf '# repo agents\n' > "$SB/repo/AGENTS.md"
 
@@ -1172,60 +971,50 @@ run_d "$d57a" "$NOW" claude "read repo file" --in "$SB/repo/AGENTS.md" --out out
 st_57a=$?
 
 d57b="$(new_case 57b)"
-plan "$d57b" "ok" ds-flash
-run_d "$d57b" "$NOW" ds-flash "read repo file" --in "$SB/repo/AGENTS.md" --out out/c57b.md --task C57B
+plan "$d57b" "ok" codex
+run_d "$d57b" "$NOW" codex "read repo file" --in "$SB/repo/AGENTS.md" --out out/c57b.md --task C57B
 st_57b=$?
 
 rm -f "$SB/repo/.env"
 
 d57c="$(new_case 57c)"
 plan "$d57c" "ok" claude
-run_d "$d57c" "$NOW" claude "fallback to opencode" --fallback "ds-flash" --in "$d56c/env-dir/spec.md" --out out/c57c.md --task C57C
+run_d "$d57c" "$NOW" claude "read outside .env folder" --in "$d56c/env-dir/spec.md" --out out/c57c.md --task C57C
 st_57c=$?
 
 d57d="$(new_case 57d)"
 mkdir -p "$d57d/parent/fake-home"
 printf 'top\n' > "$d57d/parent/top.txt"
-plan "$d57d" "ok" ds-flash
+plan "$d57d" "ok" codex
 ( cd "$SB/repo" &&
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
       HOME="$d57d/parent/fake-home" KIT_HOME="$d57d/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" \
       STUB_CALLS="$d57d/calls" STUB_PLAN="$d57d/plan" \
       HERMES_HOME="$SB/isolated-hermes" \
-      "$DELEGATE" ds-flash "read home ancestor" --in "$d57d/parent/top.txt" --out out/c57d.md --task C57D ) >"$d57d/stdout" 2>"$d57d/stderr"
+      "$DELEGATE" codex "read home ancestor" --in "$d57d/parent/top.txt" --out out/c57d.md --task C57D ) >"$d57d/stdout" 2>"$d57d/stderr"
 st_57d=$?
 
-begin_case 57 "DEEPSEEK-002: allow in-repo --in with root .env, scope guard to OpenCode aliases/--fallback, and refuse \$HOME ancestors"
+begin_case 57 "DEEPSEEK-002: allow in-repo --in with root .env, refuse outside .env folder for any model, and refuse \$HOME ancestors"
 ck "claude with in-repo --in and root .env exits 0" 0 "$st_57a"
 ck "claude with in-repo --in calls claude" "claude" "$(calls_of "$d57a")"
-ck "ds-flash with in-repo --in and root .env exits 0" 0 "$st_57b"
-ck "ds-flash with in-repo --in calls ds-flash" "ds-flash" "$(calls_of "$d57b")"
-ck "claude with --fallback ds-flash and external .env --in exits non-zero" 1 "$st_57c"
-ck "claude with --fallback ds-flash never calls model on refusal" "" "$(calls_of "$d57c")"
+ck "codex with in-repo --in and root .env exits 0" 0 "$st_57b"
+ck "codex with in-repo --in calls codex" "codex" "$(calls_of "$d57b")"
+ck "claude with external .env --in exits non-zero" 1 "$st_57c"
+ck "claude never calls model on refusal" "" "$(calls_of "$d57c")"
 ck "file under \$HOME ancestor exits non-zero" 1 "$st_57d"
 ck "file under \$HOME ancestor never calls model" "" "$(calls_of "$d57d")"
 ck_has "\$HOME ancestor refusal uses reason home and suggests safe copy" " is home; copy the needed file to $SB_REAL/.scratch/in/top.txt and pass $SB_REAL/.scratch/in/top.txt instead" "$(cat "$d57d/stderr")"
 end_case
 
-# 58 PIPE-050: every alias (OpenCode and non-OpenCode) receives external --in parent dir; read and edit modes for claude, codex, agy; no --add-dir without --in.
+# 58 PIPE-050: every alias receives external --in parent dir; read and edit modes for claude, codex, agy; no --add-dir without --in.
 d58="$(new_case 58)"
 mkdir -p "$d58/kit" "$d58/ext"
-cat > "$d58/kit/models.env" <<'EOF'
-M_DS_FLASH=opencode-go/deepseek-v4.1-flash
-M_GLM_FLASH=opencode-go/glm-4.5-flash
-M_GLM=opencode-go/glm-4.5
-M_LUNA=opencode-go/luna-oc-1
-EOF
 printf 'spec\n' > "$d58/ext/spec.md"
 ext_dir_58="$(cd -P "$d58/ext" && pwd -P)"
 ext_first_58="$(cd -L "$d58/ext" && pwd)"  # first --add-dir is the path as given (differs from real path under a symlink)
 begin_case 58 "PIPE-050: all aliases get external --in parent dir; read/edit modes and empty --in"
-for al_58 in luna-oc ds-flash hy4-flash glm-flash glm; do
-  cmd_58="$(cd "$SB/repo" && PROCESS_DIR="$WT/global/process" KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
-  ck_has "$al_58 OPENCODE_PERMISSION allows ext parent/*" "\"$ext_dir_58/*\":\"allow\"" "$cmd_58"
-done
-for al_58 in codex codex-ds codex-glm claude claude-opus agy-med agy agy-neon agy-sonnet agy-opus; do
+for al_58 in codex claude claude-opus agy-med agy agy-neon agy-sonnet agy-opus; do
   cmd_58="$(cd "$SB/repo" && KIT_HOME="$d58/kit" bash -c '. "'"$LIB"'"; headless_cmd "'"$al_58"'" /tmp/pf.txt /tmp/out.md read /dev/null "'"$d58"'/ext/spec.md"')"
   ck_has "$al_58 read has --add-dir" "--add-dir '$ext_dir_58'" "$cmd_58"
 done
@@ -1270,7 +1059,7 @@ for al_59 in claude codex agy; do
 done
 end_case
 
-# 60 PIPE-050: guard_in_paths rejects / and $HOME (including symlink/logical path) for non-OpenCode alias.
+# 60 PIPE-050: guard_in_paths rejects / and $HOME (including symlink/logical path).
 d60="$(new_case 60)"
 mkdir -p "$d60/fake-home"
 printf 'hi\n' > "$d60/fake-home/notes.md"
@@ -1278,7 +1067,7 @@ ln -s "$d60/fake-home" "$d60/home-link"
 g60_root_err="$(cd "$SB/repo" && HOME="$d60/home-link" bash -c '. "'"$LIB"'"; guard_in_paths "/" "claude"' 2>&1 >/dev/null)"; st_60r=$?
 g60_home_err="$(cd "$SB/repo" && HOME="$d60/home-link" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d60"'/fake-home" "claude"' 2>&1 >/dev/null)"; st_60h=$?
 g60_link_err="$(cd "$SB/repo" && HOME="$d60/home-link" bash -c '. "'"$LIB"'"; guard_in_paths "'"$d60"'/home-link/notes.md" "claude"' 2>&1 >/dev/null)"; st_60l=$?
-begin_case 60 "PIPE-050: guard_in_paths rejects / and \$HOME (including symlink) for non-OpenCode alias"
+begin_case 60 "PIPE-050: guard_in_paths rejects / and \$HOME (including symlink)"
 ck "guard_in_paths / for claude exits non-zero" 1 "$st_60r"
 ck_has "guard_in_paths / reports root" "refusing --in /: granted folder / is root" "$g60_root_err"
 ck "guard_in_paths fake-home for claude exits non-zero" 1 "$st_60h"
@@ -1308,8 +1097,8 @@ p62_low="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; 
 p62_short="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "Resets in 10m"')"
 p62_bad="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch "quota exceeded, please try again later"')"; st_62_bad=$?
 p62_empty="$(KIT_HOME="$d62/kit" DELEGATE_NOW_EPOCH="$NOW" bash -c '. "'"$LIB"'"; parse_reset_epoch ""')"; st_62_empty=$?
-plan "$d62" "quota:Resets in 10m" codex; plan "$d62" ok luna-oc
-run_d "$d62" "$NOW" codex "do the step" --out out/c62.md --task C62 --fallback "luna-oc"
+plan "$d62" "quota:Resets in 10m" codex; plan "$d62" ok agy
+run_d "$d62" "$NOW" codex "do the step" --out out/c62.md --task C62 --fallback "agy"
 st_62_run=$?
 begin_case 62 "PIPE-054: parse_reset_epoch direct unit tests (valid + bad input) and <30m reset uncapped"
 ck "ISO UTC parses accurately" "$FUTURE_EPOCH" "$p62_iso"
@@ -1335,40 +1124,24 @@ st_63b=$?
 d63c="$(new_case 632)"
 run_d "$d63c" "$NOW" ds-flash "desk research" --out out/c63c.md --task C63 --role ux --web --redacted
 st_63c=$?
-begin_case 63 "--web accepts agy and falls back to claude; rejects ds-flash; --redacted is a no-op"
+begin_case 63 "--web accepts agy and falls back to claude; rejects a removed alias; --redacted is a no-op"
 ck "agy-neon --web exit 0" 0 "$st_63"
 ck "agy-neon then claude ran" "agy-neon claude" "$(calls_of "$d63")"
 ck "ux --web without --redacted runs (flag removed, PIPE-085)" 0 "$st_63b"
 ck "--redacted still accepted" "agy-neon claude" "$(calls_of "$d63")"
-ck "ds-flash --web rejected" 1 "$( [ "$st_63c" -ne 0 ] && echo 1 || echo 0 )"
+ck "removed ds-flash alias --web rejected" 1 "$( [ "$st_63c" -ne 0 ] && echo 1 || echo 0 )"
 end_case
 
-# 64 PIPE-063/091: finish marker + short note ok; cached headless_xdg strips MCPs and interactive plugins across Orca & Hermes.
+# 64 PIPE-063/091: finish marker + short note ok; codex --web search; claude ponytail flag.
 CLEAN_64="$(dirname "$LIB")/orca-kit-clean"
 f64="$SB/c64.md"
 printf 'answer\n===END===\nSkipped: did not check X.\n' > "$f64"; mk64a="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"; body64a="$(cat "$f64")"
 printf 'answer cut off mid\n' > "$f64"; mk64b="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
 printf 'answer\nlast sentence. ===END===\n' > "$f64"; mk64d="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"; body64d="$(cat "$f64")"
 printf 'answer\n===END===\n%s\n' "$(printf 'x%.0s' $(seq 1 700))" > "$f64"; mk64c="$(perl "$CLEAN_64" "$f64" | sed -n 's/^marker=//p')"
-mkdir -p "$SB/h64/.config/opencode/plugins"
-touch "$SB/h64/.config/opencode/plugins/rtk.ts" "$SB/h64/.config/opencode/plugins/status.ts" "$SB/h64/.config/opencode/plugins/markdown-memory.ts" "$SB/h64/.config/opencode/plugins/ponytail.ts"
-printf '{\n  // comment with "quote"\n  "plugin": ["ponytail@x", "status-bar", "markdown-memory", "other"], /* block */\n  "mcp": {\n    "notion": {"type":"local","enabled":true},\n    "Workers": {"type":"local","enabled":true},\n    "figma-console": {"type":"remote","enabled":true},\n    "figcraft": {"type":"local","enabled":true}\n  },\n  "url": "http://a//b",\n}\n' > "$SB/h64/.config/opencode/opencode.jsonc"
-cmd64_on="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
+cmd64_on="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 cmd64_cl_off="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
-cmd64_oc_dev="$(HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64" bash -c '. "'"$LIB"'"; headless_cmd hy4-flash /tmp/pf.txt /tmp/out.md read')"
-HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NO_PONYTAIL=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-cfg64_np="$SB/k64j/headless-xdg/p0-n0-f0/opencode/opencode.json"
-pony64_jsonc="$(cat "$cfg64_np" 2>/dev/null)"
-# Cache hit test: set sentinel mtime in the future vs source so second call does not overwrite sentinel key
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["_cached"]=True; json.dump(d,open(p,"w"))' "$cfg64_np"
-HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NO_PONYTAIL=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-cached64_hit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("_cached",False))' "$cfg64_np")"
-# Notion + Figma variant on Orca vs Hermes
-HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-HOME="$SB/h64" XDG_CONFIG_HOME= KIT_HOME="$SB/k64j" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_HERMES=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-mcp64_orca="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"])' "$SB/k64j/headless-xdg/p1-n1-f1/opencode/opencode.json")"
-mcp64_hermes="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"])' "$SB/k64j/headless-xdg/p1-n1-f0/opencode/opencode.json")"
-begin_case 64 "PIPE-063/091: marker + short note ok; cached headless_xdg strips MCPs + plugins across Orca & Hermes"
+begin_case 64 "PIPE-063/091: marker + short note ok; codex --web search; claude ponytail flag"
 ck "marker then short note -> ok" "ok" "$mk64a"
 ck "note kept, marker removed" "answer
 Skipped: did not check X." "$body64a"
@@ -1380,26 +1153,18 @@ ck_has "codex --web gets live search" "-c web_search='\"live\"'" "$(DELEGATE_WEB
 ck "codex without --web keeps default search" "0" "$(bash -c '. "'"$LIB"'"; headless_cmd codex /tmp/pf.txt /tmp/out.md read /dev/null' | grep -c web_search)"
 ck "long text after marker -> missing" "missing" "$mk64c"
 ck_has "claude gets ponytail off" "\"ponytail@ponytail\":false" "$cmd64_on"
-ck_has "opencode gets clean config home (Product/UX)" "XDG_CONFIG_HOME=" "$cmd64_on"
-ck_has "opencode also gets clean config home on Dev/UI" "XDG_CONFIG_HOME=" "$cmd64_oc_dev"
 ck "claude has no ponytail flag without DELEGATE_NO_PONYTAIL" "0" "$(printf '%s' "$cmd64_cl_off" | grep -c 'ponytail')"
-ck "jsonc: ponytail/status/markdown-memory dropped, other + // in string kept" "other|http://a//b" "$(printf '%s' "$pony64_jsonc" | python3 -c 'import json,sys; c=json.load(sys.stdin); print("|".join(c["plugin"])+"|"+c["url"])' 2>&1)"
-ck "default headless MCPs all disabled" "False False False False" "$(printf '%s' "$pony64_jsonc" | python3 -c 'import json,sys; m=json.load(sys.stdin)["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"])')"
-ck "plugins dir keeps rtk.ts and drops status/markdown-memory/ponytail" "rtk.ts" "$(ls "$SB/k64j/headless-xdg/p0-n0-f0/opencode/plugins" | tr '\n' ' ' | sed 's/ $//')"
-ck "headless_xdg reuses cached opencode.json when source mtime unchanged" "True" "$cached64_hit"
-ck "Orca --notion --figma enables notion, Workers, figma-console, never figcraft" "True True True False" "$mcp64_orca"
-ck "Hermes --notion --figma enables notion/Workers, keeps figma-console disabled" "True True False False" "$mcp64_hermes"
 end_case
 
 # 65 PIPE-064: a second critique on the same file is refused while one runs; stale lock is taken over.
 d65="$(new_case 65)"; mkdir -p "$d65/kit" "$SB/repo/docs/ux"
 printf 'draft\n' > "$SB/repo/docs/ux/c65.md"
-plan "$d65" "sleep:3" hy4-flash
+plan "$d65" "sleep:3" agy
 crit65() { ( cd "$SB/repo" &&
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
       ORCA_AGENT_SESSION_ID=test KIT_HOME="$d65/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=10 STUB_CALLS="$d65/calls" STUB_PLAN="$d65/plan" \
-      "$WT/global/bin/critique" docs/ux/c65.md --role ux --only hy4-flash --task C65 ) 2>&1; }
+      "$WT/global/bin/critique" docs/ux/c65.md --role ux --only agy --task C65 ) 2>&1; }
 crit65 >/dev/null & p65=$!
 sleep 1; out65b="$(crit65)"; st65b=$?
 wait "$p65"
@@ -1407,13 +1172,13 @@ calls65="$(wc -l < "$d65/calls" | tr -d ' ')"
 locks65="$(ls "$d65/kit/locks" | wc -l | tr -d ' ')"
 mkdir -p "$d65/kit/locks/critique-$(printf '%s' "$SB/repo/docs/ux/c65.md" | cksum | cut -d' ' -f1)"
 echo 999999 > "$d65/kit/locks/critique-$(printf '%s' "$SB/repo/docs/ux/c65.md" | cksum | cut -d' ' -f1)/pid"
-plan "$d65" "ok" hy4-flash; out65c="$(crit65)"
+plan "$d65" "ok" agy; out65c="$(crit65)"
 begin_case 65 "PIPE-064: no parallel critique on one file; stale lock taken over"
 ck "second call exits non-zero" 1 "$st65b"
 ck_has "second call says already running" "critique already running for docs/ux/c65.md" "$out65b"
 ck "only the first call ran a critic" 1 "$calls65"
 ck "lock released after run" 0 "$locks65"
-ck_has "dead-pid lock is taken over" "▶ hy4-flash" "$out65c"
+ck_has "dead-pid lock is taken over" "▶ agy" "$out65c"
 end_case
 
 # 66 PIPE-066: --edit refuses the product-workspace main checkout; cross-repo edits there fail; review without --in warns.
@@ -1423,12 +1188,12 @@ cp -R "$WT/global/bin" "$PW66/global/bin"; cp -R "$WT/global/config" "$PW66/glob
 ( cd "$PW66" && git init -q -b main && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
 printf '# Task log: T66\n' > "$PW66/docs/logs/T66.md"
 out66a="$( cd "$PW66" && env -u ORCA_KIT_HOME KIT_HOME="$d66/kit" DELEGATE_TEST_RUN="$STUB" STUB_CALLS="$d66/calls" STUB_PLAN="$d66/plan" \
-  "$PW66/global/bin/delegate" glm-flash "fix x" --out out66a.md --task T66 --edit --no-guard 2>&1 )"; st66a=$?
-plan "$d66" "touch:$PW66/stray.txt" glm-flash
+  "$PW66/global/bin/delegate" codex "fix x" --out out66a.md --task T66 --edit --no-guard 2>&1 )"; st66a=$?
+plan "$d66" "touch:$PW66/stray.txt" codex
 printf '# Task log: T66B\n' > "$SB/repo/docs/logs/T66B.md"
 out66b="$( cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$d66/kit" DELEGATE_TEST_RUN="$STUB" STUB_CALLS="$d66/calls" STUB_PLAN="$d66/plan" DELEGATE_TIMEOUT=10 \
-  "$PW66/global/bin/delegate" glm-flash "fix y" --out out/c66b.md --task T66B --edit --no-guard 2>&1 )"; st66b=$?
-d66c="$(new_case 66c)"; run_d "$d66c" "$NOW" glm-flash "Review the change for bugs" --out out/c66c.md --task T66C
+  "$PW66/global/bin/delegate" codex "fix y" --out out/c66b.md --task T66B --edit --no-guard 2>&1 )"; st66b=$?
+d66c="$(new_case 66c)"; run_d "$d66c" "$NOW" codex "Review the change for bugs" --out out/c66c.md --task T66C
 begin_case 66 "PIPE-066: no --edit on product-workspace main; cross-repo edits caught; review without --in warns"
 ck "edit in main checkout refused" 1 "$st66a"
 ck_has "refusal names the worktree fix" "Make a worktree first" "$out66a"
@@ -1585,8 +1350,8 @@ ck_has "gem-app UI/Dev: graph report attached" "graphify-out/GRAPH_REPORT.md" "$
 ck "gem-app Product/UX: no ponytail, no graph" 0 "$(printf '%s' "$cmd70n" | grep -cE 'ponytail|GRAPH_REPORT')"
 end_case
 
-# 71 PIPE-088: --tier picks the chain; specialist tiers; --review-of drops the author's family; Big inputs refuse Cheap / short limits.
-d71a="$(new_case 71a)"; plan "$d71a" "temp:x" agy
+# 71 PIPE-088: --tier picks the chain; specialist tiers; --review-of drops the author's family; Big inputs refuse short limits.
+d71a="$(new_case 71a)"; plan "$d71a" "temp:x" claude
 run_d "$d71a" "$NOW" --tier medium "draft it" --out out/c71a.md --task C71A; st71a=$?
 d71b="$(new_case 71b)"; run_d "$d71b" "$NOW" --tier cheap-extract "extract" --out out/c71b.md --task C71B; st71b=$?
 d71c="$(new_case 71c)"; run_d "$d71c" "$NOW" --tier cheap-newcode "new screen" --out out/c71c.md --task C71C --edit --no-guard; st71c=$?
@@ -1597,37 +1362,34 @@ head -c 160000 /dev/zero | tr '\0' 'a' > "$SB/repo/big71.md"
 d71g="$(new_case 71g)"; run_d "$d71g" "$NOW" --tier cheap "verify" --out out/c71g.md --task C71G --in big71.md --timeout 1200; st71g=$?
 d71h="$(new_case 71h)"; run_d "$d71h" "$NOW" --tier medium "verify" --out out/c71h.md --task C71H --in big71.md --timeout 600; st71h=$?
 d71i="$(new_case 71i)"; run_d "$d71i" "$NOW" --tier medium "verify" --out out/c71i.md --task C71I --in big71.md --timeout 1200; st71i=$?
-d71j="$(new_case 71j)"; run_d "$d71j" "$NOW" glm-flash "verify" --out out/c71j.md --task C71J --in big71.md --timeout 1200; st71j=$?
 begin_case 71 "PIPE-088: --tier chains, specialist tiers, --review-of, Big-input refusal"
-ck "medium: agy fails, next in chain runs" "agy agy agy-neon" "$(calls_of "$d71a")"
+ck "medium: claude fails, next in chain runs" "claude claude agy-sonnet" "$(calls_of "$d71a")"
 ck "medium exit 0" 0 "$st71a"
-ck "cheap-extract leads with luna-oc" "luna-oc" "$(calls_of "$d71b")"
-ck "cheap-newcode edit leads with ds-flash" "ds-flash" "$(calls_of "$d71c")"
+ck "cheap-extract leads with codex" "codex" "$(calls_of "$d71b")"
+ck "cheap-newcode edit leads with codex" "codex" "$(calls_of "$d71c")"
 ck "--review-of agy-sonnet drops the Claude family (agy-neon runs)" "agy-neon" "$(calls_of "$d71d")"
 ck "--tier with --fallback refused" 1 "$st71e"
 ck "unknown tier refused" 1 "$st71f"
-ck "Big inputs + cheap tier refused, no model ran" "1 " "$st71g $(calls_of "$d71g")"
-ck_has "refusal says split" "Split the step" "$(cat "$d71g/stderr")"
+ck "Big inputs + cheap tier + 1200 runs" "0 codex" "$st71g $(calls_of "$d71g")"
 ck "Big inputs + short --timeout refused" 1 "$st71h"
-ck "Big inputs + medium + 1200 runs" "0 agy" "$st71i $(calls_of "$d71i")"
-ck "Big inputs + bare cheap alias refused" 1 "$st71j"
+ck "Big inputs + medium + 1200 runs" "0 claude" "$st71i $(calls_of "$d71i")"
 end_case
 
 # 72 PIPE-089: --notion drops models that cannot read Notion; a model that reports ===FAILED=== is not retried.
 printf '{"mcpServers":{"notion":{"command":"npx"}}}\n' > "$SB/agy-notion.json"; printf '{"mcpServers":{"figcraft":{}}}\n' > "$SB/agy-none.json"; printf '{"mcpServers":{"Workers":{"command":"npx","args":["-y","@notionhq/notion-mcp-server"]}}}\n' > "$SB/agy-workers.json"
 d72a="$(new_case 72a)"; plan "$d72a" "temp:x" agy; plan "$d72a" "temp:x" agy-neon
-AGY_MCP_CONFIG="$SB/agy-notion.json" gem_run "$d72a" "$NOW" --tier medium "read page" --out out/c72a.md --task C72A --in in69.md --notion; st72a=$?
+AGY_MCP_CONFIG="$SB/agy-notion.json" gem_run "$d72a" "$NOW" agy "read page" --fallback "agy-neon claude" --out out/c72a.md --task C72A --in in69.md --notion; st72a=$?
 d72b="$(new_case 72b)"
-AGY_MCP_CONFIG="$SB/agy-none.json" gem_run "$d72b" "$NOW" --tier medium "read page" --out out/c72b.md --task C72B --in in69.md --notion; st72b=$?
+AGY_MCP_CONFIG="$SB/agy-none.json" gem_run "$d72b" "$NOW" agy "read page" --fallback "agy-neon claude" --out out/c72b.md --task C72B --in in69.md --notion; st72b=$?
 d72c="$(new_case 72c)"
 AGY_MCP_CONFIG="$SB/agy-none.json" run_d "$d72c" "$NOW" agy "read page" --out out/c72c.md --task C72C --notion; st72c=$?
 d72d="$(new_case 72d)"; plan "$d72d" "failmark" agy
-run_d "$d72d" "$NOW" --tier medium "read page" --out out/c72d.md --task C72D; st72d=$?
+run_d "$d72d" "$NOW" agy "read page" --fallback "agy-neon claude" --out out/c72d.md --task C72D; st72d=$?
 d72e="$(new_case 72e)"; plan "$d72e" "temp:x" agy; plan "$d72e" "temp:x" agy-neon
-gem_run "$d72e" "$NOW" --tier medium "read page" --out out/c72e.md --task C72E --in in69.md; st72e=$?
-d72f="$(new_case 72f)"; run_d "$d72f" "$NOW" --tier medium "read page" --out out/c72f.md --task C72F --notion --inline; st72f=$?
+gem_run "$d72e" "$NOW" agy "read page" --fallback "agy-neon claude" --out out/c72e.md --task C72E --in in69.md; st72e=$?
+d72f="$(new_case 72f)"; run_d "$d72f" "$NOW" agy "read page" --fallback "agy-neon claude" --out out/c72f.md --task C72F --notion --inline; st72f=$?
 d72g="$(new_case 72g)"; plan "$d72g" "temp:x" agy; plan "$d72g" "temp:x" agy-neon
-AGY_MCP_CONFIG="$SB/agy-workers.json" run_d "$d72g" "$NOW" --tier medium "read page" --out out/c72g.md --task C72G --notion; st72g=$?
+AGY_MCP_CONFIG="$SB/agy-workers.json" run_d "$d72g" "$NOW" agy "read page" --fallback "agy-neon claude" --out out/c72g.md --task C72G --notion; st72g=$?
 begin_case 72 "PIPE-089: --notion chain, no retry after ===FAILED==="
 ck "--notion, agy has Notion: agy models stay, gem-app dropped" "0 agy agy agy-neon agy-neon claude" "$st72a $(calls_of "$d72a")"
 ck "--notion, agy has no Notion: only claude runs" "0 claude" "$st72b $(calls_of "$d72b")"
@@ -1652,8 +1414,8 @@ printf 'I cannot open the input file provided.\n===END===\n' > "$f73"
 sus73d="$(perl "$CLEAN_64" "$f73" | sed -n 's/^suspect=//p')"
 
 # Permission rejection skips immediately without burning a second retry on the same model
-d73p="$(new_case 73p)"; plan "$d73p" "perm:external_directory|~/Documents/*" glm-flash; plan "$d73p" ok hy4-flash
-run_d "$d73p" "$NOW" glm-flash "read it" --out out/c73p.md --task C73P --fallback "hy4-flash"; st73p=$?
+d73p="$(new_case 73p)"; plan "$d73p" "perm:external_directory|~/Documents/*" codex; plan "$d73p" ok agy
+run_d "$d73p" "$NOW" codex "read it" --out out/c73p.md --task C73P --fallback "agy"; st73p=$?
 
 # Protected home subdirs refused by guard_in_paths, while symlinked repo under $HOME (Hermes pattern) still allowed
 d73h="$(new_case 73h)"; mkdir -p "$d73h/home/Documents" "$d73h/home/.ssh"
@@ -1666,17 +1428,17 @@ g73_sym="$(cd "$SB/repo" && HOME="$d73h/home" bash -c '. "'"$LIB"'"; guard_in_pa
 # --figma refused on Hermes, allowed on Orca (drops gem-app)
 d73fh="$(new_case 73fh)"; DELEGATE_FORCE_HERMES=1 run_d "$d73fh" "$NOW" claude "inspect figma" --out out/c73fh.md --task C73FH --figma; st73fh=$?
 d73fo="$(new_case 73fo)"; plan "$d73fo" ok agy
-DELEGATE_FORCE_ORCA=1 gem_run "$d73fo" "$NOW" --tier medium "inspect figma" --out out/c73fo.md --task C73FO --in in69.md --figma; st73fo=$?
+DELEGATE_FORCE_ORCA=1 gem_run "$d73fo" "$NOW" agy "inspect figma" --fallback "agy-neon claude" --out out/c73fo.md --task C73FO --in in69.md --figma; st73fo=$?
 
 # Single-alias delegate and swarm honor model-blocks.env upfront
 d73s="$(new_case 73s)"; note "$d73s" "$((NOW + 99999))" agy-claude none; plan "$d73s" ok agy-sonnet
 run_d "$d73s" "$NOW" agy-sonnet "draft" --out out/c73s.md --task C73S; st73s=$?
 d73sw="$(new_case 73sw)"; note "$d73sw" "$((NOW + 99999))" agy-claude none
-plan "$d73sw" ok hy4-flash; plan "$d73sw" ok glm-flash; plan "$d73sw" ok agy-sonnet
+plan "$d73sw" ok codex; plan "$d73sw" ok agy; plan "$d73sw" ok agy-sonnet
 cp "$WT/global/config/models.env" "$d73sw/kit/models.env"
 out73sw="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73sw/kit" DELEGATE_TEST_RUN="$STUB" \
   DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d73sw/calls" STUB_PLAN="$d73sw/plan" \
-  "$WT/global/bin/swarm" "extract" --aliases "agy-sonnet hy4-flash glm-flash" --out out/c73sw.md --task C73SW --role ux 2>&1 )"; st73sw=$?
+  "$WT/global/bin/swarm" "extract" --aliases "agy-sonnet codex agy" --out out/c73sw.md --task C73SW --role ux 2>&1 )"; st73sw=$?
 
 # CHEAP_TIMEOUT caps --tier cheap when --timeout is omitted, while explicit --timeout wins
 d73t1="$(new_case 73t1)"; d73t2="$(new_case 73t2)"
@@ -1701,10 +1463,10 @@ case "$m" in
 esac
 EOS
 chmod +x "$d73c/cstub.sh"
-plan "$d73c" "quota:429 Too Many Requests; resets in 20m" hy4-flash
+plan "$d73c" "quota:429 Too Many Requests; resets in 20m" agy-sonnet
 out73c="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73c/kit" DELEGATE_TEST_RUN="$d73c/cstub.sh" \
   DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d73c/calls" STUB_PLAN="$d73c/plan" \
-  "$WT/global/bin/critique" docs/ux/c73c.md --role ux --task C73C --review-of luna-oc 2>&1 )"; st73c=$?
+  "$WT/global/bin/critique" docs/ux/c73c.md --role ux --task C73C --review-of codex 2>&1 )"; st73c=$?
 
 begin_case 73 "PIPE-091: clean suspect fix, perm skip, protected home dirs, --figma Hermes gate, block_get, CHEAP_TIMEOUT, critique fallbacks"
 ck "VERDICT: pass + Confidence couldn't inspect -> suspect=no" "no" "$sus73a"
@@ -1712,7 +1474,7 @@ ck "VERDICT: fail + Confidence couldn't see -> suspect=no" "no" "$sus73b"
 ck "Skipped: couldn't inspect -> suspect=no" "no" "$sus73c"
 ck "genuine cannot open input -> suspect=yes" "yes" "$sus73d"
 ck "perm rejection falls back and exits 0" 0 "$st73p"
-ck "perm rejection skips same-model retry (1 call each)" "glm-flash hy4-flash" "$(calls_of "$d73p")"
+ck "perm rejection skips same-model retry (1 call each)" "codex agy" "$(calls_of "$d73p")"
 ck "Documents --in refused" 1 "$st73_doc"
 ck_has "Documents refusal names protected home folder" "protected home folder (Documents)" "$g73_doc"
 ck ".ssh --in refused" 1 "$st73_ssh"
@@ -1722,56 +1484,39 @@ ck_has "--figma Hermes message" "Figma is unavailable on Hermes" "$(cat "$d73fh/
 ck "--figma on Orca runs" "0 agy" "$st73fo $(calls_of "$d73fo")"
 ck "single-alias blocked model skipped without cold start" "1 " "$st73s $(calls_of "$d73s")"
 ck "swarm skips blocked agy-sonnet and succeeds with other 2" 0 "$st73sw"
-ck "swarm never launched blocked agy-sonnet" "glm-flash hy4-flash" "$(sort "$d73sw/calls" | tr '\n' ' ' | sed 's/ $//')"
+ck "swarm never launched blocked agy-sonnet" "agy codex" "$(sort "$d73sw/calls" | tr '\n' ' ' | sed 's/ $//')"
 ck_has "--tier cheap defaults to 300s budget (limit 150s)" "300s left of 300s" "$(cat "$d73t1/stdout")"
 ck_has "--tier cheap honors explicit --timeout 900" "900s left of 900s" "$(cat "$d73t2/stdout")"
-ck "critique falls back past 429 hy4-flash and exits 0" 0 "$st73c"
-ck_has "critique skips luna-oc (--review-of) and falls back to agy-neon" "fallback: hy4-flash -> agy-neon" "$out73c"
-ck "critique records quota block for hy4-flash" 0 "$(block_has "$d73c" hy4-flash; echo $?)"
+ck "critique falls back past 429 agy-sonnet and exits 0" 0 "$st73c"
+ck_has "critique skips gem-app (off) and falls back past agy-sonnet to claude" "fallback: agy-sonnet -> claude" "$out73c"
+ck "critique records quota block for agy-sonnet pool" 0 "$(block_has "$d73c" agy-claude; echo $?)"
 end_case
 
-# 75 PIPE-092: subscription profile refuses legacy aliases, accepts native tiers and explicit gem-app reviews.
+# 75 PIPE-092: removed OpenCode aliases and the old profile are refused; native tiers and explicit gem-app reviews work.
 d75a="$(new_case 75a)"
-run_sub_d "$d75a" "$NOW" hy4-flash "legacy alias" --out out/c75a.md --task C75A; st75a=$?
+run_sub_d "$d75a" "$NOW" hy4-flash "removed alias" --out out/c75a.md --task C75A; st75a=$?
 d75b="$(new_case 75b)"
-ORCA_KIT_PROFILE=legacy run_d "$d75b" "$NOW" hy4-flash "legacy alias" --out out/c75b.md --task C75B; st75b=$?
+ORCA_KIT_PROFILE=legacy run_d "$d75b" "$NOW" codex "old profile" --out out/c75b.md --task C75B; st75b=$?
 d75c="$(new_case 75c)"; plan "$d75c" ok codex
 run_sub_d "$d75c" "$NOW" --tier cheap "subscription tier" --out out/c75c.md --task C75C; st75c=$?
 d75d="$(new_case 75d)"; plan "$d75d" ok gem-app
 gem_sub_run "$d75d" "$NOW" gem-app "inspect attached evidence" --out out/c75d.md --task C75D --review-of codex --in in69.md; st75d=$?
 d75e="$(new_case 75e)"; plan "$d75e" ok gem-app
 gem_sub_run "$d75e" "$NOW" gem-app "inspect attached evidence" --out out/c75e.md --task C75E --review-of agy-neon --in in69.md; st75e=$?
-begin_case 75 "PIPE-092: subscription routing and explicit gem-app review eligibility"
-ck "legacy-only alias refused in subscriptions before worker" 1 "$([ "$st75a" -ne 0 ] && [ -z "$(calls_of "$d75a")" ] && echo 1 || echo 0)"
-ck_has "legacy alias refusal explains profile switch" "unavailable in the subscriptions profile" "$(cat "$d75a/stderr")"
-ck "switch to legacy restores alias" "0 hy4-flash" "$st75b $(calls_of "$d75b")"
+begin_case 75 "PIPE-092: removed aliases and old profile refused; subscription routing and gem-app review eligibility"
+ck "removed OpenCode alias refused before worker" 1 "$([ "$st75a" -ne 0 ] && [ -z "$(calls_of "$d75a")" ] && echo 1 || echo 0)"
+ck_has "removed alias refusal says it is not a known model" "not a known model" "$(cat "$d75a/stderr")"
+ck "old legacy profile refused before worker" 1 "$([ "$st75b" -ne 0 ] && [ -z "$(calls_of "$d75b")" ] && echo 1 || echo 0)"
+ck_has "old profile refusal names subscriptions" "MODEL_PROFILE must be subscriptions" "$(cat "$d75b/stderr")"
 ck "subscription cheap tier uses native Codex" "0 codex" "$st75c $(calls_of "$d75c")"
 ck "gem-app review of Codex runs with attached input" "0 gem-app" "$st75d $(calls_of "$d75d")"
 ck "gem-app review of agy-neon refused before worker" 1 "$([ "$st75e" -ne 0 ] && [ -z "$(calls_of "$d75e")" ] && echo 1 || echo 0)"
 end_case
 
-# 74 PIPE-093: headless_xdg re-enables requested MCPs even when source has enabled:false;
-#    cli_has_flag gates claude speedup flags across Orca & Hermes and invalidates same-size replacements;
+# 74 PIPE-093: cli_has_flag gates claude speedup flags across Orca & Hermes and invalidates same-size replacements;
 #    agy* never gets --disable-slash-commands (it breaks --print and disables --mode plan).
 d74="$(new_case 74)"
 mkdir -p "$SB/h74/.config/opencode" "$d74/bin_new" "$d74/bin_old"
-cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
-{
-  "mcp": {
-    "notion": {"type": "local", "enabled": false},
-    "Workers": {"type": "local", "enabled": false},
-    "figma-console": {"type": "remote", "enabled": false},
-    "figcraft": {"type": "local", "enabled": false},
-    "drive": {"type": "local", "enabled": true}
-  }
-}
-EOF
-HOME="$SB/h74" XDG_CONFIG_HOME= KIT_HOME="$d74/kit" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-HOME="$SB/h74" XDG_CONFIG_HOME= KIT_HOME="$d74/kit" DELEGATE_NOTION=1 DELEGATE_FIGMA=1 DELEGATE_FORCE_HERMES=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-HOME="$SB/h74" XDG_CONFIG_HOME= KIT_HOME="$d74/kit" DELEGATE_NOTION=0 DELEGATE_FIGMA=0 DELEGATE_FORCE_ORCA=1 bash -c '. "'"$LIB"'"; headless_xdg >/dev/null'
-m74_orca="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"],m["drive"]["enabled"])' "$d74/kit/headless-xdg/p1-n1-f1/opencode/opencode.json")"
-m74_hermes="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"],m["drive"]["enabled"])' "$d74/kit/headless-xdg/p1-n1-f0/opencode/opencode.json")"
-m74_off="$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["mcp"]; print(m["notion"]["enabled"],m["Workers"]["enabled"],m["figma-console"]["enabled"],m["figcraft"]["enabled"],m["drive"]["enabled"])' "$d74/kit/headless-xdg/p1-n0-f0/opencode/opencode.json")"
 
 cat > "$d74/bin_new/claude" <<'EOS'
 #!/bin/sh
@@ -1848,12 +1593,8 @@ cat > "$SB/h74/.config/opencode/opencode.jsonc" <<'EOF'
 }
 EOF
 doctor74_npx="$(env -u OPENCODE_API_KEY -u ORCA_KIT_PROFILE HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
-doctor74_legacy="$(env -u OPENCODE_API_KEY HOME="$SB/h74" KIT_HOME="$d74/kit" ORCA_KIT_PROFILE=legacy ORCA_CLI_COMMAND=false "$WT/global/bin/orca-kit-doctor" 2>&1 || true)"
 
-begin_case 74 "PIPE-093: headless_xdg re-enables requested MCPs; cli_has_flag gates claude flags + refreshes on PATH swap; agy never gets --disable-slash-commands"
-ck "Orca --notion --figma enables notion/Workers/figma-console from false, keeps figcraft/drive false" "True True True False False" "$m74_orca"
-ck "Hermes --notion --figma enables notion/Workers from false, keeps figma-console/figcraft/drive false" "True True False False False" "$m74_hermes"
-ck "Default (no --notion/--figma) keeps all MCPs false" "False False False False False" "$m74_off"
+begin_case 74 "PIPE-093: cli_has_flag gates claude flags + refreshes on PATH swap; agy never gets --disable-slash-commands"
 ck_has "claude (Orca, notion=0 figma=0) adds --strict-mcp-config" "--strict-mcp-config" "$c74_off"
 ck_has "claude (Orca, notion=0 figma=0) adds --disable-slash-commands" "--disable-slash-commands" "$c74_off"
 ck_has "claude (Orca, notion=0 figma=0) adds --no-session-persistence" "--no-session-persistence" "$c74_off"
@@ -1877,11 +1618,9 @@ new
 old-absent" "$cache74_link_old
 $cache74_link_new"
 ck_no "doctor does not warn on unrelated npx or comment markers inside JSONC strings" "notion MCP runs via npx" "$doctor74_false"
-ck_no "subscription doctor does not require OpenCode Go, its key, or legacy profiles" "OpenCode Go model IDs" "$doctor74_false"
-ck_no "subscription doctor does not require OpenCode binary or Codex profiles" "opencode not found" "$doctor74_false"
-ck_no "subscription doctor does not require legacy Codex profile files" "profile ds-flash missing" "$doctor74_false"
-ck_has "legacy doctor preserves OpenCode Go checks" "OpenCode Go model IDs" "$doctor74_legacy"
-ck_has "legacy doctor preserves OpenCode key check" "OPENCODE_API_KEY missing" "$doctor74_legacy"
+ck_no "doctor does not require OpenCode Go or its key" "OpenCode Go model IDs" "$doctor74_false"
+ck_no "doctor does not require the OpenCode binary" "opencode not found" "$doctor74_false"
+ck_no "doctor does not require old Codex profile files" "profile ds-flash missing" "$doctor74_false"
 ck_has "doctor recognizes npx in confirmed Notion command from JSONC with trailing commas" "notion MCP runs via npx" "$doctor74_npx"
 end_case
 

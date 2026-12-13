@@ -92,8 +92,8 @@ ck "every alias has exactly one metadata row" "$(lib_sh "$SB/k0" 'for a in $ALIA
   "$(printf '%s\n' "$meta_env" | awk '{ print $1 }' | sort | tr '\n' ' ')"
 ck "capability/effort/security read from metadata (agy-neon)" "gemini 3 high full" \
   "$(lib_sh "$SB/k0" 'echo $(model_meta agy-neon family) $(model_meta agy-neon cap) $(model_meta agy-neon effort) $(model_meta agy-neon sec)')"
-ck "family() comes from metadata (Muse is its own family)" "claude gemini gpt muse deepseek" \
-  "$(lib_sh "$SB/k0" 'echo $(family agy-opus) $(family gem-app) $(family codex) $(family muse-app) $(family codex-ds)')"
+ck "family() comes from metadata (Muse is its own family)" "claude gemini gpt muse" \
+  "$(lib_sh "$SB/k0" 'echo $(family agy-opus) $(family gem-app) $(family codex) $(family muse-app)')"
 ck "unknown alias has no metadata (exit 1)" 1 "$(lib_sh "$SB/k0" 'model_meta nope cap >/dev/null; echo $?')"
 cons="$(lib_sh "$SB/k0" '
   bad=""
@@ -125,7 +125,7 @@ ck "the same exhaustion on star leaves only agy-opus (G3 kept)" "agy-opus" "$(li
 mkdir -p "$SB/k2c"; printf 'claude=%s|none\n' "$((NOW - 10))" > "$SB/k2c/model-blocks.env"
 ck "an expired block does not hide a model" "claude agy-neon codex agy-sonnet" "$(lib_sh "$SB/k2c" 'resolve_chain high read --available')"
 ck "ORCA_RESOLVE_EXTEND=0 keeps the preference order only" "codex agy claude" "$(lib_sh "$SB/k0" 'resolve_chain cheap read' ORCA_RESOLVE_EXTEND=0)"
-ck "legacy profile is never extended (Stage 4 keeps it as is)" "glm-flash hy4-flash agy" "$(PROFILE=legacy lib_sh "$SB/k0" 'resolve_chain cheap read')"
+ck "the old OpenCode profile is refused" "|2" "$(PROFILE=legacy lib_sh "$SB/k0" 'resolve_chain cheap read' 2>/dev/null; echo "|$?")"
 ck "missing CLI counts as unavailable for the added model" "codex agy claude" \
   "$(env -u ORCA_KIT_HOME -u MODEL_PROFILE -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k0" PATH=/usr/bin:/bin bash -c '. "$1"; resolve_chain cheap read' _ "$LIB")"
 
@@ -144,9 +144,9 @@ ck "medium: blocked codex/claude pools skipped before any call; agy-sonnet runs"
 d3c="$(new_case 3c)"; plan "$d3c" "$Q429" codex; plan "$d3c" "$Q429" agy; plan "$d3c" "$Q429" claude
 ORCA_RESOLVE_EXTEND=0 run_d "$d3c" --tier cheap "extract the list" --out out/c3c.md --task C3C; st=$?
 ck "ORCA_RESOLVE_EXTEND=0: same failures park (old behavior)" "1|codex agy claude" "$st|$(calls_of "$d3c")"
-d3d="$(new_case 3d)"; plan "$d3d" "$Q429" glm-flash; plan "$d3d" "$Q429" hy4-flash; plan "$d3d" "$Q429" agy
+d3d="$(new_case 3d)"
 PROFILE=legacy run_d "$d3d" --tier cheap "extract the list" --out out/c3d.md --task C3D; st=$?
-ck "legacy profile: chain not extended (parks after its own three)" "1|glm-flash hy4-flash agy" "$st|$(calls_of "$d3d")"
+ck "delegate refuses the old OpenCode profile before any call" "2|" "$st|$(calls_of "$d3d")"
 
 # ---------------------------------------------------------------------------
 say ""
@@ -307,9 +307,6 @@ d6l="$(new_case 6l)"; plan "$d6l" pass muse-app
 MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 crit "$d6l" docs/ux/flow3.md --role dev --task S2X --review-of claude --only muse-app; st=$?
 ck "Muse never checks a draft Muse last wrote" "1|" "$st|$(calls_of "$d6l")"
 ck_has "the skip names the muse family and the real author" "same family (muse) as the author: claude, last edit by muse-app" "$(cat "$d6l/out")"
-d6f="$(new_case 6f)"; for a in hy4-flash glm-flash luna-oc agy-neon claude; do plan "$d6f" pass "$a"; done
-PROFILE=legacy crit "$d6f" docs/ux/flow.md --role ux --task S2X --review-of glm-flash; st=$?
-ck_no "legacy profile keeps its own author rule (no post-fallback note)" "last edit by" "$(cat "$d6f/out")"
 
 # ---------------------------------------------------------------------------
 say ""

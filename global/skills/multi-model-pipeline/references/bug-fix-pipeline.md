@@ -10,7 +10,7 @@ Applies to every bug (1-line CSS typo to cross-layer auth failure); never skip. 
 
 ## Stage 1: Triage (one line per tier, before any worker runs)
 
-Follow SKILL.md Judgment and the 'Bug fixes' playbook (size each item, pre-flight, then start; full note for light fixes). `ds-flash` never fixes.
+Follow SKILL.md Judgment and the 'Bug fixes' playbook (size each item, pre-flight, then start; full note for light fixes).
 
 ## Stage 2: Reproduce (the worker, never the orchestrator)
 
@@ -56,6 +56,6 @@ End immediately with a question instead of a fix when:
 1. Bug does not reproduce (Stage 2).
 2. Fix forces a choice between two valid behaviors (escalate to UX/user).
 3. Fix changes `tokens.json` structure, PRD scope, or approved UX flow (rework at owning step).
-4. Fix needs existing tests changed (needs reviewer approval: SKILL.md Lesson 8).
+4. Fix needs existing tests changed (needs reviewer approval: SKILL.md Lesson 7).
 5. No allowed model remains.
 6. Any `repo-guard` non-zero exit.

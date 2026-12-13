@@ -46,7 +46,6 @@ else
 fi
 EOS
 chmod +x "$SB/stub.sh"
-export ORCA_KIT_PROFILE=legacy
 export DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" SB_FAIL="$SB/fail"
 export WEB_CALLS="$SB/web-calls" MUSE_ACTIVE="$SB/muse-active" MUSE_ENV_OK="$SB/muse-env-ok" WITH_MUSE="$SB/with-muse" KIT_HOME="$SB/kit" PATH="$SB/bin:$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
 unset ORCA_KIT_HOME GEM_APP_OFF

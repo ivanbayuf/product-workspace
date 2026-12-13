@@ -10,14 +10,13 @@ Orca (Mac) flow (same engine as Hermes, no signing ceremony):
   1. --dry-run prints the preview; nothing is written.
   2. Ivan says "Go" -> rerun the same request with --yes to publish/create.
      Without --dry-run or --yes the engine asks once and exits (code 3).
-  3. The writer key comes from OPENCODE_API_KEY, else /etc/hermes/.env.
 
 
 v2 rules (Ivan, 2026-11-26):
 - INPUT IS THE APPROVED DRAFT DIFF: docs/define/<page>.md on the draft branch vs the
   current branch. Updates refuse to run unless the request starts with "publish".
-- THE MODEL NEVER AUTHORS BLOCK TEXT. Writer (glm-5.3-flash, fallback deepseek-v4.1-flash,
-  no free models) only (a) picks which blocks are touched and (b) drafts the change-log
+- THE MODEL NEVER AUTHORS BLOCK TEXT. Writer (codex through delegate, fallback claude then agy)
+  only (a) picks which blocks are touched and (b) drafts the change-log
   entry. Replacement text is read verbatim from the approved draft file by line range and
   converted deterministically (markdown -> Notion rich text: bold/italic/code/links).
 - A replaced block keeps its original type, icon and colour (callouts stay callouts).
@@ -40,10 +39,6 @@ from datetime import datetime, timezone
 
 NV = "2022-06-28"
 UA = "curl/8.5.0"
-OPENCODE_BASE = "https://opencode.ai/zen/go/v1"
-OPENCODE_ENV_FILE = "/etc/hermes/.env"
-WRITER_PRIMARY = "glm-5.3-flash"
-WRITER_FALLBACK = "deepseek-v4.1-flash"
 ASK_EXIT = 3
 TG_CHUNK = 3500
 
@@ -373,46 +368,6 @@ Human publish request:
 @REQUEST@"""
 
 
-def opencode_key():
-    env = os.environ.get("OPENCODE_API_KEY")
-    if env:
-        return env
-    try:
-        for line in open(OPENCODE_ENV_FILE):
-            if line.startswith("OPENCODE_API_KEY="):
-                return line.strip().split("=", 1)[1]
-    except FileNotFoundError:
-        pass
-    die("OPENCODE_API_KEY not set and not found in " + OPENCODE_ENV_FILE)
-
-
-def call_writer(model, prompt):
-    body = {"model": model, "reasoning_effort": "low",
-            "messages": [{"role": "user", "content": prompt}]}
-    r = http("POST", OPENCODE_BASE + "/chat/completions", payload=body,
-             headers={"Authorization": "Bearer " + opencode_key(),
-                      "x-opencode-session": "hermes-pipeline"})
-    txt = r["choices"][0]["message"]["content"].strip()
-    if txt.startswith("```"):
-        txt = txt.split("\n", 1)[1].rsplit("```", 1)[0]
-    return json.loads(txt)
-
-
-def pipeline_profile():
-    """Resolve this command's writer profile using the shared shell runtime."""
-    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "orca-kit-lib.sh")
-    try:
-        resolved = subprocess.run(
-            ["bash", "-c", '. "$1" >/dev/null; printf "%s\\n" "$MODEL_PROFILE"', "notion-profile", lib],
-            check=True, capture_output=True, text=True)
-    except (OSError, subprocess.CalledProcessError):
-        die("could not resolve the shared model profile")
-    profile = resolved.stdout.strip()
-    if profile not in ("subscriptions", "legacy"):
-        die("shared runtime returned an invalid model profile")
-    return profile
-
-
 def call_subscription_writer(prompt):
     """Run the planning prompt via the shared delegate; keep prompt files private."""
     sibling_delegate = os.path.join(os.path.dirname(os.path.realpath(__file__)), "delegate")
@@ -538,13 +493,7 @@ def build_plan(cfg, p, request, cur_lines, dr_lines, diff):
               .replace("@BLOCKS@", blocks_txt)
               .replace("@EXAMPLES@", "\n".join("- " + e for e in changelog_examples(cfg, p)))
               .replace("@REQUEST@", request))
-    if pipeline_profile() == "subscriptions":
-        return call_subscription_writer(prompt)
-    try:
-        return call_writer(WRITER_PRIMARY, prompt)
-    except Exception as e:
-        print("writer %s failed (%s); trying %s" % (WRITER_PRIMARY, e, WRITER_FALLBACK), file=sys.stderr)
-        return call_writer(WRITER_FALLBACK, prompt)
+    return call_subscription_writer(prompt)
 
 
 def child_entries(token, r):

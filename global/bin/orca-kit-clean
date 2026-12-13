@@ -2,7 +2,7 @@
 # orca-kit-clean <file>
 # Cleans a model's saved answer in place and prints what it found:
 #   - removes terminal color codes
-#   - removes the "> build · <model>" banner that `opencode run` prints, and reports the model
+#   - removes a "> build · <model>" banner line at the top, if any, and reports the model
 #   - removes a wrapping ```fence the model added around the whole answer
 #   - checks the final "===END===" line (the finish marker) or "===FAILED===" (the model says it could not do the step) and removes it
 #   - flags short answers that say they could not read or access something (suspect=yes)

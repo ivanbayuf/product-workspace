@@ -12,7 +12,6 @@ codex_luna: gpt-6-luna high           # <model> <effort> for codex-luna
 deep_mode: debater_a = claude-opus, debater_b = agy-neon, synthesizer = codex-luna # commercial, sensitive, or high-stakes topics
 deep_fallbacks: codex-luna -> claude-opus   # deep topics never fall back to gem-app or Muse
 synthesizer: gem-app
-legacy_synthesizer: gem-app
 ivan: challenger (his points are tested, not accepted; nobody judges)
 rounds: until Ivan says "solution"
 internal_answer_max_words: 600        # tell debaters; never re-ask or shorten if over
