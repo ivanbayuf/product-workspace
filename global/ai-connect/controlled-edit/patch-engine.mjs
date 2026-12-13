@@ -68,9 +68,7 @@ export function parseSearchReplacePatch(rawText) {
     const file = normalizeAuthorizedPath(match[1]);
     const search = match[2];
     const replace = match[3];
-    if (!search.length) {
-      throw new PatchError('EMPTY_SEARCH_BLOCK', `Empty SEARCH block for "${file}" is forbidden.`);
-    }
+    // An empty SEARCH is allowed only to create a file the caller declared new (checked when applying).
     blocks.push({ file, search, replace });
     matchedChars += match[0].length;
   }
@@ -111,11 +109,58 @@ export async function resolveContainedFilePath(worktreeRoot, relPath) {
 }
 
 /**
+ * Resolve a file that must not exist yet (GEM-EDIT-AUTO-001). The nearest existing ancestor must be a real
+ * directory inside the worktree, so a new file can't land outside it through a symlink.
+ */
+export async function resolveNewFilePath(worktreeRoot, relPath) {
+  const normalized = normalizeAuthorizedPath(relPath);
+  const rootReal = await fs.realpath(worktreeRoot);
+  const absCandidate = path.resolve(rootReal, normalized);
+  const relCheck = path.relative(rootReal, absCandidate);
+  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    throw new PatchError('PATH_ESCAPE', `File "${relPath}" escapes worktree root.`);
+  }
+  if (normalized.split('/').some((part) => part === '.git')) {
+    throw new PatchError('PATH_ESCAPE', `New files cannot go inside Git metadata: "${relPath}".`);
+  }
+  try {
+    await fs.lstat(absCandidate);
+    throw new PatchError('NEW_FILE_EXISTS', `New file "${relPath}" already exists.`);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  const missingDirs = [];
+  let dir = path.dirname(absCandidate);
+  for (;;) {
+    try {
+      const info = await fs.lstat(dir);
+      if (!info.isDirectory() || await fs.realpath(dir) !== dir) {
+        throw new PatchError('SYMLINK_ESCAPE', `Parent of "${relPath}" is not a plain directory.`);
+      }
+      break;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      missingDirs.unshift(dir);
+      dir = path.dirname(dir);
+    }
+  }
+  const dirCheck = path.relative(rootReal, dir);
+  if (dirCheck.startsWith('..') || path.isAbsolute(dirCheck)) {
+    throw new PatchError('PATH_ESCAPE', `File "${relPath}" escapes worktree root.`);
+  }
+  return { normalized, absPath: absCandidate, missingDirs };
+}
+
+/**
  * Apply parsed SEARCH/REPLACE blocks strictly against `authorizedFiles` in memory first,
  * then write atomically to disk with a deterministic byte-for-byte `rollback()`.
  */
-export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, blocks, expectedDiff }) {
+export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, blocks, expectedDiff, newFiles = [] }) {
   const allowSet = new Set(authorizedFiles.map(normalizeAuthorizedPath));
+  const newSet = new Set(newFiles.map(normalizeAuthorizedPath));
+  if ([...newSet].some((file) => !allowSet.has(file))) {
+    throw new PatchError('UNAUTHORIZED_FILE', 'Every new file must also be an authorized file.');
+  }
   if (allowSet.size === 0) {
     throw new PatchError('NO_AUTHORIZED_FILES', 'At least one authorized file must be specified.');
   }
@@ -129,8 +174,13 @@ export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, b
         `Patch attempted to edit unauthorized file "${block.file}".`,
       );
     }
+    if (!block.search.length && !newSet.has(block.file)) {
+      throw new PatchError('EMPTY_SEARCH_BLOCK', `Empty SEARCH block for "${block.file}" is forbidden.`);
+    }
     if (!pathMap.has(block.file)) {
-      const resolved = await resolveContainedFilePath(worktreeRoot, block.file);
+      const resolved = newSet.has(block.file)
+        ? await resolveNewFilePath(worktreeRoot, block.file)
+        : await resolveContainedFilePath(worktreeRoot, block.file);
       pathMap.set(block.file, resolved.absPath);
     }
   }
@@ -141,6 +191,12 @@ export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, b
   const modes = new Map();
 
   for (const [relFile, absPath] of pathMap.entries()) {
+    if (newSet.has(relFile)) {
+      originals.set(relFile, Buffer.alloc(0));
+      modes.set(relFile, 0o644);
+      working.set(relFile, null);
+      continue;
+    }
     const buf = await fs.readFile(absPath);
     originals.set(relFile, buf);
     modes.set(relFile, (await fs.stat(absPath)).mode & 0o777);
@@ -151,6 +207,14 @@ export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, b
 
   for (const block of blocks) {
     const current = working.get(block.file);
+    if (current === null || !block.search.length) {
+      // A new file is created by exactly one empty-SEARCH block, before any other block edits it.
+      if (current !== null || block.search.length) {
+        throw new PatchError('NEW_FILE_BLOCK', `New file "${block.file}" must start with one empty SEARCH block.`);
+      }
+      working.set(block.file, block.replace);
+      continue;
+    }
     const first = current.indexOf(block.search);
     if (first === -1) {
       throw new PatchError(
@@ -172,6 +236,12 @@ export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, b
   // 3. Build deterministic diff summary for approval gate & cross-family review
   const diffEntries = [];
   for (const [relFile, nextText] of working.entries()) {
+    if (newSet.has(relFile)) {
+      if (nextText === null) continue;
+      if (nextText.includes('\0')) throw new PatchError('BINARY_FILE', 'Only UTF-8 text can be edited.');
+      diffEntries.push({ file: relFile, created: true, before: '', after: nextText });
+      continue;
+    }
     const prevText = originals.get(relFile).toString('utf8');
     if (prevText !== nextText) {
       diffEntries.push({ file: relFile, before: prevText, after: nextText });
@@ -201,15 +271,35 @@ export async function applyPatchTransactional({ worktreeRoot, authorizedFiles, b
   };
 
   const modifiedFiles = [];
+  const createdDirs = [];
   const rollback = async () => {
     for (const relFile of modifiedFiles) {
-      await writeAtomic(pathMap.get(relFile), originals.get(relFile), modes.get(relFile));
+      if (newSet.has(relFile)) await fs.unlink(pathMap.get(relFile)).catch(() => {});
+      else await writeAtomic(pathMap.get(relFile), originals.get(relFile), modes.get(relFile));
     }
+    for (const dir of [...createdDirs].reverse()) await fs.rmdir(dir).catch(() => {});
   };
 
   // 4. Commit all modified files atomically; rollback automatically on write error
   try {
     for (const entry of diffEntries) {
+      if (entry.created) {
+        const fresh = await resolveNewFilePath(worktreeRoot, entry.file);
+        if (fresh.absPath !== pathMap.get(entry.file)) throw new PatchError('STALE_APPROVAL', 'New file path changed.');
+        for (const dir of fresh.missingDirs) {
+          await fs.mkdir(dir, { mode: 0o755 });
+          createdDirs.push(dir);
+        }
+        const fh = await fs.open(fresh.absPath, 'wx', 0o644);
+        try {
+          await fh.writeFile(Buffer.from(entry.after, 'utf8'));
+          await fh.sync();
+        } finally {
+          await fh.close();
+        }
+        modifiedFiles.push(entry.file);
+        continue;
+      }
       const current = await resolveContainedFilePath(worktreeRoot, entry.file);
       if (current.absPath !== pathMap.get(entry.file) ||
           !originals.get(entry.file).equals(await fs.readFile(current.absPath))) {

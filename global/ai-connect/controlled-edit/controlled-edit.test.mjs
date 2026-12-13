@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runIsolatedTest } from './sandbox.mjs';
-import { applyPatchTransactional, resolveContainedFilePath } from './patch-engine.mjs';
+import { applyPatchTransactional, parseSearchReplacePatch, resolveContainedFilePath } from './patch-engine.mjs';
 import { enforceEditProviderPolicy } from './provider-policy.mjs';
 
 test('test sandbox hides host files and environment and leaves the host unchanged', async (t) => {
@@ -57,4 +57,34 @@ test('consumer policy refuses credential paths before sending a proposal', () =>
   assert.throws(() => enforceEditProviderPolicy({
     authorizedFiles: ['.env.local'], prompt: 'synthetic', fileContents: {},
   }), { code: 'SENSITIVE_FILE_REJECTED' });
+});
+
+test('new files: created only when declared, never over an existing file or through a symlink, and rolled back', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'consumer-new-')));
+  const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'consumer-out-')));
+  t.after(() => Promise.all([root, outside].map((dir) => fs.rm(dir, { recursive: true, force: true }))));
+  await fs.writeFile(path.join(root, 'old.mjs'), 'old\n');
+  const blocks = parseSearchReplacePatch([
+    '<<<EDIT_PATCH>>>', 'FILE: src/lib/add.mjs', '<<<SEARCH>>>', '', '===REPLACE===',
+    'export const add = (a, b) => a + b;', '<<<END_BLOCK>>>', '<<<END_PATCH>>>',
+  ].join('\n'));
+  assert.equal(blocks[0].search, '');
+  const edit = { worktreeRoot: root, authorizedFiles: ['src/lib/add.mjs'], blocks };
+  await assert.rejects(applyPatchTransactional(edit), { code: 'EMPTY_SEARCH_BLOCK' });
+  const result = await applyPatchTransactional({ ...edit, newFiles: ['src/lib/add.mjs'] });
+  assert.deepEqual(result.diff, [{ file: 'src/lib/add.mjs', created: true, before: '',
+    after: 'export const add = (a, b) => a + b;' }]);
+  assert.equal(await fs.readFile(path.join(root, 'src/lib/add.mjs'), 'utf8'), 'export const add = (a, b) => a + b;');
+  await result.rollback();
+  await assert.rejects(fs.lstat(path.join(root, 'src')), { code: 'ENOENT' });
+  await assert.rejects(applyPatchTransactional({ worktreeRoot: root, authorizedFiles: ['old.mjs'], newFiles: ['old.mjs'],
+    blocks: [{ file: 'old.mjs', search: '', replace: 'x' }] }), { code: 'NEW_FILE_EXISTS' });
+  await assert.rejects(applyPatchTransactional({ worktreeRoot: root, authorizedFiles: ['old.mjs'],
+    blocks: [{ file: 'old.mjs', search: '', replace: 'x' }] }), { code: 'EMPTY_SEARCH_BLOCK' });
+  await fs.symlink(outside, path.join(root, 'link'));
+  await assert.rejects(applyPatchTransactional({ worktreeRoot: root, authorizedFiles: ['link/x.mjs'], newFiles: ['link/x.mjs'],
+    blocks: [{ file: 'link/x.mjs', search: '', replace: 'x' }] }), { code: 'SYMLINK_ESCAPE' });
+  assert.deepEqual(await fs.readdir(outside), []);
+  await assert.rejects(applyPatchTransactional({ worktreeRoot: root, authorizedFiles: ['n.mjs'], newFiles: ['n.mjs'],
+    blocks: [{ file: 'n.mjs', search: '', replace: 'a' }, { file: 'n.mjs', search: '', replace: 'b' }] }), { code: 'NEW_FILE_BLOCK' });
 });

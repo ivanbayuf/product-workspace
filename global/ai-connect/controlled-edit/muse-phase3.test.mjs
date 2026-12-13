@@ -318,8 +318,26 @@ test('delegate muse-app --edit: controlled code writing, bug fixing, approval di
       `#!/usr/bin/env bash
 alias_name="$1"
 out_file="$2"
-if [ "$alias_name" = "muse-app" ]; then
-  if [ "\${STUB_MODE:-bugfix}" = "write" ]; then
+if [ "$alias_name" = "gem-app" ] && [ "\${STUB_MODE:-}" = "gemfail" ]; then
+  exit 1
+elif [ "$alias_name" = "muse-app" ] && [ "\${STUB_MODE:-}" = "musefail" ]; then
+  exit 1
+elif [ "$alias_name" = "muse-app" ] || [ "$alias_name" = "agy-neon" ] || { [ "$alias_name" = "gem-app" ] && [ "\${STUB_MODE:-}" = "musefail" ]; }; then
+  if [ "\${STUB_MODE:-bugfix}" = "newfile" ]; then
+    cat > "$out_file" <<'EOF'
+<<<EDIT_PATCH>>>
+FILE: src/sub/subtract.mjs
+<<<SEARCH>>>
+
+===REPLACE===
+export function subtract(a, b) {
+  return a - b;
+}
+<<<END_BLOCK>>>
+<<<END_PATCH>>>
+===END===
+EOF
+  elif [ "\${STUB_MODE:-bugfix}" = "write" ]; then
     cat > "$out_file" <<'EOF'
 <<<EDIT_PATCH>>>
 FILE: src/math.mjs
@@ -385,6 +403,31 @@ fi
     );
     assert.notEqual(disabledEdit.code, 0);
 
+    // Muse writes by default only in a listed personal repo; the whiteboard app (for sale) is never listed.
+    const optinEnv = { ...baseEnv, MUSE_PERSONAL_REPOS: 'heartbreak-recovery' };
+    for (const key of ['CONSUMER_EDIT_ENABLED', 'MUSE_APP_ENABLED', 'MUSE_USAGE_SCOPE', 'MUSE_NO_THIRD_PARTY_DATA']) {
+      delete optinEnv[key];
+    }
+    const museRepoEdit = async (repo, out) => {
+      await exec('git', ['remote', 'add', 'origin', `https://example.invalid/ivan/${repo}.git`], { cwd: worktreeDir });
+      try {
+        return await runCmd(
+          delegateBin,
+          ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+            '--task', 'PHASE3-TEST', '--out', path.join(outDir, out)],
+          { cwd: worktreeDir, env: { ...optinEnv, STUB_MODE: 'bugfix' } },
+        );
+      } finally {
+        await exec('git', ['remote', 'remove', 'origin'], { cwd: worktreeDir });
+      }
+    };
+    const personalEdit = await museRepoEdit('heartbreak-recovery', 'personal.json');
+    assert.equal(personalEdit.code, 0, `${personalEdit.stderr}\n${personalEdit.stdout}`);
+    assert.equal(JSON.parse(await fs.readFile(path.join(outDir, 'personal.json'), 'utf8')).author, 'muse-app');
+    const whiteboardEdit = await museRepoEdit('whiteboard-practice', 'whiteboard.json');
+    assert.notEqual(whiteboardEdit.code, 0);
+    assert.match(whiteboardEdit.stderr, /Controlled consumer editing is disabled/);
+
     const commercialEdit = await runCmd(
       delegateBin,
       ['muse-app', 'Fix add()', '--edit', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'commercial.json')],
@@ -441,7 +484,8 @@ fi
     assert.match(writeRes.stdout, new RegExp(`Approval required for SHA-256 ${writeSha}`));
     const writeProposal = JSON.parse(writeRaw);
     assert.equal(writeProposal.editor, 'muse-app');
-    assert.equal(writeProposal.reviewer, 'claude');
+    assert.equal(writeProposal.reviewer, 'agy-sonnet');
+    assert.equal(writeProposal.author, 'muse-app');
     assert.match(JSON.stringify(writeProposal.diff), /export function subtract/);
 
     // 2) Controlled bug fixing proposal
@@ -489,6 +533,85 @@ fi
     );
     assert.notEqual(badApprove.code, 0);
     assert.match(badApprove.stderr, /Approval does not match the proposal digest/i);
+
+    // New files (GEM-EDIT-AUTO-001): an untracked path in --edit-files is created by an empty SEARCH block
+    const newProposalPath = path.join(outDir, 'new-proposal.json');
+    const newRes = await runCmd(
+      delegateBin,
+      ['muse-app', 'Add a subtract module', '--edit', '--edit-files', 'src/sub/subtract.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', newProposalPath],
+      { cwd: worktreeDir, env: { ...baseEnv, STUB_MODE: 'newfile' } },
+    );
+    assert.equal(newRes.code, 0, `new-file proposal failed: ${newRes.stderr}\n${newRes.stdout}`);
+    const newProposal = JSON.parse(await fs.readFile(newProposalPath, 'utf8'));
+    assert.deepEqual(newProposal.newFiles, ['src/sub/subtract.mjs']);
+    assert.equal(newProposal.diff[0].created, true);
+    await assert.rejects(fs.lstat(path.join(worktreeDir, 'src/sub')), { code: 'ENOENT' });
+
+    // Runs before the --edit-auto apply below, which leaves the worktree changed when the sandbox is available.
+    // Same-family backups (Ivan, 2026-12-13): gem-app -> Gemini neon on Agy, agy-sonnet -> Claude Sonnet
+    const fakeBin = path.join(baseDir, 'fake-bin');
+    await fs.mkdir(fakeBin);
+    await fs.writeFile(path.join(fakeBin, 'gemini-app'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const gemEnv = { ...baseEnv, PATH: `${fakeBin}:${process.env.PATH}`, STUB_MODE: 'gemfail' };
+    const backupOut = path.join(outDir, 'gem-backup.json');
+    const backupRes = await runCmd(
+      delegateBin,
+      ['gem-app', 'Fix off-by-one bug in add()', '--edit', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', backupOut],
+      { cwd: worktreeDir, env: gemEnv },
+    );
+    assert.equal(backupRes.code, 0, `${backupRes.stderr}\n${backupRes.stdout}`);
+    assert.match(backupRes.stdout, /gem-app did not finish; agy-neon \(same model family\) takes over/);
+    const backupProposal = JSON.parse(await fs.readFile(backupOut, 'utf8'));
+    assert.equal(backupProposal.editor, 'gem-app');
+    assert.equal(backupProposal.author, 'agy-neon');
+
+    const noBackup = await runCmd(
+      delegateBin,
+      ['gem-app', 'Fix add()', '--edit', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+        '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'gem-nobackup.json')],
+      { cwd: worktreeDir, env: { ...gemEnv, CONSUMER_EDIT_BACKUP: '' } },
+    );
+    assert.notEqual(noBackup.code, 0);
+    assert.match(noBackup.stderr, /Delegated gem-app worker did not complete/);
+
+    // Writing code: Muse first, Gem app when Muse fails or is busy (Ivan, 2026-12-13)
+    const museFailOut = path.join(outDir, 'muse-backup.json');
+    const museFail = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', museFailOut],
+      { cwd: worktreeDir, env: { ...baseEnv, PATH: `${fakeBin}:${process.env.PATH}`, STUB_MODE: 'musefail' } },
+    );
+    assert.equal(museFail.code, 0, `${museFail.stderr}\n${museFail.stdout}`);
+    assert.match(museFail.stdout, /muse-app did not finish; gem-app .* takes over/);
+    const museFailProposal = JSON.parse(await fs.readFile(museFailOut, 'utf8'));
+    assert.equal(museFailProposal.editor, 'muse-app');
+    assert.equal(museFailProposal.author, 'gem-app');
+
+    // --edit-auto refuses a caller-supplied approval, then approves its own proposal (GEM-EDIT-AUTO-001)
+    const autoWithApproval = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+        '--edit-patch', bugfixProposalPath, '--edit-approve', bugfixSha, '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'auto-bad.txt')],
+      { cwd: worktreeDir, env: baseEnv },
+    );
+    assert.notEqual(autoWithApproval.code, 0);
+    assert.match(autoWithApproval.stderr, /--edit-auto makes and applies its own proposal/);
+
+    const autoOut = path.join(outDir, 'auto-applied.txt');
+    // A proposal left by an earlier stopped try must not block the rerun.
+    await fs.writeFile(`${autoOut}.proposal.json`, 'stale');
+    const autoRes = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', autoOut],
+      { cwd: worktreeDir, env: { ...baseEnv, STUB_MODE: 'bugfix' } },
+    );
+    const autoRaw = await fs.readFile(`${autoOut}.proposal.json`, 'utf8');
+    const autoSha = createHash('sha256').update(autoRaw).digest('hex');
+    assert.match(autoRes.stdout, new RegExp(`Auto-approving ${autoSha}`), `${autoRes.stderr}\n${autoRes.stdout}`);
   } finally {
     await fs.rm(baseDir, { recursive: true, force: true });
   }

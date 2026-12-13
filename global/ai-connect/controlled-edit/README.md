@@ -2,7 +2,7 @@
 
 Gemini (`gem-app`) and Muse (`muse-app`) can propose structured edits (controlled code writing
 and bug fixing) with `delegate --edit`. For Gemini this is on by default (Ivan, 2026-12-12; turn it off with
-`CONSUMER_EDIT_ENABLED=0` or `GEM_APP_OFF=1`). Muse needs the operator to opt in with `CONSUMER_EDIT_ENABLED=1` and additionally requires `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`
+`CONSUMER_EDIT_ENABLED=0` or `GEM_APP_OFF=1`). Muse is on by default only in the personal repos listed in `MUSE_PERSONAL_REPOS` (Ivan, 2026-12-13; the whiteboard practice app is for sale and is never listed), where those opt-ins are set for it. Anywhere else Muse needs the operator to opt in with `CONSUMER_EDIT_ENABLED=1` and additionally requires `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`
 (explicit personal, non-commercial use and caller attestation of no unauthorized third-party or
 proprietary data; `MUSE_SENSITIVE_DATA=1` is rejected at preflight; Hermes remains the sole Muse
 credential owner). ChatGPT SIWC stays disabled. Native edits and both model profiles use their
@@ -15,20 +15,31 @@ Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](
    `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`).
 2. Inspect the proposal and its exact before/after content. After the user approves the proposal
    and base commit, repeat the call with a new external `--out` and add `--edit-patch <proposal.json>
-   --edit-approve <approved SHA-256>`. An orchestrator must wait for the user's approval.
+   --edit-approve <approved SHA-256>`. Or add `--edit-auto` to the first call (Ivan, 2026-12-13): the
+   pipeline approves its own proposal (kept at `<out>.proposal.json`) and applies it in the same call,
+   with steps 3 and 4 still gating the write. Without `--edit-auto`, an orchestrator waits for approval.
 3. The approved patch is tested in a disposable snapshot with network isolation and a clean
    environment. The only test runner in this release is Node's built-in runner. Linux needs
    Bubblewrap with unprivileged user namespaces. macOS needs `sandbox-exec`. The step fails
    if the sandbox or tests fail.
 4. An independent `delegate --review-of <editor>` call must pass before writes to the real
-   checkout. The operator can pin `CONSUMER_EDIT_REVIEWER` to `claude` (default), `codex`, or
-   `agy-sonnet` when it is routed to verified Claude Sonnet. Muse cannot serve as a formal G6
-   reviewer (`--review-of` / `critique` / `CONSUMER_EDIT_REVIEWER`) until its model identity is
-   verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>` for
-   non-blocking advisory code review. This review runs with no fallback. A new proposal requires
-   a new approval after any rejection or base change.
+   checkout. The default reviewer is `agy-sonnet` (verified Claude Sonnet on Agy), with
+   `claude` (Claude Sonnet) as its backup; `CONSUMER_EDIT_REVIEWER` and
+   `CONSUMER_EDIT_REVIEWER_BACKUP` pin `claude`, `codex`, or `agy-sonnet`. Muse cannot serve as a
+   formal G6 reviewer (`--review-of` / `critique` / `CONSUMER_EDIT_REVIEWER`) until its model
+   identity is verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>`
+   for non-blocking advisory code review. Backups stay in the same model family: when `gem-app`
+   doesn't finish its proposal, Gemini neon on Agy (`agy-neon`, `CONSUMER_EDIT_BACKUP` overrides,
+   empty turns it off) proposes instead and the proposal records it as `author`. When `muse-app` fails or is
+   busy, `gem-app` proposes instead (Ivan's order for writing code: Muse, then Gem app, then luna, which the
+   caller runs itself when both fail); `CONSUMER_EDIT_BACKUP` overrides and empty turns it off. When the reviewer
+   doesn't finish, its backup reviews. A failed review is final and never moves to the backup. A new
+   proposal requires a new approval after any rejection or base change.
 
-This path supports existing UTF-8 files in clean linked worktrees. It rejects symlinks and
+This path supports UTF-8 text files in clean linked worktrees. A path in `--edit-files` that isn't
+tracked is a new file: it must not exist yet, its parent folders must be plain folders inside the
+worktree, and the worker creates it with one empty `<<<SEARCH>>>` block (missing folders are made
+and removed again on rollback). It rejects symlinks and
 submodules, explicit capabilities and fallbacks, and critical work. The proposal and result
 must remain outside the checkout. Apply output is a summary and the working tree stays
 uncommitted for normal review. The pipeline applies its existing operator data restrictions.

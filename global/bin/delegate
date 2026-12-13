@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+# delegate <alias> "<instructions>" --out <file> [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback "alias alias ..."] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 # "<instructions>" may be @<file>: the text is read from that file (use it for long instructions or ones with quotes/backticks).
 #
 # Hands one pipeline step to another model, in the background, and waits for it.
@@ -39,7 +39,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -65,7 +65,7 @@ instr="$1"; shift || usage
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
 review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; want_summary=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
-edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; controlled_edit=0
+edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; edit_auto=0; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -79,6 +79,7 @@ while [ $# -gt 0 ]; do
     --edit-test) [ $# -ge 2 ] || usage; edit_test="$2"; shift 2 ;;
     --edit-patch) [ $# -ge 2 ] || usage; edit_patch="$2"; shift 2 ;;
     --edit-approve) [ $# -ge 2 ] || usage; edit_approval="$2"; shift 2 ;;
+    --edit-auto) edit_auto=1; shift ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
     --notion)    notion=1; shift ;;
@@ -116,10 +117,15 @@ if [ -n "$tier" ]; then
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
-if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
+muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh); before controlled edits
+if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ]; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
-  # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. Every proposal still needs Ivan's approval before it applies.
+  # them off. Muse is on by default in its personal repos, elsewhere it needs CONSUMER_EDIT_ENABLED=1. A proposal applies only with Ivan's --edit-approve digest,
+  # or in the same call with --edit-auto; either way the sandboxed tests and an independent review gate the write.
+  # Muse writes by default only in Ivan's listed personal repos (its terms: personal, non-commercial; Ivan
+  # 2026-12-13 "make sure muse can write too"). The whiteboard practice app is for sale and is never listed.
   ce_default=0; [ "$a" = gem-app ] && ce_default=1
+  [ "$a" = muse-app ] && muse_personal_repo && ce_default=1
   [ "${CONSUMER_EDIT_ENABLED:-$ce_default}" = 1 ] ||
     die "Controlled consumer editing is disabled"
   case "$a" in
@@ -142,12 +148,24 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
   [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
     die "Controlled edits require --task, --edit-files and --edit-test"
+  # --edit-auto (GEM-EDIT-AUTO-001, Ivan 2026-12-13): the pipeline approves its own proposal and applies it in the
+  # same call. The base-commit check, sandboxed tests and the independent review still gate every write.
+  [ "$edit_auto" = 1 ] && [ -n "$edit_patch$edit_approval" ] &&
+    die "--edit-auto makes and applies its own proposal; leave out --edit-patch and --edit-approve"
   if [ -n "$edit_patch$edit_approval" ]; then
     [ -n "$edit_patch" ] && [[ "$edit_approval" =~ ^[0-9a-f]{64}$ ]] ||
       die "Applying requires --edit-patch and the user-approved --edit-approve digest"
     case "$edit_patch" in /*) ;; *) edit_patch="$(pwd -P)/$edit_patch" ;; esac
   fi
-  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-claude}"
+  # Reviewer: agy-sonnet, then Claude Sonnet; gem-app's backup editor is Gemini neon on Agy (Ivan, 2026-12-13:
+  # "use the same family"). CONSUMER_EDIT_REVIEWER, CONSUMER_EDIT_REVIEWER_BACKUP and CONSUMER_EDIT_BACKUP override.
+  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-agy-sonnet}"
+  if [ -n "${CONSUMER_EDIT_REVIEWER_BACKUP+x}" ]; then controlled_reviewer_backup="$CONSUMER_EDIT_REVIEWER_BACKUP"
+  elif [ "$controlled_reviewer" = agy-sonnet ]; then controlled_reviewer_backup=claude
+  else controlled_reviewer_backup=""; fi
+  controlled_editor_backup=""; [ "$a" = gem-app ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-agy-neon}"
+  # Muse writes first; when it fails or is busy, Gem app takes the proposal (Ivan, 2026-12-13: Muse > Gem app > luna).
+  [ "$a" = muse-app ] && [ "${GEM_APP_OFF:-0}" != 1 ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-gem-app}"
   case "$controlled_reviewer" in
     codex|claude) ;;
     agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
@@ -156,9 +174,20 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
   esac
   [ "$(family "$controlled_reviewer")" != "$(family "$a")" ] &&
     profile_allows_alias "$controlled_reviewer" || die "Independent reviewer is unavailable"
+  if [ -n "$controlled_reviewer_backup" ]; then
+    case "$controlled_reviewer_backup" in codex|claude|agy-sonnet) ;; *) die "Backup reviewer must be claude, codex or agy-sonnet" ;; esac
+    [ "$controlled_reviewer_backup" != "$controlled_reviewer" ] &&
+      [ "$(family "$controlled_reviewer_backup")" != "$(family "$a")" ] &&
+      profile_allows_alias "$controlled_reviewer_backup" || die "Backup reviewer is unavailable"
+  fi
+  if [ -n "$controlled_editor_backup" ]; then
+    case "$a:$controlled_editor_backup" in gem-app:agy|gem-app:agy-neon|muse-app:gem-app) ;;
+      *) die "Backup editor must be agy or agy-neon for gem-app, or gem-app for muse-app" ;; esac
+    [ "$(family "$controlled_reviewer")" != "$(family "$controlled_editor_backup")" ] || die "Independent reviewer is unavailable"
+    profile_allows_alias "$controlled_editor_backup" || controlled_editor_backup=""
+  fi
   controlled_edit=1
 fi
-muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh)
 case " $a $fbl " in
   *" muse-app "*)
     [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"
@@ -684,9 +713,25 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$outabs" \
-    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$edit_patch" "$edit_approval"
-  status=$?
+  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" \
+    CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" CONTROLLED_REVIEWER_BACKUP="$controlled_reviewer_backup" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
+    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
+  if [ "$edit_auto" = 1 ]; then
+    proposal="$outabs.proposal.json"
+    # A proposal left by an earlier --edit-auto try that stopped (failed test or review) would block a rerun.
+    rm -f "$proposal"
+    pout="$(cedit "$proposal" "" "")"; status=$?
+    printf '%s\n' "$pout"
+    digest="$(printf '%s\n' "$pout" | sed -n 's/^Approval required for SHA-256 \([0-9a-f]\{64\}\)\.$/\1/p' | tail -1)"
+    if [ "$status" -eq 0 ] && [ -n "$digest" ]; then
+      echo "Auto-approving $digest (--edit-auto); tests and review still gate the write."
+      cedit "$outabs" "$proposal" "$digest"; status=$?
+    elif [ "$status" -eq 0 ]; then
+      echo "✗ --edit-auto: no proposal digest" >&2; status=1
+    fi
+  else
+    cedit "$outabs" "$edit_patch" "$edit_approval"; status=$?
+  fi
   rm -f "$prompt_input"
   exit "$status"
 fi
