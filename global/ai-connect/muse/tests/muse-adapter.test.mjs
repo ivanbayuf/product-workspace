@@ -17,6 +17,7 @@ import {
   MuseAdapterError,
   PHASE1_MAX_CONCURRENT,
   PINNED_MUSE_CLIENT_DIST_DIR,
+  resolveMaxConcurrent,
 } from '../src/muse-adapter.mjs';
 import { verifyPinnedInstall } from '../scripts/verify-pinned-install.mjs';
 
@@ -559,4 +560,77 @@ test('runMusePrompt classifies raw transport quota, auth, revocation, and timeou
       },
     );
   }
+});
+
+test('muse-app [two at once]: the limit comes from MUSE_MAX_CONCURRENT or models.env, and is never above 2', async () => {
+  const dir = await mkTempDir('muse-max-');
+  const envFile = path.join(dir, 'models.env');
+  await fs.writeFile(envFile, '# x\nMUSE_MAX_CONCURRENT=2   # jobs at once\n');
+  assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: envFile }), 2);
+  assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: '1' }, { modelsEnvPath: envFile }), 1);
+  assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: '5' }, { modelsEnvPath: envFile }), 1);
+  assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: 'two' }, { modelsEnvPath: envFile }), 1);
+  assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: path.join(dir, 'missing.env') }), 1);
+  await fs.writeFile(envFile, 'MUSE_MAX_CONCURRENT="${MUSE_MAX_CONCURRENT:-2}"  # jobs at once\n');
+  assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: envFile }), 2);
+  // The repo's own setting
+  assert.equal(resolveMaxConcurrent({}), 2);
+});
+
+test('muse-app [two at once]: two slots, a third job is refused, sign-ins never overlap, slot 2 never uses the shared thread', async () => {
+  const lockDir = await mkTempDir('muse-two-');
+  const sessionDir = await mkTempDir('muse-two-sess-');
+  const sessionFile = path.join(sessionDir, 'worker-session.id');
+  let creds = { accessToken: 'tok-1', refreshToken: 'r-1', savedAt: 100 };
+  let connecting = 0;
+  let maxConnecting = 0;
+  const gates = [];
+  const started = [];
+  const sentSessions = [];
+  const deps = () => ({
+    skipPermCheck: true,
+    sleep: async () => {},
+    loadCredentials: async () => ({ ...creds }),
+    saveCredentials: async (next) => { creds = { ...next }; },
+    connectClient: async (opts) => {
+      connecting += 1; maxConnecting = Math.max(maxConnecting, connecting);
+      await new Promise((r) => setTimeout(r, 30));
+      // Every job refreshes from the token it loaded: a stale token here means two sign-ins raced.
+      const n = Number(opts.credentials.refreshToken.split('-')[1]);
+      await opts.onCredentials({ accessToken: `tok-${n + 1}`, refreshToken: `r-${n + 1}`, savedAt: 200 + n });
+      connecting -= 1;
+      let open; const gate = new Promise((r) => { open = r; }); gates.push(open);
+      let markStarted; started.push(new Promise((r) => { markStarted = r; }));
+      return {
+        sendMessage: async () => ({ messageId: 'm0', raw: {} }),
+        chat: async function* (prompt, o) {
+          sentSessions.push(o.sessionId);
+          markStarted();
+          await gate;
+          yield { type: 'reply', messageId: 'm1', text: `OK ${prompt.slice(-1)}`, done: true, bound: true };
+          yield { type: 'task-finished' };
+        },
+        close: () => {},
+      };
+    },
+  });
+  const run = (tag) => runMusePrompt({
+    prompt: `job ${tag}`, env: { MUSE_APP_ENABLED: '1' }, usageScope: 'personal', lockDir, initDelayMs: 0,
+    maxConcurrent: 2, sessionReuse: { file: sessionFile }, deps: deps(),
+  });
+  const a = run('A');
+  const b = run('B');
+  await new Promise((r) => { const t = setInterval(() => { if (started.length === 2) { clearInterval(t); r(); } }, 5); });
+  await Promise.all(started);
+  await assert.rejects(() => run('C'), (err) => err instanceof MuseAdapterError && err.code === 'HOST_BUSY');
+  gates.forEach((open) => open());
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.deepEqual([ra.text, rb.text].sort(), ['OK A', 'OK B']);
+  assert.deepEqual([ra.slot, rb.slot].sort(), [1, 2]);
+  assert.equal(ra.maxConcurrent, 2);
+  assert.equal(maxConnecting, 1, 'two jobs signed in at the same time');
+  assert.equal(creds.refreshToken, 'r-3', 'each sign-in started from the other job\'s refreshed token');
+  const slot2 = ra.slot === 2 ? ra : rb;
+  assert.equal(slot2.sharedSession, false);
+  assert.notEqual(sentSessions[0], sentSessions[1]);
 });

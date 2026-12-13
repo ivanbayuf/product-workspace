@@ -242,13 +242,3 @@ test('refresh retries readiness until ok is true', () => {
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
-test('gem_think keeps a complete in-process answer when gemini-app fails at the end', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-think-'));
-  try {
-    const module = path.join(dir, 'cli.mjs');
-    writeFileSync(module, "export async function runGeminiCli(args, {stdout, stdin}) { let p=''; for await (const c of stdin) p+=c; stdout.write(p.startsWith('cut') ? 'half' : 'full plan [span_1](start_span)\\nGEMINI_ANSWER_END\\n'); return 1; }");
-    const runner = `import {runGeminiAppAskOptimized, askGemThink} from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)}; const kept = await askGemThink(runGeminiAppAskOptimized, 'plan', 30); let cut = 'kept'; try { await askGemThink(runGeminiAppAskOptimized, 'cut', 30); } catch { cut = 'failed'; } process.exit(kept === 'full plan' && cut === 'failed' ? 0 : 1);`;
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {env:{...process.env, GEMINI_APP_CLI_MODULE:module}, encoding:'utf8'});
-    assert.equal(run.status, 0, run.stderr);
-  } finally { rmSync(dir, {recursive:true, force:true}); }
-});

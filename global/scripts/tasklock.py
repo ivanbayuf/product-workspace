@@ -246,7 +246,7 @@ def _claim(args):
             print(f"  {c['path']}")
             print(f"    held by task {c['task']} (owner {c['owner']}), expires {c['expires']}")
         print("  One active editor per file — request changes from the owner"
-              " or wait for expiry (global/standards/handoffs.md).")
+              " or wait for expiry (global/standards/workflow.md).")
         return 1
 
     # Phase 2: drop expired locks on these paths, then write our locks.

@@ -9,7 +9,7 @@
 #   agy, agy-med, agy-neon, and agy-sonnet are allowed on --edit or read; agy-opus may --edit only on ★ steps (--star);
 #   gem-app and muse-app propose controlled patches only with --edit --edit-files and --edit-test, when enabled;
 #   muse-app also supports read-only, non-blocking --advisory-review (explicitly non-G6) on personal, non-sensitive inputs.
-#   --web lets claude / claude-opus search the web (agy models search with their own tools; --web adds
+#   --web lets claude / claude-opus search the web (codex gets live search; gem-app searches by itself; agy models search with their own tools; --web adds
 #   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
 #   --redacted is accepted and ignored (removed in PIPE-085; old commands still run).
 #   Safety: a step is stopped after 600s (--timeout, or DELEGATE_TIMEOUT in models.env); the answer must
@@ -262,7 +262,7 @@ if [ "$mode" = edit ]; then
   done
 fi
 if [ "$web" -eq 1 ]; then
-  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus) ;; *) die "--web works with claude, claude-opus or agy models only." ;; esac
+  case "$a" in claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|codex|gem-app|gem-app-hydrogen) ;; *) die "--web works with claude, claude-opus, agy, codex or gem-app models only." ;; esac
 fi
 
 user_ins="$ins"; user_ins_nl="$ins_nl"  # the caller's own --in files, before --skill adds SKILL.md files
@@ -395,6 +395,7 @@ if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
 $body"
       ctxline=""  # the worker opens no files, so no repo / task-log pointers
       readline="Base the answer only on the inputs above. Do not open files or run tools."
+      [ "$web" -eq 1 ] && readline="Base the answer on the inputs above and on web search. Do not open files or run other tools."
     else
       echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
     fi
@@ -736,19 +737,13 @@ fi
 # Create the task log before the worker runs: the prompt tells it to read the log (a missing one caused false failures).
 [ -f "$log" ] || printf "# Task log: %s\n" "$(basename "$log" .md)" > "$log"
 
-# gem-app (PIPE-074, PIPE-079): one call at a time; Google's own quota is the only volume limit.
-# Refusals are class "skip": no retry, the next model runs at once.
-gem_lock=""; muse_lock=0
+# gem-app (PIPE-074, PIPE-079): GEM_APP_MAX calls at a time (models.env, 1 or 2); Google's own quota is the only
+# volume limit. Refusals are class "skip": no retry, the next model runs at once.
+gem_lock=""; muse_lock=""
 gem_skip() { A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""; A_FAIL="$1"; A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; }
 gem_guard() {
-  mkdir -p "$KIT_HOME/locks"
-  gld="$KIT_HOME/locks/gem-app"
-  if ! mkdir "$gld" 2>/dev/null; then
-    gholder="$(cat "$gld/pid" 2>/dev/null)"
-    if [ -n "$gholder" ] && kill -0 "$gholder" 2>/dev/null; then gem_skip "gem-app busy (one call at a time)"; return 1; fi
-    rm -rf "$gld"; mkdir "$gld" 2>/dev/null || { gem_skip "gem-app busy (one call at a time)"; return 1; }
-  fi
-  echo $$ > "$gld/pid"; gem_lock="$gld"
+  gem_slot_take $$ || { gem_skip "$(gem_busy_why)"; return 1; }
+  gem_lock="$GEM_SLOT"
   return 0
 }
 
@@ -776,10 +771,10 @@ attempt_run() {
   fi
   # After the budget check, so a step out of time never uses up a gem-app call or its pacing slot.
   case "$ar_alias" in gem-app|gem-app-hydrogen) gem_guard || return 0 ;; esac
-  # muse-app: one Muse call at a time across every caller (direct delegate and swarm alike), Stage 2.
+  # muse-app: MUSE_MAX_CONCURRENT calls at a time (1 or 2) across every caller (direct delegate and swarm alike).
   if [ "$ar_alias" = muse-app ]; then
-    if kit_lock_take muse-app; then muse_lock=1
-    else A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model muse-app)"; A_ERR=""; A_FAIL="muse-app busy (one Muse call at a time)"
+    if kit_slot_take muse-app; then muse_lock="$KIT_SLOT"; export MUSE_MAX_CONCURRENT="$(kit_slots_max muse-app)"
+    else A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model muse-app)"; A_ERR=""; A_FAIL="$(muse_busy_why)"
       A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return 0; fi
   fi
   # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
@@ -801,10 +796,10 @@ attempt_run() {
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
   ( cd "$root" && run_limited "$ar_lim" "$ar_cmd" "$ar_watch" ) 2>"$ar_errlog" &
   ar_pid=$!
-  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ "$muse_lock" -eq 1 ] && kit_lock_release muse-app; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
+  trap 'kill -TERM "$ar_pid" 2>/dev/null; wait "$ar_pid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ -n "$muse_lock" ] && kit_lock_release "$muse_lock"; echo "✗ delegate was killed; stopped $ar_alias too" >&2; exit 143' TERM INT HUP
   wait "$ar_pid"; A_ST=$?
   [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
-  [ "$muse_lock" -eq 1 ] && { kit_lock_release muse-app; muse_lock=0; }
+  [ -n "$muse_lock" ] && { kit_lock_release "$muse_lock"; muse_lock=""; }
   trap - TERM INT HUP # cleared only after the locks are released, so a kill in between can't leave the Muse lock held
   A_SECS=$(( $(date +%s) - ar_start ))
   A_ACTUAL="$(alias_model "$ar_alias")"
