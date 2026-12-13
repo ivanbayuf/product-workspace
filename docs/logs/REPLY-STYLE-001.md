@@ -6,7 +6,7 @@
 - Left as is: the To-Do bot's "short" style (digest is returned verbatim).
 - Checked: soulgen.py --platform all renders into a temp dir; 16 SOULs carry the new line, the Hermes default identity carries the new text.
 - Next: Ivan says merge → Mac and Hermes regenerate SOULs on pull.
-- Status: done
+- Status: review
 
 ## 2026-12-13 · dev · claude opus · Merged
 - Did: Ivan said merge; PR #144 merged to main. Mac and Hermes regenerate SOULs on their next pull.
