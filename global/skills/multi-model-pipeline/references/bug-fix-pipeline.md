@@ -16,8 +16,8 @@ Follow SKILL.md Judgment and the 'Bug fixes' playbook (size each item, pre-fligh
 
 Worker reproduces first (SKILL.md Principle 6):
 
-- Light: the worker reads the code path and states the cause. No browser.
-- Normal and heavy: the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
+- Cause visible in the code (Hard 1 and Big 1: a typo, a wrong value or label, a style or copy slip) that touches no login, sign-in or session code, no user data and no payment code: the worker reads the code path and states the cause. No browser, no script.
+- Every other bug (it shows only when the app runs, appears only sometimes, has an unknown cause, or touches login, user data or payments): the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
 - Doc/rule-only or `product-workspace` script/bot changes: follow the reproduction and verification rules in SKILL.md Principle 6 and the 'Changing product-workspace' playbook.
 - If it does not reproduce: the worker stops without editing and reports the evidence. The orchestrator relays it to Ivan in one message with three options: (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible.
 
