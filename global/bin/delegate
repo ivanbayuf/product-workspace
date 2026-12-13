@@ -1195,8 +1195,8 @@ while [ "$i" -lt "${#models[@]}" ]; do
 
     # Muse failures are never retried (one call per step protects Ivan's Muse account).
     # Account problems (quota, revocation, authorization, policy) also block Muse: until the
-    # quota resets, or 7 days for the rest. A setup problem on this machine (exit 78) blocks
-    # nothing. Either way the step moves to the next model in the list (Gem app, then luna on
+    # quota resets, or 7 days for the rest. A setup problem on this machine (exit 78) or a usage
+    # policy refusal of one request blocks nothing. Either way the step moves to the next model in the list (Gem app, then luna on
     # step tiers); Muse stops the step only when it is the last model left.
     if [ "$m" = muse-app ]; then
       next="${models[$((i + 1))]:-}"
@@ -1209,6 +1209,13 @@ while [ "$i" -lt "${#models[@]}" ]; do
           park_die "$m" "Muse setup problem on this machine (stopped without retry): $A_FAIL"
         fi
         A_FAIL="Muse setup problem, no retry: $A_FAIL"
+      elif printf '%s' "$A_ERR" | grep -q 'USAGE_POLICY_REJECTED'; then
+        # Muse refused this one request (not personal, or sensitive data): not the account, so no block.
+        if [ -z "$next" ]; then
+          dispose_failed
+          park_die "$m" "Muse refused this step under its usage policy (stopped without retry): $A_FAIL"
+        fi
+        A_FAIL="Muse refused this step under its usage policy, no retry: $A_FAIL"
       elif [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] ||
          printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|USAGE_POLICY_REJECTED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; then
         if [ "$A_CLASS" = quota ]; then
