@@ -30,3 +30,8 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-14-*
 - Status: done
+
+## 2026-12-14 03:11 · dev · codex · open cap-removal PR
+- Did: committed as `ed3172a`; `git diff --check` passed, no test suite run → PR #159
+- Next: Ivan reviews PR #159 and says “merge” to land it on main
+- Status: in progress
