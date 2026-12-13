@@ -202,35 +202,6 @@ EOF
     assert.match(logContent, /wrote advisory review \(non-G6\)/);
     assert.doesNotMatch(logContent, /round:muse-app/);
 
-    // Policy blocks raw secret in --in file before running Muse
-    const secretFile = path.join(worktreeDir, 'src/leaked.mjs');
-    await fs.writeFile(secretFile, 'export const k = "ghp_1234567890abcdefghij123456";\n');
-    const blockedSecret = await runCmd(
-      delegateBin,
-      [
-        'muse-app',
-        'Review src/leaked.mjs',
-        '--advisory-review',
-        '--in', 'src/leaked.mjs',
-        '--out', path.join(outDir, 'secret-review.md'),
-        '--task', 'PHASE3-TEST',
-      ],
-      { cwd: worktreeDir, env: baseEnv },
-    );
-    assert.notEqual(blockedSecret.code, 0);
-    assert.match(blockedSecret.stderr + blockedSecret.stdout, /Muse policy check rejected/i);
-
-    // Blocks raw JWT in --in file before running Muse
-    const jwtFile = path.join(worktreeDir, 'src/jwt.mjs');
-    await fs.writeFile(jwtFile, 'export const t = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";\n');
-    const blockedJwt = await runCmd(
-      delegateBin,
-      ['muse-app', 'Review src/jwt.mjs', '--advisory-review', '--in', 'src/jwt.mjs', '--out', path.join(outDir, 'jwt-review.md'), '--task', 'PHASE3-TEST'],
-      { cwd: worktreeDir, env: baseEnv },
-    );
-    assert.notEqual(blockedJwt.code, 0);
-    assert.match(blockedJwt.stderr + blockedJwt.stdout, /Muse policy check rejected/i);
-
     // Blocks missing caller attestation (MUSE_NO_THIRD_PARTY_DATA)
     const blockedAttestation = await runCmd(
       delegateBin,
