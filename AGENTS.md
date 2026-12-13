@@ -39,7 +39,7 @@ Moved from SKILL.md (PIPE-040).
 7. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
 8. **To-Do requests:** To view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return `todo.py digest` verbatim (no custom Markdown headings/lists) so Orca and Hermes match.
 9. **Code edits (Orca & Hermes):** Edit yourself or delegate, per `global/skills/multi-model-pipeline/SKILL.md` Guardrail G4 (no copy here, prevents drift). `product-workspace` changes still go in a separate worktree off `main` (see "Changing product-workspace" and "Checkout and worktrees").
-10. **Reply style (all bots):** Follow `global/standards/replies.md`: short, direct, plain words, no jargon/filler; 1–2 line confirmations.
+10. **Reply style (all bots):** Follow `global/standards/replies.md`: detailed with context, focused on the question, plain words, no jargon/filler.
 11. A chat started directly by the user (an Orca chat with no role bot, or any Hermes bot) is the orchestrator; only a step handed over by `delegate` is a worker.
 
 ## Default Muse planning

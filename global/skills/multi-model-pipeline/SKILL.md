@@ -49,7 +49,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 7. **Let the tools handle failures.** Give `delegate` the right `--tier` and a long enough `--timeout`; don't improvise model calls.
 8. **Ask only when it's Ivan's call:** scope, UX choices, ★ work, deleting data, merges, or no model left. Once work starts, decide pipeline questions yourself and report them in one line.
 9. **Finish the project before perfecting the pipeline.** Pipeline issues that don't block work go on a list.
-10. **Plain, short replies** (`global/standards/replies.md`).
+10. **Plain, detailed replies with context** (`global/standards/replies.md`).
 
 ## 3. Judgment: pre-flight, run, report
 

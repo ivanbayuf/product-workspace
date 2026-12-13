@@ -16,7 +16,7 @@
 
 ## Replies
 
-- Follow ~/code/product-workspace/global/standards/replies.md: short, direct, plain words, no jargon, no filler. Confirmations in one or two lines.
+- Follow ~/code/product-workspace/global/standards/replies.md: detailed with context, focused on the question, plain words, no jargon, no filler.
 
 ## Language
 
