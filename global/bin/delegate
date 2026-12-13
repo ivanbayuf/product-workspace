@@ -722,9 +722,12 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWERS="$controlled_reviewers" \
+  ce_end=$(( $(date +%s) + tmo ))
+  # SPEED-001: --timeout covers the whole edit; the apply call after an --edit-auto proposal gets only what is left.
+  cedit() { ce_left=$(( ce_end - $(date +%s) )); [ "$ce_left" -ge 1 ] || ce_left=1
+    CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWERS="$controlled_reviewers" \
     CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
-    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
+    "$id" "$prompt_input" "$edit_test" "$edit_files" "$ce_left" "$2" "$3"; }
   if [ "$edit_auto" = 1 ]; then
     proposal="$outabs.proposal.json"
     # A proposal left by an earlier --edit-auto try that stopped (failed test or review) would block a rerun.
@@ -762,6 +765,9 @@ gem_guard() {
 # Sets A_ST A_SECS A_ACTUAL A_ERR A_FAIL A_CLASS A_PARTIAL A_HEADING A_BYTES (A_FAIL empty = success).
 attempt_run() {
   ar_alias="$1"; ar_out="$2"
+  # SPEED-001: a cut-off answer, an answer that could not read its inputs, or no answer at all is not retried on the
+  # same model while another model is left (the same model usually fails the same way again).
+  A_NORETRY=0
   ar_stamp="$(date +%Y%m%d-%H%M%S)-$$-$ar_alias"
   ar_runlog="$KIT_HOME/runs/$ar_stamp.log"; ar_errlog="$KIT_HOME/runs/$ar_stamp.err"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
@@ -831,7 +837,7 @@ attempt_run() {
       A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
     fi
   elif [ ! -s "$ar_out" ]; then
-    A_FAIL="no output"; A_CLASS=temporary
+    A_FAIL="no output"; A_CLASS=temporary; A_NORETRY=1
   else
     # Worker output can be owned by a different account (Hermes pipeline-codex).
     # Clean a caller-owned sibling copy before replacing the worker file.
@@ -862,10 +868,10 @@ attempt_run() {
       A_PARTIAL=1; A_CLASS=skip
       A_FAIL="the model said it could not do the step: ${A_HEADING:-no reason given}. Kept as ${rel}.partial"
     elif [ "$marker_check" -eq 1 ] && [ "$mk" != ok ]; then
-      A_PARTIAL=1; A_CLASS=temporary
+      A_PARTIAL=1; A_CLASS=temporary; A_NORETRY=1
       A_FAIL="no finish marker: the answer is cut off or is not a real answer. Kept as ${rel}.partial (re-run, or accept it with --no-marker)"
     elif [ "$marker_check" -eq 1 ] && [ "$sus" = yes ]; then
-      A_PARTIAL=1; A_CLASS=temporary
+      A_PARTIAL=1; A_CLASS=temporary; A_NORETRY=1
       A_FAIL="the answer says the model could not read or access its inputs (not a real answer): ${A_HEADING:-no text}. Kept as ${rel}.partial (accept it with --no-marker)"
     fi
     fi
@@ -1172,7 +1178,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
           "fallback: $m -> $next (quota, blocked until $iso$star_tag, after ${A_SECS}s)" "—" "continue the step" "in progress"
         rm -f "$tmp"; break
       fi
-      if [ "$tries" -lt 2 ] && [ "$A_ST" -ne 142 ]; then
+      if [ "$tries" -lt 2 ] && [ "$A_ST" -ne 142 ] && { [ "$A_NORETRY" -eq 0 ] || [ -z "${models[$((i + 1))]:-}" ]; }; then
         echo "retry: $m (temporary: $A_FAIL)"
         rm -f "$tmp"; continue
       fi
@@ -1203,7 +1209,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
 
     # A timeout is not retried: the same model would likely be slow again (PIPE-072).
-    if [ "$tries" -lt 2 ] && [ "$A_ST" -ne 142 ]; then
+    if [ "$tries" -lt 2 ] && [ "$A_ST" -ne 142 ] && { [ "$A_NORETRY" -eq 0 ] || [ -z "${models[$((i + 1))]:-}" ]; }; then
       echo "retry: $m (temporary: $A_FAIL)"
       rm -f "$tmp"; continue
     fi

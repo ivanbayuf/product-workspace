@@ -17,8 +17,9 @@
 # Resume (slot-preserving): each slot's result is noted in $KIT_HOME/swarm/ (runtime state, not the repo).
 # Rerunning the same command (same instructions, workers, inputs and --out) keeps the slots that already succeeded
 # and runs only the missing or failed ones; the merged file is rebuilt with every successful slot. --fresh starts over.
-# muse-app (personal, non-commercial scope) never runs in parallel: its slot runs alone after the others, and
-# delegate holds the one-Muse-call-at-a-time lock ($KIT_HOME/locks/muse-app.lock) for every caller.
+# muse-app (personal, non-commercial scope) runs in the same parallel batch as the others (SPEED-001: Muse allows
+# MUSE_MAX_CONCURRENT jobs at once); delegate holds the Muse slots for every caller, so a busy Muse fails the slot,
+# which is replaced.
 # The step fails (exit 1) if fewer than --min (default 2, capped at the worker count, so a one-alias list can pass)
 # succeed.
 # Prints one ✓/✗ line per worker plus each worker's summary block (see delegate), then the merged path.
@@ -215,7 +216,7 @@ collect_slot() { # <slot>
 
 replaced=0; round=0
 while :; do
-  round=$((round + 1)); pending=""; muse_slot=""
+  round=$((round + 1)); pending=""
   j=0
   while [ "$j" -lt "$workers" ]; do
     st="${slot_state[$j]}"
@@ -245,25 +246,17 @@ while :; do
       fi
       if [ -n "$sa" ]; then
         slot_alias[$j]="$sa"; slot_state[$j]=run; used="$used $sa"; tried="$tried $sa"
-        if [ "$sa" = muse-app ]; then muse_slot="$j"; else pending="$pending $j"; fi
+        pending="$pending $j"
       else
         slot_state[$j]=gave_up
       fi
     fi
     j=$((j + 1))
   done
-  [ -n "$pending$muse_slot" ] || break
+  [ -n "$pending" ] || break
   for j in $pending; do run_slot "$j" "${slot_alias[$j]}" & done
   wait
   for j in $pending; do collect_slot "$j"; done
-  # muse-app: alone, after the parallel batch, one Muse call at a time.
-  # The parallel batch has finished (wait above), so nothing else of this swarm runs beside it; delegate's own
-  # muse-app lock keeps other swarms and direct delegate calls out (a busy Muse fails the slot, which is replaced).
-  if [ -n "$muse_slot" ]; then
-    echo "note: muse-app runs alone, after the other workers (sequential guard)"
-    run_slot "$muse_slot" muse-app
-    collect_slot "$muse_slot"
-  fi
   save_manifest
   [ "$replace" -eq 1 ] || break
   [ "$round" -lt 6 ] || break

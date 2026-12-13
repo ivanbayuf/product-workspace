@@ -323,7 +323,8 @@ mkdir -p "$FD_RUN"
 running="$(ls "$FD_RUN" 2>/dev/null | tr '\n' ' ')"
 if [ "$a" = muse-app ] && [ -n "$running" ]; then echo "muse-app started while: $running" >> "$FD_CALLS.overlap"; fi
 if [ "$a" != muse-app ] && [ -e "$FD_RUN/muse-app" ]; then echo "$a started while muse-app ran" >> "$FD_CALLS.overlap"; fi
-: > "$FD_RUN/$a"; sleep "${FD_SLEEP:-0}"; rm -f "$FD_RUN/$a"
+: > "$FD_RUN/$a"; t0="$(date +%s.%N)"; sleep "${FD_SLEEP:-0}"; rm -f "$FD_RUN/$a"
+printf '%s %s %s\n' "$a" "$t0" "$(date +%s.%N)" >> "$FD_CALLS.times"
 mode="$(cat "$FD_PLAN/$a" 2>/dev/null || echo ok)"
 [ "$mode" = fail ] && { echo "✗ $a failed after 0s: stub failure"; exit 1; }
 if [ -e "$out" ]; then n=2; while [ -e "${out%.md}-v$n.md" ]; do n=$((n + 1)); done; out="${out%.md}-v$n.md"; fi
@@ -364,9 +365,9 @@ d7e="$(new_case 7e)"
 sw "$d7e" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 FD_SLEEP=1 \
   "$SWB/swarm" "extract" --out docs/ux/s7e.md --task S7E --in docs/ux/notes.md; st=$?
 ck "opted-in muse-app joins the default pair" "0|gem-app muse-app" "$st|$(srcs docs/ux/s7e.md)"
-ck "muse-app runs after the other workers, never alongside (sequential guard)" "gem-app muse-app|none" \
-  "$(calls_of "$d7e")|$(cat "$d7e/calls.overlap" 2>/dev/null || echo none)"
-ck_has "sequential guard is announced" "muse-app runs alone" "$(cat "$d7e/out")"
+ck "muse-app runs alongside the other workers (SPEED-001)" "yes" \
+  "$(awk '{s[$1]=$2; e[$1]=$3} END {print (("muse-app" in s) && ("gem-app" in s) && s["muse-app"] < e["gem-app"] && s["gem-app"] < e["muse-app"]) ? "yes" : "no"}' "$d7e/calls.times" 2>/dev/null)"
+ck_no "no sequential note any more" "muse-app runs alone" "$(cat "$d7e/out")"
 ck "no Muse lock left behind" "no" "$([ -L "$d7e/kit/locks/muse-app.lock" ] && echo yes || echo no)"
 
 d7f="$(new_case 7f)"; mkdir -p "$d7f/kit/locks"; hold_start; ln -s "$HOLD" "$d7f/kit/locks/muse-app.lock"

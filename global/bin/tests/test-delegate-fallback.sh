@@ -58,6 +58,7 @@ case "$mode" in
            printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
   sleep:*) sleep "${mode#sleep:}" ;;
   failmark) printf '# cannot\n\nThe Notion tool is not available.\n\n===FAILED===\n' > "$out" ;;
+  cutoff)  printf '# half\n\nThe answer stops mid sentence\n' > "$out" ;;
   touch:*) printf 'x\n' > "${mode#touch:}"; printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
   perm_nopath)
            printf 'Error: The user rejected permission to use this specific tool call.\n' >&2
@@ -1627,6 +1628,20 @@ end_case
 say ""
 say "=== results ==="
 cat "$ROWS"
+
+# 76 SPEED-001: a cut-off answer moves to the next model at once (no same-model retry);
+#    the last model in the list still gets its one retry.
+d76="$(new_case 76)"; plan "$d76" cutoff codex; plan "$d76" ok agy
+run_d "$d76" "$NOW" codex "do the step" --out out/c76.md --task C76 --fallback "agy"; st76=$?
+d76c="$(new_case 76c)"; plan "$d76c" cutoff codex; plan "$d76c" cutoff agy
+run_d "$d76c" "$NOW" codex "do the step" --out out/c76c.md --task C76C --fallback "agy"; st76c=$?
+begin_case 76 "SPEED-001: cut-off answer skips the same-model retry while a model is left"
+ck "cut-off codex -> agy, no codex retry" "0 codex agy" "$st76 $(calls_of "$d76")"
+ck_no "no retry line" "retry: codex" "$(cat "$d76/stdout")"
+ck "last model cut off -> one retry, then park" "codex agy agy" "$(calls_of "$d76c")"
+ck "parked (non-zero exit)" 1 "$([ "$st76c" -ne 0 ] && echo 1 || echo 0)"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi
