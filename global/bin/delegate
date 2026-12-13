@@ -784,6 +784,10 @@ attempt_run() {
       A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
     elif [ -n "$ar_perm_msg" ]; then
       A_FAIL="$ar_perm_msg [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
+    elif [ "$ar_alias" = codex ] && printf '%s' "$A_ERR" | grep -qiE '401 unauthorized|not logged in|missing bearer'; then
+      # Logged out: start a device login that texts Ivan the code (Hermes VPS only; see codex-relogin).
+      nohup "$(dirname "$0")/codex-relogin" </dev/null >/dev/null 2>&1 &
+      A_FAIL="codex is not logged in on this machine (run: codex login --device-auth) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
     elif [ "$A_FCLASS" = security ] || [ "$A_FCLASS" = compatibility ]; then
       A_FAIL="exit $A_ST [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
     else
