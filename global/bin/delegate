@@ -39,7 +39,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier product|ux|ui|dev|review|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-auto] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -54,7 +54,7 @@ exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bin
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
 tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
-  case "$tier" in product|ux|ui|dev|review|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
+  case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, bug-light, bug-normal, bug-heavy, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
 else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
 if [ -z "$tier" ]; then
   profile_allows_alias "$a" || die "$a is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"
@@ -115,7 +115,8 @@ if [ -n "$tier" ]; then
   # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split as the luna-x-gem orchestrator. Codex runs on the
   # luna model (Ivan's large Codex Plus pool; M_STEP_CODEX overrides) for steps that read the repo or edit, gem-app
   # takes steps with files attached, and no extra pool is added, so Claude stays out and Agy is only the backup.
-  case "$tier" in product|ux|ui|dev|review)
+  # Bug-fix tiers (Ivan 2026-12-13) are step tiers too, so codex is luna and terra stays out of bug fixes.
+  case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy)
     export ORCA_RESOLVE_EXTEND=0 M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
   esac
   # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
@@ -130,12 +131,13 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
   # or in the same call with --edit-auto; either way the sandboxed tests and an independent review gate the write.
   # Muse writes by default only in Ivan's listed personal repos (its terms: personal, non-commercial; Ivan
   # 2026-12-13 "make sure muse can write too"). The whiteboard practice app is for sale and is never listed.
-  ce_default=0; [ "$a" = gem-app ] && ce_default=1
+  # Every Gem app model writes (Ivan, 2026-12-13: "turn every gem app regarding of it's model to be able to write").
+  ce_default=0; case "$a" in gem-app|gem-app-hydrogen) ce_default=1 ;; esac
   [ "$a" = muse-app ] && muse_personal_repo && ce_default=1
   [ "${CONSUMER_EDIT_ENABLED:-$ce_default}" = 1 ] ||
     die "Controlled consumer editing is disabled"
   case "$a" in
-    gem-app)
+    gem-app|gem-app-hydrogen)
       [ "${GEM_APP_OFF:-0}" != 1 ] || die "Controlled consumer editing is disabled"
       ;;
     muse-app)
@@ -145,12 +147,12 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
         die "Muse controlled edits require MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1"
       ;;
     *)
-      die "Controlled edits require explicit gem-app or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
+      die "Controlled edits require explicit gem-app, gem-app-hydrogen or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
       ;;
   esac
   [ "$mode" = edit ] && [ -z "$tier$fbl$review_of$ins_nl${skl:-}" ] &&
     [ "$advisory_review$star$web$notion$figma$allow_existing$no_guard$force_round" = 00000000 ] ||
-    die "Controlled edits require explicit gem-app or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
+    die "Controlled edits require explicit gem-app, gem-app-hydrogen or muse-app --edit without attachments, capabilities, tiers, fallbacks or guard overrides"
   [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
     die "Controlled edits require --task, --edit-files and --edit-test"
@@ -163,43 +165,45 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
       die "Applying requires --edit-patch and the user-approved --edit-approve digest"
     case "$edit_patch" in /*) ;; *) edit_patch="$(pwd -P)/$edit_patch" ;; esac
   fi
-  # Reviewer: agy-sonnet, then Claude Sonnet; gem-app's backup editor is Gemini neon on Agy (Ivan, 2026-12-13:
-  # "use the same family"). CONSUMER_EDIT_REVIEWER, CONSUMER_EDIT_REVIEWER_BACKUP and CONSUMER_EDIT_BACKUP override.
-  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-agy-sonnet}"
-  if [ -n "${CONSUMER_EDIT_REVIEWER_BACKUP+x}" ]; then controlled_reviewer_backup="$CONSUMER_EDIT_REVIEWER_BACKUP"
-  elif [ "$controlled_reviewer" = agy-sonnet ]; then controlled_reviewer_backup=claude
-  else controlled_reviewer_backup=""; fi
-  controlled_editor_backup=""; [ "$a" = gem-app ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-agy-neon}"
+  # Checker: one rule for every check (Ivan, 2026-12-13): CONSUMER_EDIT_REVIEWERS in order (hydrogen > Muse >
+  # Agy sonnet > Claude), skipping the writer's family and any checker that can't run here. run.mjs skips the
+  # family of whoever actually wrote the patch, so a backup editor is never checked by its own family.
+  # CONSUMER_EDIT_REVIEWER (one alias) still overrides the list. Gem app's backup editor is Gemini neon on Agy.
+  ce_list="${CONSUMER_EDIT_REVIEWER:-${CONSUMER_EDIT_REVIEWERS:-agy-sonnet claude}}"
+  controlled_editor_backup=""
+  case "$a" in gem-app|gem-app-hydrogen) controlled_editor_backup="${CONSUMER_EDIT_BACKUP-agy-neon}" ;; esac
   # Muse writes first; when it fails or is busy, Gem app takes the proposal (Ivan, 2026-12-13: Muse > Gem app > luna).
   [ "$a" = muse-app ] && [ "${GEM_APP_OFF:-0}" != 1 ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-gem-app}"
-  case "$controlled_reviewer" in
-    codex|claude) ;;
-    agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
-      die "Controlled review requires a verified Claude model for agy-sonnet" ;;
-    *) die "Controlled review requires claude, codex or verified agy-sonnet" ;;
-  esac
-  [ "$(family "$controlled_reviewer")" != "$(family "$a")" ] &&
-    profile_allows_alias "$controlled_reviewer" || die "Independent reviewer is unavailable"
-  if [ -n "$controlled_reviewer_backup" ]; then
-    case "$controlled_reviewer_backup" in codex|claude|agy-sonnet) ;; *) die "Backup reviewer must be claude, codex or agy-sonnet" ;; esac
-    [ "$controlled_reviewer_backup" != "$controlled_reviewer" ] &&
-      [ "$(family "$controlled_reviewer_backup")" != "$(family "$a")" ] &&
-      profile_allows_alias "$controlled_reviewer_backup" || die "Backup reviewer is unavailable"
-  fi
+  controlled_reviewers=""
+  for ce_r in $ce_list; do
+    case "$ce_r" in
+      claude|codex) ;;
+      agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
+        die "Controlled review requires a verified Claude model for agy-sonnet" ;;
+      gem-app-hydrogen) [ "${GEM_APP_OFF:-0}" != 1 ] || continue ;;
+      muse-app) muse_can_run || continue ;;
+      *) die "Controlled review requires gem-app-hydrogen, muse-app, agy-sonnet, claude or codex" ;;
+    esac
+    [ "$(family "$ce_r")" != "$(family "$a")" ] && profile_allows_alias "$ce_r" || continue
+    case " $controlled_reviewers " in *" $ce_r "*) ;; *) controlled_reviewers="${controlled_reviewers:+$controlled_reviewers }$ce_r" ;; esac
+  done
+  [ -n "$controlled_reviewers" ] || die "Independent reviewer is unavailable"
   if [ -n "$controlled_editor_backup" ]; then
-    case "$a:$controlled_editor_backup" in gem-app:agy|gem-app:agy-neon|muse-app:gem-app) ;;
-      *) die "Backup editor must be agy or agy-neon for gem-app, or gem-app for muse-app" ;; esac
-    [ "$(family "$controlled_reviewer")" != "$(family "$controlled_editor_backup")" ] || die "Independent reviewer is unavailable"
-    profile_allows_alias "$controlled_editor_backup" || controlled_editor_backup=""
+    case "$a:$controlled_editor_backup" in gem-app:agy|gem-app:agy-neon|gem-app-hydrogen:agy|gem-app-hydrogen:agy-neon|muse-app:gem-app) ;;
+      *) die "Backup editor must be agy or agy-neon for a Gem app model, or gem-app for muse-app" ;; esac
+    ce_ok=0; for ce_r in $controlled_reviewers; do
+      [ "$(family "$ce_r")" = "$(family "$controlled_editor_backup")" ] || ce_ok=1
+    done
+    { [ "$ce_ok" = 1 ] && profile_allows_alias "$controlled_editor_backup"; } || controlled_editor_backup=""
   fi
   controlled_edit=1
 fi
 # On a step tier Muse is one choice in the chain, not the caller's pick: when this step can't use it (not opted in,
-# a G6 review, sensitive data, ★, web, MCP tools, no input files), leave it out with a note instead of failing.
+# sensitive data, ★, web, MCP tools, no input files), leave it out with a note instead of failing. Muse is its own
+# family (Ivan, 2026-12-13: "Muse is not gemini model"), so it may check other families' work.
 if [ -n "$tier" ]; then
   case " $a $fbl " in *" muse-app "*)
     mt_why=""
-    [ -z "$review_of" ] || mt_why="formal review (Muse's model family is unverified)"
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || mt_why="MUSE_SENSITIVE_DATA=1"
     { [ "$mode" = read ] && [ "$star$notion$figma$web" = 0000 ]; } || mt_why="${mt_why:-edit, ★, web or MCP step}"
     [ -n "$ins" ] || mt_why="${mt_why:-no --in files}"
@@ -215,7 +219,6 @@ if [ -n "$tier" ]; then
 fi
 case " $a $fbl " in
   *" muse-app "*)
-    [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
     { [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && { [ "$web" -eq 0 ] || { [ "$mode" = read ] && [ "$advisory_review" -eq 0 ]; }; } ||
       die "Muse supports only non-critical read-only (web allowed), advisory review, or controlled-edit requests without MCP tools"
@@ -240,7 +243,7 @@ if [ -n "$review_of" ]; then
     rv_last="$(post_author "$rv_log" $rv_files)"
     rv_fam=""; [ -n "$rv_last" ] && rv_fam="$(family "$rv_last")"
     if [ "$rv_fam" = unverified ]; then
-      # Muse's model family is unverified, so no reviewer can be shown to be from another family (no G6 claim).
+      # An unresolved author path has no known family, so no reviewer can be shown to be from another family.
       fams="${fams}unverified "
       echo "note: the task log shows the last edit by $rv_last, whose model family is unverified, so this review does not show G6 independence"
     elif [ -n "$rv_fam" ] && [ "$rv_fam" != "$fam" ]; then
@@ -524,33 +527,9 @@ case " $a $fbl " in
     fi
     muse_hdr="$muse_hdr The marker goes alone on the last line, even when the request asks for an exact answer."
     ( umask 077; printf '%s\n\n%s\n\n%s\n' "$muse_hdr" "$instr" "${body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
-    if [ "$controlled_edit" -eq 0 ]; then
-      _muse_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
-      _muse_policy="$(dirname "$_muse_self")/../ai-connect/controlled-edit/provider-policy.mjs"
-      if ! MUSE_POLICY_MOD="$_muse_policy" MUSE_POLICY_FILES="$ins_nl" MUSE_POLICY_FILE="$muse_pf" node --input-type=module -e '
-        import fs from "node:fs";
-        import { pathToFileURL } from "node:url";
-        const { enforceEditProviderPolicy } = await import(pathToFileURL(process.env.MUSE_POLICY_MOD).href);
-        const files = (process.env.MUSE_POLICY_FILES || "").split("\n").map((s) => s.trim()).filter(Boolean);
-        const text = fs.readFileSync(process.env.MUSE_POLICY_FILE, "utf8");
-        try {
-          enforceEditProviderPolicy({
-            provider: "muse-app",
-            usageScope: process.env.MUSE_USAGE_SCOPE,
-            noThirdPartyData: process.env.MUSE_NO_THIRD_PARTY_DATA,
-            sensitive: process.env.MUSE_SENSITIVE_DATA === "1",
-            taskTier: "standard",
-            authorizedFiles: files,
-            prompt: text,
-          });
-        } catch (err) {
-          console.error(err.message || String(err));
-          process.exit(1);
-        }
-      '; then
-        rm -f "$muse_pf"
-        die "Muse policy check rejected sensitive inputs or usage scope"
-      fi
+    if [ "$controlled_edit" -eq 0 ] && ! muse_policy_ok "$muse_pf" "$ins_nl"; then
+      rm -f "$muse_pf"
+      die "Muse policy check rejected sensitive inputs or usage scope"
     fi
     ;;
 esac
@@ -747,8 +726,8 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" \
-    CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" CONTROLLED_REVIEWER_BACKUP="$controlled_reviewer_backup" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
+  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWERS="$controlled_reviewers" \
+    CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
     "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
   if [ "$edit_auto" = 1 ]; then
     proposal="$outabs.proposal.json"

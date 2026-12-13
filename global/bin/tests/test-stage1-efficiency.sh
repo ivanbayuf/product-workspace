@@ -130,10 +130,11 @@ ck "gem-app reviewing agy-neon is blocked by G6 same-family check" 1 "$st_gg"
 ck_has "skip message cites same family" "same family" "$out_gg"
 ck "gemini-app was never invoked for same-family review" 0 "$([ -e "$SB/gem-args-g6.txt" ] && echo 1 || echo 0)"
 
-# Muse still refused in critique
-out_ms="$(cd "$SB/repo" && "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --task S1M 2>&1)"; st_ms=$?
-ck "muse-app refused in critique until family verified" 1 "$st_ms"
-ck_has "muse refusal explains unverified family" "Muse cannot participate in critiques" "$out_ms"
+# Muse is its own family (Ivan 2026-12-13) and may critique, but only where it may run: here it isn't opted in
+out_ms="$(cd "$SB/repo" && env -u MUSE_APP_ENABLED "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --review-of claude --task S1M 2>&1)"; st_ms=$?
+ck "muse-app skipped in critique when not opted in" 1 "$st_ms"
+ck_has "muse skip explains why" "Muse is not allowed here" "$out_ms"
+ck_has "muse is no longer refused as unverified" "" "$(printf '%s' "$out_ms" | grep -c 'Muse cannot participate' | grep -x 0)"
 
 # ---------------------------------------------------------------------------
 # 4. Risk-proportional critic counts in critique

@@ -3,8 +3,8 @@
 Run Muse for explicit personal, non-commercial tasks on your own account: read-only steps,
 advisory code review (`delegate muse-app ... --advisory-review`), and controlled code writing /
 bug fixing (`CONSUMER_EDIT_ENABLED=1` with `delegate muse-app ... --edit --edit-files ... --edit-test ...`).
-Muse cannot perform formal G6 cross-family reviews (`--review-of`, `critique`, or
-`CONSUMER_EDIT_REVIEWER`) until its model identity is verified. [Muse Gadget SDK terms](https://gadgets.muse.ai/sdk-terms)
+Muse counts as its own model family (Ivan, 2026-12-13: "Muse is not gemini model"), so it checks other
+families' work as part of the checker rule (`critique`, `delegate --tier review --review-of`, controlled edits). [Muse Gadget SDK terms](https://gadgets.muse.ai/sdk-terms)
 
 Install the pinned adapter on the Hermes VPS. Create an owner-only state directory and ensure the credential files are owner-readable only. Place a private executable at `~/.local/bin/muse-gateway` on the VPS:
 
