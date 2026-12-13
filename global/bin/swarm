@@ -76,6 +76,7 @@ done
 
 # Pre-call eligibility: profile, kill switch, shared pool, CLI (alias_available), plus each route's own needs.
 # muse-app's one-call-at-a-time lock is taken by delegate itself (kit_lock_take in the lib), for every caller.
+muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh); delegate inherits it
 muse_busy() { kit_lock_busy muse-app; }
 sw_eligible() { # <alias>; sets SW_WHY when not eligible
   SW_WHY=""

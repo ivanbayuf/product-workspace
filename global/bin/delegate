@@ -158,6 +158,7 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
     profile_allows_alias "$controlled_reviewer" || die "Independent reviewer is unavailable"
   controlled_edit=1
 fi
+muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh)
 case " $a $fbl " in
   *" muse-app "*)
     [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"

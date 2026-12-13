@@ -1112,6 +1112,22 @@ round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really
   if [ -n "${3:-}" ]; then printf -- "- Round: edit %s -> %s\n" "$2" "$3" >> "$1"
   else printf -- "- Round: edit %s\n" "$2" >> "$1"; fi
 }
+# Personal projects (MUSE_PERSONAL_REPOS in models.env): Muse is opted in automatically when this repo's origin is
+# one of them, so callers need no per-call MUSE_* prefix there. An explicit MUSE_APP_ENABLED (even 0) and
+# MUSE_SENSITIVE_DATA=1 always win. Every other repo keeps the per-call opt-in.
+muse_personal_optin() {
+  [ -z "${MUSE_APP_ENABLED+x}" ] || return 0
+  [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || return 0
+  [ -n "${MUSE_PERSONAL_REPOS:-}" ] || return 0
+  mp_url="$(git remote get-url origin 2>/dev/null)" || return 0
+  mp_name="${mp_url%/}"; mp_name="${mp_name##*/}"; mp_name="${mp_name##*:}"; mp_name="${mp_name%.git}"
+  [ -n "$mp_name" ] || return 0
+  case " $MUSE_PERSONAL_REPOS " in
+    *" $mp_name "*) export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 ;;
+  esac
+  return 0
+}
+
 # One-at-a-time locks shared by every tool (Stage 2; used for muse-app). The lock is a symlink whose target is the
 # holder's PID, so taking it and naming the holder is one atomic step (no window with a lock but no PID). A lock whose
 # holder is gone is cleared only under a second ".clean" lock, and re-checked there, so two callers can never remove
