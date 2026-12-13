@@ -317,7 +317,7 @@ SWB="$SB/swbin"; mkdir -p "$SWB"; cp "$SWARM" "$LIB" "$SWB/"
 cat > "$SWB/delegate" <<'EOS'
 #!/usr/bin/env bash
 a="$1"; shift; shift; out=""
-while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
+while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift 2 ;; --web) echo "$a" >> "$FD_CALLS.web"; shift ;; *) shift ;; esac; done
 printf '%s\n' "$a" >> "$FD_CALLS"
 mkdir -p "$FD_RUN"
 running="$(ls "$FD_RUN" 2>/dev/null | tr '\n' ' ')"
@@ -369,6 +369,11 @@ ck "muse-app runs alongside the other workers (SPEED-001)" "yes" \
   "$(awk '{s[$1]=$2; e[$1]=$3} END {print (("muse-app" in s) && ("gem-app" in s) && s["muse-app"] < e["gem-app"] && s["gem-app"] < e["muse-app"]) ? "yes" : "no"}' "$d7e/calls.times" 2>/dev/null)"
 ck_no "no sequential note any more" "muse-app runs alone" "$(cat "$d7e/out")"
 ck "no Muse lock left behind" "no" "$([ -L "$d7e/kit/locks/muse-app.lock" ] && echo yes || echo no)"
+
+d7w="$(new_case 7w)"
+sw "$d7w" "$SWB/swarm" "research with sources" --out docs/ux/s7w.md --task S7W --aliases "gem-app-hydrogen codex" --web; st=$?
+ck "UX research: hydrogen + luna side by side with --web, no --in files needed" "0|gem-app-hydrogen codex" "$st|$(srcs docs/ux/s7w.md)"
+ck "both workers got --web" "codex gem-app-hydrogen" "$(sort "$d7w/calls.web" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 
 d7f="$(new_case 7f)"; mkdir -p "$d7f/kit/locks"; hold_start; ln -s "$HOLD" "$d7f/kit/locks/muse-app.lock"
 sw "$d7f" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
