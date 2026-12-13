@@ -116,11 +116,11 @@ if [ -n "$tier" ]; then
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
-# Step tiers (LEAN-ASKS-001, BENCH-001): gem-app and muse-app have no file access, so a read-only product, ux, ui or
-# review step with no --in first runs the gather tier once, which writes the files and facts the step needs into one
+# Step tiers (LEAN-ASKS-001, BENCH-001): gem-app and muse-app have no file access, so a read-only product, ux, ui,
+# dev (planning) or review step with no --in first runs the gather tier once, which writes the files and facts the step needs into one
 # context file; that file becomes the step's --in. Web, Notion and Figma steps skip it (the worker fetches itself).
 # DELEGATE_NO_GATHER=1 turns it off. If gathering fails, the step runs without it (gem-app and Muse are then left out).
-case "$tier" in product|ux|ui|review)
+case "$tier" in product|ux|ui|dev|review)
   if [ "$mode" = read ] && [ -z "$ins" ] && [ "$web$notion$figma" = 000 ] && [ "${DELEGATE_NO_GATHER:-0}" != 1 ]; then
     g_root="$(repo_root)"; g_dir="$g_root/.scratch/context"; mkdir -p "$g_dir" 2>/dev/null
     g_out="$g_dir/${id:-step}-$tier-$(date +%Y%m%d-%H%M%S)-$$.md"

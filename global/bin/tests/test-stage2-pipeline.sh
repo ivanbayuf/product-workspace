@@ -694,8 +694,11 @@ d14f="$(new_case 14f)"; for a in agy agy-neon claude codex agy-sonnet; do plan "
 ( export GEM_APP_OFF=1; run_d "$d14f" --tier ux "plan the flow" --out out/c14f.md --task S14F ); st=$?
 ck_has "a failed gather is reported and the step still runs" "runs without a context file" "$(cat "$d14f/stderr" "$d14f/stdout")"
 d14g="$(new_case 14g)"
-run_d "$d14g" --tier dev "fix it" --in docs/st/ctx.md --out out/c14g.md --task S14G; st=$?
-ck "dev runs on Agy" "agy" "$(calls_of "$d14g")"
+run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G; st=$?
+ck "dev planning (read) starts with gem-app" "gem-app" "$(calls_of "$d14g")"
+d14h="$(new_case 14h)"
+run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H; st=$?
+ck "dev edit runs on Agy" "agy" "$(calls_of "$d14h")"
 rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------

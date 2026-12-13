@@ -14,3 +14,11 @@
 - Kept: Muse never a formal G6 reviewer; MUSE_SENSITIVE_DATA blocks Muse; repos with no origin stay off Muse; size tiers and star unchanged.
 - Open: round 3 (gem-app-hydrogen) failed UX and Dev like neon; may swap gem-app for hydrogen on a step after grading.
 - Tests: test-stage2-pipeline 206/206 (new section 14 step tiers, section 13 Muse list).
+
+## 2026-12-13: Gem app streams, first on UX and Dev planning (GEM-STREAM-001)
+- Ask: Ivan wants Gem app on UX and Dev; "gem app is good just need find the cause why it failed".
+- Cause: on long answers Gemini writes the whole answer but never sends its done signal. gemini-app-cli (0.1.4 and 0.1.10) then ends with NATIVE_TURN_TIMEOUT after its idle wait (15s after output), and with --no-stream it throws the answer away. Raising the idle wait to 90s did not help (136s, still failed); a --stream run kept the full 8,850-byte UX answer (graded 5/5).
+- Did: gem-app runs with --stream and is asked to end with a GEMINI_ANSWER_END line. A failed run counts only if that line is in the last 3 lines of the answer; the marker and citation markers are stripped. Otherwise it fails and falls back as before.
+- Did: TIER_UX_READ = gem-app, muse-app, agy. TIER_DEV_READ (planning) = gem-app, agy, agy-neon, codex; TIER_DEV_EDIT unchanged (agy, agy-neon, codex), so code changes and tests stay on Agy. Read-only dev steps with no --in now run the gather step first.
+- Tests: stage2 207/207 (new: dev read starts with gem-app, dev edit runs on Agy), stage1 85/85, war-room ok, fallback 500/1 (case 33, sandbox git URL rewrite, unrelated). Stub check: complete streamed answer kept, cut-off answer fails.
+- Open: one real Dev step on Ivan's Mac to grade Gem app's Dev plan.

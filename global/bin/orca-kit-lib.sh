@@ -1021,7 +1021,7 @@ EOF_INS
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
-      gsys="-s 'You cannot open files or run tools. Everything you get is included in this message (attached files or text below the instructions). Skip any instruction to open, read or check a file that is not included, and do not count that as a reason to fail; do the step with what you have.'"
+      gsys="-s 'You cannot open files or run tools. Everything you get is included in this message (attached files or text below the instructions). Skip any instruction to open, read or check a file that is not included, and do not count that as a reason to fail; do the step with what you have. When your answer is complete, end it with one last line that says only GEMINI_ANSWER_END.'"
       gf=""
       # UI/Dev steps (ponytail on, PIPE-063): also attach the ponytail skill and the repo's graphify summary (PIPE-075).
       gx=""
@@ -1049,8 +1049,11 @@ $ins_arg
 $gx
 EOF_GEM
       # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
-      # Strip Gemini's [span_N](start_span) citation markers from the answer.
-      echo "gemini-app ask -m $gmodel --no-stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out' && sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      # --stream: on long answers Gemini finishes but never sends its done signal, so gemini-app
+      # fails with NATIVE_TURN_TIMEOUT and --no-stream throws the answer away (GEM-STREAM-001).
+      # Streaming keeps the text; a failed run counts only if the answer ends with GEMINI_ANSWER_END.
+      # Then strip the marker and Gemini's [span_N](start_span) citation markers.
+      echo "( gemini-app ask -m $gmodel --stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -q 'GEMINI_ANSWER_END' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/GEMINI_ANSWER_END/d' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     luna-oc|ds-flash|hy4-flash|glm-flash|glm)
       case "$a" in
         luna-oc)   oc_m="$M_LUNA" ;;
