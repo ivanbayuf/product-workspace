@@ -16,8 +16,8 @@ Follow SKILL.md Judgment and the 'Bug fixes' playbook (size each item, pre-fligh
 
 Worker reproduces first (SKILL.md Principle 6):
 
-- Light: the worker reads the code path and states the cause. No browser.
-- Normal and heavy: the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
+- Cause visible in the code (Hard 1 and Big 1: a typo, a wrong value or label, a style or copy slip) that touches no login, sign-in or session code, no user data and no payment code: the worker reads the code path and states the cause. No browser, no script.
+- Every other bug (it shows only when the app runs, appears only sometimes, has an unknown cause, or touches login, user data or payments): the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
 - Doc/rule-only or `product-workspace` script/bot changes: follow the reproduction and verification rules in SKILL.md Principle 6 and the 'Changing product-workspace' playbook.
 - If it does not reproduce: the worker stops without editing and reports the evidence. The orchestrator relays it to Ivan in one message with three options: (1) fix from the report as described, (2) ask for more repro detail, (3) close as not reproducible.
 
@@ -34,7 +34,7 @@ Worker reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes outpu
 
 ## Stage 5: Review (normal and heavy fixes; light fixes unless exempt)
 
-Light-fix exemption (Ivan, 2026-12-12): a light fix (score 1–3) skips this stage when the Stage 4 test run passed and its output is pasted in the log, and the diff touches no login, sign-in or session code, no user data (storage, deletion, export, migrations) and no payment code. Log `review: skipped (light fix, tests passed)`. No test run, a failing run, or doubt about what the diff touches: review it.
+Light-fix exemption (Ivan, 2026-12-12): a light fix (Hard 1 and Big 1: a small, simple fix) skips this stage when the Stage 4 test run passed and its output is pasted in the log, and the diff touches no login, sign-in or session code, no user data (storage, deletion, export, migrations) and no payment code. Log `review: skipped (light fix, tests passed)`. No test run, a failing run, or doubt about what the diff touches: review it.
 
 Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, picked by the profile-aware `--tier` for the fix's size with `--review-of <author>`. A `gem-app` Dev code review is allowed only when the diff and required context are attached with `--in`, and its family differs from the author. UI: user Design QA is the real review. ★: review, then user approval.
 
