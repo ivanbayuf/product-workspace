@@ -54,3 +54,16 @@
 - Did: final wording distinguishes runtime models and fallback order; fifth independent critique passed and `git diff --check` passed → branch `dev/g4-handoff-clarity`
 - Next: commit and open draft PR for Ivan's review
 - Status: in progress
+
+## 2026-12-14 02:14 · dev critique · gemini app (gemini-hydrogen, same bot account) · critique
+- Read: global/skills/multi-model-pipeline/SKILL.md
+- Did: critique → docs/dev/critiques/2026-12-14-gem-app-hydrogen-6.md (20s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-14-*
+- Status: done
+
+## 2026-12-14 02:14 · dev · codex · clarify G4 and G5 direct execution
+- Did: clarified G5's other-model call boundary and G4's first-candidate runtime requirement; direct notation now names runtime; independent review and `git diff --check` passed → `global/skills/multi-model-pipeline/SKILL.md`
+- Next: update draft PR #157 for Ivan's review
+- Status: in progress
