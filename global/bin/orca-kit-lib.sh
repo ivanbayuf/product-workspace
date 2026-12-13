@@ -1098,8 +1098,9 @@ infer_role() {
 
 # inline_files "<newline list>": print each file's full text for a prompt (PIPE-068).
 # Each file a worker opens costs one model round trip (~10 s); inlining skips them.
-# Returns 1 (prints nothing) if any path is not a regular text file or the total is over INLINE_MAX bytes.
+# Returns 1 (prints nothing) if any path is not a regular text file or the selected byte limit is exceeded.
 inline_files() {
+  _if_limit="${2:-${INLINE_MAX:-90000}}"
   _if_total=0
   while IFS= read -r _f; do
     [ -n "$_f" ] || continue
@@ -1109,7 +1110,7 @@ inline_files() {
   done <<EOF_IF
 $1
 EOF_IF
-  [ "$_if_total" -le "${INLINE_MAX:-90000}" ] || return 1
+  [ "$_if_limit" = unlimited ] || [ "$_if_total" -le "$_if_limit" ] || return 1
   while IFS= read -r _f; do
     [ -n "$_f" ] || continue
     printf '\n===== FILE: %s =====\n' "$_f"; cat "$_f"; printf '\n===== END FILE: %s =====\n' "$_f"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch a small, read-only GitHub snapshot for a tool-less delegated model."""
+"""Fetch a read-only GitHub snapshot for a tool-less delegated model."""
 
 import argparse
 import base64
@@ -10,7 +10,6 @@ import sys
 import urllib.parse
 
 
-MAX_BYTES = 50_000
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 NUMBERED_RE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$")
 FILE_RE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(.+)$")
@@ -220,19 +219,7 @@ def fetch(args):
         content = base64.b64decode(result["content"]).decode("utf-8", "replace")
         add_section(parts, f"File {json.dumps(repo + ':' + path, ensure_ascii=False)}", untrusted_block(content))
 
-    raw = "\n".join(parts).encode("utf-8")
-    if len(raw) > MAX_BYTES:
-        raw = raw[:MAX_BYTES]
-        while True:
-            try:
-                text = raw.decode("utf-8")
-                break
-            except UnicodeDecodeError:
-                raw = raw[:-1]
-        text += "\n\n[GitHub context truncated at 50 KB.]\n"
-    else:
-        text = raw.decode("utf-8")
-    sys.stdout.write(text)
+    sys.stdout.write("\n".join(parts))
 
 
 def main():
