@@ -11,4 +11,4 @@
   - Start-of-task format: emoji + role, "Size:" in plain words, "Steps:" model a > model b. No Tier or Asks lines; 🚨 only for failures.
   - Bug fix tiers: light neon > luna > Agy > Claude; normal neon > Agy > luna > Claude; heavy Agy > Agy sonnet > Claude; hardest Agy Opus > Claude Opus. Terra out. Neon fixes need known files and a Node test; otherwise the tier starts with luna or Agy.
 - Tests: pytest 91, Stage 1 91, Stage 2 220 pass. Known old failures, also on main: delegate-fallback SCP URL case; bwrap sandbox test and two bridge timing tests in this cloud.
-- Status: in review, Ivan merges himself
+- Status: done (merged on Ivan's "merge" 2026-12-13, PR 142)

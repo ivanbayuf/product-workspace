@@ -80,15 +80,20 @@ contains 'failure names configured fallback' 'Fallback: gem-app-hydrogen' "$out2
 check 'failed gem-app gets one retry' 2 "$(grep -c '^gem-app$' "$STUB_CALLS")"
 rm "$SB/fail/gem-app"
 
-echo 'case 4: deep mode routes Claude Opus, AGY Neon, and Codex'
+echo 'case 4: deep mode routes Claude Opus, AGY Neon, and Codex Luna'
 : > "$STUB_CALLS"; RD="$SB/war-room/deep"
 out3="$("$WR" "$RD" 'High-stakes scenario' --deep 2>&1)"; rc=$?
 check 'deep round exits 0' 0 "$rc"
 check 'deep Claude Opus answers and critiques' 2 "$(grep -c '^claude-opus$' "$STUB_CALLS")"
 check 'deep AGY Neon answers and critiques' 2 "$(grep -c '^agy-neon$' "$STUB_CALLS")"
-check 'deep Codex synthesizes' 1 "$(grep -c '^codex$' "$STUB_CALLS")"
-check 'deep mode does not call Muse, gem-app or Codex Luna' 0 "$(grep -Ec '^(muse-app|gem-app|gem-app-hydrogen|codex:.*)$' "$STUB_CALLS" || true)"
+check 'deep Codex Luna synthesizes' 1 "$(grep -c '^codex:gpt-6-luna:high$' "$STUB_CALLS")"
+check 'deep mode does not call Muse, gem-app or Codex Terra' 0 "$(grep -Ec '^(muse-app|gem-app|gem-app-hydrogen|codex)$' "$STUB_CALLS" || true)"
 check 'deep round has 2 answers, 2 critiques, 1 synthesis' 5 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+touch "$SB/fail/codex"
+out3b="$("$WR" "$SB/war-room/deep2" 'High-stakes scenario' --deep 2>&1)"; rc=$?
+check 'deep Codex Luna failure exits 3' 3 "$rc"
+contains 'deep Codex Luna falls back to Claude Opus' 'Fallback: claude-opus' "$out3b"
+rm "$SB/fail/codex"
 
 echo 'case 5: Muse failure stops after one call without retry or fallback'
 : > "$STUB_CALLS"; touch "$SB/fail/muse-app"; MR="$SB/war-room/muse-failure"
