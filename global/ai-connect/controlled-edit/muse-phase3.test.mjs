@@ -529,6 +529,8 @@ fi
     assert.match(autoWithApproval.stderr, /--edit-auto makes and applies its own proposal/);
 
     const autoOut = path.join(outDir, 'auto-applied.txt');
+    // A proposal left by an earlier stopped try must not block the rerun.
+    await fs.writeFile(`${autoOut}.proposal.json`, 'stale');
     const autoRes = await runCmd(
       delegateBin,
       ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs',

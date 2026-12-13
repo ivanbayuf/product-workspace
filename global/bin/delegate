@@ -119,7 +119,8 @@ if [ -n "$tier" ]; then
 fi
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ]; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
-  # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. Every proposal still needs Ivan's approval before it applies.
+  # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. A proposal applies only with Ivan's --edit-approve digest,
+  # or in the same call with --edit-auto; either way the sandboxed tests and an independent review gate the write.
   ce_default=0; [ "$a" = gem-app ] && ce_default=1
   [ "${CONSUMER_EDIT_ENABLED:-$ce_default}" = 1 ] ||
     die "Controlled consumer editing is disabled"
@@ -692,6 +693,8 @@ if [ "$controlled_edit" -eq 1 ]; then
     "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
   if [ "$edit_auto" = 1 ]; then
     proposal="$outabs.proposal.json"
+    # A proposal left by an earlier --edit-auto try that stopped (failed test or review) would block a rerun.
+    rm -f "$proposal"
     pout="$(cedit "$proposal" "" "")"; status=$?
     printf '%s\n' "$pout"
     digest="$(printf '%s\n' "$pout" | sed -n 's/^Approval required for SHA-256 \([0-9a-f]\{64\}\)\.$/\1/p' | tail -1)"
