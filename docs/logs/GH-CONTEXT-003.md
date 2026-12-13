@@ -36,3 +36,8 @@
 - Did: narrowed Muse private-repo access to selected files and user-authored issues; review passed and `git diff --check` passed; no test suite run → `codex/muse-private-github`
 - Next: prepare PR for review
 - Status: in progress
+
+## 2026-12-14 03:40 · dev · codex · open private-repo support PR
+- Did: committed `1b1838c` and opened PR #160 for review → https://github.com/ivanbayuf/product-workspace/pull/160
+- Next: Ivan reviews PR #160 and says “merge” to make the private-file path live
+- Status: in progress
