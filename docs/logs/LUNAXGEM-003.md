@@ -8,3 +8,9 @@
 - Decided: —
 - Next: user approves merge → Hermes auto-refreshes; reinstall on Orca per AGENTS.md and verify /health on both
 - Status: review
+
+## 2026-12-13 11:05 · dev · claude opus · Merged and deployed to Orca and Hermes
+- Did: merged PR #126 (CI pass) → main 475d097; Orca: backed up and replaced ~/.orca/gem-app-bridge/{server,fallback}.mjs, launchctl kickstart, /health ok, cmp matches main; Hermes: hermes-refresh installed both files, service restarted 11:02:52 WIB, /health ok, cmp matches main
+- Found: live Orca test with a 64k-char single-turn tool run returned HTTP 200 via fallback_codex (old bridge returned 413)
+- Next: —
+- Status: done
