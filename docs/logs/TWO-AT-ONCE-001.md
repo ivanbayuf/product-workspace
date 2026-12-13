@@ -13,7 +13,7 @@
 - Swarm still runs Muse alone after its batch (unchanged).
 - Tests: Stage 1 90/90, Stage 2 191/191, Muse 25/25, muse-phase3 4/4. test-delegate-fallback (1 check) and the
   bridge tests 24 and 31 fail the same way on main without this change.
-- Mac check: `global/bin/two-at-once-check` runs 2 Gem + 2 Muse at once for 3 rounds; each job must return its own
+- Mac check: `global/bin/two-at-once-check gem` (now) or `muse` (after the VPS pulls) runs 2 jobs at once for 3 rounds; each job must return its own
   secret word, so a mixed-up answer shows.
 - What to watch: mixed-up answers, Gem app errors or slowdowns, Muse signing out. Any of these: set the matching
   setting to 1 (and sign Muse in again if it signed out).
