@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# pipeline-run: run a playbook's automatic steps in one command, so the orchestrator does not stop to read,
+# decide and write a prompt between every model call (SPEED-001; PIPE-067 measured ~39% of a run's time there).
+# It only chains the existing tools (delegate, swarm, critique, review-round); every guardrail stays in them.
+# It stops where Ivan decides (★ polish, approvals, picks) and prints one short report.
+#
+#   pipeline-run doc --tier product|ux --task <id> --instr <file> --out <file> [--role r] [--in file]...
+#                    [--brainstorm] [--timeout s]
+#     [brainstorm: swarm hydrogen ∥ luna, neon replaces a failed worker] → draft (--tier) →
+#     one check by another family (critique --review-of <writer>) → on fail: one fix round (review-round) → report.
+#     Product PRD: --tier product --brainstorm. UX Discover/Define and Develop/Deliver: --tier ux.
+#
+#   pipeline-run dev --task <id> --code <instr file> --code-files "a b" --code-test <test>
+#                    --tests <instr file> --tests-files "x y" --tests-test <test> --check "<build/test command>"
+#                    [--code-writer muse-app|gem-app] [--timeout s]
+#     code ∥ tests (controlled edits with --edit-auto; their built-in check is the review) → when one fails,
+#     luna writes it (--tier dev --edit) → run --check → fix loop, at most 2 rounds (--tier dev --edit) →
+#     one review only of what was written without --edit-auto (luna's code and fixes) → report.
+#     Whiteboard practice app: --code-writer gem-app (Muse is never used there).
+#     Start from a clean working tree: the review diff covers everything changed since the run started.
+#
+# Exit 0 = all steps passed; 1 = a step failed or the check still fails (the report says which); 2 = usage.
+. "$(dirname "$0")/orca-kit-lib.sh"
+bin="${PIPELINE_RUN_BIN:-$(dirname "$0")}"   # tests point this at stub tools
+
+kind="${1:-}"; shift || true
+case "$kind" in doc|dev) ;; *) die 'usage: pipeline-run doc|dev ... (see the header of global/bin/pipeline-run)' ;; esac
+
+tier=""; id=""; role=""; instr=""; out=""; ins=(); brainstorm=0; tmo=""
+code=""; code_files=""; code_test=""; tests=""; tests_files=""; tests_test=""; check=""; code_writer="muse-app"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tier)        tier="$2"; shift 2 ;;
+    --task)        id="$2"; shift 2 ;;
+    --role)        role="$2"; shift 2 ;;
+    --instr)       instr="$2"; shift 2 ;;
+    --out)         out="$2"; shift 2 ;;
+    --in)          ins+=(--in "$2"); shift 2 ;;
+    --brainstorm)  brainstorm=1; shift ;;
+    --timeout)     tmo="$2"; shift 2 ;;
+    --code)        code="$2"; shift 2 ;;
+    --code-files)  code_files="$2"; shift 2 ;;
+    --code-test)   code_test="$2"; shift 2 ;;
+    --tests)       tests="$2"; shift 2 ;;
+    --tests-files) tests_files="$2"; shift 2 ;;
+    --tests-test)  tests_test="$2"; shift 2 ;;
+    --check)       check="$2"; shift 2 ;;
+    --code-writer) code_writer="$2"; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+[ -n "$id" ] || die "--task is required"
+tmo_args=(); [ -n "$tmo" ] && tmo_args=(--timeout "$tmo")
+work=".pipeline/run/$id-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$work"
+report=()
+say() { report+=("$*"); echo "$*"; }
+writer_of() { sed -n 's/^✓ \([a-z0-9-]*\) done in .*/\1/p' "$1" | tail -1; }
+t0=$(date +%s)
+
+if [ "$kind" = doc ]; then
+  case "$tier" in product|ux) ;; *) die "doc: --tier product or ux" ;; esac
+  [ -f "$instr" ] && [ -n "$out" ] || die "doc: --instr <existing file> and --out <file> are required"
+  r="${role:-$tier}"
+  if [ "$brainstorm" -eq 1 ]; then
+    echo "▶ brainstorm"
+    if "$bin/swarm" "Brainstorm for this step. $(cat "$instr")" --out "$work/brainstorm.md" --task "$id" --role "$r" \
+        --aliases "gem-app-hydrogen codex" --replace "${ins[@]}" | tee "$work/brainstorm.log"; then
+      ins+=(--in "$work/brainstorm.md"); say "brainstorm: done → $work/brainstorm.md"
+    else
+      say "brainstorm: failed, drafting without it"
+    fi
+  fi
+  echo "▶ draft"
+  "$bin/delegate" --tier "$tier" "@$instr" --out "$out" --task "$id" --role "$r" "${ins[@]}" "${tmo_args[@]}" | tee "$work/draft.log"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { say "draft: failed (see $work/draft.log)"; say "time: $(( $(date +%s) - t0 ))s"; exit 1; }
+  wr="$(writer_of "$work/draft.log")"; say "draft: $wr → $out"
+  echo "▶ check"
+  rv=(); [ -n "$wr" ] && rv=(--review-of "$wr")
+  "$bin/critique" "$out" --task "$id" --role "$r" "${rv[@]}" "${ins[@]}" | tee "$work/check.log"
+  cst=${PIPESTATUS[0]}
+  crit="$(sed -n 's/^✓ .*verdict: fail .*\[→ \(.*\)\]$/\1/p' "$work/check.log" | head -1)"
+  if [ "$cst" -ne 0 ] || ! grep -q 'verdict: ' "$work/check.log"; then   # critique exits non-zero only when no critic finished
+    say "check: no critic finished (see $work/check.log)"; say "time: $(( $(date +%s) - t0 ))s"; exit 1
+  fi
+  if [ -z "$crit" ]; then
+    say "check: pass"
+  else
+    say "check: fail → $crit; one fix round by $wr"
+    "$bin/review-round" "$out" --critique "$crit" --fixer "${wr:-codex}" --task "$id" --role "$r" "${ins[@]}" | tee "$work/round2.log"
+    if [ "${PIPESTATUS[0]}" -eq 0 ] && ! grep -q 'verdict: fail' "$work/round2.log"; then
+      say "round 2: pass"
+    else
+      say "round 2: still failing or did not finish (see $work/round2.log); next: go up a tier or ask Ivan"
+      say "time: $(( $(date +%s) - t0 ))s"; exit 1
+    fi
+  fi
+  say "time: $(( $(date +%s) - t0 ))s · next: ★ polish only for Heavy ★, then Ivan approves"
+  exit 0
+fi
+
+# --- dev ---
+[ -f "$code" ] && [ -n "$code_files" ] && [ -n "$code_test" ] || die "dev: --code <file>, --code-files and --code-test are required"
+[ -f "$tests" ] && [ -n "$tests_files" ] && [ -n "$tests_test" ] || die "dev: --tests <file>, --tests-files and --tests-test are required"
+[ -n "$check" ] || die "dev: --check \"<build/test command>\" is required"
+case "$code_writer" in muse-app|gem-app|gem-app-hydrogen) ;; *) die "--code-writer: muse-app or a Gem app model" ;; esac
+r="${role:-dev}"; fw=""
+
+# One part (code or tests): controlled edit with its built-in check; luna writes it when that fails.
+part() { # <name> <writer> <instr> <files> <test>
+  p_log="$work/$1.log"
+  if "$bin/delegate" "$2" "@$3" --edit --edit-files "$4" --edit-test "$5" --edit-auto \
+      --out "$work/$1.out.md" --task "$id" --role "$r" "${tmo_args[@]}" >"$p_log" 2>&1; then
+    echo "$1: $2 wrote it, checked inside the edit"
+  else
+    if "$bin/delegate" --tier dev "$(cat "$3") Change only: $4." --edit --out "$work/$1.luna.md" --task "$id" --role "$r" \
+        "${tmo_args[@]}" >>"$p_log" 2>&1; then
+      w="$(writer_of "$p_log")"; echo "$1: $2 failed, $w wrote it (needs review)"; echo "$w" >"$work/$1.review"
+    else
+      echo "$1: failed (see $p_log)"; return 1
+    fi
+  fi
+}
+echo "▶ code ∥ tests"
+part code "$code_writer" "$code" "$code_files" "$code_test" >"$work/code.status" & pc=$!
+part tests gem-app "$tests" "$tests_files" "$tests_test" >"$work/tests.status" & pt=$!
+wait "$pc"; sc=$?; wait "$pt"; st=$?
+say "$(cat "$work/code.status")"; say "$(cat "$work/tests.status")"
+[ "$sc" -eq 0 ] && [ "$st" -eq 0 ] || { say "time: $(( $(date +%s) - t0 ))s"; exit 1; }
+review_of=""   # who wrote what the review covers (the review skips that family)
+for f in "$work"/*.review; do [ -f "$f" ] && review_of="$(cat "$f")"; done
+snapshot() { git diff HEAD; git ls-files --others --exclude-standard | grep -v '^\.pipeline/' | while read -r u; do git diff --no-index /dev/null "$u"; done; }
+snapshot >"$work/before-fix.diff" 2>/dev/null
+round=0; ok=0
+while :; do
+  echo "▶ check: $check"
+  if bash -c "$check" >"$work/check-$round.log" 2>&1; then ok=1; break; fi
+  [ "$round" -lt 2 ] || break
+  round=$((round + 1))
+  echo "▶ fix round $round"
+  "$bin/delegate" --tier dev "Make this build/test command pass: $check. Its output is attached. Fix the cause; change tests only if a test itself is wrong, and say so." \
+    --edit --in "$work/check-$((round - 1)).log" --out "$work/fix-$round.md" --task "$id" --role "$r" "${tmo_args[@]}" | tee "$work/fix-$round.log"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { say "fix round $round: did not finish (see $work/fix-$round.log)"; break; }
+  fw="$(writer_of "$work/fix-$round.log")"
+done
+if [ "$ok" -eq 1 ]; then say "check: passes after $round fix round(s)"; else say "check: still failing after $round fix round(s) → $work/check-$round.log"; fi
+snapshot >"$work/after-fix.diff" 2>/dev/null
+if [ "$round" -gt 0 ] && ! cmp -s "$work/before-fix.diff" "$work/after-fix.diff"; then
+  review_of="${fw:-codex}"
+fi
+
+if [ -n "$review_of" ]; then
+  echo "▶ review ($review_of wrote code without a built-in check)"
+  cp "$work/after-fix.diff" "$work/review.diff"
+  "$bin/delegate" --tier review "Review this change for correctness, security and whether it does what the plan asks. Code and tests are in the diff; the plan is attached. End with exactly one VERDICT: pass or VERDICT: fail line." \
+    --review-of "$review_of" --in "$work/review.diff" --in "$code" --in "$tests" --out "$work/review.md" --task "$id" --role "$r" "${tmo_args[@]}" | tee "$work/review.log"
+  if [ "${PIPESTATUS[0]}" -ne 0 ]; then say "review: did not finish (see $work/review.log)"; ok=0
+  elif grep -q '^VERDICT: pass' "$work/review.md" && ! grep -q '\[BLOCKING\]' "$work/review.md"; then say "review: pass → $work/review.md"
+  else say "review: fail → $work/review.md"; ok=0; fi
+else
+  say "review: not needed (every change was checked inside its edit)"
+fi
+say "time: $(( $(date +%s) - t0 ))s · next: ★ only for hard bugs, then Ivan approves"
+[ "$ok" -eq 1 ]
