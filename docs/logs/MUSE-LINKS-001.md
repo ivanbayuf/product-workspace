@@ -7,3 +7,8 @@
 - Decided: links appended by our adapter (not the vendored client) so the finish marker stays last
 - Next: Ivan approves merge; Hermes picks up via hermes-refresh.sh (Muse runs on the VPS)
 - Status: review
+
+## 2026-12-13 18:44 · dev · claude-code (opus 5.5) · merged
+- Did: PR #140 squash-merged (df00224), Mac main pulled; Muse itself runs on the VPS, live there after hermes-refresh.sh pulls main
+- Next: first War Room round with Muse confirms the Sources list
+- Status: done
