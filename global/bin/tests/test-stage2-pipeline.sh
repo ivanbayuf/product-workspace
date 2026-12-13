@@ -665,30 +665,23 @@ rm -rf "$MP"
 
 # ---------------------------------------------------------------------------
 say ""
-say "14. Step tiers (product/ux/ui/dev/review) and the automatic gather step"
+say "14. Step tiers (product/ux/ui/dev/review)"
 # ---------------------------------------------------------------------------
 mkdir -p "$SB/repo/docs/st"; printf 'step context\n' > "$SB/repo/docs/st/ctx.md"
-d14a="$(new_case 14a)"; plan "$d14a" 'list:docs/st/ctx.md:1-1\nNOTE: one fact\n===END===' codex
+d14a="$(new_case 14a)"
 ( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
-ck "ux with no --in gathers files first, then runs" "0" "$st"
-ck "gather runs on Codex (luna), then UX falls to Agy when Muse is not opted in" "codex agy" "$(calls_of "$d14a")"
-ck_has "the gather note names the context file" ".scratch/context/" "$(cat "$d14a/stderr" "$d14a/stdout")"
-g14a="$(ls "$SB"/repo/.scratch/context/S14A-ux-*.md 2>/dev/null | grep -v '\.list$' | head -1)"
-ck_has "the context file holds the exact listed lines, numbered" "    1: step context" "$(cat "$g14a" 2>/dev/null)"
-ck_has "the context file carries the picker's notes" "- one fact" "$(cat "$g14a" 2>/dev/null)"
-d14i="$(new_case 14i)"; plan "$d14i" 'list:no parts here\n===END===' codex; plan "$d14i" 'list:../outside:1-3\n===END===' agy
-( export GEM_APP_OFF=1; run_d "$d14i" --tier ux "plan the flow" --out out/c14i.md --task S14I ); st=$?
-ck_has "a list with nothing copyable counts as a failed gather" "runs without a context file" "$(cat "$d14i/stderr" "$d14i/stdout")"
+ck "ux with no files reads the repo itself" "0" "$st"
+ck "with no files, luna (codex) reads the repo, with no gather step" "codex" "$(calls_of "$d14a")"
 ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
 d14b="$(new_case 14b)"
-( export GEM_APP_OFF=0 DELEGATE_NO_GATHER=1; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
+( export GEM_APP_OFF=0; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
 ck "product with no files drops gem-app instead of failing" "0" "$st"
-ck "product falls to Agy when gem-app has nothing to read" "agy" "$(calls_of "$d14b")"
+ck "product falls to luna (codex) when gem-app has nothing to read" "codex" "$(calls_of "$d14b")"
 d14c="$(new_case 14c)"
-( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
+( export GEM_APP_OFF=1
   run_d "$d14c" --tier review "review the change" --in docs/st/ctx.md --out out/c14c.md --task S14C ); st=$?
-ck "review with --in and Muse opted in" "0" "$st"
-ck "review runs on Muse first, with no gather" "muse-app" "$(calls_of "$d14c")"
+ck "review with files and Gem app off" "0" "$st"
+ck "review goes to Agy sonnet, never luna" "agy-sonnet" "$(calls_of "$d14c")"
 d14d="$(new_case 14d)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
   run_d "$d14d" --tier review "review the change" --review-of agy --in docs/st/ctx.md --out out/c14d.md --task S14D ); st=$?
@@ -696,16 +689,14 @@ ck "a formal --review-of never goes to Muse" "agy-sonnet" "$(calls_of "$d14d" | 
 d14e="$(new_case 14e)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
   run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?
-ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "agy" "$(calls_of "$d14e")"
-d14f="$(new_case 14f)"; for a in codex agy agy-neon claude agy-sonnet; do plan "$d14f" 'temp:gather broke' "$a"; done
-( export GEM_APP_OFF=1; run_d "$d14f" --tier ux "plan the flow" --out out/c14f.md --task S14F ); st=$?
-ck_has "a failed gather is reported and the step still runs" "runs without a context file" "$(cat "$d14f/stderr" "$d14f/stdout")"
+ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "codex" "$(calls_of "$d14e")"
 d14g="$(new_case 14g)"
-run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G; st=$?
-ck "dev planning (read) starts with gem-app" "gem-app" "$(calls_of "$d14g")"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1
+  run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G ); st=$?
+ck "dev planning starts with Muse" "muse-app" "$(calls_of "$d14g")"
 d14h="$(new_case 14h)"
 run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H; st=$?
-ck "dev edit runs on Agy" "agy" "$(calls_of "$d14h")"
+ck "dev edit runs on luna (codex)" "codex" "$(calls_of "$d14h")"
 rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------

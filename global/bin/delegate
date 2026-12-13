@@ -65,7 +65,7 @@ instr="$1"; shift || usage
 case "$instr" in @*) [ -f "${instr#@}" ] || die "instructions file not found: ${instr#@}"; instr="$(cat "${instr#@}")"; [ -n "$instr" ] || die "instructions file is empty" ;; esac
 
 review_of=""; advisory_review=0; out=""; id=""; r=""; ins=""; ins_nl=""; mode=read; redacted=0; web=0; tmo="$DELEGATE_TIMEOUT"; tmo_set=0; marker_check=1; want_summary=1; fbl=""; star=0; proj=""; profile_opt=""; no_guard=0; allow_existing=0; force_round=0; inline=0; inline_explicit=0; no_inline=0; notion=0; figma=0
-edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; controlled_edit=0
+edit_files=""; edit_test=""; edit_patch=""; edit_approval=""; edit_auto=0; controlled_edit=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)       [ $# -ge 2 ] || die "$1 requires a value"; out="$2"; shift 2 ;;
@@ -79,6 +79,7 @@ while [ $# -gt 0 ]; do
     --edit-test) [ $# -ge 2 ] || usage; edit_test="$2"; shift 2 ;;
     --edit-patch) [ $# -ge 2 ] || usage; edit_patch="$2"; shift 2 ;;
     --edit-approve) [ $# -ge 2 ] || usage; edit_approval="$2"; shift 2 ;;
+    --edit-auto) edit_auto=1; shift ;;
     --redacted)  redacted=1; shift ;;
     --web)       web=1; shift ;;
     --notion)    notion=1; shift ;;
@@ -111,52 +112,18 @@ if [ -n "$tier" ]; then
     cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
   esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
+  # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split as the luna-x-gem orchestrator. Codex runs on the
+  # luna model (Ivan's large Codex Plus pool; M_STEP_CODEX overrides) for steps that read the repo or edit, gem-app
+  # takes steps with files attached, and no extra pool is added, so Claude stays out and Agy is only the backup.
+  case "$tier" in product|ux|ui|dev|review)
+    export ORCA_RESOLVE_EXTEND=0 M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
+  esac
   # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
   # one qualified model per uncovered shared quota pool (cross-provider failover), from models.env metadata.
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
-# Step tiers (LEAN-ASKS-001, BENCH-001, GATHER-FAST-001): gem-app and muse-app have no file access, so a read-only
-# product, ux, ui, dev (planning) or review step with no --in first runs the gather tier once. The gather worker only
-# LISTS the parts the step needs (path:START-END lines, plus NOTE: lines); gather-copy then copies those exact lines
-# into one context file, which becomes the step's --in. Codex runs gather on the luna model (Ivan's large Codex
-# Plus luna pool; M_GATHER_CODEX overrides), so Agy quota is spent only when luna fails. Web, Notion and Figma steps
-# skip it. DELEGATE_NO_GATHER=1 turns it off. If gathering fails, the step runs without it (gem-app and Muse are then
-# left out, so Agy does the step on its own).
-case "$tier" in product|ux|ui|dev|review)
-  if [ "$mode" = read ] && [ -z "$ins" ] && [ "$web$notion$figma" = 000 ] && [ "${DELEGATE_NO_GATHER:-0}" != 1 ]; then
-    g_root="$(repo_root)"; g_dir="$g_root/.scratch/context"; mkdir -p "$g_dir" 2>/dev/null
-    g_out="$g_dir/${id:-step}-$tier-$(date +%Y%m%d-%H%M%S)-$$.md"; g_list="$g_out.list"; g_req="$g_out.request"
-    g_tmo="${DELEGATE_GATHER_TIMEOUT:-180}"; [ "$g_tmo" -gt "$tmo" ] && g_tmo="$tmo"
-    printf '%s\n' "$instr" > "$g_req"
-    g_instr="List the parts of this repo that the next worker needs for the $tier step below. That worker cannot open files or search: it will see only the exact lines you list, copied by a script. Search and read as needed, then output one line per part, most important first, in exactly this form:
-path/from/repo/root:START-END
-with 1-based line numbers. At most 20 parts and about 800 lines in total. Include what the step must change, quote or reason about, plus the tests, specs or docs that bound it, and enough surrounding code for it to make sense. You may add up to 10 lines that start with NOTE: for facts found outside those lines (a decision, a command result, something still unknown). Do not quote the lines yourself and do not do the step.
-
-The $tier step's request:
-$instr"
-    set -- --tier gather "$g_instr" --out "$g_list" --timeout "$g_tmo" --no-summary
-    [ -n "$id" ] && set -- "$@" --task "$id"
-    [ -n "$r" ] && set -- "$@" --role "$r"
-    [ -n "$proj" ] && set -- "$@" --project "$proj"
-    [ -n "$profile_opt" ] && set -- "$@" --profile "$profile_opt"
-    [ "$no_guard" -eq 1 ] && set -- "$@" --no-guard
-    echo "▶ gather: picking the files for the $tier step"
-    g_start=$(date +%s)
-    if DELEGATE_NO_GATHER=1 M_CODEX="${M_GATHER_CODEX:-gpt-6-luna}" M_CODEX_EFFORT="${M_GATHER_CODEX_EFFORT:-medium}" \
-         "$0" "$@" && [ -s "$g_list" ] &&
-       python3 "$(dirname "$0")/gather-copy" "$g_root" "$g_list" "$g_out" "$tier" "$g_req"; then
-      ins=" $g_out"; ins_nl="$g_out"
-      echo "✓ gather: $(repo_rel "$g_out" 2>/dev/null || echo "$g_out") in $(( $(date +%s) - g_start ))s"
-    else
-      echo "note: gather failed; the $tier step runs without a context file" >&2
-    fi
-    rm -f "$g_req"
-    g_used=$(( $(date +%s) - g_start )); tmo=$(( tmo - g_used )); [ "$tmo" -lt 120 ] && tmo=120
-    set --
-  fi ;;
-esac
-if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
+if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ]; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
   # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. Every proposal still needs Ivan's approval before it applies.
   ce_default=0; [ "$a" = gem-app ] && ce_default=1
@@ -182,12 +149,16 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
   [ -n "$edit_files" ] && [ -n "$edit_test" ] &&
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
     die "Controlled edits require --task, --edit-files and --edit-test"
+  # --edit-auto (WORKER-SPLIT-001, Ivan 2026-12-13): the pipeline approves its own proposal and applies it in the
+  # same call. The base-commit check, sandboxed tests and the independent review still gate every write.
+  [ "$edit_auto" = 1 ] && [ -n "$edit_patch$edit_approval" ] &&
+    die "--edit-auto makes and applies its own proposal; leave out --edit-patch and --edit-approve"
   if [ -n "$edit_patch$edit_approval" ]; then
     [ -n "$edit_patch" ] && [[ "$edit_approval" =~ ^[0-9a-f]{64}$ ]] ||
       die "Applying requires --edit-patch and the user-approved --edit-approve digest"
     case "$edit_patch" in /*) ;; *) edit_patch="$(pwd -P)/$edit_patch" ;; esac
   fi
-  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-claude}"
+  controlled_reviewer="${CONSUMER_EDIT_REVIEWER:-codex}"
   case "$controlled_reviewer" in
     codex|claude) ;;
     agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
@@ -749,9 +720,24 @@ if [ "$controlled_edit" -eq 1 ]; then
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
-  CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$outabs" \
-    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$edit_patch" "$edit_approval"
-  status=$?
+  # Codex reviews Gemini's patch on the luna model (Ivan's large Codex Plus pool) unless M_CODEX is pinned.
+  [ "$controlled_reviewer" = codex ] && export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}"
+  cedit() { CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWER_ALIAS="$controlled_reviewer" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
+    "$id" "$prompt_input" "$edit_test" "$edit_files" "$tmo" "$2" "$3"; }
+  if [ "$edit_auto" = 1 ]; then
+    proposal="$outabs.proposal.json"
+    pout="$(cedit "$proposal" "" "")"; status=$?
+    printf '%s\n' "$pout"
+    digest="$(printf '%s\n' "$pout" | sed -n 's/^Approval required for SHA-256 \([0-9a-f]\{64\}\)\.$/\1/p' | tail -1)"
+    if [ "$status" -eq 0 ] && [ -n "$digest" ]; then
+      echo "Auto-approving $digest (--edit-auto); tests and review still gate the write."
+      cedit "$outabs" "$proposal" "$digest"; status=$?
+    elif [ "$status" -eq 0 ]; then
+      echo "✗ --edit-auto: no proposal digest" >&2; status=1
+    fi
+  else
+    cedit "$outabs" "$edit_patch" "$edit_approval"; status=$?
+  fi
   rm -f "$prompt_input"
   exit "$status"
 fi

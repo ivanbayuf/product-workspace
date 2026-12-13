@@ -6,11 +6,11 @@ t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 fail=0; ok() { echo "ok - $1"; }; bad() { echo "FAIL - $1"; fail=1; }
 
 repo="$t/repo"; mkdir -p "$repo/global/bin" "$repo/global/scripts" "$repo/global/ai-connect/gem-app-bridge"
-for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard gather-copy; do echo "new $f" >"$repo/global/bin/$f"; done
+for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard; do echo "new $f" >"$repo/global/bin/$f"; done
 echo "new server" >"$repo/global/ai-connect/gem-app-bridge/server.mjs"
 echo "new fallback" >"$repo/global/ai-connect/gem-app-bridge/fallback.mjs"
 orca="$t/orca"; mkdir -p "$orca/bin" "$orca/gem-app-bridge"
-for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard gather-copy; do echo "old $f" >"$orca/bin/$f"; done
+for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard; do echo "old $f" >"$orca/bin/$f"; done
 echo "old server" >"$orca/gem-app-bridge/server.mjs"; echo "old fallback" >"$orca/gem-app-bridge/fallback.mjs"
 
 stub="$t/stub"; mkdir -p "$stub"; log="$t/calls"

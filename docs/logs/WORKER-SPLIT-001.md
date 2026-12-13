@@ -27,3 +27,10 @@
 - Fast gathering test: UX gathering failed (luna's list had no end line; backups Agy, Claude, Agy sonnet ran out of time), so Agy did UX alone in 113s, 297s total. Dev: luna listed the files on its second try (83s), Gem app answered in 100s, 185s total against 120s for Agy alone.
 - Found: the end-line and "could not read inputs" checks don't fit a file list, and the quota-pool padding added Claude to the gather chain, against Ivan's goal of saving Claude quota.
 - Open: Ivan to decide whether to remove gathering (Agy for steps that read the repo, Gem app first when material is attached) or keep fixing it. Luna as Agy's solo backup is untested.
+
+## 2026-12-13 09:12 UTC: final worker list, no file gathering
+- Ivan (08:13, "it's not ready remove it"; 09:06 "if you think that worker can read repo is better then use it"): file gathering removed (gather tier, gather-copy, its tests). Benchmark: Agy alone 5/5 on Dev in 120s vs luna gathering + Gem app 185s; UX gathering failed.
+- Rule (Ivan's framework: at least 4/5, then quality, speed, cost equally): Product gem-app neon > codex (luna) > agy; UX gem-app-hydrogen > muse-app > codex > agy; UI gem-app-hydrogen > codex > agy; Dev planning muse-app > gem-app > codex > agy; edits codex > agy; Review gem-app-hydrogen > agy-sonnet > claude ("luna is not good for reviewer").
+- Important repo work (Critical 3) runs on agy, then claude (Ivan: "use agy or claude whenever need to read repo, but only if it's important"); star keeps Agy opus > Claude opus.
+- Writing code with known files: muse-app first, gem-app backup (PR 132), then the edit tier. Whiteboard app starts with gem-app.
+- Tests: Stage 2 205/205; orca-after-pull pass.
