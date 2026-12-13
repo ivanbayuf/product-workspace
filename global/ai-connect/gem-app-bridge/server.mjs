@@ -73,49 +73,6 @@ let geminiCliModulePath;
 // Display alias: replaces gemini-hydrogen in model lists; the real id is still accepted when requested.
 const MODEL_ALIASES = { 'luna-x-gem': 'gemini-hydrogen' };
 
-// Luna x gem: Luna (the fallback chain) gets one extra tool; the bridge answers it with gem-app and never shows it to the client.
-const THINK_TOOL_NAME = 'gem_think';
-const THINK_MODEL = 'gemini-hydrogen'; // gem-app model, not the luna-x-gem route (askFn calls gemini-app directly)
-const MAX_THINK_CALLS = 2; // real gem-app calls per client turn
-const THINK_END = 'GEMINI_ANSWER_END';
-const THINK_RESERVE_MS = 30_000; // left for Luna's last round after a gem-app call
-const THINK_TOOL = {
-  type: 'function',
-  function: {
-    name: THINK_TOOL_NAME,
-    description: 'Hand a thinking job to Gem app (Gemini): planning, deciding which steps or workers to use, synthesis of long material, deep reasoning, review or long-form writing. Use it for those instead of answering alone; skip it for quick chat and plain tool calls. Gem app cannot see this chat or call tools, so put every fact, file text and tool result it needs into task. Its answer comes back as the tool result; check it, then reply or act.',
-    parameters: {
-      type: 'object',
-      properties: { task: { type: 'string', description: 'The full job for Gem app, with all the context it needs.' } },
-      required: ['task'],
-    },
-  },
-};
-
-// Streams so a long answer survives gemini-app missing Gemini's done signal; a failed call counts only if the answer ends with THINK_END.
-export async function askGemThink(askFn, task, timeoutSec) {
-  const parts = [];
-  let failed = false;
-  try {
-    await askFn({ model: THINK_MODEL, prompt: `${task}\n\nWhen your answer is complete, end it with one last line that says only ${THINK_END}.`, timeoutSec, stream: true, onDelta: (delta) => parts.push(delta) });
-  } catch (err) {
-    failed = true;
-    if (err?.partialText) parts.push(err.partialText); // in-process path; the spawn path already streamed into parts
-  }
-  const isEnd = (line) => /^[\s*`]*GEMINI_ANSWER_END[\s*`.]*$/.test(line);
-  const lines = stripGeminiCitations(parts.join('')).split('\n');
-  const complete = lines.filter((line) => line.trim()).slice(-3).some(isEnd);
-  if (failed && !complete) throw new Error('gem-app answer incomplete');
-  return lines.filter((line) => !isEnd(line)).join('\n').trim();
-}
-
-// Only an "auto" turn gets the tool: "none", "required" or a named tool keep the client's own rule.
-export function withThinkTool(body) {
-  const tools = Array.isArray(body.tools) ? body.tools : [];
-  if ((body.tool_choice ?? 'auto') !== 'auto' || tools.some((tool) => tool?.function?.name === THINK_TOOL_NAME)) return body;
-  return { ...body, tools: [...tools, THINK_TOOL] };
-}
-
 export function parseModels(raw = 'gemini-neon') {
   const list = String(raw || 'gemini-neon')
     .split(',')
@@ -704,7 +661,6 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
-  think = false,
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -819,73 +775,11 @@ export function createGemBridgeServer({
           return null;
         }
         try {
-          // One deadline for the whole client message, think rounds included.
-          const deadline = Date.now() + timeoutSec * 1000;
-          let lunaBody = think ? withThinkTool(body) : body;
-          const thinkOffered = lunaBody !== body;
-          let thinkCallsMade = 0;
-          let limitSent = false;
-          for (let round = 0; ; round++) {
-            const remainingMs = deadline - Date.now();
-            if (remainingMs <= 0) throw new Error('time limit reached');
-            const result = await fallbackFn(lunaBody, { timeoutMs: remainingMs });
-            if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
-            executionMode = result.mode;
-            const choice = result.completion.choices[0];
-            result.completion.choices = [choice]; // the client only ever gets one choice, so a hidden call cannot hide in another
-            const message = choice.message ?? {};
-            const thinkCalls = (message.tool_calls ?? []).filter((call) => call?.function?.name === THINK_TOOL_NAME);
-            if (!thinkOffered || !thinkCalls.length) return result.completion;
-            if (limitSent) {
-              // Still asking after the limit: hand the client whatever else Luna said, never the hidden tool.
-              const clientCalls = message.tool_calls.filter((call) => call?.function?.name !== THINK_TOOL_NAME);
-              if (!clientCalls.length && !message.content) throw new Error('Luna kept calling gem_think');
-              choice.message = { ...message, ...(clientCalls.length ? { tool_calls: clientCalls } : { tool_calls: undefined }) };
-              if (!clientCalls.length) choice.finish_reason = 'stop';
-              return result.completion;
-            }
-            // Client tool calls in the same reply are dropped; Luna asks for them again after reading Gem app's answer.
-            const results = [];
-            for (const call of thinkCalls) {
-              let task = '';
-              try { task = String(JSON.parse(call.function.arguments || '{}').task ?? '').trim(); } catch {}
-              let answer = 'Gem app was not asked: the task was empty. Work it out yourself.';
-              let status = 'empty';
-              if (thinkCallsMade >= MAX_THINK_CALLS) {
-                answer = 'Gem app limit reached for this turn. Answer now without gem_think.';
-                status = 'limit';
-                limitSent = true;
-              } else {
-                thinkCallsMade++;
-                if (task) {
-                  try {
-                    let waitTimer;
-                    answer = await Promise.race([
-                      enqueue(() => {
-                        // Counted when the call starts: it may have waited behind other gem-app calls.
-                        const sec = Math.floor((deadline - Date.now() - THINK_RESERVE_MS) / 1000) - 10;
-                        if (sec < 15) throw new Error('no time left for gem-app');
-                        return askGemThink(askFn, task, sec);
-                      }),
-                      // Stop waiting at the reserve line even if the queue is still busy; the queued job then skips itself.
-                      new Promise((_, reject) => { waitTimer = setTimeout(() => reject(new Error('gem-app queue wait too long')), Math.max(0, deadline - Date.now() - THINK_RESERVE_MS)); }),
-                    ]).finally(() => clearTimeout(waitTimer));
-                    status = answer ? 'ok' : 'blank';
-                    answer ||= 'Gem app returned nothing. Work it out yourself.';
-                  } catch {
-                    answer = 'Gem app failed to answer. Work it out yourself.';
-                    status = 'failed';
-                  }
-                }
-              }
-              console.log(JSON.stringify({ event: 'think', round, status, task_chars: task.length, answer_chars: answer.length }));
-              results.push({ role: 'tool', tool_call_id: call.id, name: THINK_TOOL_NAME, content: answer });
-            }
-            lunaBody = {
-              ...lunaBody,
-              messages: [...(lunaBody.messages ?? []), { role: 'assistant', content: message.content || null, tool_calls: thinkCalls }, ...results],
-            };
-          }
+          const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000 });
+          if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
+          executionMode = result.mode;
+          result.completion.choices = [result.completion.choices[0]];
+          return result.completion;
         } catch (err) {
           if (err?.code === 'CONTEXT_OVERFLOW') {
             // OpenCode and Hermes both compact the history on a 413, so a real overflow must not look like a retryable 502.
@@ -1070,10 +964,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const apiKey = process.env.GEM_BRIDGE_API_KEY || '';
   const models = parseModels(process.env.GEM_BRIDGE_MODELS || 'gemini-neon');
   const timeoutSec = Number(process.env.GEM_BRIDGE_TIMEOUT_SEC || 180);
-  const think = process.env.GEM_BRIDGE_THINK === '1'; // off unless a host turns it on (Mac first)
   clearCredentialEnvironment(process.env);
 
-  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec, think });
+  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec });
   server.listen(port, host, () => {
     console.log(
       JSON.stringify({
@@ -1081,7 +974,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         host,
         port,
         models,
-        think,
       }),
     );
   });
