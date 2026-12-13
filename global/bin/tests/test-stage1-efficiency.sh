@@ -254,7 +254,7 @@ sleep 15 &
 lock_holder_pid=$!
 printf '%s\n' "$lock_holder_pid" > "$SB/k7a/locks/gem-app/pid"
 : > "$SB/calls-7a"
-out_7a="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7a" \
+out_7a="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 GEM_APP_MAX=1 KIT_HOME="$SB/k7a" \
   DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7a" \
   "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --fallback "claude" --review-of codex --task S1L7A 2>&1)"; st_7a=$?
 kill "$lock_holder_pid" 2>/dev/null || true; wait "$lock_holder_pid" 2>/dev/null || true
@@ -263,6 +263,25 @@ ck_has "busy gem-app lock logs gem-app busy" "gem-app busy (one call at a time)"
 ck "busy gem-app never invoked; fallback claude ran" "claude" "$(cat "$SB/calls-7a" | tr '\n' ' ' | sed 's/ *$//')"
 ck "live holder lock preserved while busy" 1 "$([ -d "$SB/k7a/locks/gem-app" ] && echo 1 || echo 0)"
 rm -rf "$SB/k7a/locks/gem-app"
+
+# 7a2. Two at once (GEM_APP_MAX=2): with slot 1 held, gem-app runs in slot 2 and frees it; with both held it skips.
+mkdir -p "$SB/k7a2/locks/gem-app"; sleep 15 & h1=$!; printf '%s\n' "$h1" > "$SB/k7a2/locks/gem-app/pid"
+: > "$SB/calls-7a2"
+out_7a2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 GEM_APP_MAX=2 KIT_HOME="$SB/k7a2" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7a2" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --fallback "claude" --review-of codex --task S1L7A2 2>&1)"; st_7a2=$?
+ck "two at once: second gem-app call runs beside a busy one" "0|gem-app" "$st_7a2|$(tr '\n' ' ' < "$SB/calls-7a2" | sed 's/ *$//')"
+ck "two at once: slot 2 freed after the run, slot 1 holder kept" "0 1" "$([ -d "$SB/k7a2/locks/gem-app.2" ] && echo 1 || echo 0) $([ -d "$SB/k7a2/locks/gem-app" ] && echo 1 || echo 0)"
+mkdir -p "$SB/k7a2/locks/gem-app.2"; sleep 15 & h2=$!; printf '%s\n' "$h2" > "$SB/k7a2/locks/gem-app.2/pid"
+: > "$SB/calls-7a2"
+out_7a3="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 GEM_APP_MAX=2 KIT_HOME="$SB/k7a2" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7a2" \
+  "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --fallback "claude" --review-of codex --task S1L7A3 2>&1)"; st_7a3=$?
+kill "$h1" "$h2" 2>/dev/null || true; wait "$h1" "$h2" 2>/dev/null || true
+ck "two at once: both slots busy, a third call falls back to claude" "0|claude" "$st_7a3|$(tr '\n' ' ' < "$SB/calls-7a2" | sed 's/ *$//')"
+ck_has "two at once: the busy message says two" "gem-app busy (two calls at a time)" "$out_7a3"
+ck "a limit above 2 counts as 1" "1" "$(KIT_HOME="$SB/k7a2" GEM_APP_MAX=5 bash -c '. "'"$LIB"'"; GEM_APP_MAX=5; kit_slots_max gem-app')"
+rm -rf "$SB/k7a2"
 
 # 7b. Account warning sets 7-day block, emits stderr alert, and falls back
 cat > "$SB/cstub-warn.sh" <<'EOS'

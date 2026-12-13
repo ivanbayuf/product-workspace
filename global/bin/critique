@@ -447,39 +447,21 @@ run_critic_slot() { # <slot_idx> "<chain>"
     fi
     gem_lock=""
     if [ "$c" = gem-app ]; then
-      gld="$KIT_HOME/locks/gem-app"
-      if ! mkdir "$gld" 2>/dev/null; then
-        gholder="$(cat "$gld/pid" 2>/dev/null)"
-        if [ -n "$gholder" ] && kill -0 "$gholder" 2>/dev/null; then
-          rm -f "$out"
-          why="gem-app busy (one call at a time) [environment/skip-and-fallback]"
-          if [ -n "$next_c" ]; then
-            echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
-            append_log "$log" "$r critique" "$next_c" "critic fallback" "$rel" \
-              "fallback: $c -> $next_c ($why, after $(( $(date +%s) - t0 ))s)" "$why" "continue critique" "in progress"
-            s_i=$((s_i + 1)); continue
-          fi
-          echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
-          append_log "$log" "$r critique" "$c" "critique" "$rel" "critique skipped ($(( $(date +%s) - t0 ))s)" "$why" \
-            "rerun with another critic" "failed"
-          return 1
+      if gem_slot_take $$; then gem_lock="$GEM_SLOT"
+      else
+        rm -f "$out"
+        why="$(gem_busy_why) [environment/skip-and-fallback]"
+        if [ -n "$next_c" ]; then
+          echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
+          append_log "$log" "$r critique" "$next_c" "critic fallback" "$rel" \
+            "fallback: $c -> $next_c ($why, after $(( $(date +%s) - t0 ))s)" "$why" "continue critique" "in progress"
+          s_i=$((s_i + 1)); continue
         fi
-        rm -rf "$gld"; mkdir "$gld" 2>/dev/null || {
-          rm -f "$out"
-          why="gem-app busy (one call at a time) [environment/skip-and-fallback]"
-          if [ -n "$next_c" ]; then
-            echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"
-            append_log "$log" "$r critique" "$next_c" "critic fallback" "$rel" \
-              "fallback: $c -> $next_c ($why, after $(( $(date +%s) - t0 ))s)" "$why" "continue critique" "in progress"
-            s_i=$((s_i + 1)); continue
-          fi
-          echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
-          append_log "$log" "$r critique" "$c" "critique" "$rel" "critique skipped ($(( $(date +%s) - t0 ))s)" "$why" \
-            "rerun with another critic" "failed"
-          return 1
-        }
+        echo "✗ $c failed: $why. Try: critique $rel --only codex  or  --swap <alias>" >>"$s_log_out"
+        append_log "$log" "$r critique" "$c" "critique" "$rel" "critique skipped ($(( $(date +%s) - t0 ))s)" "$why" \
+          "rerun with another critic" "failed"
+        return 1
       fi
-      echo $$ > "$gld/pid"; gem_lock="$gld"
     fi
     [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#"$root/"} (fallback)" >>"$s_log_out"
     watch=""; case "$c" in agy*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
