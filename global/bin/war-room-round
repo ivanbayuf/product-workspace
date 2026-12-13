@@ -198,6 +198,14 @@ def main(argv):
     if not agents.exists():
         agents.write_text("War Room scratch run: use only the files named in your step.\n")
     (run_dir / "context").mkdir(exist_ok=True)
+    # Point latest here before any model runs, so a killed round never leaves it on an older run.
+    latest = run_dir.parent / "latest"
+    try:
+        if latest.is_symlink() or latest.exists():
+            latest.unlink()
+        latest.symlink_to(run_dir)
+    except OSError:
+        pass
     decisions = run_dir / "decisions.md"
     if not decisions.exists():
         decisions.write_text("(no decisions yet)\n")
@@ -297,13 +305,6 @@ def main(argv):
 
     state.update(rounds=n, mode="deep" if flags["--deep"] else "normal", run_dir=str(run_dir))
     state_f.write_text(json.dumps(state, indent=2))
-    latest = run_dir.parent / "latest"
-    try:
-        if latest.is_symlink() or latest.exists():
-            latest.unlink()
-        latest.symlink_to(run_dir)
-    except OSError:
-        pass
     print(reply)
     return 0
 

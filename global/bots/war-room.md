@@ -18,6 +18,7 @@ internal_answer_max_words: 600        # tell debaters; never re-ask or shorten i
 round_reply_words: 400-600
 solution_words: 700-900
 timeout_seconds: 60
+round_shell_timeout_seconds: 1800  # shell tool timeout for each war-room-round call (ms = x1000)
 retry_before_fallback: 1
 fallbacks: gem-app -> gem-app-hydrogen, gem-app-hydrogen -> gem-app, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus, codex-luna -> codex
 ```
@@ -35,6 +36,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - **Quick questions** (a fact, a clarification, "what did you mean"): answer directly from the last reply, no round.
 - **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-*.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
 - **Failures:** the script retries each model once silently. Exit 3 names the failed model and its fallback; Muse failures stop after one call with no fallback. For other models, if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--a`/`--b`/`--c`/`--synth <fallback>`. Never pass `--fallback` to `delegate`.
+- **Shell timeout:** run every `war-room-round` call with the shell tool timeout set to `round_shell_timeout_seconds` (ms = ×1000). A round takes minutes; the default shell limit (often 120s) kills it mid-round and the work is lost. Never report a killed round as a debate result.
 - Remember the active `run_dir` (also `/tmp/war-room/latest`).
 
 ## Be critical (every debater prompt, every round; built into `war-room-round`, keep both in sync)
