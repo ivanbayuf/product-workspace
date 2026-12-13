@@ -1178,6 +1178,45 @@ kit_lock_release() { # <name>: removes the lock only if this process holds it
   [ "$(readlink "$kr_l" 2>/dev/null)" = "${KIT_LOCK_PID:-$$}" ] && rm -f "$kr_l"
   return 0
 }
+# Jobs at once (Ivan, 2026-12-13): GEM_APP_MAX and MUSE_MAX_CONCURRENT in models.env, 1 or 2 (anything else = 1).
+# Slot 1 keeps the old lock name, slot 2 adds ".2", so a holder from before this change is still respected.
+kit_slots_max() { # <gem-app|muse-app>
+  case "$1" in gem-app) km_v="${GEM_APP_MAX:-1}" ;; muse-app) km_v="${MUSE_MAX_CONCURRENT:-1}" ;; *) km_v=1 ;; esac
+  case "$km_v" in 2) echo 2 ;; *) echo 1 ;; esac
+}
+kit_slot_name() { [ "$2" -le 1 ] && echo "$1" || echo "$1.$2"; } # <name> <n>
+kit_slot_take() { # <name>: takes the first free slot (kit_lock_take), sets KIT_SLOT to its lock name; 1 when all are busy
+  KIT_SLOT=""; ks_i=1; ks_max="$(kit_slots_max "$1")"
+  while [ "$ks_i" -le "$ks_max" ]; do
+    ks_n="$(kit_slot_name "$1" "$ks_i")"
+    kit_lock_take "$ks_n" && { KIT_SLOT="$ks_n"; return 0; }
+    ks_i=$((ks_i + 1))
+  done
+  return 1
+}
+kit_slots_busy() { # <name>: 0 when every slot is held by another live process
+  kb_i=1; kb_max="$(kit_slots_max "$1")"
+  while [ "$kb_i" -le "$kb_max" ]; do kit_lock_busy "$(kit_slot_name "$1" "$kb_i")" || return 1; kb_i=$((kb_i + 1)); done
+  return 0
+}
+# gem-app slots are directories with a pid file (PIPE-074 format, shared by delegate and critique).
+# gem_slot_take [pid]: sets GEM_SLOT to the directory taken; 1 when every slot is busy.
+gem_slot_take() {
+  GEM_SLOT=""; gs_pid="${1:-$$}"; mkdir -p "$KIT_HOME/locks" 2>/dev/null || return 1
+  gs_i=1; gs_max="$(kit_slots_max gem-app)"
+  while [ "$gs_i" -le "$gs_max" ]; do
+    gs_d="$KIT_HOME/locks/$(kit_slot_name gem-app "$gs_i")"
+    if ! mkdir "$gs_d" 2>/dev/null; then
+      gs_h="$(cat "$gs_d/pid" 2>/dev/null)"
+      if [ -n "$gs_h" ] && kill -0 "$gs_h" 2>/dev/null; then gs_i=$((gs_i + 1)); continue; fi
+      rm -rf "$gs_d"; mkdir "$gs_d" 2>/dev/null || { gs_i=$((gs_i + 1)); continue; }
+    fi
+    echo "$gs_pid" > "$gs_d/pid"; GEM_SLOT="$gs_d"; return 0
+  done
+  return 1
+}
+gem_busy_why() { [ "$(kit_slots_max gem-app)" = 2 ] && echo "gem-app busy (two calls at a time)" || echo "gem-app busy (one call at a time)"; }
+muse_busy_why() { [ "$(kit_slots_max muse-app)" = 2 ] && echo "muse-app busy (two Muse calls at a time)" || echo "muse-app busy (one Muse call at a time)"; }
 # post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
 # The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
 # pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.

@@ -458,10 +458,20 @@ ck "release by the holder frees it" "free" "$(lk "$K9" 'kit_lock_take muse-app; 
 # Direct delegate muse-app (stub model): uses the same lock as swarm.
 : > "$SB/repo/docs/ux/m.md"
 d9a="$(new_case 9a)"; mkdir -p "$d9a/kit/locks"; hold_start; ln -s "$HOLD" "$d9a/kit/locks/muse-app.lock"
-( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9a" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9b.md --task C9A ); st=$?
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=1; run_d "$d9a" muse-app "summarise" --in docs/ux/m.md --fallback codex --out out/c9b.md --task C9A ); st=$?
 hold_stop
 ck "direct delegate muse-app with the lock busy: no Muse call, fails closed (Muse never falls back)" "1|" "$st|$(calls_of "$d9a")"
 ck_has "busy Muse is named" "muse-app busy (one Muse call at a time)" "$(cat "$d9a/stdout")"
+# Two at once (MUSE_MAX_CONCURRENT=2): slot 1 held -> Muse runs in slot 2 and frees it; both held -> named as busy.
+d9b="$(new_case 9b)"; mkdir -p "$d9b/kit/locks"; hold_start; ln -s "$HOLD" "$d9b/kit/locks/muse-app.lock"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=2; run_d "$d9b" muse-app "summarise" --in docs/ux/m.md --out out/c9b2.md --task C9B ); st=$?
+ck "two at once: Muse runs beside a busy one, slot 2 freed, slot 1 kept" "0|muse-app|no|$HOLD" \
+  "$st|$(calls_of "$d9b")|$([ -L "$d9b/kit/locks/muse-app.2.lock" ] && echo yes || echo no)|$(readlink "$d9b/kit/locks/muse-app.lock")"
+ln -s "$HOLD" "$d9b/kit/locks/muse-app.2.lock"; : > "$d9b/calls"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=2; run_d "$d9b" muse-app "summarise" --in docs/ux/m.md --out out/c9b3.md --task C9B3 ); st=$?
+hold_stop
+ck "two at once: both slots busy, no third Muse call" "1|" "$st|$(calls_of "$d9b")"
+ck_has "two at once: the busy message says two" "muse-app busy (two Muse calls at a time)" "$(cat "$d9b/stdout")"
 d9c="$(new_case 9c)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9c" muse-app "summarise" --in docs/ux/m.md --out out/c9c.md --task C9C ); st=$?
 ck "free lock: muse-app runs and the lock is released afterwards" "0|muse-app|no" "$st|$(calls_of "$d9c")|$([ -L "$d9c/kit/locks/muse-app.lock" ] && echo yes || echo no)"
@@ -539,7 +549,7 @@ hold_start; rm -f "$K10/locks/muse-app.lock"; ln -s 999997 "$K10/locks/muse-app.
 ck "a live caller's guard is left alone (not removed, lock untouched)" "1 $HOLD 999997" \
   "$(lk "$K10" 'kit_lock_take muse-app; echo $? $(readlink "$KIT_HOME/locks/muse-app.lock.clean") $(readlink "$KIT_HOME/locks/muse-app.lock")' KIT_LOCK_PID=6666666)"
 hold_stop; rm -f "$K10/locks/muse-app.lock.clean" "$K10/locks/muse-app.lock"
-tr_rel="$(awk '/kit_lock_release muse-app; muse_lock=0/ { r = NR } /^  trap - TERM INT HUP/ { t = NR } END { print (r && t > r) ? "after" : "before" }' "$DELEGATE")"
+tr_rel="$(awk '/kit_lock_release "\$muse_lock"; muse_lock=""/ { r = NR } /^  trap - TERM INT HUP/ { t = NR } END { print (r && t > r) ? "after" : "before" }' "$DELEGATE")"
 ck "delegate keeps its kill trap until the Muse lock is released" "after" "$tr_rel"
 
 # repo_rel through a symlinked path to the repo (like macOS /tmp -> /private/tmp).

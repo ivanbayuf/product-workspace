@@ -241,3 +241,4 @@ test('refresh retries readiness until ok is true', () => {
     for (const file of ['server.mjs','fallback.mjs']) assert.equal(readFileSync(path.join(dest,file),'utf8'),'export const updated = true;\n');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+

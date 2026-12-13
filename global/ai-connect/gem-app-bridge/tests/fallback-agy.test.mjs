@@ -420,3 +420,31 @@ test('a Codex context overflow returns 413 context_length_exceeded and skips agy
     }
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('luna-x-gem sends one round to Luna: no hidden tool, no gem-app call', async () => {
+  const key = 'test-key-12345678';
+  let asks = 0;
+  const seen = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    timeoutSec: 40,
+    askFn: async () => { asks++; return ''; },
+    fallbackFn: async (body, options) => {
+      seen.push({ tools: (body.tools ?? []).map((t) => t.function.name), timeoutMs: options.timeoutMs });
+      return { mode: 'fallback_codex', completion: { choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }, { message: { role: 'assistant', content: 'extra' } }] } };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const tools = [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: {} } } }];
+    const res = await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', messages: [{ role: 'user', content: 'plan' }], tools }) });
+    const json = await res.json();
+    assert.equal(json.choices.length, 1);
+    assert.equal(json.choices[0].message.content, 'done');
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0].tools, ['bash']);
+    assert.ok(seen[0].timeoutMs <= 40_000);
+    assert.equal(asks, 0);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

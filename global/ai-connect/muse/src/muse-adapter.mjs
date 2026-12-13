@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +18,25 @@ export const PINNED_MUSE_CLIENT_DIST_DIR = path.resolve(__dirname, '../vendor/mu
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const MAX_TIMEOUT_MS = 300_000;
-export const PHASE1_MAX_CONCURRENT = 1; // Multi-process concurrency (up to 5 sessions) deferred to Phase 4
+export const PHASE1_MAX_CONCURRENT = 1; // Default when nothing sets MUSE_MAX_CONCURRENT
+export const MUSE_MAX_CONCURRENT_CAP = 2; // Never more than 2 Muse jobs at once on one account
+
+/**
+ * How many Muse jobs may run at once on this host: MUSE_MAX_CONCURRENT from the environment, else the
+ * MUSE_MAX_CONCURRENT line of the repo's global/config/models.env (so one line there sets both the Mac and the
+ * gateway owner, which reads its own checkout), else 1. Anything other than 1 or 2 counts as 1.
+ */
+export function resolveMaxConcurrent(env = process.env, { modelsEnvPath = path.resolve(__dirname, '../../../config/models.env') } = {}) {
+  let raw = env.MUSE_MAX_CONCURRENT;
+  if (raw === undefined || String(raw).trim() === '') {
+    try {
+      const m = readFileSync(modelsEnvPath, 'utf8').match(/^MUSE_MAX_CONCURRENT="?(?:\$\{MUSE_MAX_CONCURRENT:-)?(\d+)\}?"?\s*(?:#.*)?$/m);
+      raw = m ? m[1] : '';
+    } catch { raw = ''; }
+  }
+  const n = Number.parseInt(String(raw).trim(), 10);
+  return n >= 1 && n <= MUSE_MAX_CONCURRENT_CAP && String(n) === String(raw).trim() ? n : PHASE1_MAX_CONCURRENT;
+}
 export const SIDE_CHAT_INIT_DELAY_MS = 2_500;
 
 const MUSE_SECRET_PATTERNS = [
@@ -365,21 +384,23 @@ export async function resetMuseSession({ file, lockDir = resolveLockDir() }) {
   }
 }
 
-export async function acquireHostLock({ lockDir = resolveLockDir() } = {}) {
-  const keeper = spawn('python3', [path.join(__dirname, 'host-lock.py'), lockDir],
-    { stdio: ['pipe', 'pipe', 'ignore'] });
+export async function acquireHostLock({ lockDir = resolveLockDir(), max = 1, connect = false } = {}) {
+  const args = [path.join(__dirname, 'host-lock.py'), lockDir, String(max)];
+  if (connect) args.push('connect');
+  const keeper = spawn('python3', args, { stdio: ['pipe', 'pipe', 'ignore'] });
   keeper.stdin.on('error', () => {});
   const closed = new Promise((resolve) => keeper.once('close', resolve));
-  await new Promise((resolve, reject) => {
+  const slot = await new Promise((resolve, reject) => {
     keeper.once('error', () => reject(new MuseAdapterError('LOCK_UNAVAILABLE', 'Muse lock helper could not start.', 78)));
     keeper.once('close', (code) => reject(new MuseAdapterError(
       code === 75 ? 'HOST_BUSY' : 'LOCK_UNAVAILABLE',
       code === 75 ? 'Another Muse request owns this host lock.' : 'Muse host lock is unavailable.',
       code === 75 ? 75 : 78,
     )));
-    keeper.stdout.once('data', () => resolve());
+    keeper.stdout.once('data', (chunk) => resolve(Number.parseInt(String(chunk).replace(/^locked\s*/, ''), 10) || 1));
   });
   return {
+    slot,
     async release() {
       keeper.stdin.end();
       await closed;
@@ -407,6 +428,7 @@ export async function runMusePrompt({
   signal: externalSignal,
   initDelayMs = SIDE_CHAT_INIT_DELAY_MS,
   isPidAlive = defaultIsPidAlive,
+  maxConcurrent,
   deps = null,
 }) {
   if (!isMuseEnabled(env)) {
@@ -438,6 +460,7 @@ export async function runMusePrompt({
     throw new MuseAdapterError('INVALID_CONFIG', 'Use the gateway owner state directory.', 78);
   }
   const resolvedLockDir = deps && lockDir ? lockDir : resolveLockDir();
+  const maxJobs = maxConcurrent ?? (deps ? PHASE1_MAX_CONCURRENT : resolveMaxConcurrent(env));
   const startedAt = Date.now();
   const controller = new AbortController();
   let client;
@@ -466,8 +489,11 @@ export async function runMusePrompt({
     try {
       if (externalSignal?.aborted) externalAbort();
       check();
-      lock = await acquireHostLock({ lockDir: resolvedLockDir });
+      lock = await acquireHostLock({ lockDir: resolvedLockDir, max: maxJobs });
       check();
+      // The shared worker thread belongs to slot 1 only: a second job at the same time gets its own side chat,
+      // so two jobs never write into one thread.
+      if (lock.slot !== 1) sessionReuse = null;
       // Shared worker thread (opt-in): read or rotate the stored session only while holding the host lock.
       let stored = null;
       let rotatedForCap = false;
@@ -492,6 +518,11 @@ export async function runMusePrompt({
       check();
       const runtime = deps || (await loadDefaultMuseRuntime());
       check();
+      // With 2 jobs allowed, sign in one job at a time: the client refreshes the sign-in only while connecting,
+      // so the second job then reads the refreshed credentials instead of reusing a revoked one.
+      const connectLock = maxJobs > 1 ? await acquireHostLock({ lockDir: resolvedLockDir, connect: true }) : null;
+      try {
+      check();
       const credentials = await runtime.loadCredentials(resolvedCredDir);
       check();
       client = await runtime.connectClient({
@@ -507,6 +538,10 @@ export async function runMusePrompt({
           return save;
         },
       });
+      await refreshQueue;
+      } finally {
+        await connectLock?.release();
+      }
       check();
 
       let activeSessionId = sessionId;
@@ -598,7 +633,8 @@ export async function runMusePrompt({
         provider: 'muse-app',
         family: 'unverified',
         platform: process.platform,
-        maxConcurrent: PHASE1_MAX_CONCURRENT,
+        maxConcurrent: maxJobs,
+        slot: lock.slot,
         modelIdentity: 'unverified',
         quotaAttribution: 'unverified',
         sessionId: activeSessionId,

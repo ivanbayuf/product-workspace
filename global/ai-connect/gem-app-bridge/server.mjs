@@ -580,14 +580,12 @@ async function runGeminiAppAskInProcess({
     });
     if (timedOut) throw new Error(`gemini-app timed out after ${timeoutSec}s`);
     if (code !== 0) throw new Error(`gemini-app in-process call failed (exit ${code})`);
-    if (stream && typeof onDelta === 'function') {
-      const rest = stripper.flush();
-      if (rest) {
-        onDelta(rest);
-      }
-    }
     return stripGeminiCitations(stdoutParts.join(''));
   } finally {
+    if (stream && typeof onDelta === 'function') {
+      const rest = stripper.flush();
+      if (rest) onDelta(rest);
+    }
     clearTimeout(timer);
     stdout.destroy();
     stderr.destroy();
@@ -604,7 +602,11 @@ export async function runGeminiAppAskOptimized(options = {}) {
     onExecutionMode?.('in_process');
     result = await runGeminiAppAskInProcess(bufferedOptions);
   } catch (err) {
-    if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') throw err;
+    if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') {
+      // A long answer can be complete even when gemini-app fails at the end (GEM-STREAM-001); keep what was written on the error, never stream it.
+      err.partialText = deltas.join('');
+      throw err;
+    }
     const remainingSec = Math.floor((askOptions.timeoutSec ?? 180) - (Date.now() - startedAt) / 1000);
     if (remainingSec < 1) throw err;
     onExecutionMode?.('spawn');
@@ -776,6 +778,7 @@ export function createGemBridgeServer({
           const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000 });
           if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
+          result.completion.choices = [result.completion.choices[0]];
           return result.completion;
         } catch (err) {
           if (err?.code === 'CONTEXT_OVERFLOW') {

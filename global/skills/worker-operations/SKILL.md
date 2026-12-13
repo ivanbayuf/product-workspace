@@ -12,7 +12,7 @@ metadata:
 
 # Worker operations (build loop, CLI quirks, environments)
 
-Operational content moved from the old worker-routing skill (Variant A, general profile). Lines that name a model or a chain were flagged in the routing audit, not moved here. Which model does which step is decided only by multi-model-pipeline.
+Operational content moved from the old worker-routing skill (Variant A, general profile). Lines that name a model or a chain were flagged in the routing audit, not moved here. Which model does which step is decided only by multi-model-pipeline (and `AGENTS.md` "Default Muse planning").
 
 ## Parallel work while a long worker pass is running
 
@@ -21,7 +21,7 @@ Operational content moved from the old worker-routing skill (Variant A, general 
 
 ## GitHub push policy
 
-- **GitHub push policy**: private repo `ivanbayuf/meeting-recorder` (commercial app; history verified key-free). Push ONLY on Ivan's explicit word — his default gate is 'the app is workable', which he can override himself ('just push, I want to fix it myself'); never push on a timer or every commit. The repo lives in the **SERVER mirror** (`/home/ubuntu/.hermes/profiles/general/cache/scratch/meetingrecorder`, branch `master`) — push from the server via `gh` (logged in as ivanbayuf, https protocol, no token file needed): commit → `git push origin master`. The Mac copy has **no** git (rsync excludes .git) — never attempt to push from the Mac; a fresh clone there is the sync method. Re-run the key-free scan (`grep -rn 'gsk_\|ntn_' Sources/`) before every push.
+- **GitHub push policy**: private repo `ivanbayuf/meeting-recorder` (commercial app; history verified key-free). Work goes straight to `master` (the default branch) here, so a push is a merge and waits for Ivan's "merge" — his default gate is 'the app is workable', which he can override himself ('just push, I want to fix it myself'); never push on a timer or every commit. The repo lives in the **SERVER mirror** (`/home/ubuntu/.hermes/profiles/general/cache/scratch/meetingrecorder`, branch `master`) — push from the server via `gh` (logged in as ivanbayuf, https protocol, no token file needed): commit → `git push origin master`. The Mac copy has **no** git (rsync excludes .git) — never attempt to push from the Mac; a fresh clone there is the sync method. Re-run the key-free scan (`grep -rn 'gsk_\|ntn_' Sources/`) before every push.
 
 ## Native macOS builds (Swift apps on Ivan's Mac)
 
@@ -40,19 +40,6 @@ Operational content moved from the old worker-routing skill (Variant A, general 
 
 - **`pipeline-codex` wrapper** (`/usr/local/bin/pipeline-codex <codex exec args...>`): sources `/etc/hermes/.env` (shared managed API keys, e.g. `OPENCODE_API_KEY` for provider fallbacks), then runs codex as the dedicated `codexrun` user (`sudo -u codexrun`, HOME=/home/codexrun) with cwd `/home/pipeline-work`. Pipeline Codex work goes through this wrapper, never as the ubuntu user.
 - **Sandbox quirk**: `codex exec --sandbox read-only` FAILS on this server — the bundled bwrap cannot set up loopback networking. Do not fight it, do not install bubblewrap. Use `--sandbox danger-full-access` with the guard moved into the prompt: `codex exec --sandbox danger-full-access "STRICT REVIEW-ONLY..."` (review-only instruction is the guard). For WRITER passes (file-ownership model) the guard becomes the prompt's file scope — "you may ONLY modify <owned files>; do not touch the rest". Do NOT pass `-m gpt-5.1-codex` — ChatGPT-account Codex rejects it with 'model is not supported'; use the account default.
-
-## Artifact handoff contract (preserved from pipeline-roles)
-
-Artifacts are FILES, not context: downstream pipelines read them via `read_file`, never rely on conversational context from upstream. Absolute paths under `~/`, pattern `~/pipeline_<role>_<name>.<ext>`. Missing artifact = pipeline failure (verify with `ls -la ~/pipeline_*.md` after the run).
-
-| Pipeline | Inputs (upstream) | Outputs (downstream) |
-|----------|-------------------|----------------------|
-| Product | — | `pipeline_product_spec.md`, `pipeline_user_stories.md`, `pipeline_acceptance_criteria.md` → Designer, Developer, QA |
-| Designer | Product's 3 | `pipeline_design_spec.md`, `pipeline_design_tokens.json`, `pipeline_prototype.html` → Developer, QA |
-| Developer | Designer's 3 + Product's 2 | `pipeline_implementation.py`, `pipeline_test_results.json`, `pipeline_implementation_report.md` → QA |
-| QA | Developer's 3 + Product's 2 + Designer's 1 | `pipeline_test_plan.md`, `pipeline_test_report.md`, `pipeline_regression_findings.md` → Developer, Release |
-
-Run/stage/attempt provenance for these handoffs is in `references/pipeline-execution-identity.md`.
 
 ## RTK + Graphify MCP Integration (Token Optimization)
 
