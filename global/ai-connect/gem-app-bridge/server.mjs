@@ -73,6 +73,24 @@ let geminiCliModulePath;
 // Display alias: replaces gemini-hydrogen in model lists; the real id is still accepted when requested.
 const MODEL_ALIASES = { 'luna-x-gem': 'gemini-hydrogen' };
 
+// Luna x gem: Luna gets one hidden tool to hand work to Gem app; Gem's answer (a delegate call or text) goes to the client, never back to Luna.
+const THINK_TOOL_NAME = 'gem_think';
+const THINK_TOOL = {
+  type: 'function',
+  function: {
+    name: THINK_TOOL_NAME,
+    description: 'REQUIRED for any request to make or change something (build, fix, write, draft, research, review, plan): call this instead of doing the work or calling other tools. Gem app plans the job and runs delegate; you do not see its answer. Only quick chat, questions and simple lookups skip it. Gem app cannot see this chat: put all needed context into task.',
+    parameters: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] },
+  },
+};
+
+// One delegate line only: no newline, $ or backtick anywhere (they expand inside quotes), and no ; | & < > outside double quotes.
+export function isSafeDelegateLine(line) {
+  if (!/^delegate [\w-]+ "/.test(line) || /[\n`$]/.test(line)) return false;
+  const outside = line.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return !/[;|&<>"\\]/.test(outside.replace(/""/g, ''));
+}
+
 export function parseModels(raw = 'gemini-neon') {
   const list = String(raw || 'gemini-neon')
     .split(',')
@@ -661,6 +679,7 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
+  think = false,
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -775,11 +794,36 @@ export function createGemBridgeServer({
           return null;
         }
         try {
-          const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000 });
-          if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
-          executionMode = result.mode;
-          result.completion.choices = [result.completion.choices[0]];
-          return result.completion;
+          const askLuna = async (lunaBody) => {
+            const result = await fallbackFn(lunaBody, { timeoutMs: timeoutSec * 1000 });
+            if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
+            executionMode = result.mode;
+            result.completion.choices = [result.completion.choices[0]]; // one choice only, so a hidden call cannot hide in another
+            return result.completion;
+          };
+          // Only an "auto" turn with client tools gets the handoff: Gem needs a client tool to run delegate through.
+          const handoff = think && Array.isArray(body.tools) && body.tools.length > 0 && (body.tool_choice ?? 'auto') === 'auto';
+          const completion = await askLuna(handoff ? { ...body, tools: [...body.tools, THINK_TOOL] } : body);
+          const call = handoff && completion.choices[0].message?.tool_calls?.find((c) => c?.function?.name === THINK_TOOL_NAME);
+          if (!call) return completion;
+          let task = '';
+          try { task = String(JSON.parse(call.function.arguments || '{}').task ?? '').trim(); } catch {}
+          // Gem will not write tool calls, so it writes the delegate line and the bridge wraps it for the client's shell tool.
+          const shell = body.tools.find((tool) => tool?.function?.parameters?.properties?.command?.type === 'string')?.function?.name;
+          let answer = '';
+          try {
+            if (task && shell) answer = stripGeminiCitations(await enqueue(() => askFn({ model: 'gemini-hydrogen', prompt: `Luna handed you this job. Do not do it yourself. Reply with exactly one line, the command that hands it to a worker: delegate <worker> "<instructions>" --out <file> (workers: codex, claude, agy, gem-app, muse-app). Only if you must ask the user something first, reply with that question instead.\n\n[JOB]\n${task}`, timeoutSec, stream: false }))).replace(/^```\w*\s*|\s*```$/g, '').trim();
+          } catch {}
+          const isDelegate = isSafeDelegateLine(answer);
+          const usable = isDelegate || Boolean(answer && !answer.startsWith('delegate') && !isToolExecutionRefusal(answer));
+          console.log(JSON.stringify({ event: 'think', status: isDelegate ? 'delegate' : usable ? 'text' : 'failed' }));
+          // Gem gave nothing usable: Luna answers the client herself.
+          if (!usable) return await askLuna(body);
+          executionMode = 'gem_handoff';
+          completion.choices = [isDelegate
+            ? { index: 0, message: { role: 'assistant', content: null, tool_calls: [{ id: `call_${crypto.randomBytes(12).toString('hex')}`, type: 'function', function: { name: shell, arguments: JSON.stringify({ command: answer }) } }] }, finish_reason: 'tool_calls' }
+            : { index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }];
+          return completion;
         } catch (err) {
           if (err?.code === 'CONTEXT_OVERFLOW') {
             // OpenCode and Hermes both compact the history on a 413, so a real overflow must not look like a retryable 502.
@@ -964,9 +1008,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const apiKey = process.env.GEM_BRIDGE_API_KEY || '';
   const models = parseModels(process.env.GEM_BRIDGE_MODELS || 'gemini-neon');
   const timeoutSec = Number(process.env.GEM_BRIDGE_TIMEOUT_SEC || 180);
+  const think = process.env.GEM_BRIDGE_THINK === '1';
   clearCredentialEnvironment(process.env);
 
-  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec });
+  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec, think });
   server.listen(port, host, () => {
     console.log(
       JSON.stringify({
@@ -974,6 +1019,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         host,
         port,
         models,
+        think,
       }),
     );
   });

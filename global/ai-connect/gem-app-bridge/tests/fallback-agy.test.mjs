@@ -448,3 +448,47 @@ test('luna-x-gem sends one round to Luna: no hidden tool, no gem-app call', asyn
     assert.equal(asks, 0);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('gem_think: Luna hands off, Gem answer goes to the client with no second Luna turn; Gem failure falls back to Luna', async () => {
+  const key = 'test-key-12345678';
+  let lunaCalls = 0;
+  let lunaTools = [];
+  let gemAnswer = '';
+  const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], think: true,
+    askFn: async ({ prompt }) => { assert.match(prompt, /fix the login bug/); return gemAnswer; },
+    fallbackFn: async (body) => {
+      lunaCalls++;
+      lunaTools = body.tools.map((tool) => tool.function.name);
+      const handoff = lunaTools.includes('gem_think');
+      return { mode: 'fallback_codex', completion: { choices: [handoff
+        ? { message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'gem_think', arguments: '{"task":"fix the login bug"}' } }] }, finish_reason: 'tool_calls' }
+        : { message: { role: 'assistant', content: 'luna alone' }, finish_reason: 'stop' }] } };
+    } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const ask = async (stream) => (await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', stream, tools, messages: [{ role: 'user', content: 'fix the login bug' }] }) })).text();
+  try {
+    gemAnswer = 'delegate codex "fix login" --out out.md';
+    for (const stream of [false, true]) {
+      lunaCalls = 0;
+      const text = await ask(stream);
+      assert.match(text, /delegate codex/);
+      assert.doesNotMatch(text, /gem_think/);
+      assert.equal(lunaCalls, 1);
+    }
+    gemAnswer = 'Which login page do you mean?';
+    lunaCalls = 0;
+    assert.match(await ask(false), /Which login page/);
+    assert.equal(lunaCalls, 1);
+    for (const bad of ['', 'delegate codex "x" --out a; rm -rf ~', 'I cannot run shell commands on this turn.']) {
+      gemAnswer = bad;
+      lunaCalls = 0;
+      assert.match(await ask(false), /luna alone/);
+      assert.equal(lunaCalls, 2);
+    }
+    gemAnswer = '';
+    lunaCalls = 0;
+    assert.match(await ask(false), /luna alone/);
+    assert.equal(lunaCalls, 2);
+    assert.ok(!lunaTools.includes('gem_think'));
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
