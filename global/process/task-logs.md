@@ -10,7 +10,7 @@ Purpose: no context is lost. Any model, fallback, or new session can continue a 
 - Logs are committed together with the step's approved work.
 
 ## Who writes entries
-- **Every worker** (Product, UX, UI, Dev): one entry at the start and one at the end of each step.
+- **Every worker** (Product, UX, UI, Dev): one entry when the task starts and one when it ends. Each `delegate` and `critique` call logs itself, so don't add entries for those.
 - **Every critic:** one entry per critique.
 - **Fallback models:** one entry when taking over: from which model, and why (limit hit, looping, drifting).
 - **Independent contributors** (Muse, Claude Code): one entry per pushed branch: what changed and why.

@@ -27,7 +27,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 
 | # | Guardrail | Enforced by |
 |---|---|---|
-| G1 | Ivan approves: "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. Builds, fixes and changes start without "go". Feedback needs "go": when Ivan gives feedback on work, discuss it with him first and change nothing until he says "go". | you + `repo-guard`, `delegate` |
+| G1 | Ivan approves: "push" before any Notion write; "merge" before anything reaches `main` (the docs-only Notion mirror PR is pre-approved: `app-AGENTS.md`); also before deleting data, uninstalling or restarting a gateway. A request that already says "merge", "push" or "deploy" is that approval: don't ask again. Never ask for routine steps: installing a project's packages (`npm ci`, `pod install` and the like), builds, tests, retries. Builds, fixes and changes start without "go". Feedback needs "go": when Ivan gives feedback on work, discuss it with him first and change nothing until he says "go". | you + `repo-guard`, `delegate` |
 | G2 | Raw research (interviews, participant details) goes only to models in the menu (all paid). Never add a free model. `gem-app` may get raw research (Ivan accepted its history and training setting staying on, 2026-12-08). Keep raw research out of web research steps: run desk research and interview synthesis as separate steps. | `delegate` (menu only), you |
 | G3 | ★ (critical) steps run only G3-eligible models: `g3=1`, capability 3 and security `full` in the `models.env` metadata (`MODEL_META`), Opus first. Today that is `agy-opus → claude-opus → agy-neon`, so `agy-neon` is the only fallback below Opus. If none is left, ask. | `delegate --star` (reads the metadata) |
 | G4 | Edit code yourself or delegate it, whichever is simpler; delegate large or multi-file work when workers are healthy. Workers never re-delegate. | Judgment |
@@ -71,7 +71,7 @@ Overrides:
 - Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).
 - A step with raw interviews never uses `--web` (G2).
 
-**Pre-flight** (show it, then start; at most 8 lines):
+**Pre-flight** (show it, then start; at most 8 lines). Skip it for light work (score 1–3): just do the work and report.
 ```
 Task: <one-line restatement>
 Size: <light | normal | heavy | heavy ★> (H<n>×C<n>×B<n>=<score>) — <why> [lower than earlier: <why>]

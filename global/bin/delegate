@@ -307,6 +307,48 @@ else
 fi
 
 root="$(repo_root)"
+# An edit never runs in the product-workspace main checkout on main (AGENTS.md "Checkout and worktrees").
+# Instead of stopping, move it: --in files that all live in one other repo → run the edit there;
+# otherwise make (or reuse) this task's worktree and run there.
+pw_main=""
+if pw_gcd="$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+  pw_main="$(dirname "$pw_gcd")"
+fi
+if [ "$mode" = edit ] && [ -n "$pw_main" ] && [ "$root" = "$pw_main" ] &&
+   [ "$(git -C "$pw_main" branch --show-current 2>/dev/null)" = main ]; then
+  mv_other=""; mv_ok=1
+  while IFS= read -r i; do
+    [ -n "$i" ] || continue
+    case "$i" in /*) ;; *) mv_ok=0; break ;; esac
+    t="$(git -C "$(dirname "$i")" rev-parse --show-toplevel 2>/dev/null)" || { mv_ok=0; break; }
+    { [ "$t" != "$pw_main" ] && { [ -z "$mv_other" ] || [ "$t" = "$mv_other" ]; }; } || { mv_ok=0; break; }
+    mv_other="$t"
+  done <<EOF_MV
+$ins_nl
+EOF_MV
+  if [ "$mv_ok" -eq 1 ] && [ -n "$mv_other" ]; then
+    root="$mv_other"; cd "$root" || die "cannot enter $root"
+    echo "note: the --in files are in $root, so this edit runs there"
+  else
+    [ -n "$id" ] || die "--edit from the product-workspace main checkout needs --task <id>, so delegate can make the task's worktree"
+    wt_slug="$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/--*/-/g;s/^-//;s/-$//')"
+    wt="$(dirname "$pw_main")/.wt-$wt_slug"
+    if [ ! -d "$wt" ]; then
+      if git -C "$pw_main" show-ref --verify --quiet "refs/heads/claude/$wt_slug"; then
+        git -C "$pw_main" worktree add -q "$wt" "claude/$wt_slug" >/dev/null 2>&1
+      else
+        git -C "$pw_main" worktree add -q "$wt" -b "claude/$wt_slug" main >/dev/null 2>&1
+      fi || die "could not make the worktree $wt (branch claude/$wt_slug); make one by hand and run from there"
+      echo "note: made the worktree $wt (branch claude/$wt_slug); this edit runs there"
+    else
+      echo "note: this edit runs in the task's worktree $wt"
+    fi
+    [ "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$pw_gcd" ] &&
+      [ "$(git -C "$wt" branch --show-current 2>/dev/null)" != main ] ||
+      die "$wt exists but is not a product-workspace worktree off main; remove it or run from another worktree"
+    root="$wt"; cd "$root" || die "cannot enter $root"
+  fi
+fi
 case "$out" in /*) outabs="$out" ;; *) outabs="$root/$out" ;; esac
 if [ "$controlled_edit" -eq 1 ]; then
   [ -d "$(dirname "$outabs")" ] && [ ! -e "$outabs" ] && [ ! -L "$outabs" ] ||
@@ -394,10 +436,6 @@ if [ "$mode" = read ] && [ -z "$user_ins" ] && printf '%s' "$instr" | grep -qi '
 fi
 
 # Never edit the product-workspace main checkout on main: work goes in a worktree (AGENTS.md "Checkout and worktrees").
-pw_main=""
-if pw_gcd="$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
-  pw_main="$(dirname "$pw_gcd")"
-fi
 pw_dirty() { git -C "$pw_main" status --porcelain -- . ':!docs/logs' ':!indexes/todos.md' 2>/dev/null; }
 if [ "$mode" = edit ] && [ -n "$pw_main" ] && [ "$(git -C "$pw_main" branch --show-current 2>/dev/null)" = main ]; then
   [ "$root" = "$pw_main" ] && die "--edit in the product-workspace main checkout ($pw_main, branch main) is not allowed. Make a worktree first: git -C $pw_main worktree add ../.wt-<topic> -b claude/<topic> main, and run from there."

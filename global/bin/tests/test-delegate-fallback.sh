@@ -1423,9 +1423,17 @@ printf '# Task log: T66B\n' > "$SB/repo/docs/logs/T66B.md"
 out66b="$( cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$d66/kit" DELEGATE_TEST_RUN="$STUB" STUB_CALLS="$d66/calls" STUB_PLAN="$d66/plan" DELEGATE_TIMEOUT=10 \
   "$PW66/global/bin/delegate" glm-flash "fix y" --out out/c66b.md --task T66B --edit --no-guard 2>&1 )"; st66b=$?
 d66c="$(new_case 66c)"; run_d "$d66c" "$NOW" glm-flash "Review the change for bugs" --out out/c66c.md --task T66C
-begin_case 66 "PIPE-066: no --edit on product-workspace main; cross-repo edits caught; review without --in warns"
-ck "edit in main checkout refused" 1 "$st66a"
-ck_has "refusal names the worktree fix" "Make a worktree first" "$out66a"
+printf 'x\n' > "$SB/repo/docs/logs/in66d.txt"
+out66d="$( cd "$PW66" && env -u ORCA_KIT_HOME KIT_HOME="$d66/kit" DELEGATE_TEST_RUN="$STUB" STUB_CALLS="$d66/calls" STUB_PLAN="$d66/plan" DELEGATE_TIMEOUT=10 \
+  "$PW66/global/bin/delegate" glm-flash "fix z" --out docs/logs/c66d.md --task T66D --in "$SB/repo/docs/logs/in66d.txt" --edit --no-guard 2>&1 )"; st66d=$?
+begin_case 66 "LEAN-ASKS-001: --edit from product-workspace main moves to a worktree or the inputs' repo; cross-repo edits caught; review without --in warns"
+ck "edit from main checkout runs (in a worktree)" 0 "$st66a"
+ck_has "says it made the worktree" "made the worktree" "$out66a"
+ck "worktree is on the task branch" "claude/t66" "$(git -C "$SB/.wt-t66" branch --show-current 2>/dev/null)"
+ck "main checkout stays on main" "main" "$(git -C "$PW66" branch --show-current)"
+ck "edit with --in in another repo runs" 0 "$st66d"
+ck_has "says it runs in the inputs' repo" "the --in files are in" "$out66d"
+ck "summary lands in the inputs' repo" 1 "$([ -f "$SB/repo/docs/logs/c66d.md" ] && echo 1 || echo 0)"
 ck "cross-repo edit of main checkout fails" 1 "$st66b"
 ck_has "cross-repo edit says what happened" "changed files in the product-workspace main checkout" "$out66b"
 ck_has "review without --in warns" "review step with no --in" "$(cat "$d66c/stderr")"

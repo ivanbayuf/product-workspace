@@ -18,7 +18,7 @@
 
 ## How approval is recorded
 
-1. Approval is an explicit user action in chat, or the user merging the PR.
+1. Approval is an explicit user action in chat, or the user merging the PR. A request that already says "merge", "push" or "deploy" counts: don't ask again.
 2. Record it in the app repo's `docs/decisions/log.md`: what was approved, artifact path + commit, date, and a short reference to the user's wording; link it from the task log's approval entry (`task-logs.md`).
 
 ## Revisions
