@@ -67,3 +67,26 @@
 - Did: committed implementation as `4d943c7` and opened PR #158 → `https://github.com/ivanbayuf/product-workspace/pull/158`
 - Next: Ivan reviews PR #158 and says “merge” to land it on main
 - Status: in progress
+
+## 2026-12-14 02:49 · dev (delegated) · gemini app (gemini-neon, bot account) · Read the attached host-fetched GitHub snapshot. Return the repository's stated description and default branch in two bul...
+- Read: GitHub snapshot (--github-*)
+- Did: wrote → /tmp/gh-context-gem-smoke.md (469 bytes, 13s)
+- Found: - Stated description: "CLI-Anything: Making ALL Software Agent-Native" -- CLI-Hu
+- Decided: —
+- Next: dev owner reviews /tmp/gh-context-gem-smoke.md and continues the pipeline
+- Status: done
+- Round: edit gem-app -> /tmp/gh-context-gem-smoke.md
+
+## 2026-12-14 02:51 · dev (delegated) · Muse consumer (model and quota unverified) · Read the attached host-fetched GitHub snapshot. Return the repository title and default branch in two bullets.. Host-fet...
+- Read: GitHub snapshot (--github-*)
+- Did: wrote → /tmp/gh-context-muse-smoke.md (41 bytes, 10s)
+- Found: - Character State Animation Skill
+- Decided: —
+- Next: dev owner reviews /tmp/gh-context-muse-smoke.md and continues the pipeline
+- Status: done
+- Round: edit muse-app -> /tmp/gh-context-muse-smoke.md
+
+## 2026-12-14 02:51 · dev · codex · live fetch and attach smoke checks
+- Did: Gem and Muse each answered from a host-fetched snapshot using their current runners; PR CI passed → PR #158
+- Next: Ivan reviews PR #158 and says “merge” to land it on main
+- Status: in progress
