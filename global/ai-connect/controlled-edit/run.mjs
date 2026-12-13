@@ -37,8 +37,8 @@ async function run() {
   if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('Expected a positive timeout.');
   if (!['gem-app', 'muse-app'].includes(editor)) throw new Error('Select an eligible controlled consumer editor.');
   if (!['claude', 'codex', 'agy-sonnet'].includes(reviewer)) throw new Error('Select an eligible independent native reviewer.');
-  if (editorBackup && (editor !== 'gem-app' || !['agy-neon', 'agy'].includes(editorBackup))) {
-    throw new Error('Only gem-app has a backup editor, and it must be Gemini on Agy.');
+  if (editorBackup && !((editor === 'gem-app' && ['agy-neon', 'agy'].includes(editorBackup)) || (editor === 'muse-app' && editorBackup === 'gem-app'))) {
+    throw new Error('Backup editor must be Gemini on Agy for gem-app, or gem-app for muse-app.');
   }
   if (reviewerBackup && (!['claude', 'codex', 'agy-sonnet'].includes(reviewerBackup) || reviewerBackup === reviewer)) {
     throw new Error('Select an eligible backup reviewer.');

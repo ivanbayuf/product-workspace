@@ -320,7 +320,9 @@ alias_name="$1"
 out_file="$2"
 if [ "$alias_name" = "gem-app" ] && [ "\${STUB_MODE:-}" = "gemfail" ]; then
   exit 1
-elif [ "$alias_name" = "muse-app" ] || [ "$alias_name" = "agy-neon" ]; then
+elif [ "$alias_name" = "muse-app" ] && [ "\${STUB_MODE:-}" = "musefail" ]; then
+  exit 1
+elif [ "$alias_name" = "muse-app" ] || [ "$alias_name" = "agy-neon" ] || { [ "$alias_name" = "gem-app" ] && [ "\${STUB_MODE:-}" = "musefail" ]; }; then
   if [ "\${STUB_MODE:-bugfix}" = "newfile" ]; then
     cat > "$out_file" <<'EOF'
 <<<EDIT_PATCH>>>
@@ -573,6 +575,20 @@ fi
     );
     assert.notEqual(noBackup.code, 0);
     assert.match(noBackup.stderr, /Delegated gem-app worker did not complete/);
+
+    // Writing code: Muse first, Gem app when Muse fails or is busy (Ivan, 2026-12-13)
+    const museFailOut = path.join(outDir, 'muse-backup.json');
+    const museFail = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', museFailOut],
+      { cwd: worktreeDir, env: { ...baseEnv, PATH: `${fakeBin}:${process.env.PATH}`, STUB_MODE: 'musefail' } },
+    );
+    assert.equal(museFail.code, 0, `${museFail.stderr}\n${museFail.stdout}`);
+    assert.match(museFail.stdout, /muse-app did not finish; gem-app .* takes over/);
+    const museFailProposal = JSON.parse(await fs.readFile(museFailOut, 'utf8'));
+    assert.equal(museFailProposal.editor, 'muse-app');
+    assert.equal(museFailProposal.author, 'gem-app');
 
     // --edit-auto refuses a caller-supplied approval, then approves its own proposal (GEM-EDIT-AUTO-001)
     const autoWithApproval = await runCmd(

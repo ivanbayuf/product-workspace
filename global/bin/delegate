@@ -164,6 +164,8 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
   elif [ "$controlled_reviewer" = agy-sonnet ]; then controlled_reviewer_backup=claude
   else controlled_reviewer_backup=""; fi
   controlled_editor_backup=""; [ "$a" = gem-app ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-agy-neon}"
+  # Muse writes first; when it fails or is busy, Gem app takes the proposal (Ivan, 2026-12-13: Muse > Gem app > luna).
+  [ "$a" = muse-app ] && [ "${GEM_APP_OFF:-0}" != 1 ] && controlled_editor_backup="${CONSUMER_EDIT_BACKUP-gem-app}"
   case "$controlled_reviewer" in
     codex|claude) ;;
     agy-sonnet) [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" = claude-sonnet-5-5-medium ] ||
@@ -179,7 +181,9 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
       profile_allows_alias "$controlled_reviewer_backup" || die "Backup reviewer is unavailable"
   fi
   if [ -n "$controlled_editor_backup" ]; then
-    case "$controlled_editor_backup" in agy|agy-neon) ;; *) die "gem-app's backup editor must be agy or agy-neon" ;; esac
+    case "$a:$controlled_editor_backup" in gem-app:agy|gem-app:agy-neon|muse-app:gem-app) ;;
+      *) die "Backup editor must be agy or agy-neon for gem-app, or gem-app for muse-app" ;; esac
+    [ "$(family "$controlled_reviewer")" != "$(family "$controlled_editor_backup")" ] || die "Independent reviewer is unavailable"
     profile_allows_alias "$controlled_editor_backup" || controlled_editor_backup=""
   fi
   controlled_edit=1

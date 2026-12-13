@@ -30,7 +30,9 @@ Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](
    identity is verified; use `delegate muse-app "<prompt>" --advisory-review --in <file> --out <file>`
    for non-blocking advisory code review. Backups stay in the same model family: when `gem-app`
    doesn't finish its proposal, Gemini neon on Agy (`agy-neon`, `CONSUMER_EDIT_BACKUP` overrides,
-   empty turns it off) proposes instead and the proposal records it as `author`; when the reviewer
+   empty turns it off) proposes instead and the proposal records it as `author`. When `muse-app` fails or is
+   busy, `gem-app` proposes instead (Ivan's order for writing code: Muse, then Gem app, then luna, which the
+   caller runs itself when both fail); `CONSUMER_EDIT_BACKUP` overrides and empty turns it off. When the reviewer
    doesn't finish, its backup reviews. A failed review is final and never moves to the backup. A new
    proposal requires a new approval after any rejection or base change.
 
