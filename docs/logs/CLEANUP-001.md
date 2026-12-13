@@ -1,6 +1,6 @@
 # CLEANUP-001 · Workspace cleanup after the 2026-12-13 audit
 
-- Status: in review
+- Status: done (merged on Ivan's "merge it" 2026-12-13, PR 143)
 - Asked by Ivan: "fix this and clean up everyhing"; "war room should use luna"
 
 ## 2026-12-13 20:34 · Dev · claude-code · cleanup
