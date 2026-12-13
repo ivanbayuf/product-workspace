@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# orca-after-pull — the Mac's after-merge steps, run by the post-merge git hook after every pull of main.
+# Does on Orca what hermes-refresh.sh does on Hermes, so nobody has to remember the AGENTS.md checklist:
+#   1) refresh Orca's copies of delegate and its helpers in ~/.orca/bin
+#   2) reinstall the gem-app bridge when server.mjs or fallback.mjs changed (restart + /health, rollback on failure)
+#   3) rebuild Orca's bot files with soulgen.py (--platform orca, then --check)
+#   4) relink skills with skills-link
+# Safe to run any time: each step only changes what differs. Any failure shows one Mac banner and exits 1.
+set -u
+self="$0"; while [ -L "$self" ]; do l="$(readlink "$self")"; case "$l" in /*) self="$l" ;; *) self="$(dirname "$self")/$l" ;; esac; done
+REPO="${REPO:-$(cd -P "$(dirname "$self")/../.." && pwd)}"
+ORCA_HOME="${ORCA_HOME:-$HOME/.orca}"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+NODE_BIN="${NODE_BIN:-node}"
+LAUNCHCTL_BIN="${LAUNCHCTL_BIN:-launchctl}"
+CURL_BIN="${CURL_BIN:-curl}"
+SKILLS_LINK_BIN="${SKILLS_LINK_BIN:-$REPO/global/bin/skills-link}"
+BRIDGE_LABEL="${BRIDGE_LABEL:-com.orca.gem-app-bridge}"
+BRIDGE_HEALTH_URL="${BRIDGE_HEALTH_URL:-http://127.0.0.1:41937/health}"
+HEALTH_TRIES="${HEALTH_TRIES:-5}"
+
+failed=""
+say() { echo "orca-after-pull: $*"; }
+fail() { say "FAILED: $*"; failed="${failed:+$failed, }$1"; }
+
+# 1) Orca's own copies (Gemini app route refuses a delegate that lives inside the workspace, so these are copies).
+if [ -d "$ORCA_HOME/bin" ]; then
+  for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard codex-relogin; do
+    src="$REPO/global/bin/$f"; dst="$ORCA_HOME/bin/$f"
+    [ -f "$src" ] || continue
+    cmp -s "$src" "$dst" && continue
+    if cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"; then say "refreshed $f"
+    else rm -f "$dst.new"; fail "copy $f"; fi
+  done
+fi
+
+# 2) Bridge: only when installed here and the repo version differs.
+bdir="$ORCA_HOME/gem-app-bridge"; bsrc="$REPO/global/ai-connect/gem-app-bridge"
+if [ -d "$bdir" ] && { ! cmp -s "$bsrc/server.mjs" "$bdir/server.mjs" || ! cmp -s "$bsrc/fallback.mjs" "$bdir/fallback.mjs"; }; then
+  healthy() {
+    i=1
+    while [ "$i" -le "$HEALTH_TRIES" ]; do
+      "$CURL_BIN" --fail --silent --max-time 2 "$BRIDGE_HEALTH_URL" 2>/dev/null | grep -q '"ok":true' && return 0
+      [ "$i" -lt "$HEALTH_TRIES" ] && sleep 1; i=$((i + 1))
+    done
+    return 1
+  }
+  restart() { "$LAUNCHCTL_BIN" kickstart -k "gui/$(id -u)/$BRIDGE_LABEL" >/dev/null 2>&1; }
+  if ! "$NODE_BIN" --check "$bsrc/server.mjs" >/dev/null 2>&1 || ! "$NODE_BIN" --check "$bsrc/fallback.mjs" >/dev/null 2>&1; then
+    fail "bridge (syntax check, old version kept)"
+  else
+    stage="$(mktemp -d "$bdir/.update.XXXXXX")"
+    for f in server.mjs fallback.mjs; do [ -e "$bdir/$f" ] && cp -p "$bdir/$f" "$stage/$f.old"; done
+    if cp "$bsrc/server.mjs" "$bsrc/fallback.mjs" "$bdir/" && restart && healthy; then
+      say "bridge reinstalled and healthy"
+    else
+      for f in server.mjs fallback.mjs; do [ -e "$stage/$f.old" ] && mv -f "$stage/$f.old" "$bdir/$f"; done
+      restart
+      fail "bridge (restart or health check, old version put back)"
+    fi
+    rm -rf "$stage"
+  fi
+fi
+
+# 3) Bot files.
+if out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca 2>&1)" && \
+   out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca --check 2>&1)"; then
+  say "bot files ok"
+else
+  printf '%s\n' "$out" | head -5; fail "bot files"
+fi
+
+# 4) Skills. Exit 1 with "skipped" only means a worker keeps its own real folder for a skill: reported, not a failure.
+out="$("$SKILLS_LINK_BIN" 2>&1)"; rc=$?
+printf '%s\n' "$out" | grep -v '^skip ' | head -10
+if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'skipped; source'; }; then say "skills ok"
+else fail "skills"; fi
+
+if [ -n "$failed" ]; then
+  command -v osascript >/dev/null 2>&1 && \
+    osascript -e "display notification \"$failed failed. See ~/Library/Logs/pw-autopull.log\" with title \"Orca after-pull\"" 2>/dev/null
+  exit 1
+fi
+exit 0
