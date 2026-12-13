@@ -57,6 +57,7 @@ case "$mode" in
   pass)    printf '## Issues\nNone.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out" ;;
   quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
+  list:*)  printf '%b\n' "${mode#list:}" > "$out" ;;
   *)       printf 'stub: bad mode %s\n' "$mode" >&2; exit 2 ;;
 esac
 EOS
@@ -667,11 +668,17 @@ say ""
 say "14. Step tiers (product/ux/ui/dev/review) and the automatic gather step"
 # ---------------------------------------------------------------------------
 mkdir -p "$SB/repo/docs/st"; printf 'step context\n' > "$SB/repo/docs/st/ctx.md"
-d14a="$(new_case 14a)"
+d14a="$(new_case 14a)"; plan "$d14a" 'list:docs/st/ctx.md:1-1\nNOTE: one fact\n===END===' codex
 ( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
 ck "ux with no --in gathers files first, then runs" "0" "$st"
-ck "gather runs on Agy, then UX falls to Agy when Muse is not opted in" "agy agy" "$(calls_of "$d14a")"
+ck "gather runs on Codex (luna), then UX falls to Agy when Muse is not opted in" "codex agy" "$(calls_of "$d14a")"
 ck_has "the gather note names the context file" ".scratch/context/" "$(cat "$d14a/stderr" "$d14a/stdout")"
+g14a="$(ls "$SB"/repo/.scratch/context/S14A-ux-*.md 2>/dev/null | grep -v '\.list$' | head -1)"
+ck_has "the context file holds the exact listed lines, numbered" "    1: step context" "$(cat "$g14a" 2>/dev/null)"
+ck_has "the context file carries the picker's notes" "- one fact" "$(cat "$g14a" 2>/dev/null)"
+d14i="$(new_case 14i)"; plan "$d14i" 'list:no parts here\n===END===' codex; plan "$d14i" 'list:../outside:1-3\n===END===' agy
+( export GEM_APP_OFF=1; run_d "$d14i" --tier ux "plan the flow" --out out/c14i.md --task S14I ); st=$?
+ck_has "a list with nothing copyable counts as a failed gather" "runs without a context file" "$(cat "$d14i/stderr" "$d14i/stdout")"
 ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
 d14b="$(new_case 14b)"
 ( export GEM_APP_OFF=0 DELEGATE_NO_GATHER=1; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
@@ -690,7 +697,7 @@ d14e="$(new_case 14e)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
   run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?
 ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "agy" "$(calls_of "$d14e")"
-d14f="$(new_case 14f)"; for a in agy agy-neon claude codex agy-sonnet; do plan "$d14f" 'temp:gather broke' "$a"; done
+d14f="$(new_case 14f)"; for a in codex agy agy-neon claude agy-sonnet; do plan "$d14f" 'temp:gather broke' "$a"; done
 ( export GEM_APP_OFF=1; run_d "$d14f" --tier ux "plan the flow" --out out/c14f.md --task S14F ); st=$?
 ck_has "a failed gather is reported and the step still runs" "runs without a context file" "$(cat "$d14f/stderr" "$d14f/stdout")"
 d14g="$(new_case 14g)"

@@ -15,3 +15,9 @@
 - Did: TIER_UX_READ = gem-app, muse-app, agy. TIER_DEV_READ (planning) = gem-app, agy, agy-neon, codex; TIER_DEV_EDIT unchanged (agy, agy-neon, codex), so code changes and tests stay on Agy. Read-only dev steps with no --in now run the gather step first.
 - Tests: stage2 207/207 (new: dev read starts with gem-app, dev edit runs on Agy), stage1 85/85, war-room ok, fallback 500/1 (case 33, sandbox git URL rewrite, unrelated). Stub check: complete streamed answer kept, cut-off answer fails.
 - Open: one real Dev step on Ivan's Mac to grade Gem app's Dev plan.
+
+## 2026-12-13 GATHER-FAST-001: list-then-copy gathering
+- Why: in Ivan's test, Agy writing the whole context file ran out of its ~2 minutes, saved nothing, and the step fell back to Agy alone after ~4 minutes of gathering (Agy alone: UX 107s, Dev 120s, both graded 5).
+- Change: the gather worker only lists `path:START-END` parts (max 20, ~800 lines, up to 10 NOTE lines); new `global/bin/gather-copy` copies the exact numbered lines (refuses paths outside the repo, .git, secret-like files and binaries; redacts inline secrets; 80 KB cap). Gather tier is now `codex agy`, with Codex on `gpt-6-luna` (M_GATHER_CODEX) so Agy quota is used only when luna fails. 180s limit. orca-after-pull copies gather-copy to ~/.orca/bin.
+- Tests: stage 2 210/0 (new: exact lines copied, notes kept, uncopyable list = failed gather); orca-after-pull pass.
+- Open: one test on Ivan's Mac against the Agy-alone answers before any merge.

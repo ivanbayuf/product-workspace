@@ -116,33 +116,42 @@ if [ -n "$tier" ]; then
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
-# Step tiers (LEAN-ASKS-001, BENCH-001): gem-app and muse-app have no file access, so a read-only product, ux, ui,
-# dev (planning) or review step with no --in first runs the gather tier once, which writes the files and facts the step needs into one
-# context file; that file becomes the step's --in. Web, Notion and Figma steps skip it (the worker fetches itself).
-# DELEGATE_NO_GATHER=1 turns it off. If gathering fails, the step runs without it (gem-app and Muse are then left out).
+# Step tiers (LEAN-ASKS-001, BENCH-001, GATHER-FAST-001): gem-app and muse-app have no file access, so a read-only
+# product, ux, ui, dev (planning) or review step with no --in first runs the gather tier once. The gather worker only
+# LISTS the parts the step needs (path:START-END lines, plus NOTE: lines); gather-copy then copies those exact lines
+# into one context file, which becomes the step's --in. Codex runs gather on the luna model (Ivan's large Codex
+# Plus luna pool; M_GATHER_CODEX overrides), so Agy quota is spent only when luna fails. Web, Notion and Figma steps
+# skip it. DELEGATE_NO_GATHER=1 turns it off. If gathering fails, the step runs without it (gem-app and Muse are then
+# left out, so Agy does the step on its own).
 case "$tier" in product|ux|ui|dev|review)
   if [ "$mode" = read ] && [ -z "$ins" ] && [ "$web$notion$figma" = 000 ] && [ "${DELEGATE_NO_GATHER:-0}" != 1 ]; then
     g_root="$(repo_root)"; g_dir="$g_root/.scratch/context"; mkdir -p "$g_dir" 2>/dev/null
-    g_out="$g_dir/${id:-step}-$tier-$(date +%Y%m%d-%H%M%S)-$$.md"
-    g_tmo=$(( tmo / 3 )); [ "$g_tmo" -lt 240 ] && g_tmo=240
-    g_instr="Gather what the next worker needs for the $tier step below, because that worker cannot open files or search. Write one plain-text context file: the request, the relevant parts of the files (quoted exactly, each under its file path), facts and decisions already made, and what is still unknown. Keep it under 80 KB. Do not do the step itself.
+    g_out="$g_dir/${id:-step}-$tier-$(date +%Y%m%d-%H%M%S)-$$.md"; g_list="$g_out.list"; g_req="$g_out.request"
+    g_tmo="${DELEGATE_GATHER_TIMEOUT:-180}"; [ "$g_tmo" -gt "$tmo" ] && g_tmo="$tmo"
+    printf '%s\n' "$instr" > "$g_req"
+    g_instr="List the parts of this repo that the next worker needs for the $tier step below. That worker cannot open files or search: it will see only the exact lines you list, copied by a script. Search and read as needed, then output one line per part, most important first, in exactly this form:
+path/from/repo/root:START-END
+with 1-based line numbers. At most 20 parts and about 800 lines in total. Include what the step must change, quote or reason about, plus the tests, specs or docs that bound it, and enough surrounding code for it to make sense. You may add up to 10 lines that start with NOTE: for facts found outside those lines (a decision, a command result, something still unknown). Do not quote the lines yourself and do not do the step.
 
 The $tier step's request:
 $instr"
-    set -- --tier gather "$g_instr" --out "$g_out" --timeout "$g_tmo" --no-summary
+    set -- --tier gather "$g_instr" --out "$g_list" --timeout "$g_tmo" --no-summary
     [ -n "$id" ] && set -- "$@" --task "$id"
     [ -n "$r" ] && set -- "$@" --role "$r"
     [ -n "$proj" ] && set -- "$@" --project "$proj"
     [ -n "$profile_opt" ] && set -- "$@" --profile "$profile_opt"
     [ "$no_guard" -eq 1 ] && set -- "$@" --no-guard
-    echo "▶ gather: collecting context for the $tier step"
+    echo "▶ gather: picking the files for the $tier step"
     g_start=$(date +%s)
-    if DELEGATE_NO_GATHER=1 "$0" "$@" && [ -s "$g_out" ]; then
+    if DELEGATE_NO_GATHER=1 M_CODEX="${M_GATHER_CODEX:-gpt-6-luna}" M_CODEX_EFFORT="${M_GATHER_CODEX_EFFORT:-medium}" \
+         "$0" "$@" && [ -s "$g_list" ] &&
+       python3 "$(dirname "$0")/gather-copy" "$g_root" "$g_list" "$g_out" "$tier" "$g_req"; then
       ins=" $g_out"; ins_nl="$g_out"
-      echo "✓ gather: $(repo_rel "$g_out" 2>/dev/null || echo "$g_out")"
+      echo "✓ gather: $(repo_rel "$g_out" 2>/dev/null || echo "$g_out") in $(( $(date +%s) - g_start ))s"
     else
       echo "note: gather failed; the $tier step runs without a context file" >&2
     fi
+    rm -f "$g_req"
     g_used=$(( $(date +%s) - g_start )); tmo=$(( tmo - g_used )); [ "$tmo" -lt 120 ] && tmo=120
     set --
   fi ;;
