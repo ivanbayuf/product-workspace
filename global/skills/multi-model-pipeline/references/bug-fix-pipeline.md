@@ -34,7 +34,7 @@ Worker reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes outpu
 
 ## Stage 5: Review (normal and heavy fixes; light fixes unless exempt)
 
-Light-fix exemption (Ivan, 2026-12-12): a light fix (score 1–3) skips this stage when the Stage 4 test run passed and its output is pasted in the log, and the diff touches no login, sign-in or session code, no user data (storage, deletion, export, migrations) and no payment code. Log `review: skipped (light fix, tests passed)`. No test run, a failing run, or doubt about what the diff touches: review it.
+Light-fix exemption (Ivan, 2026-12-12): a light fix (Hard 1 and Big 1: a small, simple fix) skips this stage when the Stage 4 test run passed and its output is pasted in the log, and the diff touches no login, sign-in or session code, no user data (storage, deletion, export, migrations) and no payment code. Log `review: skipped (light fix, tests passed)`. No test run, a failing run, or doubt about what the diff touches: review it.
 
 Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, picked by the profile-aware `--tier` for the fix's size with `--review-of <author>`. A `gem-app` Dev code review is allowed only when the diff and required context are attached with `--in`, and its family differs from the author. UI: user Design QA is the real review. ★: review, then user approval.
 
