@@ -431,8 +431,16 @@ test('Luna gets a hidden gem_think tool that the bridge answers with gem-app', a
   const server = createGemBridgeServer({
     apiKey: key,
     models: ['gemini-hydrogen'],
-    askFn: async (opts) => { asks.push(opts); if (opts.prompt === 'boom') throw new Error('down'); return 'plan [span_1](start_span)A then B'; },
-    fallbackFn: async (body) => { seen.push(body); return script.shift()(body); },
+    think: true,
+    askFn: async (opts) => {
+      asks.push(opts);
+      const task = opts.prompt.split('\n\nWhen your answer is complete')[0];
+      if (task === 'boom') { opts.onDelta('half an ans'); throw new Error('down'); }
+      if (task === 'long') { opts.onDelta('long answer\nGEMINI_ANSWER_END\n'); throw new Error('NATIVE_TURN_TIMEOUT'); }
+      opts.onDelta('plan [span_1](start_span)A then B\nGEMINI_ANSWER_END');
+      return '';
+    },
+    fallbackFn: async (body, options) => { seen.push({ ...body, timeoutMs: options.timeoutMs }); return script.shift()(body); },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions';
@@ -448,7 +456,8 @@ test('Luna gets a hidden gem_think tool that the bridge answers with gem-app', a
       assert.equal(res.status, 200);
       assert.match(text, /final/);
       assert.doesNotMatch(text, /gem_think/);
-      assert.deepEqual(asks.map((a) => [a.model, a.prompt]), [['gemini-neon', 'plan this']]);
+      assert.deepEqual(asks.map((a) => [a.model, a.stream, a.prompt.startsWith('plan this\n\n'), /GEMINI_ANSWER_END/.test(a.prompt)]), [['gemini-neon', true, true, true]]);
+      assert.ok(seen[1].timeoutMs <= seen[0].timeoutMs && seen[0].timeoutMs <= 180000);
       assert.deepEqual(seen[0].tools.map((t) => t.function.name), ['bash', 'gem_think']);
       const tail = seen[1].messages.slice(-2);
       assert.equal(tail[0].tool_calls[0].id, 'c1');
@@ -473,6 +482,11 @@ test('Luna gets a hidden gem_think tool that the bridge answers with gem-app', a
     assert.equal(failed.choices[0].message.content, 'did it myself');
     assert.match(seen[1].messages.at(-1).content, /failed/);
     assert.equal(seen[1].messages.at(-2).tool_calls.length, 1);
+    // gemini-app failed after a complete answer (ends with the marker): the answer is kept, marker removed.
+    seen.length = 0;
+    script = [() => reply({ tool_calls: [think('long')] }), () => reply({ content: 'ok' })];
+    await (await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).json();
+    assert.equal(seen[1].messages.at(-1).content, 'long answer');
     // Luna that never stops thinking: 2 real gem-app calls, a "limit" reply, then gem_think is stripped.
     asks.length = 0; seen.length = 0;
     script = [1, 2, 3].map((n) => () => reply({ tool_calls: [think('again ' + n)] }));
@@ -497,4 +511,37 @@ test('Luna gets a hidden gem_think tool that the bridge answers with gem-app', a
     script = [1, 2, 3, 4].map((n) => () => reply({ tool_calls: [think('again ' + n)] }));
     assert.equal((await post({ messages: [{ role: 'user', content: 'x' }], tools: clientTools })).status, 502);
   } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('gem_think is off unless turned on, and respects one deadline for the whole message', async () => {
+  const key = 'test-key-12345678';
+  let asks = 0;
+  const seen = [];
+  const make = (opts) => createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => { asks++; return ''; },
+    fallbackFn: async (body, options) => {
+      seen.push({ tools: (body.tools ?? []).map((t) => t.function.name), timeoutMs: options.timeoutMs });
+      const thinking = seen.length === 1 && body.tools?.some((t) => t.function.name === 'gem_think');
+      return { mode: 'fallback_codex', completion: { choices: [{ message: thinking ? { role: 'assistant', content: null, tool_calls: [{ id: 't', type: 'function', function: { name: 'gem_think', arguments: '{"task":"plan"}' } }] } : { role: 'assistant', content: 'done' }, finish_reason: 'stop' }] } };
+    },
+    ...opts,
+  });
+  for (const [opts, expectTools, expectAsks, expectRounds] of [
+    [{}, [], 0, 1], // default: off
+    [{ think: true, timeoutSec: 40 }, ['gem_think'], 0, 2], // 40 s minus the 30 s reserve is too little: gem-app is not asked
+  ]) {
+    seen.length = 0; asks = 0;
+    const server = make(opts);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const res = await fetch('http:' + '//127.0.0.1:' + server.address().port + '/v1/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'luna-x-gem', messages: [{ role: 'user', content: 'plan' }] }) });
+      assert.equal((await res.json()).choices[0].message.content, 'done');
+      assert.deepEqual(seen[0].tools, expectTools);
+      assert.equal(asks, expectAsks);
+      assert.equal(seen.length, expectRounds);
+      assert.ok(seen.every((r) => r.timeoutMs <= (opts.timeoutSec ?? 180) * 1000));
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+  }
 });

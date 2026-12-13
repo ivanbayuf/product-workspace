@@ -77,6 +77,8 @@ const MODEL_ALIASES = { 'luna-x-gem': 'gemini-hydrogen' };
 const THINK_TOOL_NAME = 'gem_think';
 const THINK_MODEL = 'gemini-neon';
 const MAX_THINK_CALLS = 2; // real gem-app calls per client turn
+const THINK_END = 'GEMINI_ANSWER_END';
+const THINK_RESERVE_MS = 30_000; // left for Luna's last round after a gem-app call
 const THINK_TOOL = {
   type: 'function',
   function: {
@@ -89,6 +91,23 @@ const THINK_TOOL = {
     },
   },
 };
+
+// Streams so a long answer survives gemini-app missing Gemini's done signal; a failed call counts only if the answer ends with THINK_END.
+export async function askGemThink(askFn, task, timeoutSec) {
+  const parts = [];
+  let failed = false;
+  try {
+    await askFn({ model: THINK_MODEL, prompt: `${task}\n\nWhen your answer is complete, end it with one last line that says only ${THINK_END}.`, timeoutSec, stream: true, onDelta: (delta) => parts.push(delta) });
+  } catch (err) {
+    failed = true;
+    if (err?.partialText) parts.push(err.partialText); // in-process path; the spawn path already streamed into parts
+  }
+  const isEnd = (line) => /^[\s*`]*GEMINI_ANSWER_END[\s*`.]*$/.test(line);
+  const lines = stripGeminiCitations(parts.join('')).split('\n');
+  const complete = lines.filter((line) => line.trim()).slice(-3).some(isEnd);
+  if (failed && !complete) throw new Error('gem-app answer incomplete');
+  return lines.filter((line) => !isEnd(line)).join('\n').trim();
+}
 
 // Only an "auto" turn gets the tool: "none", "required" or a named tool keep the client's own rule.
 export function withThinkTool(body) {
@@ -604,14 +623,12 @@ async function runGeminiAppAskInProcess({
     });
     if (timedOut) throw new Error(`gemini-app timed out after ${timeoutSec}s`);
     if (code !== 0) throw new Error(`gemini-app in-process call failed (exit ${code})`);
-    if (stream && typeof onDelta === 'function') {
-      const rest = stripper.flush();
-      if (rest) {
-        onDelta(rest);
-      }
-    }
     return stripGeminiCitations(stdoutParts.join(''));
   } finally {
+    if (stream && typeof onDelta === 'function') {
+      const rest = stripper.flush();
+      if (rest) onDelta(rest);
+    }
     clearTimeout(timer);
     stdout.destroy();
     stderr.destroy();
@@ -628,7 +645,11 @@ export async function runGeminiAppAskOptimized(options = {}) {
     onExecutionMode?.('in_process');
     result = await runGeminiAppAskInProcess(bufferedOptions);
   } catch (err) {
-    if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') throw err;
+    if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') {
+      // A long answer can be complete even when gemini-app fails at the end (GEM-STREAM-001); keep what was written on the error, never stream it.
+      err.partialText = deltas.join('');
+      throw err;
+    }
     const remainingSec = Math.floor((askOptions.timeoutSec ?? 180) - (Date.now() - startedAt) / 1000);
     if (remainingSec < 1) throw err;
     onExecutionMode?.('spawn');
@@ -683,6 +704,7 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
+  think = false,
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -797,12 +819,16 @@ export function createGemBridgeServer({
           return null;
         }
         try {
-          let lunaBody = withThinkTool(body);
+          // One deadline for the whole client message, think rounds included.
+          const deadline = Date.now() + timeoutSec * 1000;
+          let lunaBody = think ? withThinkTool(body) : body;
           const thinkOffered = lunaBody !== body;
           let thinkCallsMade = 0;
           let limitSent = false;
           for (let round = 0; ; round++) {
-            const result = await fallbackFn(lunaBody, { timeoutMs: timeoutSec * 1000 });
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) throw new Error('time limit reached');
+            const result = await fallbackFn(lunaBody, { timeoutMs: remainingMs });
             if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
             executionMode = result.mode;
             const choice = result.completion.choices[0];
@@ -833,7 +859,17 @@ export function createGemBridgeServer({
                 thinkCallsMade++;
                 if (task) {
                   try {
-                    answer = stripGeminiCitations(await enqueue(() => askFn({ model: THINK_MODEL, prompt: task, timeoutSec, stream: false }))).trim();
+                    let waitTimer;
+                    answer = await Promise.race([
+                      enqueue(() => {
+                        // Counted when the call starts: it may have waited behind other gem-app calls.
+                        const sec = Math.floor((deadline - Date.now() - THINK_RESERVE_MS) / 1000) - 10;
+                        if (sec < 15) throw new Error('no time left for gem-app');
+                        return askGemThink(askFn, task, sec);
+                      }),
+                      // Stop waiting at the reserve line even if the queue is still busy; the queued job then skips itself.
+                      new Promise((_, reject) => { waitTimer = setTimeout(() => reject(new Error('gem-app queue wait too long')), Math.max(0, deadline - Date.now() - THINK_RESERVE_MS)); }),
+                    ]).finally(() => clearTimeout(waitTimer));
                     status = answer ? 'ok' : 'blank';
                     answer ||= 'Gem app returned nothing. Work it out yourself.';
                   } catch {
@@ -1034,9 +1070,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const apiKey = process.env.GEM_BRIDGE_API_KEY || '';
   const models = parseModels(process.env.GEM_BRIDGE_MODELS || 'gemini-neon');
   const timeoutSec = Number(process.env.GEM_BRIDGE_TIMEOUT_SEC || 180);
+  const think = process.env.GEM_BRIDGE_THINK === '1'; // off unless a host turns it on (Mac first)
   clearCredentialEnvironment(process.env);
 
-  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec });
+  const server = createGemBridgeServer({ host, apiKey, models, timeoutSec, think });
   server.listen(port, host, () => {
     console.log(
       JSON.stringify({
@@ -1044,6 +1081,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         host,
         port,
         models,
+        think,
       }),
     );
   });
