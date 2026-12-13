@@ -521,29 +521,7 @@ fi
     assert.equal(newProposal.diff[0].created, true);
     await assert.rejects(fs.lstat(path.join(worktreeDir, 'src/sub')), { code: 'ENOENT' });
 
-    // --edit-auto refuses a caller-supplied approval, then approves its own proposal (GEM-EDIT-AUTO-001)
-    const autoWithApproval = await runCmd(
-      delegateBin,
-      ['muse-app', 'Fix add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
-        '--edit-patch', bugfixProposalPath, '--edit-approve', bugfixSha, '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'auto-bad.txt')],
-      { cwd: worktreeDir, env: baseEnv },
-    );
-    assert.notEqual(autoWithApproval.code, 0);
-    assert.match(autoWithApproval.stderr, /--edit-auto makes and applies its own proposal/);
-
-    const autoOut = path.join(outDir, 'auto-applied.txt');
-    // A proposal left by an earlier stopped try must not block the rerun.
-    await fs.writeFile(`${autoOut}.proposal.json`, 'stale');
-    const autoRes = await runCmd(
-      delegateBin,
-      ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs',
-        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', autoOut],
-      { cwd: worktreeDir, env: { ...baseEnv, STUB_MODE: 'bugfix' } },
-    );
-    const autoRaw = await fs.readFile(`${autoOut}.proposal.json`, 'utf8');
-    const autoSha = createHash('sha256').update(autoRaw).digest('hex');
-    assert.match(autoRes.stdout, new RegExp(`Auto-approving ${autoSha}`), `${autoRes.stderr}\n${autoRes.stdout}`);
-
+    // Runs before the --edit-auto apply below, which leaves the worktree changed when the sandbox is available.
     // Same-family backups (Ivan, 2026-12-13): gem-app -> Gemini neon on Agy, agy-sonnet -> Claude Sonnet
     const fakeBin = path.join(baseDir, 'fake-bin');
     await fs.mkdir(fakeBin);
@@ -570,6 +548,29 @@ fi
     );
     assert.notEqual(noBackup.code, 0);
     assert.match(noBackup.stderr, /Delegated gem-app worker did not complete/);
+
+    // --edit-auto refuses a caller-supplied approval, then approves its own proposal (GEM-EDIT-AUTO-001)
+    const autoWithApproval = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs', '--edit-test', 'tests/math.test.mjs',
+        '--edit-patch', bugfixProposalPath, '--edit-approve', bugfixSha, '--task', 'PHASE3-TEST', '--out', path.join(outDir, 'auto-bad.txt')],
+      { cwd: worktreeDir, env: baseEnv },
+    );
+    assert.notEqual(autoWithApproval.code, 0);
+    assert.match(autoWithApproval.stderr, /--edit-auto makes and applies its own proposal/);
+
+    const autoOut = path.join(outDir, 'auto-applied.txt');
+    // A proposal left by an earlier stopped try must not block the rerun.
+    await fs.writeFile(`${autoOut}.proposal.json`, 'stale');
+    const autoRes = await runCmd(
+      delegateBin,
+      ['muse-app', 'Fix off-by-one bug in add()', '--edit', '--edit-auto', '--edit-files', 'src/math.mjs',
+        '--edit-test', 'tests/math.test.mjs', '--task', 'PHASE3-TEST', '--out', autoOut],
+      { cwd: worktreeDir, env: { ...baseEnv, STUB_MODE: 'bugfix' } },
+    );
+    const autoRaw = await fs.readFile(`${autoOut}.proposal.json`, 'utf8');
+    const autoSha = createHash('sha256').update(autoRaw).digest('hex');
+    assert.match(autoRes.stdout, new RegExp(`Auto-approving ${autoSha}`), `${autoRes.stderr}\n${autoRes.stdout}`);
   } finally {
     await fs.rm(baseDir, { recursive: true, force: true });
   }
