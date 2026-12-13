@@ -7,3 +7,8 @@
 - Tests: same stub on Hermes 50 of 50 pass with the fix; test-codex-relogin.sh passes 3 of 3 on Mac.
 - Next: Ivan says merge.
 - Status: review
+
+## 2026-12-13 · dev · claude opus · Merged
+- Did: merged PR #131 → main 6c50348 (CI all green). No deploy step: codex-relogin runs from the repo checkout, so Hermes uses it after its next pull.
+- Next: —
+- Status: done
