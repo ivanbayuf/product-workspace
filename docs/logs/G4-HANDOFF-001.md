@@ -67,3 +67,8 @@
 - Did: clarified G5's other-model call boundary and G4's first-candidate runtime requirement; direct notation now names runtime; independent review and `git diff --check` passed → `global/skills/multi-model-pipeline/SKILL.md`
 - Next: update draft PR #157 for Ivan's review
 - Status: in progress
+
+## 2026-12-14 02:21 · dev · codex · close G4 handoff clarification
+- Did: completed the requested rule update; independent review passed and CI passed on the implementation commit → PR #157
+- Next: merge PR #157 after checks pass for the closing log entry
+- Status: done
