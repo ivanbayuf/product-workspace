@@ -39,7 +39,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { die "usage: delegate (--tier cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { die "usage: delegate (--tier product|ux|ui|dev|review|gather|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--allow-existing] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -54,7 +54,7 @@ exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bin
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
 tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
-  case "$tier" in cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
+  case "$tier" in product|ux|ui|dev|review|gather|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, gather, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
 else a="${1:-}"; shift || usage; is_alias "$a" || usage; fi
 if [ -z "$tier" ]; then
   profile_allows_alias "$a" || die "$a is unavailable in the subscriptions profile; set MODEL_PROFILE=legacy in models.env to use the OpenCode pipeline"
@@ -116,6 +116,37 @@ if [ -n "$tier" ]; then
   chain="$(resolve_chain "$tier" "$mode")"; [ -n "$chain" ] || die "$tv is not set in models.env"
   set -- $chain; a="$1"; shift; fbl="$*"
 fi
+# Step tiers (LEAN-ASKS-001, BENCH-001): gem-app and muse-app have no file access, so a read-only product, ux, ui or
+# review step with no --in first runs the gather tier once, which writes the files and facts the step needs into one
+# context file; that file becomes the step's --in. Web, Notion and Figma steps skip it (the worker fetches itself).
+# DELEGATE_NO_GATHER=1 turns it off. If gathering fails, the step runs without it (gem-app and Muse are then left out).
+case "$tier" in product|ux|ui|review)
+  if [ "$mode" = read ] && [ -z "$ins" ] && [ "$web$notion$figma" = 000 ] && [ "${DELEGATE_NO_GATHER:-0}" != 1 ]; then
+    g_root="$(repo_root)"; g_dir="$g_root/.scratch/context"; mkdir -p "$g_dir" 2>/dev/null
+    g_out="$g_dir/${id:-step}-$tier-$(date +%Y%m%d-%H%M%S)-$$.md"
+    g_tmo=$(( tmo / 3 )); [ "$g_tmo" -lt 240 ] && g_tmo=240
+    g_instr="Gather what the next worker needs for the $tier step below, because that worker cannot open files or search. Write one plain-text context file: the request, the relevant parts of the files (quoted exactly, each under its file path), facts and decisions already made, and what is still unknown. Keep it under 80 KB. Do not do the step itself.
+
+The $tier step's request:
+$instr"
+    set -- --tier gather "$g_instr" --out "$g_out" --timeout "$g_tmo" --no-summary
+    [ -n "$id" ] && set -- "$@" --task "$id"
+    [ -n "$r" ] && set -- "$@" --role "$r"
+    [ -n "$proj" ] && set -- "$@" --project "$proj"
+    [ -n "$profile_opt" ] && set -- "$@" --profile "$profile_opt"
+    [ "$no_guard" -eq 1 ] && set -- "$@" --no-guard
+    echo "▶ gather: collecting context for the $tier step"
+    g_start=$(date +%s)
+    if DELEGATE_NO_GATHER=1 "$0" "$@" && [ -s "$g_out" ]; then
+      ins=" $g_out"; ins_nl="$g_out"
+      echo "✓ gather: $(repo_rel "$g_out" 2>/dev/null || echo "$g_out")"
+    else
+      echo "note: gather failed; the $tier step runs without a context file" >&2
+    fi
+    g_used=$(( $(date +%s) - g_start )); tmo=$(( tmo - g_used )); [ "$tmo" -lt 120 ] && tmo=120
+    set --
+  fi ;;
+esac
 if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
   # them off. Muse still needs CONSUMER_EDIT_ENABLED=1. Every proposal still needs Ivan's approval before it applies.
@@ -159,6 +190,25 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ]; then
   controlled_edit=1
 fi
 muse_personal_optin  # personal projects opt Muse in automatically (orca-kit-lib.sh)
+# On a step tier Muse is one choice in the chain, not the caller's pick: when this step can't use it (not opted in,
+# a G6 review, sensitive data, ★, web, MCP tools, no input files), leave it out with a note instead of failing.
+if [ -n "$tier" ]; then
+  case " $a $fbl " in *" muse-app "*)
+    mt_why=""
+    [ -z "$review_of" ] || mt_why="formal review (Muse's model family is unverified)"
+    [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || mt_why="MUSE_SENSITIVE_DATA=1"
+    { [ "$mode" = read ] && [ "$star$notion$figma$web" = 0000 ]; } || mt_why="${mt_why:-edit, ★, web or MCP step}"
+    [ -n "$ins" ] || mt_why="${mt_why:-no --in files}"
+    { [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ]; } ||
+      mt_why="${mt_why:-this repo is not on the Muse personal list}"
+    if [ -n "$mt_why" ]; then
+      mt_keep=""; for mt_m in $a $fbl; do [ "$mt_m" = muse-app ] || mt_keep="$mt_keep $mt_m"; done
+      set -- $mt_keep; [ $# -gt 0 ] || die "muse-app cannot run this step ($mt_why) and the $tier chain has no other model"
+      a="$1"; shift; fbl="$*"; set --
+      echo "note: muse-app left out ($mt_why)"
+    fi ;;
+  esac
+fi
 case " $a $fbl " in
   *" muse-app "*)
     [ -z "$review_of" ] || die "Muse cannot act as a formal cross-family reviewer until its model family is verified"
@@ -300,7 +350,10 @@ if [ "$gem_ok" -eq 1 ]; then
   esac
 else
   case " $a $fbl " in *" gem-app "*|*" gem-app-hydrogen "*)
-    { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && die "$a cannot run this step ($gem_why)"
+    if [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; then
+      { [ -n "$tier" ] && [ -n "$fbl" ]; } || die "$a cannot run this step ($gem_why)"
+      set -- $fbl; a="$1"; shift; fbl="$*"
+    fi
     fbl="$(echo " $fbl " | sed 's/ gem-app / /g;s/ gem-app-hydrogen / /g')"; fbl="$(echo $fbl)"
     echo "note: gem-app left out ($gem_why)" ;;
   esac
@@ -425,7 +478,13 @@ fi
 case " $a $fbl " in
   *" muse-app "*)
     if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
-      die "Muse requires inlined inputs"
+      if [ -n "$tier" ] && [ -n "$(echo " $a $fbl " | sed 's/ muse-app / /g')" ] && [ "$(echo $a $fbl)" != muse-app ]; then
+        mi_keep=""; for mi_m in $a $fbl; do [ "$mi_m" = muse-app ] || mi_keep="$mi_keep $mi_m"; done
+        set -- $mi_keep; a="$1"; shift; fbl="$*"; set --
+        echo "note: muse-app left out (inputs too big to inline)"
+      else
+        die "Muse requires inlined inputs"
+      fi
     fi
     ;;
 esac

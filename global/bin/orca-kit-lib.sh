@@ -1113,8 +1113,9 @@ round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really
   else printf -- "- Round: edit %s\n" "$2" >> "$1"; fi
 }
 # Personal projects (MUSE_PERSONAL_REPOS in models.env): Muse is opted in automatically when this repo's origin is
-# one of them, so callers need no per-call MUSE_* prefix there. An explicit MUSE_APP_ENABLED (even 0) and
-# MUSE_SENSITIVE_DATA=1 always win. Every other repo keeps the per-call opt-in.
+# one of them, so callers need no per-call MUSE_* prefix there. "*" means every repo with an origin. A repo whose
+# name matches a pattern in MUSE_NOT_PERSONAL (shell globs, e.g. *whiteboard*) is never opted in. An explicit
+# MUSE_APP_ENABLED (even 0) and MUSE_SENSITIVE_DATA=1 always win. Every other repo keeps the per-call opt-in.
 muse_personal_optin() {
   [ -z "${MUSE_APP_ENABLED+x}" ] || return 0
   [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || return 0
@@ -1122,8 +1123,16 @@ muse_personal_optin() {
   mp_url="$(git remote get-url origin 2>/dev/null)" || return 0
   mp_name="${mp_url%/}"; mp_name="${mp_name##*/}"; mp_name="${mp_name##*:}"; mp_name="${mp_name%.git}"
   [ -n "$mp_name" ] || return 0
+  mp_glob=1; case "$-" in *f*) mp_glob=0 ;; esac; set -f  # patterns must not expand to file names
+  mp_skip=0
+  for mp_pat in ${MUSE_NOT_PERSONAL:-}; do
+    # shellcheck disable=SC2254
+    case "$mp_name" in $mp_pat) mp_skip=1; break ;; esac
+  done
+  [ "$mp_glob" -eq 1 ] && set +f
+  [ "$mp_skip" -eq 0 ] || return 0
   case " $MUSE_PERSONAL_REPOS " in
-    *" $mp_name "*) export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 ;;
+    *" * "*|*" $mp_name "*) export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 ;;
   esac
   return 0
 }
