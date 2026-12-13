@@ -553,7 +553,7 @@ alias_model() {
 # Headless command. Writes the model's final answer to $3.
 # $4 = "edit" lets the model change files in the repo; otherwise read-only (where the tool supports it).
 # $5 = optional run-log file: codex's banner (which names the model it really used) is saved there.
-# DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch (desk research).
+# DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch, and codex live web search (desk research).
 sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
@@ -1000,9 +1000,11 @@ EOF_INS
     # Allowlist: the value is spliced into an eval'd command line.
     case "${M_CODEX_EFFORT:-}" in low|medium|high|xhigh) cx_effort="$M_CODEX_EFFORT" ;; esac
   fi
+  # Codex searches a cached index by default; --web steps get live results.
+  cx_web=""; [ "${DELEGATE_WEB:-0}" = 1 ] && cx_web=" -c web_search='\"live\"'"
   # codex: --sandbox read-only (not --add-dir) enforces read-only for read steps.
   case "$a" in
-    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'}${cx_effort:+ -c model_reasoning_effort='$cx_effort'} $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
+    codex)       echo "${sc}$cxe${cx_isolation:+ $cx_isolation}${cx_model:+ -c model='$cx_model'}${cx_effort:+ -c model_reasoning_effort='$cx_effort'}$cx_web $cx$add_dirs --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-ds)    echo "${sc}$cxe $cx$add_dirs --profile ds-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     codex-glm)   echo "${sc}$cxe $cx$add_dirs --profile glm-flash --output-last-message '$q_out' $p >'$q_rl' 2>&1" ;;
     claude)      echo "${ce}claude --model $CLAUDE_MODEL $cl$add_dirs -p $p > '$q_out'" ;;
@@ -1119,13 +1121,11 @@ round_mark() { # <logfile> <alias> [repo-relative output]: the alias that really
 # one of them, so callers need no per-call MUSE_* prefix there. "*" means every repo with an origin. A repo whose
 # name matches a pattern in MUSE_NOT_PERSONAL (shell globs, e.g. *whiteboard*) is never opted in. An explicit
 # MUSE_APP_ENABLED (even 0) and MUSE_SENSITIVE_DATA=1 always win. Every other repo keeps the per-call opt-in.
-muse_personal_optin() {
-  [ -z "${MUSE_APP_ENABLED+x}" ] || return 0
-  [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || return 0
-  [ -n "${MUSE_PERSONAL_REPOS:-}" ] || return 0
-  mp_url="$(git remote get-url origin 2>/dev/null)" || return 0
+muse_personal_repo() { # 0 when this repo is on MUSE_PERSONAL_REPOS ("*" = all) and not on MUSE_NOT_PERSONAL
+  [ -n "${MUSE_PERSONAL_REPOS:-}" ] || return 1
+  mp_url="$(git remote get-url origin 2>/dev/null)" || return 1
   mp_name="${mp_url%/}"; mp_name="${mp_name##*/}"; mp_name="${mp_name##*:}"; mp_name="${mp_name%.git}"
-  [ -n "$mp_name" ] || return 0
+  [ -n "$mp_name" ] || return 1
   mp_glob=1; case "$-" in *f*) mp_glob=0 ;; esac; set -f  # patterns must not expand to file names
   mp_skip=0
   for mp_pat in ${MUSE_NOT_PERSONAL:-}; do
@@ -1133,10 +1133,14 @@ muse_personal_optin() {
     case "$mp_name" in $mp_pat) mp_skip=1; break ;; esac
   done
   [ "$mp_glob" -eq 1 ] && set +f
-  [ "$mp_skip" -eq 0 ] || return 0
-  case " $MUSE_PERSONAL_REPOS " in
-    *" * "*|*" $mp_name "*) export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 ;;
-  esac
+  [ "$mp_skip" -eq 0 ] || return 1
+  case " $MUSE_PERSONAL_REPOS " in *" * "*|*" $mp_name "*) return 0 ;; esac
+  return 1
+}
+muse_personal_optin() {
+  [ -z "${MUSE_APP_ENABLED+x}" ] || return 0
+  [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || return 0
+  muse_personal_repo && export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1
   return 0
 }
 

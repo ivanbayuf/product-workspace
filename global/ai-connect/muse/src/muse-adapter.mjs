@@ -56,6 +56,21 @@ const PROMPT_SECRET_BLOCK_PATTERNS = [
   { label: 'jwt_token', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/ },
 ];
 
+// Muse sends its web links as separate resources, not in the reply text; list them above a trailing finish marker.
+export function appendMuseSources(text, sources = []) {
+  const seen = new Set();
+  const lines = [];
+  for (const s of sources) {
+    if (!s?.uri || seen.has(s.uri) || text.includes(s.uri)) continue;
+    seen.add(s.uri);
+    lines.push(`- ${s.label ? `${s.label.replace(/\s+/g, ' ').trim()}: ` : ''}${s.uri}`);
+  }
+  if (!lines.length) return text;
+  const block = `Sources:\n${lines.join('\n')}`;
+  const m = text.match(/\s*(===(?:END|FAILED)===)\s*$/);
+  return m ? `${text.slice(0, m.index)}\n\n${block}\n${m[1]}` : `${text}\n\n${block}`;
+}
+
 export function redactMuseSecrets(input) {
   let out = String(input ?? '');
   for (const re of MUSE_SECRET_PATTERNS) {
@@ -579,6 +594,7 @@ export async function runMusePrompt({
 
       check();
       let finalDoneText = '';
+      let finalSources = [];
       let sawBoundReply = false;
       let sawBoundDone = false;
       let sawTaskFinished = false;
@@ -597,6 +613,7 @@ export async function runMusePrompt({
           if (ev.done === true && typeof ev.text === 'string' && ev.text.trim()) {
             sawBoundDone = true;
             finalDoneText = ev.text.trim();
+            finalSources = Array.isArray(ev.sources) ? ev.sources : [];
           }
         } else if (ev.type === 'task-finished') {
           sawTaskFinished = true;
@@ -627,6 +644,7 @@ export async function runMusePrompt({
           1,
         );
       }
+      finalDoneText = appendMuseSources(finalDoneText, finalSources);
 
       return {
         ok: true,

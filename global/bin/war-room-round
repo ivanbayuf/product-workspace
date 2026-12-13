@@ -89,6 +89,7 @@ WRITING = """How to write (Ivan reads this on his phone):
 - Answer first: the first 2 sentences give the answer.
 - Short paragraphs, one idea each, plain words, no jargon; explain any needed term.
 - No file names, row IDs or `based on`/`assumption` tags; say it naturally ("the studies show...", "this is a guess").
+- Keep the source links the answers give for research claims, as a short link after the sentence; never add one they did not give.
 - Use the terms in decisions.md; never older or superseded terms.
 - Bold the 2-3 key points.
 - When Ivan's challenge holds, say so plainly and show what it changed; when it doesn't, say why.
@@ -97,7 +98,7 @@ WRITING = """How to write (Ivan reads this on his phone):
 After the reply, write one line exactly {mark} and then the full updated decisions list: every agreed term, rule and settled point so far (from decisions.md plus anything settled this round), one per line, plain. Nothing else after it."""
 
 
-def delegate(run_dir, alias, instr, ins, out, task):
+def delegate(run_dir, alias, instr, ins, out, task, web=False):
     env = None
     if alias == "codex-luna":
         # War Room-only name: the codex route with the model/effort from settings `codex_luna`.
@@ -109,6 +110,8 @@ def delegate(run_dir, alias, instr, ins, out, task):
     cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline", "--no-summary"]
     for f in ins:
         cmd += ["--in", str(f)]
+    if web:
+        cmd.append("--web")
     env = env or os.environ.copy()
     env["DELEGATE_NO_PONYTAIL"] = "1"  # a debate is writing, not coding: no ponytail skill or plugin for any worker
     if alias == "muse-app":
@@ -119,12 +122,12 @@ def delegate(run_dir, alias, instr, ins, out, task):
     return ok, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
 
 
-def run_model(run_dir, alias, instr, ins, out, task, fb):
+def run_model(run_dir, alias, instr, ins, out, task, fb, web=False):
     attempts = (1,) if alias == "muse-app" else (1, 2)
     for attempt in attempts:
         if Path(out).exists():
             Path(out).unlink()
-        ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}")
+        ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}", web)
         if ok:
             return
     if alias == "muse-app":
@@ -260,11 +263,12 @@ def main(argv):
     count = {2: "two", 3: "three"}.get(len(debaters), str(len(debaters)))
     # The inputs are inlined and delegate --inline already says not to open files or run tools.
     dinstr = (f"You are one of {count} independent debaters. {task} The files hold the question, not all the "
-              "evidence: answer from your own knowledge, marked `based on general knowledge` or `assumption`; "
+              "evidence: search the web for published sources (studies, reviews, official data) and cite each with "
+              "its URL; never invent a source. Mark the rest `based on general knowledge` or `assumption`; "
               "never refuse for lack of supplied evidence.\n\n" + rules(n, cfg["max_words"]))
 
     # 1. All debaters in parallel (serial when Muse is one of them).
-    parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb)
+    parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb, True)
               for k, al in debaters.items()])
 
     # 2. Strip model names, relabel at random (mapping only in state.json).
@@ -285,7 +289,7 @@ def main(argv):
             other = labels[(i + 1) % len(labels)]
             jobs.append((run_model, run_dir, debaters[author], cinstr.format(f=f"answer-{other}.md"),
                          [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
-                         f"WR-{slug}-{n}C{other}", fb))
+                         f"WR-{slug}-{n}C{other}", fb, True))
         parallel(jobs)
         for k in labels:
             (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))

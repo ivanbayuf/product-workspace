@@ -23,6 +23,7 @@ cat > "$SB/stub.sh" <<'EOS'
 #!/usr/bin/env bash
 alias_name="$1"; out="$2"
 echo "$alias_name${M_CODEX:+:$M_CODEX:$M_CODEX_EFFORT}" >> "$STUB_CALLS"
+[ "${DELEGATE_WEB:-0}" = 1 ] && echo "$alias_name" >> "$WEB_CALLS"
 if [ "$alias_name" = muse-app ]; then
   [ "${MUSE_APP_ENABLED:-}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-}" = 1 ] || exit 41
   echo ok >> "$MUSE_ENV_OK"
@@ -47,7 +48,7 @@ EOS
 chmod +x "$SB/stub.sh"
 export ORCA_KIT_PROFILE=legacy
 export DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" SB_FAIL="$SB/fail"
-export MUSE_ACTIVE="$SB/muse-active" MUSE_ENV_OK="$SB/muse-env-ok" WITH_MUSE="$SB/with-muse" KIT_HOME="$SB/kit" PATH="$SB/bin:$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
+export WEB_CALLS="$SB/web-calls" MUSE_ACTIVE="$SB/muse-active" MUSE_ENV_OK="$SB/muse-env-ok" WITH_MUSE="$SB/with-muse" KIT_HOME="$SB/kit" PATH="$SB/bin:$WT/global/bin:$PATH" DELEGATE_TIMEOUT=20
 unset ORCA_KIT_HOME GEM_APP_OFF
 R="$SB/war-room/standard"; WR="$WT/global/bin/war-room-round"
 
@@ -69,6 +70,7 @@ check 'Muse never overlaps another Muse call' 0 "$(grep -c '^overlap$' "$STUB_CA
 check 'other debaters run while Muse runs' yes "$([ -s "$WITH_MUSE" ] && echo yes || echo no)"
 check 'no plain Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|claude-opus|agy|agy-neon)$' "$STUB_CALLS" || true)"
 check 'Muse opt-in flags reached both calls' 2 "$(wc -l < "$MUSE_ENV_OK" | tr -d ' ')"
+check 'debaters and critics search the web (Muse too); the synthesizer does not' 'codex codex gem-app-hydrogen gem-app-hydrogen muse-app muse-app' "$(sort "$WEB_CALLS" | tr '\n' ' ' | sed 's/ $//')"
 
 echo 'case 3: gem-app synthesis fallback is hydrogen'
 : > "$STUB_CALLS"; touch "$SB/fail/gem-app"

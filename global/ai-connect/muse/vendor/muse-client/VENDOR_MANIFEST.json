@@ -14,10 +14,14 @@
     {
       "file": "patches/muse-client-turn-debug.patch",
       "sha256": "d4d4961b69fa676a467d55a2261d0bde8dca5903338398e29827f33b477da9c3"
+    },
+    {
+      "file": "patches/muse-client-reply-sources.patch",
+      "sha256": "f60aa26c924b6abd1257771180ae34d02d6bc67cd7f29bfd0d2dcc3b299c6081"
     }
   ],
   "artifacts": {
-    "dist/index.mjs": "ad78138e16fe5b219c7f1f24292ba769a0d859c97580510590bd295cd1bcb569",
+    "dist/index.mjs": "4e52ecf2e5f42340628c9bcdc0e8f731080e0070300bbd5eab07b9d0afab954d",
     "dist/credentials.mjs": "0bfd7fcd9f8a36451c2606ed4f346cac7614284a828aecd3e5b1cf13844886cc",
     "package-lock.json": "bc8c0661c033fc7060ed4c5d6dcd1086fee376df66c7cee88172d3f3717130c7",
     "node_modules/ws/package.json": "7e86832df7a87ed86b4359211597b5fc517eba99ea5a4105f87e6fac4b2ac335"

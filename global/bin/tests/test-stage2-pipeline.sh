@@ -497,6 +497,10 @@ ck_has "two at once: the busy message says two" "muse-app busy (two Muse calls a
 d9c="$(new_case 9c)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9c" muse-app "summarise" --in docs/ux/m.md --out out/c9c.md --task C9C ); st=$?
 ck "free lock: muse-app runs and the lock is released afterwards" "0|muse-app|no" "$st|$(calls_of "$d9c")|$([ -L "$d9c/kit/locks/muse-app.lock" ] && echo yes || echo no)"
+d9w="$(new_case 9w)"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9w" muse-app "summarise" --web --inline --in docs/ux/m.md --out out/c9w.md --task C9W ); st=$?
+ck "muse-app --web runs (MUSE-LINKS-001)" "0|muse-app" "$st|$(calls_of "$d9w")"
+ck_has "Muse web header allows web search" "using the text below and web search" "$(cat "$d9w"/kit/prompts/*muse-app*.muse 2>/dev/null)"
 d9d="$(new_case 9d)"; plan "$d9d" "$Q429" codex
 cat > "$d9d/stub2.sh" <<EOS2
 #!/usr/bin/env bash
