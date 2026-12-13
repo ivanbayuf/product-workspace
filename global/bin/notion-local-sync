@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read-only Notion snapshot. See notion-local-sync.md for scope and limitations."""
-import argparse, datetime, fcntl, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.parse, uuid
+import argparse, datetime, fcntl, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time, urllib.parse, uuid
 
 API = 'https://api.notion.com/v1/'
 MAX_MENTION_PAGES = 200
@@ -118,6 +118,19 @@ def download_attachment(url, block_id, root):
     finally:
         if os.path.exists(temporary): os.unlink(temporary)
 
+def reusable_asset(root, block_id, edited, versions):
+    """Reuse only a successfully saved, versioned and hash-verified local asset."""
+    if not edited: return None
+    entry = versions.get(norm_id(block_id)) or {}
+    if not isinstance(entry, dict): return None
+    name = entry.get('file', '')
+    if entry.get('last_edited') != edited or not isinstance(name, str) or not re.fullmatch(r'assets/' + re.escape(norm_id(block_id)) + r'\.[a-z0-9]{1,8}', name): return None
+    path = root / name
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file(): return None
+    if path.stat().st_size > MAX_ATTACHMENT_BYTES: return None
+    if hashlib.sha256(path.read_bytes()).hexdigest() != entry.get('sha256'): return None
+    return name
+
 def property_text(prop):
     kind = prop.get('type'); value = prop.get(kind)
     if kind == 'title': return text(value)
@@ -190,6 +203,12 @@ def main():
                 if time.monotonic() >= deadline: raise RuntimeError('Another sync is running')
                 time.sleep(min(0.2, max(0, deadline - time.monotonic())))
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        try:
+            previous = json.loads((root / 'status.json').read_text())
+            previous_assets = previous.get('asset_versions', {}) if isinstance(previous, dict) and previous.get('finished_at') and previous.get('result') in ('complete', 'partial', 'failed') else {}
+            if not isinstance(previous_assets, dict): previous_assets = {}
+        except (OSError, ValueError, TypeError):
+            previous_assets = {}
         status = {'started_at': now, 'pages': [], 'errors': [], 'limitations': [], 'complete': False, 'result': 'running',
                   'scope': 'configured roots and child pages, plus one-hop page mentions; comments and ordinary links are not fetched',
                   'follow_mentioned_children': a.follow_mentioned_children}
@@ -263,9 +282,13 @@ def main():
                             source = v.get(v.get('type', '')) or {}
                             try:
                                 if v.get('type') != 'file': raise ValueError('External attachments are not downloaded')
-                                asset = download_attachment(source.get('url', ''), b['id'], root)
+                                edited = b.get('last_edited_time')
+                                asset = reusable_asset(root, b['id'], edited, previous_assets)
+                                reused = asset is not None
+                                if not asset: asset = download_attachment(source.get('url', ''), b['id'], root)
                                 lines.append(prefix + ('!' if kind == 'image' else '') + '[%s](%s)' % (label(text(v.get('caption')) or kind), asset))
-                                status.setdefault('assets', []).append(asset)
+                                if asset not in status.setdefault('assets', []): status['assets'].append(asset)
+                                status.setdefault('asset_versions', {})[norm_id(b['id'])] = {'file': asset, 'last_edited': edited, 'sha256': hashlib.sha256((root / asset).read_bytes()).hexdigest(), 'reused': reused}
                             except (ValueError, RuntimeError, OSError) as e:
                                 lines.append(prefix + '[%s unavailable]' % kind)
                                 destination = status['errors'] if v.get('type') == 'file' else status['limitations']

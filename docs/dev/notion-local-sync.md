@@ -13,7 +13,7 @@ The sync fetches configured root page IDs, child pages, and one-hop page mention
 
 Exit 0 means no detected limitations or errors, 1 means failure, and 2 means detected limitations. A complete status is not proof that inaccessible or undiscovered pages do not exist. Changes to Notion while a refresh runs can produce a mixed snapshot; the final edit list must still be checked against live Notion before the user says “push”.
 
-**Refresh cost:** every run checks the live tree and downloads attachments again. It avoids rewriting an unchanged page, but is not an incremental Notion fetch. Page timestamps alone are not yet proven sufficient to detect nested changes, so do not assume a refresh finishes within one minute. Concurrent runs are refused by a lock; the status says `running` while a refresh is in progress. If a run fails, a later task must refresh again, not use an older manifest.
+**Refresh cost:** every run checks the live tree. It avoids rewriting an unchanged page and reuses a previously downloaded attachment only when its Notion block timestamp and local SHA-256 match a successfully saved asset in a completed prior run. It is not yet an incremental Notion fetch. Page timestamps alone are not yet proven sufficient to detect nested changes, so do not assume a refresh finishes within one minute. Concurrent runs are refused by a lock; the status says `running` while a refresh is in progress. If a run fails, a later task must refresh again, not use an older manifest.
 
 ## Scheduling after deployment
 

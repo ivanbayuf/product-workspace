@@ -1,3 +1,4 @@
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -113,6 +114,49 @@ class SyncTest(unittest.TestCase):
             with mock.patch.object(sync.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='302')):
                 with self.assertRaisesRegex(RuntimeError, 'non-200'): sync.download_attachment('https://file.notion.so/example.png', BID, Path(d))
 
+    def test_asset_cache_requires_matching_version_and_content(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'assets').mkdir()
+            name = 'assets/' + BID + '.png'
+            (root / name).write_bytes(b'image')
+            versions = {BID: {'file': name, 'last_edited': 'v1', 'sha256': hashlib.sha256(b'image').hexdigest()}}
+            self.assertEqual(sync.reusable_asset(root, BID, 'v1', versions), name)
+            self.assertIsNone(sync.reusable_asset(root, BID, 'v2', versions))
+            (root / name).write_bytes(b'changed')
+            self.assertIsNone(sync.reusable_asset(root, BID, 'v1', versions))
+            self.assertIsNone(sync.reusable_asset(root, BID, None, versions))
+            self.assertIsNone(sync.reusable_asset(root, BID, 'v1', {BID: 'invalid'}))
+            self.assertIsNone(sync.reusable_asset(root, BID, 'v1', {BID: {'file': 7, 'last_edited': 'v1'}}))
+
+    def test_asset_reused_across_runs_and_refreshed_when_version_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            cfg = root / 'config.json'
+            cfg.write_text(json.dumps({'pages': [{'page_id': PID}]}))
+            out = root / 'output'
+            state = {'edited': 'v1', 'downloads': 0}
+            meta = {'properties': {'Name': {'type': 'title', 'title': [{'plain_text': 'Title'}]}}}
+            def fake_request(token, path, payload=None):
+                if path.startswith('pages/'): return meta
+                image = {'id': BID, 'last_edited_time': state['edited'], 'type': 'image', 'image': {'type': 'file', 'file': {'url': 'https://file.notion.so/x.png'}, 'caption': []}, 'has_children': False}
+                return {'results': [image], 'has_more': False}
+            def fake_download(url, bid, output):
+                state['downloads'] += 1
+                assets = output / 'assets'
+                assets.mkdir(exist_ok=True)
+                name = 'assets/' + bid + '.png'
+                (output / name).write_bytes(state['edited'].encode())
+                return name
+            args = ['sync', '--project-config', str(cfg), '--output', str(out)]
+            with mock.patch.dict(os.environ, {'NOTION_TOKEN': 'fake'}), mock.patch.object(sys, 'argv', args), mock.patch.object(sync, 'request', side_effect=fake_request), mock.patch.object(sync, 'download_attachment', side_effect=fake_download):
+                self.assertEqual(sync.main(), 0)
+                self.assertEqual(sync.main(), 0)
+                self.assertEqual(state['downloads'], 1)
+                state['edited'] = 'v2'
+                self.assertEqual(sync.main(), 0)
+                self.assertEqual(state['downloads'], 2)
+
     def test_page_mention_is_fetched_and_attachment_is_recorded(self):
         with tempfile.TemporaryDirectory() as d:
             cfg = Path(d) / 'config.json'
@@ -128,6 +172,9 @@ class SyncTest(unittest.TestCase):
                         {'id': '12345678-1234-1234-1234-123456789abf', 'type': 'paragraph', 'paragraph': {'rich_text': [mention]}, 'has_children': False},
                         {'id': image_id, 'type': 'image', 'image': {'type': 'file', 'file': {'url': 'https://file.notion.so/x.png'}, 'caption': []}, 'has_children': False}], 'has_more': False}
                 return {'results': [], 'has_more': False}
+            out.mkdir()
+            (out / 'assets').mkdir()
+            (out / 'assets' / 'test.png').write_bytes(b'image')
             args = ['sync', '--project-config', str(cfg), '--output', str(out)]
             with mock.patch.dict(os.environ, {'NOTION_TOKEN': 'fake'}), mock.patch.object(sys, 'argv', args), mock.patch.object(sync, 'request', side_effect=fake_request), mock.patch.object(sync, 'download_attachment', return_value='assets/test.png'):
                 self.assertEqual(sync.main(), 0)

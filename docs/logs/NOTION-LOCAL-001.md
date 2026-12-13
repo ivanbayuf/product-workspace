@@ -32,3 +32,8 @@
 - Did: Added manifest-verified private task copies, database and asset selection, scoped partial handling, lock waits and Muse-sensitive routing; documented per-machine cron and refresh hooks. Sync tests: 17 passed; selector tests: 4 passed; soulgen tests: 10 passed. Independent Gemini review passed → docs/dev/critiques/notion-local-workflow-review.md.
 - Next: Complete and verify incremental Notion fetch and install approved scheduling after deployment; Orca needs a local token-file path. Review draft PR before merge.
 - Status: in progress
+
+## 2026-12-14 01:17 · Dev · Codex · graphify-style tracking
+- Did: Added per-attachment version and SHA-256 cache with failure-safe retries; live two-run test reused one unchanged image on run 2. Sync tests: 19 passed; handoff tests: 4 passed. Independent Gemini review found no blocking cache issues → docs/dev/critiques/notion-local-asset-cache-review.md.
+- Next: Implement and validate page, block and database change detection, including nested changes and removals; cache does not yet avoid full tree reads. Scheduling and activation remain pending.
+- Status: in progress
