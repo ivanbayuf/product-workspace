@@ -90,3 +90,8 @@
 - Did: Gem and Muse each answered from a host-fetched snapshot using their current runners; PR CI passed → PR #158
 - Next: Ivan reviews PR #158 and says “merge” to land it on main
 - Status: in progress
+
+## 2026-12-14 02:58 · dev · codex · close implementation and merge PR
+- Did: live Gem and Muse attach smoke checks passed; GitHub Actions passed on PR head `4347f66` → PR #158
+- Next: Codex merges PR #158 via GitHub
+- Status: done
