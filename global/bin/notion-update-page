@@ -6,6 +6,7 @@ Usage:
   notion-update-page --project <repo> --from-draft <branch> --page 2.3 "create <what>" [--dry-run] [--yes]
   notion-update-page --project <repo> --from-main --page 2.3 [--dry-run] [--yes]
   notion-update-page --project <repo> --from-main --file <md_path> [--dry-run] [--yes]
+  notion-update-page --project <repo> --from-main --changed [--since <ref>] [--dry-run] [--yes]
   notion-update-page --project <repo> revert [--dry-run] [--yes]
 
 Orca (Mac) flow (same engine as Hermes, no signing ceremony):
@@ -976,8 +977,8 @@ def canonical_branch(cfg):
     return cfg.get("branch") or detect_default_branch(cfg["_project"])
 
 
-def canonical_file_lines(cfg, p, branch=None):
-    """Fetch and read the mapped Markdown at the canonical remote branch tip."""
+def fetch_canonical_sha(cfg, branch=None):
+    """Fetch origin/<branch> and return (branch, tip_sha)."""
     branch = branch or canonical_branch(cfg)
     ref = "refs/remotes/origin/" + branch
     fetched = subprocess.run(["git", "-C", cfg["_project"], "fetch", "origin",
@@ -989,15 +990,54 @@ def canonical_file_lines(cfg, p, branch=None):
                               text=True, capture_output=True)
     if resolved.returncode != 0:
         die("cannot resolve canonical branch origin/%s: %s" % (branch, resolved.stderr.strip()))
-    sha = resolved.stdout.strip()
-    r = subprocess.run(["git", "-C", cfg["_project"], "show", "%s:%s" % (sha, p["md_path"])],
+    return branch, resolved.stdout.strip()
+
+
+def read_canonical_file(cfg, sha, md_path, branch):
+    """Read and pre-check a Markdown file at canonical commit sha."""
+    r = subprocess.run(["git", "-C", cfg["_project"], "show", "%s:%s" % (sha, md_path)],
                        text=True, capture_output=True)
     if r.returncode != 0:
         die("cannot read %s from canonical source origin/%s: %s" %
-            (p["md_path"], branch, r.stderr.strip()))
+            (md_path, branch, r.stderr.strip()))
     lines = r.stdout.splitlines()
     reject_fenced_code(lines)
-    return sha, lines
+    return lines
+
+
+def canonical_file_lines(cfg, p, branch=None):
+    """Fetch and read the mapped Markdown at the canonical remote branch tip."""
+    branch, sha = fetch_canonical_sha(cfg, branch=branch)
+    return sha, read_canonical_file(cfg, sha, p["md_path"], branch)
+
+
+def changed_canonical_files(cfg, sha, since_ref=None):
+    """Return sorted Markdown paths changed at sha (since since_ref or sha^1)."""
+    repo = cfg["_project"]
+    if since_ref:
+        res = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
+                              "%s^{commit}" % since_ref], text=True, capture_output=True)
+        if res.returncode != 0 or not res.stdout.strip():
+            die("cannot resolve --since ref %s" % since_ref)
+        since_sha = res.stdout.strip()
+        r = subprocess.run(["git", "-C", repo, "diff", "-z", "--name-only",
+                            "--diff-filter=ACMR", "%s..%s" % (since_sha, sha),
+                            "--", "*.md"], capture_output=True)
+    else:
+        parent = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
+                                 "%s^1" % sha], text=True, capture_output=True)
+        if parent.returncode == 0 and parent.stdout.strip():
+            r = subprocess.run(["git", "-C", repo, "diff", "-z", "--name-only",
+                                "--diff-filter=ACMR", "%s..%s" % (parent.stdout.strip(), sha),
+                                "--", "*.md"], capture_output=True)
+        else:
+            r = subprocess.run(["git", "-C", repo, "ls-tree", "-z", "-r", "--name-only",
+                                sha, "--", "*.md"], capture_output=True)
+    if r.returncode != 0:
+        die("cannot list changed Markdown files: %s" %
+            r.stderr.decode("utf-8", errors="replace").strip())
+    paths = [p for p in r.stdout.decode("utf-8", errors="strict").split("\0") if p]
+    return sorted(set(paths))
 
 
 _INLINE_TOKEN_RE = re.compile(r"(\*\*.+?\*\*|`[^`]+`|\*[^*]+\*|~~.+?~~|\[[^\]]+\]\([^)]+\))")
@@ -1116,37 +1156,7 @@ def mirror_signature(entries):
     return create_signature(entries)
 
 
-def cmd_from_main(cfg, args):
-    branch = canonical_branch(cfg)
-    source = "origin/" + branch
-    if getattr(args, "file_path", None):
-        md_path = re.sub(r"^(?:\./)+", "", args.file_path.strip())
-        safe_key = re.sub(r"[^A-Za-z0-9._-]+", "-", md_path).strip("-") or "page"
-        p = {"key": safe_key, "md_path": md_path}
-        sha, canonical_lines = canonical_file_lines(cfg, p, branch=branch)
-        meta = parse_yaml_front_matter(canonical_lines)
-        page_id = meta.get("source_page_id") or meta.get("notion_page_id")
-        if not page_id:
-            die("canonical file %s has no source_page_id or notion_page_id in YAML front matter" % md_path)
-        p["page_id"] = page_id
-    else:
-        p = pick_page(cfg, args)
-        if not p.get("page_id"):
-            die("page %s has no mapped Notion page_id" % p["key"])
-        sha, canonical_lines = canonical_file_lines(cfg, p, branch=branch)
-    entries = validate_mirror_markdown(canonical_lines)
-    print("PREVIEW — canonical source %s:%s at %s; nothing written" % (source, p["md_path"], sha))
-    for i, entry in enumerate(entries, 1):
-        print("%d. %s" % (i, block_md_from_payload(entry["block"])))
-        for child in entry["children"]:
-            print("   %s" % block_md_from_payload(child))
-    if args.dry_run:
-        return
-    if not args.yes:
-        print("\nReady to mirror? Re-run with --yes to write.")
-        sys.exit(ASK_EXIT)
-    if "_token" not in cfg:
-        load_token(cfg)
+def _mirror_canonical_page(cfg, p, entries):
     _, rendered = fetch_page(cfg["_token"], p["page_id"])
     supported = {"paragraph", "heading_1", "heading_2", "heading_3",
                  "bulleted_list_item", "numbered_list_item", "to_do", "quote",
@@ -1201,6 +1211,65 @@ def cmd_from_main(cfg, args):
                   % (rb_err, backup_path), file=sys.stderr)
         raise
     print("Notion mirror verified; page metadata preserved.")
+
+
+def cmd_from_main(cfg, args):
+    branch = canonical_branch(cfg)
+    source = "origin/" + branch
+    targets = []
+    if getattr(args, "changed", False):
+        branch, sha = fetch_canonical_sha(cfg, branch=branch)
+        source = "origin/" + branch
+        for md_path in changed_canonical_files(cfg, sha, since_ref=getattr(args, "since_ref", None)):
+            canonical_lines = read_canonical_file(cfg, sha, md_path, branch)
+            meta = parse_yaml_front_matter(canonical_lines)
+            page_id = meta.get("source_page_id") or meta.get("notion_page_id")
+            if not page_id:
+                continue
+            safe_key = re.sub(r"[^A-Za-z0-9._-]+", "-", md_path).strip("-") or "page"
+            p = {"key": safe_key, "md_path": md_path, "page_id": page_id}
+            targets.append((p, validate_mirror_markdown(canonical_lines)))
+        if not targets:
+            print("No changed mirrored Markdown files on %s at %s." % (source, sha))
+            return
+    elif getattr(args, "file_path", None):
+        md_path = re.sub(r"^(?:\./)+", "", args.file_path.strip())
+        safe_key = re.sub(r"[^A-Za-z0-9._-]+", "-", md_path).strip("-") or "page"
+        p = {"key": safe_key, "md_path": md_path}
+        sha, canonical_lines = canonical_file_lines(cfg, p, branch=branch)
+        meta = parse_yaml_front_matter(canonical_lines)
+        page_id = meta.get("source_page_id") or meta.get("notion_page_id")
+        if not page_id:
+            die("canonical file %s has no source_page_id or notion_page_id in YAML front matter" % md_path)
+        p["page_id"] = page_id
+        targets.append((p, validate_mirror_markdown(canonical_lines)))
+    else:
+        p = pick_page(cfg, args)
+        if not p.get("page_id"):
+            die("page %s has no mapped Notion page_id" % p["key"])
+        sha, canonical_lines = canonical_file_lines(cfg, p, branch=branch)
+        targets.append((p, validate_mirror_markdown(canonical_lines)))
+
+    for p, entries in targets:
+        print("PREVIEW — canonical source %s:%s at %s; nothing written" % (source, p["md_path"], sha))
+        for i, entry in enumerate(entries, 1):
+            print("%d. %s" % (i, block_md_from_payload(entry["block"])))
+            for child in entry["children"]:
+                print("   %s" % block_md_from_payload(child))
+    if args.dry_run:
+        return
+    if not args.yes:
+        if len(targets) == 1:
+            print("\nReady to mirror? Re-run with --yes to write.")
+        else:
+            print("\nReady to mirror %d page(s)? Re-run with --yes to write." % len(targets))
+        sys.exit(ASK_EXIT)
+    if "_token" not in cfg:
+        load_token(cfg)
+    for p, entries in targets:
+        _mirror_canonical_page(cfg, p, entries)
+    if len(targets) > 1:
+        print("Mirrored %d page(s) from %s." % (len(targets), source))
 
 
 def block_md_from_payload(block):
@@ -1543,6 +1612,8 @@ def main():
     ap.add_argument("--project", required=True)
     ap.add_argument("--page")
     ap.add_argument("--file", dest="file_path")
+    ap.add_argument("--changed", action="store_true")
+    ap.add_argument("--since", dest="since_ref")
     ap.add_argument("--from-draft", dest="from_draft")
     ap.add_argument("--from-main", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
@@ -1553,6 +1624,12 @@ def main():
         die("choose only one of --from-main or --from-draft")
     if args.file_path and not args.from_main:
         die("--file is only supported with --from-main")
+    if args.changed and not args.from_main:
+        die("--changed is only supported with --from-main")
+    if args.since_ref and not args.changed:
+        die("--since is only supported with --changed")
+    if args.from_main and args.changed and (args.page or args.file_path):
+        die("choose only one of --page, --file, or --changed")
     if args.from_main and args.file_path and args.page:
         die("choose only one of --page or --file")
     req = " ".join(args.request)
@@ -1560,7 +1637,7 @@ def main():
         die("choose only one of --from-main or revert")
     cfg = load_project(args.project,
                        load_notion_token=(not args.from_main) or (args.yes and not args.dry_run),
-                       allow_missing=bool(args.from_main and args.file_path))
+                       allow_missing=bool(args.from_main and (args.file_path or args.changed)))
     if req.strip() == "revert":
         args.request = "revert"
         cmd_revert(cfg, args)
