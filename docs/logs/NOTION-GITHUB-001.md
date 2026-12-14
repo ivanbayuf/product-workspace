@@ -97,3 +97,8 @@
 - Did: rejected pages deeper than the safe serializer depth and fetched the canonical branch with an explicit refspec; 44 tests passed and Claude Opus review passed → `codex/notion-github-canon-phase2`
 - Next: open PR for Ivan review; await explicit merge approval
 - Status: in progress
+
+## 2026-12-14 10:44 · dev · Codex · open reviewed Phase 2 PR
+- Did: committed `22a1b31`, pushed the branch, and opened PR #164; 44 tests passed and Claude Opus review passed → PR #164
+- Next: Ivan reviews PR #164 and says “merge” before it reaches `main`
+- Status: in progress
