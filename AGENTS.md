@@ -30,8 +30,8 @@ Moved from SKILL.md (PIPE-040).
 
 ## Rules
 
-1. Git (each repo's default branch) is canonical for all documentation, decisions, code, and change history — including app Product/UX docs. Notion is a read-only mirror updated from GitHub on Ivan's `"push"` / `"push to Notion"` per `global/standards/app-AGENTS.md`.
-2. Workers own execution/quality; user alone approves stages, default-branch merges (`"merge"`), Notion mirror pushes (`"push"` / `"push to Notion"`), and public releases. No agent approves anything.
+1. Git (each repo's default branch) is canonical for all documentation, decisions, code, and change history — including app Product/UX docs. Notion is just Ivan's read-only reading surface: any mention of Notion (e.g. "check my notion", "read notion", or a Notion link) refers to the Git repo (`docs/product/`, `docs/ux/`, `docs/notion-mirror-map.md`), and Notion is updated from GitHub only on Ivan's `"push"` / `"push notion"` / `"push to Notion"` per `global/standards/app-AGENTS.md`.
+2. Workers own execution/quality; user alone approves stages, default-branch merges (`"merge"`), Notion mirror pushes (`"push"` / `"push notion"` / `"push to Notion"`), and public releases. No agent approves anything.
 3. No agent may fabricate outcomes/evidence, discard another contributor's work, or silently overwrite approved content.
 4. Log each finished step with one short entry in `docs/logs/<task-id>.md` per `global/process/task-logs.md`.
 5. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
