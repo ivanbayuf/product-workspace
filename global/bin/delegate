@@ -822,6 +822,16 @@ attempt_run() {
   A_NORETRY=0
   ar_stamp="$(date +%Y%m%d-%H%M%S)-$$-$ar_alias"
   ar_runlog="$KIT_HOME/runs/$ar_stamp.log"; ar_errlog="$KIT_HOME/runs/$ar_stamp.err"
+  [ -n "$deadline" ] || deadline=$(( $(date +%s) + tmo ))
+  ar_left=$(( deadline - $(date +%s) ))
+  if [ "$ar_left" -lt 1 ]; then
+    A_ST=142; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
+    A_FAIL="time limit used up (--timeout ${tmo}s covers all models)"; A_CLASS=budget; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return
+  fi
+  # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
+  ar_lim=$ar_left
+  if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
+  export DELEGATE_STEP_TIMEOUT="$ar_lim"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
     ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
   else
@@ -832,12 +842,6 @@ attempt_run() {
       A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
       A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }
   fi
-  [ -n "$deadline" ] || deadline=$(( $(date +%s) + tmo ))
-  ar_left=$(( deadline - $(date +%s) ))
-  if [ "$ar_left" -lt 1 ]; then
-    A_ST=142; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
-    A_FAIL="time limit used up (--timeout ${tmo}s covers all models)"; A_CLASS=budget; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return
-  fi
   # After the budget check, so a step out of time never uses up a gem-app call or its pacing slot.
   case "$ar_alias" in gem-app|gem-app-hydrogen) gem_guard || return 0 ;; esac
   # muse-app: MUSE_MAX_CONCURRENT calls at a time (1 or 2) across every caller (direct delegate and swarm alike).
@@ -846,11 +850,8 @@ attempt_run() {
     else A_ST=1; A_SECS=0; A_ACTUAL="$(alias_model muse-app)"; A_ERR=""; A_FAIL="$(muse_busy_why)"
       A_CLASS=skip; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return 0; fi
   fi
-  # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
-  ar_lim=$ar_left
-  if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
-  # agy --print and gem-app --stream can keep running after their answer: stop them once the finish marker is written (PIPE-072).
-  ar_watch=""; case "$ar_alias" in agy*|gem-app*) ar_watch="$ar_out" ;; esac
+  # Workers can keep running after writing their finish marker: stop them once the marker settles (PIPE-072).
+  ar_watch=""; case "$ar_alias" in agy*|gem-app*|codex|claude*) ar_watch="$ar_out" ;; esac
   echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${ar_lim}s; ${ar_left}s left of ${tmo}s) → $rel"
   ar_start=$(date +%s)
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.

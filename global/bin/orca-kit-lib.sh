@@ -83,7 +83,7 @@ run_limited() { # <secs> <cmd> [watch-file]
       # Watch file: a finish marker near the end and no growth for 5s means the answer is done; stop a process that hangs on (PIPE-072).
       if(length $f){ my $n=-s $f; $n=-1 unless defined $n;
         if($n!=$sz){ ($sz,$at)=($n,time) }
-        elsif($n>0 && time-$at>=5 && open(my $h,"<",$f)){ seek($h,-800,2) or seek($h,0,0); local $/; my $tail=<$h>; close $h; stop(0) if $tail=~/^\s*===(END|FAILED)===\s*$/m }
+        elsif($n>0 && time-$at>=5 && open(my $h,"<",$f)){ seek($h,-800,2) or seek($h,0,0); local $/; my $tail=<$h>; close $h; stop(0) if $tail=~/^\s*(GEMINI_ANSWER_END|===(END|FAILED)===)\s*$/m }
       }
       select(undef,undef,undef,0.5);
     }' "$1" "$2" "${3:-}"
@@ -814,11 +814,14 @@ EOF_INS
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     muse-app)
-      echo "'$(sq "$KIT_LIB_DIR/muse-app")' --pipeline-output < '$q_pf' > '$q_out'"
+      ma_reuse=""; [ "${MUSE_EPHEMERAL_NEW_SESSION:-0}" = 1 ] || ma_reuse=" --reuse-session"
+      ma_tmo=""; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) ma_tmo=" --timeout $DELEGATE_STEP_TIMEOUT" ;; esac
+      echo "'$(sq "$KIT_LIB_DIR/muse-app")' --pipeline-output$ma_reuse$ma_tmo < '$q_pf' > '$q_out'"
       ;;
     gem-app|gem-app-hydrogen)
       gmodel="${M_GEM_APP:-gemini-neon}"
       [ "$a" != gem-app-hydrogen ] || gmodel="${M_GEM_APP_HYDROGEN:-gemini-hydrogen}"
+      gtmo=600; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) gtmo="$DELEGATE_STEP_TIMEOUT" ;; esac
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
@@ -854,7 +857,7 @@ EOF_GEM
       # fails with NATIVE_TURN_TIMEOUT and --no-stream throws the answer away (GEM-STREAM-001).
       # Streaming keeps the text; a failed run counts if the answer ends with GEMINI_ANSWER_END, ===END===, or ===FAILED===.
       # Strip [span_N](start|end_span) citation markers, and normalize GEMINI_ANSWER_END -> ===END=== if ===END=== is absent.
-      echo "( gemini-app ask -m $gmodel --stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -qE '^[[:space:]]*(GEMINI_ANSWER_END|===END===|===FAILED===)[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && { if grep -qE '^[[:space:]]*===(END|FAILED)===[[:space:]]*\$' '$q_out'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      echo "( gemini-app ask -m $gmodel --stream --timeout $gtmo $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -qE '^[[:space:]]*(GEMINI_ANSWER_END|===END===|===FAILED===)[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && { if grep -qE '^[[:space:]]*===(END|FAILED)===[[:space:]]*\$' '$q_out'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     *)           return 1 ;;
   esac
 }

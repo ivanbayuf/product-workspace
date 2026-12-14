@@ -414,6 +414,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       c_keep=$(( c_left / 2 )); [ "$c_keep" -gt 300 ] && c_keep=300
       c_lim=$(( c_left - c_keep )); [ "$c_lim" -lt 1 ] && c_lim=1
     fi
+    export DELEGATE_STEP_TIMEOUT="$c_lim"
     out="$outdir/$(today)-$c.md"; n=2
     worker_out=""
     until ( set -C; : > "$out" ) 2>/dev/null; do out="$outdir/$(today)-$c-$n.md"; n=$((n+1)); done

@@ -144,8 +144,13 @@ async function run() {
       await fs.writeFile(input, data, { mode: 0o600, flag: 'wx' });
       const { stdout } = await exec(delegate, [alias, instructions, '--in', input, '--inline',
         '--out', answer, '--task', 'CONTROLLED-WORKER', '--role', 'dev', '--timeout', String(limit),
-        ...reviewOf], { cwd: messages, ...options, timeout: limit * 1000 + 5000 }).catch(() => {
-        throw new Error(`Delegated ${alias} worker did not complete.`);
+        ...reviewOf], { cwd: messages, ...options, timeout: limit * 1000 + 5000 }).catch((err) => {
+        const detail = `${err?.stderr || ''}\n${err?.stdout || ''}`
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('▶ '))
+          .slice(-1)[0];
+        throw new Error(detail ? `Delegated ${alias} worker did not complete: ${detail.slice(0, 240)}` : `Delegated ${alias} worker did not complete.`);
       });
       const success = stdout.split('\n').find((line) => line.startsWith(`✓ ${alias} done in `));
       const model = success?.match(/\[model: ([^\]]+)\]$/)?.[1];
