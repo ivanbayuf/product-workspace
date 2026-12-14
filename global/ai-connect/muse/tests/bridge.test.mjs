@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createMuseBridgeServer, runMuseAppAsk, runMuseAppAskOptimized } from '../bridge.mjs';
+
+test('runMuseAppAsk passes personal attestation env, SSH_AUTH_SOCK, --reuse-session by default, and strips bridge secrets', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'muse-bridge-'));
+  try {
+    const bin = path.join(dir, 'muse-app');
+    writeFileSync(
+      bin,
+      '#!/bin/sh\n' +
+      '[ "$MUSE_APP_ENABLED" = "1" ] && [ "$MUSE_USAGE_SCOPE" = "personal" ] && [ "$MUSE_NO_THIRD_PARTY_DATA" = "1" ] && [ "$SSH_AUTH_SOCK" = "/tmp/ssh.sock" ] && [ -z "${MUSE_BRIDGE_API_KEY+x}" ] || exit 1\n' +
+      'printf "%s|" "$*"\n' +
+      'cat\n',
+      { mode: 0o755 },
+    );
+    const out = await runMuseAppAsk({
+      museBin: bin,
+      prompt: 'hello muse',
+      env: { PATH: process.env.PATH, HOME: '/tmp', SSH_AUTH_SOCK: '/tmp/ssh.sock', MUSE_BRIDGE_API_KEY: 'secret-key-123456' },
+    });
+    assert.match(out, /--usage personal --timeout 180 --reuse-session\|hello muse$/);
+
+    const ephemeral = await runMuseAppAsk({
+      museBin: bin,
+      prompt: 'fresh',
+      env: { PATH: process.env.PATH, HOME: '/tmp', SSH_AUTH_SOCK: '/tmp/ssh.sock', MUSE_EPHEMERAL_NEW_SESSION: '1' },
+    });
+    assert.doesNotMatch(ephemeral, /--reuse-session/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runMuseAppAskOptimized runs in_process on Linux gateway owner when eligible', async () => {
+  if (process.platform !== 'linux') return;
+  let mode = '';
+  let captured = null;
+  const out = await runMuseAppAskOptimized({
+    prompt: 'check',
+    env: {
+      HOME: '/tmp',
+      MUSE_GATEWAY_OWNER: '1',
+      MUSE_CREDENTIALS_DIR: '/tmp/creds',
+    },
+    onExecutionMode: (m) => { mode = m; },
+    promptFn: async (opts) => {
+      captured = opts;
+      return { text: '<tool_calls>[{"name":"bash","arguments":{}}]</tool_calls>' };
+    },
+  });
+  assert.equal(mode, 'in_process');
+  assert.equal(captured.usageScope, 'personal');
+  assert.ok(captured.sessionReuse && captured.sessionReuse.file);
+  assert.match(out, /<tool_calls>/);
+});
+
+test('muse bridge serializes <tool_calls> in JSON and SSE modes and reports health', async () => {
+  const key = 'muse-test-key-123456';
+  const server = createMuseBridgeServer({
+    apiKey: key,
+    askFn: async () => '<tool_calls>[{"name":"bash","arguments":{"command":"git status"}}]</tool_calls>',
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const health = await (await fetch(`${base}/health`)).json();
+    assert.deepEqual(health, { ok: true, service: 'muse-app-openai-bridge', models: ['muse-app'] });
+
+    const tools = [{
+      type: 'function',
+      function: {
+        name: 'bash',
+        description: 'Run shell command',
+        parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+      },
+    }];
+
+    for (const stream of [false, true]) {
+      const res = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'muse-app', messages: [{ role: 'user', content: 'status' }], tools, stream }),
+      });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.match(text, /"name":"bash"/);
+      assert.match(text, /git status/);
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('muse bridge retries once on refusal and falls back when configured', async () => {
+  const key = 'muse-test-key-123456';
+  let askCalls = 0;
+  let fallbackCalls = 0;
+  const server = createMuseBridgeServer({
+    apiKey: key,
+    askFn: async () => {
+      askCalls += 1;
+      return 'I cannot execute shell commands.';
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'bash', arguments: '{"command":"pwd"}' } }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'muse-app',
+        messages: [{ role: 'user', content: 'pwd' }],
+        tools: [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: {} } } }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(askCalls, 2);
+    assert.equal(fallbackCalls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
