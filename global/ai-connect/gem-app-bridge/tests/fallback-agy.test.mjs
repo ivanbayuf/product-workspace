@@ -294,3 +294,16 @@ test('a Codex context overflow returns 413 context_length_exceeded and skips agy
     }
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('parses multiple <tool_calls> blocks in a single response', async () => {
+  const result = await requestBridge({
+    model: 'gemini-neon',
+    stream: false,
+    answer: '<tool_calls>[{"name":"bash","arguments":{"command":"pwd"}}]</tool_calls>\n<tool_calls>[{"name":"bash","arguments":{"command":"ls"}}]</tool_calls>',
+  });
+  assert.equal(result.status, 200);
+  const parsed = JSON.parse(result.text);
+  assert.equal(parsed.choices[0].message.tool_calls.length, 2);
+  assert.equal(JSON.parse(parsed.choices[0].message.tool_calls[0].function.arguments).command, 'pwd');
+  assert.equal(JSON.parse(parsed.choices[0].message.tool_calls[1].function.arguments).command, 'ls');
+});

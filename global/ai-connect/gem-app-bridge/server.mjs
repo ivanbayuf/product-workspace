@@ -186,8 +186,8 @@ function declaredFunctionTools(tools) {
   const seen = new Set();
   const result = [];
   for (const tool of tools) {
-    const fn = tool?.type === 'function' && tool.function && typeof tool.function === 'object'
-      ? tool.function
+    const fn = tool?.type === 'function'
+      ? (tool.function && typeof tool.function === 'object' ? tool.function : tool)
       : null;
     const name = typeof fn?.name === 'string' ? fn.name.trim() : '';
     if (!name || seen.has(name)) continue;
@@ -320,26 +320,25 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
   const selectedName = toolChoice?.function?.name ?? (toolChoice?.type === 'function' ? toolChoice.name : undefined);
   const requiredTool = toolChoice === 'required' || Boolean(selectedName);
   const hasToolMarkup = /<\/?tool_calls>/i.test(raw);
-  const match = /<tool_calls>\s*([\s\S]*?)\s*<\/tool_calls>/i.exec(raw);
+  const matches = [...raw.matchAll(/<tool_calls>\s*([\s\S]*?)\s*<\/tool_calls>/gi)];
   const bareCandidate = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  const hasBareJson = !match && ((bareCandidate.startsWith('[') && bareCandidate.endsWith(']')) || (bareCandidate.startsWith('{') && bareCandidate.endsWith('}')));
-  if (!match && !hasBareJson) return { toolCalls: [], text: removeToolMarkup(raw), malformed: hasToolMarkup || requiredTool };
-  let parsed;
-  const jsonText = match
-    ? match[1].trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
-    : bareCandidate;
-  try { parsed = JSON.parse(jsonText); } catch {}
-  if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
-    parsed = [parsed];
-  }
-  if (!match && !(Array.isArray(parsed) && parsed.some((call) => call && typeof call === 'object' && ('name' in call || 'tool' in call || 'tool_name' in call || 'function' in call)))) {
-    return { toolCalls: [], text: raw, malformed: hasToolMarkup || requiredTool };
-  }
+  const hasBareJson = matches.length === 0 && ((bareCandidate.startsWith('[') && bareCandidate.endsWith(']')) || (bareCandidate.startsWith('{') && bareCandidate.endsWith('}')));
+  if (matches.length === 0 && !hasBareJson) return { toolCalls: [], text: removeToolMarkup(raw), malformed: hasToolMarkup || requiredTool };
+
   const allowedNames = new Set(declaredTools.map((tool) => tool.name));
   const normalized = [];
-  let valid = Array.isArray(parsed) && parsed.length > 0;
+  let valid = true;
+  const candidates = matches.length > 0 ? matches.map((m) => m[1]) : [bareCandidate];
 
-  if (valid) {
+  for (const candidate of candidates) {
+    let parsed;
+    const jsonText = candidate.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    try { parsed = JSON.parse(jsonText); } catch { valid = false; break; }
+    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') parsed = [parsed];
+    if (matches.length === 0 && !(Array.isArray(parsed) && parsed.some((call) => call && typeof call === 'object' && ('name' in call || 'tool' in call || 'tool_name' in call || 'function' in call)))) {
+      return { toolCalls: [], text: raw, malformed: hasToolMarkup || requiredTool };
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) { valid = false; break; }
     for (const call of parsed) {
       const fn = call?.function && typeof call.function === 'object' ? call.function : call;
       const name = typeof fn?.name === 'string' ? fn.name : (typeof fn?.tool === 'string' ? fn.tool : (typeof fn?.tool_name === 'string' ? fn.tool_name : ''));
@@ -353,10 +352,11 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
       }
       normalized.push({ name, arguments: args });
     }
+    if (!valid) break;
   }
 
   if (!valid || normalized.length === 0) {
-    const plainText = match ? removeToolMarkup(raw, match[0]) : '';
+    const plainText = matches.length > 0 ? removeToolMarkup(raw, matches[0][0]) : '';
     return { toolCalls: [], text: plainText || '', malformed: hasToolMarkup || hasBareJson };
   }
 
@@ -454,7 +454,7 @@ export function runGeminiAppAsk({
     }
 
     const args = stream
-      ? ['ask', '-m', model, '--timeout', String(timeoutSec)]
+      ? ['ask', '-m', model, '--stream', '--timeout', String(timeoutSec)]
       : ['ask', '-m', model, '--no-stream', '--timeout', String(timeoutSec)];
     const child = spawn(bin, args, {
       env: childEnv,
@@ -880,7 +880,7 @@ export function createGemBridgeServer({
             if (parsed.toolCalls.length) {
               finishReason = 'tool_calls';
               parsed.toolCalls.forEach((toolCall, index) => {
-                sendChunk({ role: 'assistant', tool_calls: [{ index, ...toolCall }] }, null);
+                sendChunk({ tool_calls: [{ index, ...toolCall }] }, null);
               });
             } else if (parsed.malformed || isToolExecutionRefusal(parsed.text)) {
               const completion = await tryToolFallback();
