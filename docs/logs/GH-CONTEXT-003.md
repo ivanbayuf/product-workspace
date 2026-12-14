@@ -67,3 +67,8 @@
 - Did: PR #160 CI passed; private file/path restriction and `muse-safe` issue-label guard have a passing Gem app review; no raw research was attached → PR #160
 - Next: Ivan reviews and says “merge” before the host-side restriction reaches main
 - Status: done
+
+## 2026-12-14 08:25 · dev · codex · smoke-check private source restrictions
+- Did: synthetic mocked-host smoke checks passed for curated private-file access, blocked non-safe paths, and owner-authored issues carrying the `muse-safe` label; no live repository content was attached
+- Next: wait for PR #160 CI and Ivan's merge approval
+- Status: done
