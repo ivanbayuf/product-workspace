@@ -1523,3 +1523,51 @@ def test_from_main_changed_since_empty_and_flag_errors(mod, scratch, monkeypatch
     assert c_err3 == 1 and "choose only one of --page, --file, or --changed" in e3
     c_err4, _, e4 = run(mod, ["--project", str(proj), "--from-main", "--changed", "--since", "no-such-ref", "--dry-run"])
     assert c_err4 == 1 and "cannot resolve --since ref no-such-ref" in e4
+
+
+def test_from_main_changed_skips_unmapped_fences_and_notion_rich_docs(mod, scratch, monkeypatch):
+    base = scratch / "from-main-changed-rich"
+    base.mkdir(parents=True, exist_ok=True)
+    origin = base / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+
+    proj = base / "proj"
+    proj.mkdir()
+    git(proj, "init", "-q", "-b", "main")
+    git(proj, "config", "user.email", "test@example.invalid")
+    git(proj, "config", "user.name", "Changed Rich Test")
+    (proj / "docs").mkdir(parents=True)
+    (proj / "docs/unmapped-diagram.md").write_text("# Unmapped\n\n```mermaid\ngraph TD\n  A-->B\n```\n")
+    (proj / "docs/clean.md").write_text('---\nsource_page_id: "pg_clean"\n---\n\n## Clean doc\n')
+    (proj / "docs/rich.md").write_text(
+        '---\nsource_page_id: "pg_rich"\n---\n\n## Rich doc\n\n```mermaid\ngraph TD\n  A-->B\n```\n'
+    )
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "initial")
+    git(proj, "remote", "add", "origin", str(origin))
+    git(proj, "push", "-q", "-u", "origin", "main")
+
+    fake = FakeNotion()
+    fake.add_page("pg_clean", copy.deepcopy(SIMPLE_BLOCKS))
+    fake.add_page("pg_rich", copy.deepcopy(SIMPLE_BLOCKS))
+    monkeypatch.setattr(mod, "http", fake.http)
+
+    # Dry-run previews clean.md, reports rich.md as SKIPPED, and silently ignores unmapped-diagram.md.
+    code, out, err = run(mod, ["--project", str(proj), "--from-main", "--changed", "--dry-run"])
+    assert code == 0, err
+    assert "SKIPPED docs/rich.md" in out and "mirror via Notion connector" in out
+    assert "origin/main:docs/clean.md" in out and "## Clean doc" in out
+    assert "unmapped-diagram.md" not in out
+    assert fake.writes == 0
+
+    # If ONLY Notion-rich mirrored files changed, exits 1 after reporting SKIPPED.
+    (proj / "docs/rich.md").write_text(
+        '---\nsource_page_id: "pg_rich"\n---\n\n## Rich v2\n\n```mermaid\ngraph LR\n  A-->B\n```\n'
+    )
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "rich only")
+    git(proj, "push", "-q", "origin", "main")
+    code2, out2, err2 = run(mod, ["--project", str(proj), "--from-main", "--changed", "--dry-run"])
+    assert code2 == 1
+    assert "SKIPPED docs/rich.md" in out2
+    assert "need Notion connector" in err2
