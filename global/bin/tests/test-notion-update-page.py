@@ -121,6 +121,10 @@ class FakeNotion:
     def _reject_readonly_rt(self, obj):
         if not isinstance(obj, dict):
             return
+        readonly = {"id", "parent", "created_time", "last_edited_time", "created_by",
+                    "last_edited_by", "has_children", "archived", "in_trash"}
+        if readonly.intersection(obj):
+            raise RuntimeError("read-only block field in Notion write payload")
         t = obj.get("type")
         bodies = [obj[t]] if t and isinstance(obj.get(t), dict) else [
             v for v in obj.values() if isinstance(v, dict)
@@ -517,6 +521,297 @@ def test_dry_run_writes_nothing(mod, scratch, monkeypatch):
         assert code == 0, err
         assert "PREVIEW" in out
     assert env["fake"].writes == 0
+
+
+def test_from_main_uses_only_origin_configured_branch(mod, scratch):
+    env = build_env(mod, scratch / "from-main-source", simple=True)
+    proj = env["proj"]
+    # Unmerged local commit on main, draft branch commit, and dirty worktree poison must be ignored.
+    (proj / env["md_path"]).write_text("# Unpushed local main commit\n")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "unpushed local main")
+    (proj / env["md_path"]).write_text("# Local worktree poison\n")
+
+    code, out, err = run(mod, ["--project", str(proj), "--from-main",
+                               "--page", env["key"], "--dry-run"])
+    assert code == 0, err
+    assert "PREVIEW" in out and "origin/main" in out
+    assert git(proj, "rev-parse", "refs/remotes/origin/main") in out
+    assert "Old paragraph text." in out
+    assert "Local worktree poison" not in out
+    assert "Unpushed local main commit" not in out
+    assert "Intro line on the draft." not in out
+    assert env["fake"].writes == 0
+
+    # Configured non-main canonical branch uses origin/<branch>, not main or worktree.
+    env_custom = build_env(mod, scratch / "from-main-custom-branch", simple=True)
+    cproj = env_custom["proj"]
+    cfg = json.loads((cproj / ".notion-update.json").read_text())
+    cfg["branch"] = "canonical"
+    (cproj / ".notion-update.json").write_text(json.dumps(cfg, indent=1) + "\n")
+    git(cproj, "checkout", "-q", "-b", "canonical")
+    (cproj / env_custom["md_path"]).write_text("# Canonical branch title\n\nFrom origin/canonical.\n")
+    git(cproj, "add", "-A")
+    git(cproj, "commit", "-q", "-m", "canonical branch")
+    git(cproj, "push", "-q", "-u", "origin", "canonical")
+    git(cproj, "checkout", "-q", "main")
+    (cproj / ".notion-update.json").write_text(json.dumps(cfg, indent=1) + "\n")
+    (cproj / env_custom["md_path"]).write_text("# Dirty main worktree\n")
+
+    code2, out2, err2 = run(mod, ["--project", str(cproj), "--from-main",
+                                  "--page", env_custom["key"], "--dry-run"])
+    assert code2 == 0, err2
+    assert "origin/canonical" in out2
+    assert git(cproj, "rev-parse", "refs/remotes/origin/canonical") in out2
+    assert "From origin/canonical." in out2
+    assert "Dirty main worktree" not in out2
+    assert env_custom["fake"].writes == 0
+
+    code3, _, err3 = run(mod, ["--project", str(cproj), "--from-main",
+                               "--from-draft", "draft", "--page", env_custom["key"]])
+    assert code3 == 1
+    assert "choose only one" in err3
+
+
+def test_from_main_fetch_failure_stops_before_notion(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "from-main-fetch-fail", simple=True)
+    calls = []
+    real_run = subprocess.run
+    def failing_fetch(args, **kwargs):
+        if len(args) > 3 and args[3] == "fetch":
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 1, "", "offline fetch failed")
+        return real_run(args, **kwargs)
+    monkeypatch.setattr(mod.subprocess, "run", failing_fetch)
+    original_http = env["fake"].http
+    notion_calls = []
+    monkeypatch.setattr(mod, "http", lambda *a, **k: notion_calls.append(a))
+    code, _, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                             "--page", env["key"], "--yes"])
+    assert code == 1
+    assert "cannot fetch canonical branch" in err
+    assert calls and calls[0][-1] == "+refs/heads/main:refs/remotes/origin/main"
+    assert notion_calls == []
+    monkeypatch.setattr(mod, "http", original_http)
+
+
+def test_from_main_refuses_unserializable_page_before_delete(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "from-main-unsupported", simple=True)
+    fake = env["fake"]
+    parent_id = fake.page_children["pg1"][0]
+    fake.children[parent_id].append(fake._new_block(
+        {"object": "block", "type": "child_page", "child_page": {"title": "Nested"}}, parent_id))
+    calls = []
+    original = fake.http
+    def spy(method, url, *args, **kwargs):
+        if method == "DELETE":
+            calls.append((method, url))
+        return original(method, url, *args, **kwargs)
+    monkeypatch.setattr(mod, "http", spy)
+    code, _, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                             "--page", env["key"], "--yes"])
+    assert code == 1 and "unsupported block type(s): child_page" in err
+    assert calls == []
+
+
+def test_from_main_refuses_grandchildren_before_delete(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "from-main-deep", simple=True)
+    fake = env["fake"]
+    parent_id = fake.page_children["pg1"][2]
+    child_id = fake._new_block(
+        {"object": "block", "type": "bulleted_list_item",
+         "bulleted_list_item": {"rich_text": [rt("Child")]}}, parent_id)
+    fake.children[parent_id].append(child_id)
+    fake.children[child_id].append(fake._new_block(
+        {"object": "block", "type": "bulleted_list_item",
+         "bulleted_list_item": {"rich_text": [rt("Grandchild")]}}, child_id))
+    calls = []
+    original = fake.http
+    def spy(method, url, *args, **kwargs):
+        if method == "DELETE":
+            calls.append((method, url))
+        return original(method, url, *args, **kwargs)
+    monkeypatch.setattr(mod, "http", spy)
+    writes = fake.writes
+    code, _, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                             "--page", env["key"], "--yes"])
+    assert code == 1 and "nested deeper than one child level" in err
+    assert calls == [] and fake.writes == writes
+
+
+def test_from_main_fetch_uses_explicit_refspec(mod, scratch, monkeypatch):
+    env = build_env(mod, scratch / "from-main-refspec", simple=True)
+    proj = env["proj"]
+    expected_sha = git(proj, "rev-parse", "refs/remotes/origin/main")
+    git(proj, "config", "--unset-all", "remote.origin.fetch")
+    git(proj, "update-ref", "-d", "refs/remotes/origin/main")
+    seen = []
+    real_run = subprocess.run
+    def spy_run(args, **kwargs):
+        if len(args) > 3 and args[3] == "fetch":
+            seen.append(args)
+        return real_run(args, **kwargs)
+    monkeypatch.setattr(mod.subprocess, "run", spy_run)
+    code, out, err = run(mod, ["--project", str(proj), "--from-main",
+                               "--page", env["key"], "--dry-run"])
+    assert code == 0, err
+    assert seen and seen[0][-1] == "+refs/heads/main:refs/remotes/origin/main"
+    assert git(proj, "rev-parse", "refs/remotes/origin/main") == expected_sha
+    assert expected_sha in out
+
+
+def test_from_main_preview_does_not_write(mod, scratch):
+    env = build_env(mod, scratch / "from-main-preview", simple=True)
+    os.unlink(env["base"] / "token.txt")  # preview must not open the configured credential
+    writes = env["fake"].writes
+
+    # Default invocation without --yes or --dry-run previews and exits ASK_EXIT (3).
+    code_ask, out_ask, err_ask = run(mod, ["--project", str(env["proj"]), "--from-main",
+                                           "--page", env["key"]])
+    assert code_ask == 3, err_ask
+    assert "PREVIEW" in out_ask and "origin/main" in out_ask
+    assert "Ready to mirror? Re-run with --yes to write." in out_ask
+    assert env["fake"].writes == writes
+
+    # --dry-run (even with --yes) stays read-only and exits 0.
+    code, out, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                               "--page", env["key"], "--dry-run", "--yes"])
+    assert code == 0, err
+    assert "PREVIEW" in out and "origin/main" in out
+    assert env["fake"].writes == writes
+
+
+@pytest.mark.parametrize("bad_md,expected_err", [
+    ("# Too deep\n\n#### Heading\n", "heading level 4+"),
+    ("# Fence\n\n```python\nprint(1)\n```\n", "fenced code"),
+    ("# Html\n\n<details>\n<summary>Hi</summary>\n</details>\n", "HTML"),
+    ("# Image\n\n![alt](https://example.com/a.png)\n", "images"),
+    ("# Numbering\n\n1. First\n2. Second\n", "ordered list numbering"),
+    ("# Deep list\n\n- One\n  - Two\n    - Three\n", "nested list depth > 1"),
+    ("# Nested inline\n\n***bold italic***\n", "nested inline formatting"),
+    ("# Underscore\n\nSome _italic_ text\n", "underscore emphasis"),
+    ("# Unclosed\n\nBroken `code\n", "malformed inline"),
+    ("---\nsource_page_id: pg1\n---\n\n# Body\n", "YAML front matter"),
+])
+def test_from_main_rejects_lossy_markdown_before_notion(mod, scratch, bad_md, expected_err):
+    slug = re.sub(r"[^a-z0-9]+", "-", expected_err.lower()).strip("-")
+    env = build_env(mod, scratch / ("from-main-fmt-" + slug), simple=True)
+    rewrite_branch_md(env, "main", bad_md)
+    writes = env["fake"].writes
+    code, _, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                             "--page", env["key"], "--yes"])
+    assert code == 1
+    assert expected_err in err
+    assert env["fake"].writes == writes
+
+
+def test_from_main_successful_mapping_replaces_content_keeps_page_metadata(mod, scratch):
+    env = build_env(mod, scratch / "from-main-success", simple=False)
+    canonical_md = """# Canonical title
+
+**Bold** and *italic* and `code` with [Link](https://example.com).
+
+- Parent
+  - Child
+
+- [x] Done task
+
+> Quoted note
+
+| Col A | Col B |
+|---|---|
+| v1 | v2 |
+
+---
+"""
+    rewrite_branch_md(env, "main", canonical_md)
+    old_meta = copy.deepcopy(env["fake"].pages["pg1"])
+    before_head = git(env["proj"], "rev-parse", "HEAD")
+    before_cfg = (env["proj"] / ".notion-update.json").read_text()
+
+    code, out, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                               "--page", env["key"], "--yes"])
+    assert code == 0, err
+    assert "Notion mirror verified" in out
+    assert env["fake"].pages["pg1"]["id"] == old_meta["id"]
+    assert env["fake"].pages["pg1"]["properties"] == old_meta["properties"]
+    assert git(env["proj"], "rev-parse", "HEAD") == before_head
+    assert (env["proj"] / ".notion-update.json").read_text() == before_cfg
+    assert not (env["proj"] / "docs/define/update-history.json").exists()
+
+    _, rendered = mod.fetch_page("tok", "pg1")
+    assert [r["md"] for r in rendered] == [
+        "# Canonical title",
+        "**Bold** and *italic* and `code` with [Link](https://example.com).",
+        "- Parent\n  - Child",
+        "- [x] Done task",
+        "> Quoted note",
+        "| Col A | Col B |\n| v1 | v2 |",
+        "---",
+    ]
+
+
+def test_from_main_write_failure_rolls_back_with_children(mod, scratch):
+    env = build_env(mod, scratch / "from-main-rollback", simple=False)
+    rewrite_branch_md(env, "main", "# Replacement\n\nNew body.\n")
+    before_sig = page_signature(mod, env)
+    # Fail right after deleting existing blocks and inserting the first replacement block.
+    env["fake"].fail_at_write = env["fake"].writes + len(BASE_BLOCKS) + 1
+    try:
+        run(mod, ["--project", str(env["proj"]), "--from-main", "--page", env["key"], "--yes"])
+    except RuntimeError as exc:
+        assert "forced Notion write failure" in str(exc)
+    else:
+        raise AssertionError("expected RuntimeError on forced write failure")
+    assert page_signature(mod, env) == before_sig
+
+
+def test_rollback_recursively_strips_readonly_fields(mod, scratch, monkeypatch):
+    fake = FakeNotion()
+    pid = fake.add_page("pg_nested", [])
+    monkeypatch.setattr(mod, "http", fake.http)
+    nested = copy.deepcopy(BASE_BLOCKS[-1])
+    nested.update({"id": "outer-id", "parent": {"type": "page_id", "page_id": pid},
+                   "created_time": "now", "has_children": True})
+    nested["children"][0].update({"id": "child-id", "parent": {"type": "block_id", "block_id": "outer-id"},
+                                  "created_time": "now", "has_children": False})
+    backup_path = scratch / "recursive-readonly-backup.json"
+    backup_path.write_text(json.dumps([nested]))
+    mod.rollback_notion({"_token": "tok"}, {"page_id": pid}, str(backup_path))
+    restored = fake.render(fake.page_children[pid][0])
+    assert restored["table"]["table_width"] == 2
+    assert len(fake.children[restored["id"]]) == 2
+
+
+def test_mirror_signature_covers_annotations_links_and_table_flags(mod):
+    rich = {"type": "text", "text": {"content": "linked", "link": {"url": "https://e.test"}},
+            "annotations": {"bold": True, "italic": True, "code": False,
+                             "strikethrough": True, "underline": True, "color": "red"}}
+    entry = {"block": {"type": "paragraph", "paragraph": {"rich_text": [rich]}}, "children": []}
+    sig = mod.mirror_signature([entry])
+    changed = copy.deepcopy(entry)
+    changed["block"]["paragraph"]["rich_text"][0]["annotations"]["color"] = "blue"
+    assert sig != mod.mirror_signature([changed])
+    changed = copy.deepcopy(entry)
+    changed["block"]["paragraph"]["rich_text"][0]["text"]["link"]["url"] = "https://other.test"
+    assert sig != mod.mirror_signature([changed])
+    table_a = {"block": {"type": "table", "table": {"table_width": 2,
+                "has_column_header": True, "has_row_header": False}},
+               "children": [table_row("a", "b")]}
+    table_b = copy.deepcopy(table_a)
+    table_b["block"]["table"]["has_row_header"] = True
+    assert mod.mirror_signature([table_a]) != mod.mirror_signature([table_b])
+    table_c = copy.deepcopy(table_a)
+    table_c["children"][0]["table_row"]["cells"].pop()
+    assert mod.mirror_signature([table_a]) != mod.mirror_signature([table_c])
+    table_d = copy.deepcopy(table_a)
+    table_d["block"]["table"]["table_width"] = 3
+    assert mod.mirror_signature([table_a]) != mod.mirror_signature([table_d])
+
+
+def test_mirror_rejects_unsupported_inline_serialization(mod):
+    with pytest.raises(SystemExit):
+        mod.validate_mirror_markdown(["A ~~strike~~ and <u>html</u>"])
 
 
 # ------------------------------------------------------------------ 4. publish

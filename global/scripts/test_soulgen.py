@@ -207,7 +207,7 @@ class SoulgenTest(unittest.TestCase):
         self.assertEqual(lines[0], soulgen.HEADER)
         self.assertEqual(
             lines[1],
-            "If your prompt says you are doing one step delegated by a pipeline worker "
+            "If your prompt says you are doing one step delegated by a pipeline orchestrator "
             "(delegate's 'You are doing one step of the ... pipeline' header), "
             "ignore this file: you are the worker and do that step yourself.",
         )
