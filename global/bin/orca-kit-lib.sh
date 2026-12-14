@@ -436,7 +436,7 @@ classify_failure() { # <error-text> [exit-code]
     echo environment; return 0
   fi
   case "$cf_lc" in
-    *"command not found"*|*"no such file"*|*"enoent"*|*"timed out"*|*"timeout"*|*"econnrefused"*|*"connection refused"*|*"502 "*|*"503 "*|*"504 "*|*"service unavailable"*|*"overloaded"*|*"network"*)
+    *"command not found"*|*"no such file"*|*"enoent"*|*"timed out"*|*"timeout"*|*"econnrefused"*|*"connection refused"*|*"econnreset"*|*"socket hang up"*|*"etimedout"*|*"broken pipe"*|*"502 "*|*"503 "*|*"504 "*|*"service unavailable"*|*"overloaded"*|*"network"*|*"native_turn_aborted"*|*"native_turn_timeout"*|*"failed verification"*|*"native response"*)
       echo environment; return 0 ;;
   esac
   case "$cf_lc" in
@@ -852,9 +852,9 @@ EOF_GEM
       # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
       # --stream: on long answers Gemini finishes but never sends its done signal, so gemini-app
       # fails with NATIVE_TURN_TIMEOUT and --no-stream throws the answer away (GEM-STREAM-001).
-      # Streaming keeps the text; a failed run counts only if the answer ends with GEMINI_ANSWER_END.
-      # Then strip the marker and Gemini's [span_N](start_span) citation markers.
-      echo "( gemini-app ask -m $gmodel --stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -q 'GEMINI_ANSWER_END' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/GEMINI_ANSWER_END/d' '$q_out' > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      # Streaming keeps the text; a failed run counts if the answer ends with GEMINI_ANSWER_END, ===END===, or ===FAILED===.
+      # Strip [span_N](start|end_span) citation markers, and normalize GEMINI_ANSWER_END -> ===END=== if ===END=== is absent.
+      echo "( gemini-app ask -m $gmodel --stream --timeout 600 $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -qE '^[[:space:]]*(GEMINI_ANSWER_END|===END===|===FAILED===)[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && { if grep -qE '^[[:space:]]*===(END|FAILED)===[[:space:]]*\$' '$q_out'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     *)           return 1 ;;
   esac
 }

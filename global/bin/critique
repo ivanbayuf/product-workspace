@@ -435,8 +435,10 @@ run_critic_slot() { # <slot_idx> "<chain>"
     if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
       cmd="bash '$DELEGATE_TEST_RUN' '$c' '${worker_out:-$out}'"
     elif is_gem "$c"; then
-      # Direct eligible Gem app dispatch (no recursive delegate wrapper): attach review target, prev, and --in files.
-      cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog" "$gem_ins")" || {
+      # Direct eligible Gem app dispatch (no recursive delegate wrapper): skip -f when inline_files already included everything.
+      c_gem_ins="$gem_ins"
+      [ "$muse_full" -eq 1 ] && c_gem_ins=""
+      cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog" "$c_gem_ins")" || {
         rm -f "$out"; echo "skip: no headless mode for '$c'" >>"$s_log_out"
         s_i=$((s_i + 1)); continue
       }
@@ -481,7 +483,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       fi
     fi
     [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#"$root/"} (fallback)" >>"$s_log_out"
-    watch=""; case "$c" in agy*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
+    watch=""; case "$c" in agy*|gem-app*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
     ( cd "$root" && run_limited "$c_lim" "$cmd" "$watch" ) 2>"$errlog" &
     cpid=$!
     trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; exit 143' TERM INT HUP
@@ -552,7 +554,12 @@ run_critic_slot() { # <slot_idx> "<chain>"
     elif [ -e "$out.partial" ]; then
       why="not a real critique (kept as ${out#"$root/"}.partial) [$c_class/$c_action]"
     else
-      why="no output [$c_class/$c_action]"
+      cerr_line="$(printf '%s\n' "$cerr" | awk 'NF{print; exit}' | cut -c1-160)"
+      if [ -n "$cerr_line" ]; then
+        why="no output: $cerr_line [$c_class/$c_action]"
+      else
+        why="no output [$c_class/$c_action]"
+      fi
     fi
     if [ -n "$next_c" ]; then
       echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"

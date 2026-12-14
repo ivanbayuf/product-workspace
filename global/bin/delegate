@@ -849,8 +849,8 @@ attempt_run() {
   # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
   ar_lim=$ar_left
   if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
-  # agy --print can keep running after its answer: stop it once the finish marker is written (PIPE-072).
-  ar_watch=""; case "$ar_alias" in agy*) ar_watch="$ar_out" ;; esac
+  # agy --print and gem-app --stream can keep running after their answer: stop them once the finish marker is written (PIPE-072).
+  ar_watch=""; case "$ar_alias" in agy*|gem-app*) ar_watch="$ar_out" ;; esac
   echo "▶ $ar_alias ($(alias_model "$ar_alias"), $mode, limit ${ar_lim}s; ${ar_left}s left of ${tmo}s) → $rel"
   ar_start=$(date +%s)
   # Background + wait so a kill from the caller (shell-tool timeout) reaches the model and stops it.
