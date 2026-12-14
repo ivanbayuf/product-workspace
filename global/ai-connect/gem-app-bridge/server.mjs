@@ -99,7 +99,7 @@ const MAX_SYSTEM_CHARS = 3500;
 const MAX_TOOL_OUTPUT_CHARS = 40_000;
 const MAX_HISTORY_PROMPT_CHARS = 80_000;
 const MAX_PROMPT_CHARS = 120_000;
-const MAX_TOOL_CATALOG_CHARS = 36_000;
+const MAX_TOOL_CATALOG_CHARS = 24_000;
 
 export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false } = {}) {
   if (!Array.isArray(messages) || messages.length === 0) return '';
@@ -236,7 +236,7 @@ function formatToolCatalog(tools) {
     });
     if (properties.length > 32) params.push('…');
     const name = String(tool.name).replace(/[\r\n\s]+/g, '_').slice(0, 100);
-    const descriptionLimit = tool.name === 'tool_search' ? 5000 : 240;
+    const descriptionLimit = tool.name === 'tool_search' ? 5000 : 140;
     const rawDescription = String(tool.description || 'Tool');
     const compactDescription = tool.name === 'tool_search'
       ? rawDescription.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').trim()
@@ -276,6 +276,7 @@ function appendToolInstructions(prompt, tools, toolChoice) {
     `Requested tool_choice: ${choice}.`,
     'When tool_choice is required, you MUST return at least one declared tool call and no prose.',
     'Arguments must be a JSON object matching that function’s parameters schema.',
+    'When multiple independent reads or checks are needed, batch them into one <tool_calls> array in a single turn instead of calling one tool per turn.',
     'To call one or more tools, respond ONLY with:',
     '<tool_calls>',
     '[{"name":"<tool_name>","arguments":{...}}]',
@@ -683,6 +684,7 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
+  maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 2),
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
@@ -695,13 +697,32 @@ export function createGemBridgeServer({
   const allowedModels = parseModels(Array.isArray(models) ? models.join(',') : models);
   const expectedAuth = `Bearer ${apiKey}`;
 
-  // Simple promise queue to serialize `gemini-app ask` calls (single-account safety).
-  let queue = Promise.resolve();
-  const enqueue = (fn) => {
-    const next = queue.then(fn, fn);
-    queue = next.catch(() => {});
-    return next;
+  // Bounded concurrency semaphore for `gemini-app ask` calls (matches GEM_APP_MAX=2).
+  const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
+  let activeCalls = 0;
+  const waiters = [];
+  const enqueue = async (fn) => {
+    if (activeCalls >= concurrencyLimit) {
+      await new Promise((resolve) => waiters.push(resolve));
+    }
+    activeCalls += 1;
+    try {
+      return await fn();
+    } finally {
+      activeCalls -= 1;
+      const next = waiters.shift();
+      if (next) next();
+    }
   };
+
+  // Pre-warm the in-process CLI module on startup to eliminate cold-start import latency.
+  if (askFn === runGeminiAppAskOptimized && !geminiCliModulePromise) {
+    try {
+      const cliPath = resolveGeminiCliEntry();
+      geminiCliModulePath = cliPath;
+      geminiCliModulePromise = import(pathToFileURL(cliPath).href).catch(() => { geminiCliModulePromise = undefined; geminiCliModulePath = undefined; });
+    } catch {}
+  }
 
   const server = http.createServer(async (req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
