@@ -127,6 +127,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       continue;
     }
     if (role === 'tool') {
+      text = text.replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{200,}/g, '[base64 image omitted]');
       const truncated = text.length > MAX_TOOL_OUTPUT_CHARS;
       if (truncated) {
         text = `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n[tool output truncated after ${MAX_TOOL_OUTPUT_CHARS} characters]`;
@@ -1011,6 +1012,23 @@ export function createGemBridgeServer({
               logCompletionMetadata(413, null, err?.message);
               return;
             }
+            if (toolsEnabled && fallbackOnToolFailure) {
+              const completion = await tryToolFallback();
+              if (!completion) return;
+              const choice = completion.choices[0];
+              if (choice.message?.content) sendChunk({ content: choice.message.content }, null);
+              for (const [index, toolCall] of (choice.message?.tool_calls ?? []).entries()) {
+                sendChunk({ tool_calls: [{ index, ...toolCall }] }, null);
+              }
+              const finishReason = choice.finish_reason ?? 'stop';
+              sendChunk({}, finishReason);
+              if (!res.writableEnded && !res.destroyed) {
+                res.write('data: [DONE]\n\n');
+                res.end();
+              }
+              logCompletionMetadata(200, finishReason, err?.message);
+              return;
+            }
             sendJson(res, 502, {
               error: { message: 'Gem-app request failed before output.', type: 'server_error' },
             });
@@ -1049,6 +1067,13 @@ export function createGemBridgeServer({
         if (isContextOverflowError(err)) {
           sendJson(res, 413, { error: { message: 'Input exceeds context window of this model', type: 'invalid_request_error', code: 'context_length_exceeded' } });
           logCompletionMetadata(413, null, err?.message);
+          return;
+        }
+        if (toolsEnabled && fallbackOnToolFailure) {
+          const completion = await tryToolFallback();
+          if (!completion) return;
+          sendJson(res, 200, completion);
+          logCompletionMetadata(200, completion.choices[0].finish_reason ?? 'stop', err?.message);
           return;
         }
         sendJson(res, 502, {

@@ -326,3 +326,53 @@ test('aborts in-flight ask when client disconnects and maps context overflow to 
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
+test('strips base64 image payloads from tool results and falls back on upstream NATIVE_TURN_TIMEOUT', async () => {
+  const b64 = 'A'.repeat(400);
+  const prompt = formatMessagesToPrompt([
+    { role: 'user', content: 'inspect' },
+    { role: 'tool', tool_call_id: 'c1', name: 'figcraft_screenshot', content: `{"image":"data:image/png;base64,${b64}"}` },
+  ]);
+  assert.ok(prompt.includes('[base64 image omitted]'));
+  assert.ok(!prompt.includes(b64));
+
+  const key = 'test-key-12345678';
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => {
+      throw new Error('gemini-app in-process call failed (exit 1): Error: [NATIVE_TURN_TIMEOUT] Native response failed verification');
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: { role: 'assistant', content: 'recovered via fallback' },
+            finish_reason: 'stop',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    for (const stream of [false, true]) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-hydrogen',
+          stream,
+          messages: [{ role: 'user', content: 'hi' }],
+          tools: [{ type: 'function', function: { name: 'one' } }],
+        }),
+      });
+      assert.equal(res.status, 200);
+      assert.match(await res.text(), /recovered via fallback/);
+    }
+    assert.equal(fallbackCalls, 2);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
