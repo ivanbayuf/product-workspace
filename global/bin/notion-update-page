@@ -4,9 +4,6 @@
 Usage:
   notion-update-page --project <repo> --from-draft <branch> --page 2.3 "publish <what>" [--dry-run] [--yes]
   notion-update-page --project <repo> --from-draft <branch> --page 2.3 "create <what>" [--dry-run] [--yes]
-  notion-update-page --project <repo> --from-main --page 2.3 [--dry-run] [--yes]
-  notion-update-page --project <repo> --from-main --file <md_path> [--dry-run] [--yes]
-  notion-update-page --project <repo> --from-main --changed [--since <ref>] [--dry-run] [--yes]
   notion-update-page --project <repo> revert [--dry-run] [--yes]
 
 Orca (Mac) flow (same engine as Hermes, no signing ceremony):
@@ -37,14 +34,13 @@ v2 rules (Ivan, 2026-11-26):
   keep a mode-600 token file (VPS integration token vs Mac token are per-machine); the token
   is a capability, never an approval anchor, so no approval trust flows through it.
 """
-import argparse, contextlib, difflib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+import argparse, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 from datetime import datetime, timezone
 
 NV = "2022-06-28"
 UA = "curl/8.5.0"
 ASK_EXIT = 3
 TG_CHUNK = 3500
-DEFAULT_TOKEN_FILE = "~/ops/.notion-define-updater.token"
 
 
 def die(msg, code=1):
@@ -95,9 +91,8 @@ def rt_md(rich):
                 continue
             parts.append(rt.get("plain_text", ""))
             continue
-        txt_obj = rt.get("text") or {}
-        t = rt["plain_text"] if "plain_text" in rt else txt_obj.get("content", "")
-        href = rt["href"] if "href" in rt else (txt_obj.get("link") or {}).get("url")
+        t = rt.get("plain_text", "")
+        href = rt.get("href")
         anno = rt.get("annotations", {})
         if href:
             t = "[%s](%s)" % (t, href)
@@ -147,11 +142,6 @@ def block_md(token, b, include_children=True):
     elif t == "callout":
         icon = b["callout"].get("icon", {}).get("emoji", "")
         own = "> " + (icon + " " if icon else "") + rt_md(b["callout"]["rich_text"])
-    elif t == "code":
-        lang = b["code"].get("language", "plain text")
-        info = "" if lang == "plain text" else lang
-        txt = "".join(rt.get("plain_text", "") for rt in b["code"].get("rich_text", []))
-        own = "```%s\n%s\n```" % (info, txt)
     elif t == "divider":
         own = "---"
     elif t == "image":
@@ -424,23 +414,14 @@ def call_subscription_writer(prompt):
 
 
 # ---------------------------------------------------------------- main flow
-def load_project(project, load_notion_token=True, allow_missing=False):
+def load_project(project):
     cfg_path = os.path.join(project, ".notion-update.json")
-    if os.path.exists(cfg_path):
-        cfg = json.load(open(cfg_path))
-    elif allow_missing:
-        cfg = {"token_file": DEFAULT_TOKEN_FILE}
-    else:
+    if not os.path.exists(cfg_path):
         die("no project config at " + cfg_path)
+    cfg = json.load(open(cfg_path))
     cfg["_project"] = project
-    if load_notion_token:
-        load_token(cfg)
-    return cfg
-
-
-def load_token(cfg):
     tok_path = os.path.expanduser(
-        os.environ.get("NOTION_UPDATE_TOKEN_FILE") or cfg.get("token_file") or DEFAULT_TOKEN_FILE)
+        os.environ.get("NOTION_UPDATE_TOKEN_FILE") or cfg["token_file"])
     # The Notion token is a per-machine capability, never an approval anchor. It must stay
     # mode 600 on both the VPS and the Mac so .notion-update.json can stay byte-identical.
     try:
@@ -450,6 +431,7 @@ def load_token(cfg):
     if mode & 0o077:
         die("Notion token file %s has mode %o; must be 600 (or stricter)" % (tok_path, mode))
     cfg["_token"] = open(tok_path).read().strip()
+    return cfg
 
 
 def pick_page(cfg, args):
@@ -706,18 +688,12 @@ def render_preview(plan, resolved, rendered, token=None):
 
 
 # ---------------------------------------------------------------- apply / rollback
-def backup_blocks(cfg, p, rendered, include_children=False):
+def backup_blocks(cfg, p, rendered):
     os.makedirs(os.path.expanduser(cfg.get("backup_dir", "~/ops/notion-backups")), exist_ok=True)
     path = os.path.expanduser(os.path.join(
         cfg.get("backup_dir", "~/ops/notion-backups"),
         "%s-%s.json" % (p["key"], __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S"))))
-    blocks = []
-    for r in rendered:
-        b = json.loads(json.dumps(r["block"]))
-        if include_children and b.get("has_children") and cfg.get("_token"):
-            b["children"] = get_children(cfg["_token"], r["id"])
-        blocks.append(b)
-    json.dump(blocks, open(path, "w"), ensure_ascii=False, indent=1)
+    json.dump([r["block"] for r in rendered], open(path, "w"), ensure_ascii=False, indent=1)
     return path
 
 
@@ -768,18 +744,19 @@ def apply_notion(cfg, p, resolved, plan):
 
 
 def _strip_readonly_rt(block):
-    """Remove Notion response-only fields recursively from a backup payload."""
+    """Remove read-only rich_text fields (plain_text, href) from a backed-up block."""
     b = json.loads(json.dumps(block))
-    readonly = {"id", "parent", "created_time", "last_edited_time", "created_by",
-                "last_edited_by", "has_children", "archived", "in_trash",
-                "plain_text", "href"}
-    def clean(value):
-        if isinstance(value, dict):
-            return {k: clean(v) for k, v in value.items() if k not in readonly}
-        if isinstance(value, list):
-            return [clean(v) for v in value]
-        return value
-    return clean(b)
+    t = b.get("type")
+    if t == "table_row":
+        for cell in b.get("table_row", {}).get("cells", []):
+            for rt in cell:
+                rt.pop("plain_text", None)
+                rt.pop("href", None)
+    elif isinstance(b.get(t), dict) and "rich_text" in b[t]:
+        for rt in b[t]["rich_text"]:
+            rt.pop("plain_text", None)
+            rt.pop("href", None)
+    return b
 
 
 def rollback_notion(cfg, p, backup_path):
@@ -960,429 +937,20 @@ def draft_file_lines(cfg, p, branch):
     return lines
 
 
-def detect_default_branch(repo):
-    """Resolve origin's default branch from origin/HEAD or remote HEAD symref."""
-    r = subprocess.run(["git", "-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                       text=True, capture_output=True)
-    if r.returncode == 0:
-        ref = r.stdout.strip()
-        if ref.startswith("origin/"):
-            return ref[len("origin/"):]
-    r = subprocess.run(["git", "-C", repo, "ls-remote", "--symref", "origin", "HEAD"],
-                       text=True, capture_output=True)
-    if r.returncode == 0:
-        for line in r.stdout.splitlines():
-            m = re.match(r"^ref:\s+refs/heads/([^\s]+)\s+HEAD$", line.strip())
-            if m:
-                return m.group(1)
-    return "main"
-
-
-def canonical_branch(cfg):
-    return cfg.get("branch") or detect_default_branch(cfg["_project"])
-
-
-def fetch_canonical_sha(cfg, branch=None):
-    """Fetch origin/<branch> and return (branch, tip_sha)."""
-    branch = branch or canonical_branch(cfg)
-    ref = "refs/remotes/origin/" + branch
-    fetched = subprocess.run(["git", "-C", cfg["_project"], "fetch", "origin",
-                              "+refs/heads/%s:%s" % (branch, ref)],
-                             text=True, capture_output=True)
-    if fetched.returncode != 0:
-        die("cannot fetch canonical branch origin/%s: %s" % (branch, fetched.stderr.strip()))
-    resolved = subprocess.run(["git", "-C", cfg["_project"], "rev-parse", "%s^{commit}" % ref],
-                              text=True, capture_output=True)
-    if resolved.returncode != 0:
-        die("cannot resolve canonical branch origin/%s: %s" % (branch, resolved.stderr.strip()))
-    return branch, resolved.stdout.strip()
-
-
-def read_canonical_file(cfg, sha, md_path, branch):
-    """Read a Markdown file at canonical commit sha."""
-    r = subprocess.run(["git", "-C", cfg["_project"], "show", "%s:%s" % (sha, md_path)],
-                       text=True, capture_output=True)
-    if r.returncode != 0:
-        die("cannot read %s from canonical source origin/%s: %s" %
-            (md_path, branch, r.stderr.strip()))
-    return r.stdout.splitlines()
-
-
-def canonical_file_lines(cfg, p, branch=None):
-    """Fetch and read the mapped Markdown at the canonical remote branch tip."""
-    branch, sha = fetch_canonical_sha(cfg, branch=branch)
-    lines = read_canonical_file(cfg, sha, p["md_path"], branch)
-    return sha, lines
-
-
-def changed_canonical_files(cfg, sha, since_ref=None):
-    """Return sorted Markdown paths changed at sha (since since_ref or sha^1)."""
-    repo = cfg["_project"]
-    if since_ref:
-        res = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
-                              "%s^{commit}" % since_ref], text=True, capture_output=True)
-        if res.returncode != 0 or not res.stdout.strip():
-            die("cannot resolve --since ref %s" % since_ref)
-        since_sha = res.stdout.strip()
-        r = subprocess.run(["git", "-C", repo, "diff", "-z", "--name-only",
-                            "--diff-filter=ACMR", "%s..%s" % (since_sha, sha),
-                            "--", "*.md"], capture_output=True)
-    else:
-        parent = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
-                                 "%s^1" % sha], text=True, capture_output=True)
-        if parent.returncode == 0 and parent.stdout.strip():
-            r = subprocess.run(["git", "-C", repo, "diff", "-z", "--name-only",
-                                "--diff-filter=ACMR", "%s..%s" % (parent.stdout.strip(), sha),
-                                "--", "*.md"], capture_output=True)
-        else:
-            r = subprocess.run(["git", "-C", repo, "ls-tree", "-z", "-r", "--name-only",
-                                sha], capture_output=True)
-    if r.returncode != 0:
-        die("cannot list changed Markdown files: %s" %
-            r.stderr.decode("utf-8", errors="replace").strip())
-    paths = [p for p in r.stdout.decode("utf-8", errors="strict").split("\0")
-             if p and p.endswith(".md")]
-    return sorted(set(paths))
-
-
-_INLINE_TOKEN_RE = re.compile(r"(\*\*.+?\*\*|`[^`]+`|\*[^*]+\*|~~.+?~~|\[[^\]]+\]\([^)]+\))")
-
-
-def _validate_inline_md(text, line_no):
-    if len(text) > 2000:
-        die("line exceeds Notion 2000-character limit (line %d)" % line_no)
-    if re.search(r"\\[*_`~\[\]\\|<>#+-]", text):
-        die("backslash-escaped Markdown is not supported (line %d)" % line_no)
-    for m in _INLINE_TOKEN_RE.finditer(text):
-        tok = m.group(0)
-        if tok.startswith("**") or tok.startswith("~~") or (tok.startswith("*") and not tok.startswith("**")):
-            inner = tok[2:-2] if tok.startswith(("**", "~~")) else tok[1:-1]
-            if any(mark in inner for mark in ("*", "`", "~~", "[")):
-                die("nested inline formatting is not supported (line %d)" % line_no)
-        elif tok.startswith("["):
-            lm = re.match(r"^\[([^\]]+)\]\(([^)]+)\)$", tok)
-            label, url = lm.group(1), lm.group(2)
-            if any(mark in label for mark in ("*", "`", "~~", "[")):
-                die("formatted link text is not supported (line %d)" % line_no)
-            if not url.strip() or any(c.isspace() for c in url) or "(" in url:
-                die("unsupported link URL on line %d" % line_no)
-    residue = _INLINE_TOKEN_RE.sub("", text)
-    if any(mark in residue for mark in ("**", "*", "~~", "`", "[", "]")):
-        die("unsupported or malformed inline Markdown on line %d" % line_no)
-    if "__" in residue or re.search(r"(?:^|\s)_[^_\s](?:.*?[^_\s])?_(?:$|\s|[.,;:!?])", residue):
-        die("underscore emphasis is not supported (use * or **, line %d)" % line_no)
-
-
-def strip_yaml_front_matter(lines):
-    """Strip leading YAML front matter (--- ... --- with key: value lines); return (body_lines, line_offset)."""
-    if not lines or lines[0].strip() != "---":
-        return lines, 0
-    for j in range(1, len(lines)):
-        sj = lines[j].strip()
-        if sj in ("---", "..."):
-            if any(re.match(r"^[A-Za-z0-9_-]+\s*:", lines[k].strip()) for k in range(1, j)):
-                return lines[j + 1:], j + 1
-            return lines, 0
-        if not sj:
-            return lines, 0
-    return lines, 0
-
-
-def parse_yaml_front_matter(lines):
-    """Extract key: value pairs from leading YAML front matter (--- ... ---)."""
-    if not lines or lines[0].strip() != "---":
-        return {}
-    meta = {}
-    for j in range(1, len(lines)):
-        sj = lines[j].strip()
-        if sj in ("---", "..."):
-            return meta
-        if not sj:
-            return {}
-        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", sj)
-        if m:
-            val = m.group(2).strip()
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                val = val[1:-1].strip()
-            meta[m.group(1)] = val
-    return {}
-
-
-def validate_mirror_markdown(lines):
-    """Strip leading YAML front matter and reject syntax the current serializer cannot preserve faithfully."""
-    body_lines, line_offset = strip_yaml_front_matter(lines)
-    in_fence, fence_char, fence_start = False, None, 0
-    for n, raw in enumerate(body_lines, 1 + line_offset):
-        s = raw.strip()
-        if in_fence:
-            if s == fence_char:
-                in_fence = False
-            continue
-        fm = re.match(r"^(```|~~~)(.*)$", s)
-        if fm:
-            info = fm.group(2).strip()
-            if len(info.split()) > 1:
-                die("unsupported fenced code info string on line %d: %r" % (n, s[:80]))
-            in_fence, fence_char, fence_start = True, fm.group(1), n
-            continue
-        if "\t" in raw[:len(raw) - len(raw.lstrip())]:
-            die("tab indentation is not supported (line %d)" % n)
-        if not s:
-            continue
-        if re.match(r"^#{4,}", s):
-            die("heading level 4+ is not supported (line %d)" % n)
-        if re.match(r"^#{1,3}(?:[^#\s]|$)", s):
-            die("malformed heading on line %d: %r" % (n, s[:80]))
-        if re.match(r"^={3,}$|^(\*\s*){3,}$|^(_\s*){3,}$", s):
-            die("unsupported or lossy Markdown on line %d: %r" % (n, s[:80]))
-        if re.match(r"^\d+[.)]\s", s) and not re.match(r"^1\.\s", s):
-            die("ordered list numbering other than 1. is not preserved (line %d)" % n)
-        if re.match(r"^[+*]\s", s) or re.match(r"^-\s\[[^\sx ]\]\s", s) or re.match(r"^-\s\[[ x]\]$", s):
-            die("unsupported or lossy Markdown on line %d: %r" % (n, s[:80]))
-        if re.match(r"^>(?:\s*>|\s*\[!|\s*$)", s):
-            die("unsupported blockquote syntax on line %d: %r" % (n, s[:80]))
-        if re.match(r"^\[[^\]]+\]:\s", s):
-            die("reference link definitions are not supported (line %d)" % n)
-        if re.match(r"^<", s) or re.search(r"</?[A-Za-z][^>]*>", s) or "<!--" in s or "-->" in s:
-            die("HTML is not supported (line %d)" % n)
-        if "![" in s or "<img" in s:
-            die("images are not supported (line %d)" % n)
-        if raw.startswith(" ") and s.startswith("|"):
-            die("indented tables are not supported (line %d)" % n)
-        if s.startswith("|"):
-            if not s.endswith("|") or "\\|" in s:
-                die("unsupported table row syntax on line %d: %r" % (n, s[:80]))
-            cells = [c.strip() for c in s.strip("|").split("|")]
-            if cells and re.fullmatch(r":?-{3,}:?", cells[0].split()[0] if cells[0] else ""):
-                if not all(c and re.fullmatch(r":?-{3,}:?", c) for c in cells):
-                    die("malformed table separator row on line %d" % n)
-                continue
-            for cell in cells:
-                _validate_inline_md(cell, n)
-            continue
-        text = s
-        for pat in (r"^#{1,3} ", r"^- \[[ x]\] ", r"^- ", r"^1\. ", r"^> "):
-            if re.match(pat, s):
-                text = re.sub(pat, "", s, count=1)
-                break
-        _validate_inline_md(text, n)
-    if in_fence:
-        die("unclosed fenced code block starting on line %d" % fence_start)
-    return build_create_blocks(body_lines)
-
-
-def mirror_signature(entries):
-    return create_signature(entries)
-
-
-def _mirror_canonical_page(cfg, p, entries):
-    _, rendered = fetch_page(cfg["_token"], p["page_id"])
-    supported = {"paragraph", "heading_1", "heading_2", "heading_3",
-                 "bulleted_list_item", "numbered_list_item", "to_do", "quote",
-                 "table", "table_row", "divider", "code"}
-    def page_block_types(blocks, depth=0):
-        found = []
-        for block in blocks:
-            btype = block.get("type")
-            found.append(btype)
-            if block.get("has_children") and btype in supported:
-                # Serializer writes and backup_blocks capture top level + one child level only.
-                if depth >= 1:
-                    die("refusing to replace page with blocks nested deeper than one child "
-                        "level (serializer and rollback backup cannot preserve them)")
-                found.extend(page_block_types(get_children(cfg["_token"], block["id"]), depth + 1))
-        return found
-    unsupported = sorted({t for t in page_block_types([r["block"] for r in rendered])
-                          if t not in supported})
-    if unsupported:
-        die("refusing to replace page containing unsupported block type(s): %s"
-            % ", ".join(str(t) for t in unsupported))
-    backup_path = backup_blocks(cfg, p, rendered, include_children=True)
-    try:
-        current = get_children(cfg["_token"], p["page_id"])
-        for block in current:
-            notion(cfg["_token"], "DELETE", "blocks/" + block["id"])
-        for entry in entries:
-            body = json.loads(json.dumps(entry["block"]))
-            kids = entry["children"]
-            if kids:
-                body["children"] = kids[:100]
-            res = notion(cfg["_token"], "PATCH", "blocks/%s/children" % p["page_id"],
-                         {"children": [body]})
-            if len(kids) > 100:
-                created_id = res["results"][-1]["id"]
-                for off in range(100, len(kids), 100):
-                    notion(cfg["_token"], "PATCH", "blocks/%s/children" % created_id,
-                           {"children": kids[off:off + 100]})
-        _, actual = fetch_page(cfg["_token"], p["page_id"])
-        actual_entries = [{"block": r["block"], "children": (
-            get_children(cfg["_token"], r["id"]) if r["block"].get("has_children") else [])}
-            for r in actual]
-        actual_sig = [(block_sig(e["block"]), tuple(block_sig(k) for k in e["children"]))
-                      for e in actual_entries]
-        if actual_sig != mirror_signature(entries):
-            die("canonical mirror read-back mismatch")
-    except BaseException:
-        try:
-            rollback_notion(cfg, p, backup_path)
-        except BaseException as rb_err:
-            print("WARNING: Notion rollback failed (%s); backup at %s"
-                  % (rb_err, backup_path), file=sys.stderr)
-        raise
-    print("Notion mirror verified; page metadata preserved.")
-
-
-def cmd_from_main(cfg, args):
-    branch = canonical_branch(cfg)
-    source = "origin/" + branch
-    targets = []
-    skipped = []
-    if getattr(args, "changed", False):
-        branch, sha = fetch_canonical_sha(cfg, branch=branch)
-        source = "origin/" + branch
-        for md_path in changed_canonical_files(cfg, sha, since_ref=getattr(args, "since_ref", None)):
-            canonical_lines = read_canonical_file(cfg, sha, md_path, branch)
-            meta = parse_yaml_front_matter(canonical_lines)
-            page_id = meta.get("source_page_id") or meta.get("notion_page_id")
-            if not page_id:
-                continue
-            safe_key = re.sub(r"[^A-Za-z0-9._-]+", "-", md_path).strip("-") or "page"
-            p = {"key": safe_key, "md_path": md_path, "page_id": page_id}
-            err_buf = io.StringIO()
-            try:
-                with contextlib.redirect_stderr(err_buf):
-                    entries = validate_mirror_markdown(canonical_lines)
-            except SystemExit:
-                reason = err_buf.getvalue().strip().removeprefix("BLOCKED:").strip()
-                skipped.append((md_path, reason))
-                continue
-            targets.append((p, entries))
-        for md_path, reason in skipped:
-            print("SKIPPED %s — %s (mirror via Notion connector)" % (md_path, reason))
-        if not targets:
-            if skipped:
-                die("all %d changed mirrored file(s) need Notion connector" % len(skipped))
-            print("No changed mirrored Markdown files on %s at %s." % (source, sha))
-            return
-    elif getattr(args, "file_path", None):
-        md_path = re.sub(r"^(?:\./)+", "", args.file_path.strip())
-        safe_key = re.sub(r"[^A-Za-z0-9._-]+", "-", md_path).strip("-") or "page"
-        p = {"key": safe_key, "md_path": md_path}
-        sha, canonical_lines = canonical_file_lines(cfg, p, branch=branch)
-        meta = parse_yaml_front_matter(canonical_lines)
-        page_id = meta.get("source_page_id") or meta.get("notion_page_id")
-        if not page_id:
-            die("canonical file %s has no source_page_id or notion_page_id in YAML front matter" % md_path)
-        p["page_id"] = page_id
-        targets.append((p, validate_mirror_markdown(canonical_lines)))
-    else:
-        p = pick_page(cfg, args)
-        if not p.get("page_id"):
-            die("page %s has no mapped Notion page_id" % p["key"])
-        sha, canonical_lines = canonical_file_lines(cfg, p, branch=branch)
-        targets.append((p, validate_mirror_markdown(canonical_lines)))
-
-    for p, entries in targets:
-        print("PREVIEW — canonical source %s:%s at %s; nothing written" % (source, p["md_path"], sha))
-        for i, entry in enumerate(entries, 1):
-            print("%d. %s" % (i, block_md_from_payload(entry["block"])))
-            for child in entry["children"]:
-                print("   %s" % block_md_from_payload(child))
-    if args.dry_run:
-        return
-    if not args.yes:
-        if len(targets) == 1:
-            print("\nReady to mirror? Re-run with --yes to write.")
-        else:
-            print("\nReady to mirror %d page(s)? Re-run with --yes to write." % len(targets))
-        sys.exit(ASK_EXIT)
-    if "_token" not in cfg:
-        load_token(cfg)
-    for p, entries in targets:
-        _mirror_canonical_page(cfg, p, entries)
-    if len(targets) > 1:
-        print("Mirrored %d page(s) from %s." % (len(targets), source))
-
-
-def block_md_from_payload(block):
-    """Small deterministic preview renderer for serializer payload blocks."""
-    t = block["type"]
-    if t == "table":
-        return "[table %d cols]" % block.get("table", {}).get("table_width", 0)
-    if t == "table_row":
-        return "| " + " | ".join(rt_md(c) for c in block["table_row"].get("cells", [])) + " |"
-    if t == "code":
-        lang = block.get("code", {}).get("language", "plain text")
-        info = "" if lang == "plain text" else lang
-        txt = "".join((rt.get("text") or {}).get("content", "") for rt in block["code"].get("rich_text", []))
-        return "```%s\n%s\n```" % (info, txt)
-    if t == "divider":
-        return "---"
-    text = rt_md(block[t].get("rich_text", []))
-    if t.startswith("heading_"):
-        return "#" * int(t[-1]) + " " + text
-    if t == "bulleted_list_item":
-        return "- " + text
-    if t == "numbered_list_item":
-        return "1. " + text
-    if t == "to_do":
-        return "- [%s] %s" % ("x" if block["to_do"].get("checked") else " ", text)
-    if t == "quote":
-        return "> " + text
-    return text
-
-
-_CODE_LANG_ALIASES = {
-    "": "plain text", "text": "plain text", "txt": "plain text", "plaintext": "plain text",
-    "sh": "shell", "zsh": "shell", "js": "javascript", "ts": "typescript",
-    "py": "python", "yml": "yaml", "md": "markdown",
-}
-
-
-def _notion_code_language(lang):
-    key = lang.strip().lower()
-    return _CODE_LANG_ALIASES.get(key, key or "plain text")
-
-
-def _code_rich_text(code_text):
-    chunks = [code_text[k:k + 2000] for k in range(0, len(code_text), 2000)] or [""]
-    anno = {"bold": False, "italic": False, "strikethrough": False,
-            "code": False, "underline": False, "color": "default"}
-    return [{"type": "text", "text": {"content": c}, "annotations": anno} for c in chunks]
-
-
 def build_create_blocks(lines):
     """Whole md file -> [{"block": <top payload>, "children": [<payload>...]}].
 
     Reuses md_to_block/md_inline for every line (no new serialization). Indented list
     items become one nested level of children of the preceding top-level list item;
     markdown tables become a table block with table_row children."""
-    entries, i, child_indent = [], 0, None
+    entries, i = [], 0
     while i < len(lines):
         raw = lines[i]
         stripped = raw.strip()
         if not stripped:
             i += 1
             continue
-        fm = re.match(r"^(```|~~~)(.*)$", stripped)
-        if fm:
-            child_indent = None
-            fence = fm.group(1)
-            lang = _notion_code_language(fm.group(2))
-            j = i + 1
-            while j < len(lines) and lines[j].strip() != fence:
-                j += 1
-            if j >= len(lines):
-                die("unclosed fenced code block starting on line %d" % (i + 1))
-            code_text = "\n".join(lines[i + 1:j])
-            entries.append({"block": {
-                "object": "block", "type": "code",
-                "code": {"rich_text": _code_rich_text(code_text), "language": lang}},
-                "children": []})
-            i = j + 1
-            continue
         if stripped.startswith("|"):
-            child_indent = None
             rows, j = [], i
             while j < len(lines) and lines[j].strip().startswith("|"):
                 blk = md_to_block(lines[j].strip())
@@ -1415,13 +983,8 @@ def build_create_blocks(lines):
         if indent > 0:
             if not entries or entries[-1]["block"].get("type") not in LIST_TYPES:
                 die("indented line without a list parent: %r" % stripped[:80])
-            if child_indent is None:
-                child_indent = indent
-            elif indent != child_indent:
-                die("nested list depth > 1 is not supported: %r" % stripped[:80])
             entries[-1]["children"].append(blk)
         else:
-            child_indent = None
             entries.append({"block": blk, "children": []})
         i += 1
     if not entries:
@@ -1439,8 +1002,7 @@ def _rt_sig(rt):
         href = (txt.get("link") or {}).get("url")
         anno = rt.get("annotations", {}) or {}
     return (text, bool(anno.get("bold")), bool(anno.get("italic")),
-            bool(anno.get("code")), bool(anno.get("strikethrough")),
-            bool(anno.get("underline")), anno.get("color", "default"), href)
+            bool(anno.get("code")), bool(anno.get("strikethrough")), href)
 
 
 def block_sig(b):
@@ -1450,9 +1012,8 @@ def block_sig(b):
         return ("table_row", tuple(tuple(_rt_sig(c) for c in cell)
                                    for cell in d.get("cells", [])))
     if t == "table":
-        return ("table", d.get("table_width"), bool(d.get("has_column_header")),
-                bool(d.get("has_row_header")))
-    extra = d.get("checked") if t == "to_do" else (d.get("language", "plain text") if t == "code" else None)
+        return ("table", d.get("table_width"), bool(d.get("has_column_header")))
+    extra = d.get("checked") if t == "to_do" else None
     return (t, tuple(_rt_sig(x) for x in d.get("rich_text", [])), extra)
 
 
@@ -1684,41 +1245,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--project", required=True)
     ap.add_argument("--page")
-    ap.add_argument("--file", dest="file_path")
-    ap.add_argument("--changed", action="store_true")
-    ap.add_argument("--since", dest="since_ref")
     ap.add_argument("--from-draft", dest="from_draft")
-    ap.add_argument("--from-main", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--yes", action="store_true")
-    ap.add_argument("request", nargs="*")
+    ap.add_argument("request", nargs="+")
     args = ap.parse_args()
-    if args.from_main and args.from_draft:
-        die("choose only one of --from-main or --from-draft")
-    if args.file_path and not args.from_main:
-        die("--file is only supported with --from-main")
-    if args.changed and not args.from_main:
-        die("--changed is only supported with --from-main")
-    if args.since_ref and not args.changed:
-        die("--since is only supported with --changed")
-    if args.from_main and args.changed and (args.page or args.file_path):
-        die("choose only one of --page, --file, or --changed")
-    if args.from_main and args.file_path and args.page:
-        die("choose only one of --page or --file")
+    cfg = load_project(args.project)
     req = " ".join(args.request)
-    if args.from_main and req.strip() == "revert":
-        die("choose only one of --from-main or revert")
-    cfg = load_project(args.project,
-                       load_notion_token=(not args.from_main) or (args.yes and not args.dry_run),
-                       allow_missing=bool(args.from_main and (args.file_path or args.changed)))
     if req.strip() == "revert":
         args.request = "revert"
         cmd_revert(cfg, args)
     else:
         args.request = req
-        if args.from_main:
-            cmd_from_main(cfg, args)
-            return
         if not args.from_draft:
             die("updates need --from-draft <approved draft branch> (input is the draft diff)")
         if re.match(r"^create\b", req.strip(), re.I):

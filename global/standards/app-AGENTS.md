@@ -15,15 +15,21 @@ Write only in your area: Product → `docs/product/` · `prd.md` (Parts A, C, D)
 - Product/UX pre-flight: the Task line names the pages (incl. child pages and databases) to read and change. When unsure, take the broader reading Ivan likely meant and ask.
 - A Product/UX review outputs proposed edits to the reviewed pages, shown in chat, not a standalone report.
 
-## Product/UX: GitHub and Notion
+## Product/UX: Notion and git
 Principles:
-1. **GitHub's default branch is the source of truth — "Notion" is a silent alias for `docs/`.** Notion is just Ivan's read-only reading surface. Any mention of Notion (e.g. "check my notion", "read notion", "update my notion", or a Notion URL) refers to `docs/product/`, `docs/ux/`, or `docs/notion-mirror-map.md` on the default branch — never fetch Notion directly unless Ivan asks to import from Notion. **Fast lookup & no Git meta-talk:** go straight to `docs/notion-mirror-map.md` (or list `docs/product/` and `docs/ux/`) and read the matching file in 1–2 commands without scanning the repo or checking unrelated files, and answer directly about the page content without mentioning Git, GitHub, branches, or "Git draft vs Notion" unless Ivan asks about sync/git status; for read-only "check my notion ..." questions, read all matching canonical files directly instead of stopping to ask.
-2. **Nothing reaches Notion before "push" / "push notion" / "push to Notion".** Drafts and edits live on a work branch in git and are reviewed in chat or a PR (with critique status shown per `SKILL.md` G9). `"push"`, `"push notion"`, or `"push to Notion"` is the approval to commit, push, merge to the repo's default branch, mirror the changed Product/UX files to Notion, and delete the merged branch (flag stale sibling branches without deleting unfinished work).
-3. **Zero-config mirroring via YAML front matter.** Every Notion-mirrored doc carries `source_page_id` (or `notion_page_id`) in its leading YAML front matter — no `.notion-update.json` is needed for any repo. Mirror all changed mirrored docs from the merged default branch with `notion-update-page --project <repo> --from-main --changed --yes` (or a single doc with `--file <path>`; auto-detects `origin/HEAD` and strips front matter). If a page uses Notion-rich blocks that `notion-update-page` safely blocks (toggles, callouts, mermaid, databases), mirror those agreed changes in place via the Notion connector and preserve existing structure.
-4. **Push changes only what was agreed.** Update existing Notion pages in place, keep their format (`Related pages:`, sections, toggles, callouts, tables, icons), and add `YYYY-MM-DD · what changed` at the top of `## Log` in the canonical git file before mirroring. Never create, delete or archive Notion pages unless asked; delete or archive needs a "go". Flag linked pages the change affects.
-5. **Workers edit on a work branch in git, never Notion directly.** Worker drafts/edits go to a work branch (or `--out` file) and reach the default branch only on Ivan's `"merge"` or `"push"` / `"push notion"` / `"push to Notion"`.
-6. **No daily Notion → Git mirror.** Git is never overwritten from Notion unless Ivan explicitly asks for a one-time import. Both git docs and `docs/decisions/log.md` beat bot memory.
-7. **Auto-wire mirror-on-merge on every new repo.** When initializing a new project repo (or adding its first `docs/` / `source_page_id` doc), automatically run `setup-notion-mirror` (creates `.github/workflows/mirror-notion.yml` and ensures `PW_TOKEN` + `NOTION_TOKEN` secrets) so every merge to its default branch mirrors to Notion without manual setup.
+1. **Notion is the source of truth** for Product/UX content, always. Read the live Notion page, never the git copy. Workers that need a page fetch it themselves, read-only, each its own part (`delegate --notion`; it keeps only models that can read Notion). If none can, attach a fresh export with `--in`.
+2. **Nothing reaches Notion before "push".** Discuss in chat until agreed; "push" is the approval and writes straight away, with no pre-flight or extra checks (the critique status was already shown with the draft, `SKILL.md` G9).
+3. **Push changes only what was agreed.** Update the existing pages in place and keep their format (sections, toggles, callouts, tables, icons; *Project Template* is the example). Never create, delete or archive pages unless asked; delete or archive needs a "go". Flag linked pages the change affects.
+4. **A push only applies.** Before "push", a worker turns the drafts into one clean edit list per page from a fresh fetch of the page: every OLD text appears exactly once, and no two edits touch the same text (merge overlaps). On "push", apply the list as small edits, batched per page.
+5. **Workers never write Notion or edit the mirrored Notion pages in git `docs/product/` / `docs/ux/`.** Their output goes to its own `--out` file (drafts, critiques). When agreed text must go into a file, the worker gets that exact text and inserts it as-is.
+6. **Git is a read-only copy of Notion.** Git `docs/product/` and `docs/ux/` are refreshed daily by the Hermes job and on "sync git" (also before a UI/Dev handoff); never hand-edit them.
+7. **Git never blocks or touches Notion.** "push" touches no git. A failed git step reports in one line and retries at the next sync.
+8. **Git wins for everything else.** Process docs, `docs/logs/` and `docs/decisions/log.md` live in git. Both beat bot memory.
+
+Facts:
+- Write Notion through the Notion connector (Hermes: its own connector via Nous); don't use `notion-update-page`.
+- Every page update adds `YYYY-MM-DD · what changed` as the first item under `## Log` (newest on top) and keeps the `Related pages:` line. That `## Log` line is the step's log until the next mirror writes `docs/logs/`.
+- The mirror (daily or "sync git") exports pages edited since the last mirror commit, commits pending `docs/logs/`, `docs/context.md` and worker output files, adds `docs/logs/<task-id>.md` entries from the `## Log` lines, then one commit and push of `docs/ux-product`, opens or reuses its PR, merges it and pulls the default branch. "sync git" and the daily job are the merge approval for this docs-only PR.
 
 ## Notion structure (every project)
 Every project uses the same Notion tree mirroring `ux.md` / `prd.md`. Reuse existing pages; create a slot's page only when its work exists (until then mark `"not created yet"`).
@@ -40,17 +46,16 @@ New projects: duplicate *Project Template* (under Projects & Work), rename and f
 
 ## Every session and step
 - **Session start (once per chat):**
-  - Product/UX: if `git status --short` is clean on the repo's default branch, `git fetch origin && git pull --ff-only`; otherwise leave branches untouched and report if dirty. In `~/code/product-workspace`, `git pull --ff-only origin main` only if clean.
+  - Product/UX: if `git status --short` is clean, check out `docs/ux-product` (`docs/` only, never app code) and `git fetch origin && git pull --ff-only`. If the only uncommitted files are `docs/logs/` or worker outputs under `docs/`, use `--autostash` and continue. Any other dirt or conflict: stop and report in one line. In `~/code/product-workspace`, `git pull --ff-only origin main` only if clean.
   - Dev/UI: no auto-pull or auto-push; never move branches during Ivan's review.
-  - Read the latest entry of `docs/logs/<task-id>.md` (create it if new) and the app's `docs/context.md` (current phase, page structure, Ivan's preferences and decisions). When Ivan states a new preference or decision, add one dated line there (newest on top) on the active work branch.
+  - Read the latest entry of `docs/logs/<task-id>.md` (create it if new) and the app's `docs/context.md` (current phase, page structure, Ivan's preferences and decisions). When Ivan states a new preference or decision, add one dated line there (newest on top); the next mirror commits it.
 - **Each step:** save output to a file, not only chat; append a log entry (`task-logs.md`, always fill "Next"); stop (`SKILL.md` G10).
 - **Calls:** `delegate`, `critique` (UX: `critique <file> --role ux`) and fallbacks per `SKILL.md` Tools. If `delegate` is not found, use `~/.local/bin/delegate`. With `--edit`, `--out` is only a short summary.
 
 ## Never
-- **Default branch (`main`, or the repo default like `heartbreak-recovery` / `master`):** never commit to it, merge to it, delete branches or release publicly without Ivan's OK.
-- **"merge" / "merge #N" is that OK (git only):** add the closing log entry (`Status: done`) to the PR branch, merge the PR and pull the local default branch in one step, no extra questions.
-- **"push" / "push notion" / "push to Notion" is that OK (Product/UX git + Notion):** commit, push, merge to the repo's default branch, mirror changed Product/UX files to Notion (via `notion-update-page --from-main --changed --yes` or Notion connector for rich blocks), and delete the merged branch; flag stale sibling branches without deleting unfinished work.
-- **Dev/UI:** delegate when another model is candidate #1; run in place only when your exact runtime model is candidate #1 (`SKILL.md` G4). When the work is checked, commit to a work branch, push it and open the PR without asking; only "merge" puts it on the default branch. Releases and deploys need Ivan's separate OK.
+- **Default branch (`main`, or the repo default like `heartbreak-recovery`):** never commit to it, merge to it, delete branches or release publicly without Ivan's OK (the docs-only mirror PR above is the exception).
+- **"merge" / "merge #N" is that OK:** add the closing log entry (`Status: done`) to the PR branch, merge the PR and pull the local default branch in one step, no extra questions.
+- **Dev/UI:** delegate when another model is candidate #1; run in place only when your exact runtime model is candidate #1 (`SKILL.md` G4). When the work is checked, commit to a work branch, push it and open the PR without asking; only "merge" puts it on the default branch. "push" always means Notion, never git. Releases and deploys need Ivan's separate OK.
 - Read `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files, or `graphify-out/` (except `GRAPH_REPORT.md`).
 - Put secrets, tokens, or personal data in files, logs, or prompts.
 - Send raw research data (interviews, participant details) to any model outside the `SKILL.md` Model menu (G2).
