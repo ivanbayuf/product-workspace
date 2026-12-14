@@ -98,6 +98,12 @@
 - Next: after Gem sign-in is refreshed, resume the approved diagnostic read
 - Status: in progress
 
+## 2026-12-14 11:42 · dev · Codex · capture Heartbreak Gem stream metadata
+- Did: refreshed Gem sign-in through the normal OAuth flow, verified a valid Pro token, and ran one instrumented read of only `docs/product/README.md` using an isolated CLI copy
+- Found: GitHub fetch completed and the native transport received HTTP 200 with 17 frames; the stream stopped advancing after about 24 seconds and ended with `post_output_idle_timeout` at 39.2 seconds (`NATIVE_TURN_TIMEOUT`, status 504). The CLI emitted no completed answer. The diagnostic retained only bounded frame/event metadata, not README or response text; the installed CLI was not changed.
+- Next: the Heartbreak read remains unresolved because the native response stream stalls; no further Gem request was made
+- Status: in progress
+
 ## 2026-12-14 11:07 · dev (delegated) · gemini app (gemini-neon, bot account) · Read the attached synthetic file. Reply with its TITLE and CHECK_CODE exactly, and add one brief sentence confirming you...
 - Read: /tmp/gem-file-attach-smoke.txt
 - Did: wrote → /tmp/gem-file-attach-smoke.out.md (141 bytes, 15s)
@@ -153,6 +159,22 @@
 - Read: GitHub snapshot (--github-*)
 - Did: failed after 1s → /tmp/heartbreak-gem-diagnostic.out.md
 - Found: no output
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-14 11:40 · dev (delegated) · gemini app (gemini-neon, bot account) · From the attached GitHub file, identify the project title and summarize its purpose in one sentence using only what the ...
+- Read: GitHub snapshot (--github-*)
+- Did: failed after 0s → /tmp/heartbreak-gem-diagnostic.out.md
+- Found: no output
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-14 11:41 · dev (delegated) · gemini app (gemini-neon, bot account) · From the attached GitHub file, identify the project title and summarize its purpose in one sentence using only what the ...
+- Read: GitHub snapshot (--github-*)
+- Did: failed after 39s → /tmp/heartbreak-gem-diagnostic.out.md
+- Found: exit 1 (limit, login, or model ID) [environment/retry-once-or-fallback]
 - Decided: —
 - Next: retry with another alias (see the tier chains in SKILL.md Model menu)
 - Status: failed
