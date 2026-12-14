@@ -1247,7 +1247,15 @@ ck "no marker -> still times out (142)" 142 "$st68d"
 end_case
 
 # 69 PIPE-074: gem-app follows the last agy model on read steps with --in files; paced, capped, stops on warnings.
-mkdir -p "$SB/gbin"; printf '#!/bin/sh\nexit 0\n' > "$SB/gbin/gemini-app"; chmod +x "$SB/gbin/gemini-app"
+mkdir -p "$SB/gbin"
+cat > "$SB/gbin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+if [ -n "${GEM_ARGS_LOG:-}" ]; then
+  printf '%s\n' "$@" > "$GEM_ARGS_LOG"
+fi
+exit 0
+EOS
+chmod +x "$SB/gbin/gemini-app"
 printf 'input\n' > "$SB/repo/in69.md"; printf 'png\n' > "$SB/repo/in69.png"
 gem_run() { PATH="$SB/gbin:$PATH" GEM_APP_OFF=0 run_d "$@"; }
 run_sub_d() { ORCA_KIT_PROFILE=subscriptions run_d "$@"; }
@@ -1265,7 +1273,9 @@ d69d="$(new_case 69d)"; plan "$d69d" "temp:x" agy-neon
 gem_run "$d69d" "$NOW" agy-neon "Search the web for competitors" --out out/c69d.md --task C69D --in in69.md --fallback "claude"
 d69j="$(new_case 69j)"; plan "$d69j" "temp:x" agy-neon
 gem_run "$d69j" "$NOW" agy-neon "Search the web for competitors" --out out/c69j.md --task C69J --in in69.png --fallback "claude"
-cmd69s="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null "'"$SB/repo/in69.md"'"')"
+printf 'prompt69\n' > "$SB/pf69.txt"
+cmd69s="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app "'"$SB/pf69.txt"'" "'"$SB/out69s.md"'" read /dev/null "'"$SB/repo/in69.md"'"')"
+PATH="$SB/gbin:$PATH" GEM_ARGS_LOG="$SB/args69s.txt" bash -c "$cmd69s" >/dev/null 2>&1; st69s=$?
 mkdir -p "$SB/repo/dir69"; printf 'x\n' > "$SB/repo/dir69/a.md"
 d69k="$(new_case 69k)"; plan "$d69k" "temp:x" agy-neon
 gem_run "$d69k" "$NOW" agy-neon "review it" --out out/c69k.md --task C69K --in in69.md --in dir69 --fallback "claude"
@@ -1287,8 +1297,10 @@ b69p="$(block_epoch "$d69p" gem-app)"
 d69f="$(new_case 69f)"; plan "$d69f" "temp:x" agy-neon; plan "$d69f" "temp:Error: Not signed in to Google Gemini." gem-app
 gem_run "$d69f" "$NOW" agy-neon "review it" --out out/c69f.md --task C69F --in in69.md --fallback "claude"
 b69f="$(block_epoch "$d69f" gem-app)"
-cmd69="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null "'"$SB/repo/in69.md"'
+cmd69="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app "'"$SB/pf69.txt"'" "'"$SB/out69.md"'" read /dev/null "'"$SB/repo/in69.md"'
 '"$SB/repo/in69.png"'"')"
+PATH="$SB/gbin:$PATH" GEM_ARGS_LOG="$SB/args69.txt" bash -c "$cmd69" >/dev/null 2>&1; st69_cmd=$?
+cmd69_noin="$(cd "$SB/repo" && KIT_HOME="$SB/k69" DELEGATE_NO_PONYTAIL=1 DELEGATE_SKILLS_DIR="" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null')"
 d69i="$(new_case 69i)"; gem_run "$d69i" "$NOW" claude "fix" --out out/c69i.md --task C69I --in in69.md --edit --no-guard --fallback "gem-app"; st69i=$?
 begin_case 69 "PIPE-074/079: gem-app after last agy; read+inputs only; no gap or cap; quota blocks to reset; warning blocks 7 days"
 ck "read step: agy-neon x2 then gem-app" "agy-neon agy-neon gem-app" "$calls69a"
@@ -1300,7 +1312,9 @@ ck "web search step: gem-app runs" "agy-neon agy-neon gem-app" "$(calls_of "$d69
 ck "folder input: no gem-app" "agy-neon agy-neon claude" "$(calls_of "$d69k")"
 ck "'browser' is not a web step (image still attached)" "agy-neon agy-neon gem-app" "$(calls_of "$d69l")"
 ck "web step with image: gem-app runs (ask takes images)" "agy-neon agy-neon gem-app" "$(calls_of "$d69j")"
-ck_has "gem-app always uses ask with files attached" "-f '$SB/repo/in69.md'" "$cmd69s"
+ck_has "gem-app always uses ask with text inputs embedded" "gemini-app ask " "$cmd69s"
+ck "gem-app argv has no -f for text inputs" "0 0" "$st69s $(grep -cx -- '-f' "$SB/args69s.txt")"
+ck_has "in69.md passed to prompt builder" "$SB/repo/in69.md" "$cmd69s"
 ck_no "gem-app review command has no edit mode" "--edit" "$cmd69s"
 ck_has "span citation markers stripped" "(start|end)_span" "$cmd69s"
 ck "web step over 16 KB: gem-app runs (no search limit)" "agy-neon agy-neon gem-app" "$(calls_of "$d69e")"
@@ -1313,7 +1327,9 @@ ck "failed verification (reply error) is not an account warning: no 7-day block"
 ck "warning blocks ~7 days" 1 "$([ -n "$b69f" ] && [ "$b69f" -gt $(( $(date +%s) + 6 * 86400 )) ] && echo 1 || echo 0)"
 ck_has "warning is reported" "account warning" "$(cat "$d69f/stderr")"
 ck_has "png attached as image" "-i '$SB/repo/in69.png'" "$cmd69"
-ck_has "md attached as file" "-f '$SB/repo/in69.md'" "$cmd69"
+ck_has "md embedded without -f" "$SB/repo/in69.md" "$cmd69"
+ck "mixed image + text argv has no -f and keeps -i" "0 0 1" "$st69_cmd $(grep -cx -- '-f' "$SB/args69.txt") $(grep -cx -- '-i' "$SB/args69.txt")"
+ck_has "no-input gem-app command uses < /dev/null" "< /dev/null" "$cmd69_noin"
 ck "no tool loop or web flags" 0 "$(printf '%s' "$cmd69" | grep -c -E -- '--tools|search')"
 ck "explicit gem-app on --edit refused" 1 "$([ "$st69i" -ne 0 ] && echo 1 || echo 0)"
 end_case
