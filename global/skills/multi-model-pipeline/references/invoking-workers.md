@@ -28,9 +28,9 @@ Practical patterns for calling worker models during a pipeline step. Use `delega
 
 ## Fix loop protocol (test failures)
 
-- Triage each failing test as TEST BUG or CODE GAP before fixing anything: wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap.
+- Triage each failing test as TEST BUG or CODE GAP before fixing anything: wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap. This diagnosis is worker work, never the orchestrator's.
 - Send test-bug failures in NEW tests back to the SAME worker that wrote them, with the exact pytest failure text and the documented interface shapes it must use. Changing existing tests needs reviewer approval (SKILL.md Lesson 7). Keep the round budget; do not widen scope.
-- Delegate code-gap fixes to a tier sized from the SKILL.md Model menu, or fix them yourself (G4); whoever fixes reruns the full suite and pastes the output before the round is closed.
+- Delegate code-gap fixes to a tier sized from the SKILL.md Model menu; if a check fails on the orchestrator's direct edit, undo it and hand off (G4). Whoever fixes reruns the full suite and pastes the output before the round is closed.
 
 ## Passing JSON arguments to pipeline-log.py
 
