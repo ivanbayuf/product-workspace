@@ -77,3 +77,8 @@
 - Did: resolved PR #160 conflicts while preserving main changes and private source guards; Stage 2 suite passed (232 passed, 0 failed) → `codex/muse-private-github`
 - Next: push refreshed branch and wait for PR #160 checks and Ivan's explicit merge approval
 - Status: in progress
+
+## 2026-12-14 09:00 · dev · Codex · merge approved private Muse GitHub bridge
+- Did: Ivan approved merge; final branch head `ab39ed0` is mergeable and CI passed → `codex/muse-private-github`
+- Next: merge PR #160 through GitHub
+- Status: done
