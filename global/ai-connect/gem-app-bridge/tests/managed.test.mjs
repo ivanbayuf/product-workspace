@@ -217,3 +217,29 @@ test('an unavailable in-process entry can still use the executable', () => {
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
+test('bounds concurrent requests to maxConcurrent (default 2)', async () => {
+  const key = 'test-key-12345678';
+  let active = 0;
+  let maxSeen = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    maxConcurrent: 2,
+    askFn: async () => {
+      active += 1;
+      maxSeen = Math.max(maxSeen, active);
+      await new Promise((r) => setTimeout(r, 40));
+      active -= 1;
+      return '<tool_calls>[{"name":"one","arguments":{}}]</tool_calls>';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const body = JSON.stringify({ model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }], tools: [{ type: 'function', function: { name: 'one' } }] });
+    const responses = await Promise.all([1, 2, 3].map(() => fetch(url, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body })));
+    for (const res of responses) assert.equal(res.status, 200);
+    assert.equal(maxSeen, 2);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
