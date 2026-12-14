@@ -257,3 +257,9 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-14-*
 - Status: done
+
+## 2026-12-14 08:24 · dev · codex · update PR #161
+- Did: committed `b2bbc73`, pushed the reviewed 200 KB cap, and updated PR #161 title and verification notes; PR remains open and unmerged
+- Found: GitHub `tests` check is in progress
+- Next: wait for PR checks; merge only on Ivan's explicit "merge"
+- Status: done
