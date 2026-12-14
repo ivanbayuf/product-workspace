@@ -413,6 +413,8 @@ run_critic_slot() { # <slot_idx> "<chain>"
     if [ -n "$next_c" ]; then
       c_keep=$(( c_left / 2 )); [ "$c_keep" -gt 300 ] && c_keep=300
       c_lim=$(( c_left - c_keep )); [ "$c_lim" -lt 1 ] && c_lim=1
+      c_cap="${DELEGATE_FIRST_TRY_MAX:-240}"
+      case "$c_cap" in ''|*[!0-9]*|0) ;; *) [ "$c_lim" -gt "$c_cap" ] && c_lim="$c_cap" ;; esac
     fi
     export DELEGATE_STEP_TIMEOUT="$c_lim"
     out="$outdir/$(today)-$c.md"; n=2
@@ -457,10 +459,10 @@ run_critic_slot() { # <slot_idx> "<chain>"
         s_i=$((s_i + 1)); continue
       }
     fi
-    gem_lock=""
+    gem_lock=""; muse_lock=""
     if [ "$c" = muse-app ]; then
       # Muse: MUSE_MAX_CONCURRENT calls at a time across every caller; a busy Muse hands over to the next critic.
-      if KIT_LOCK_PID="$BASHPID" kit_slot_take muse-app; then gem_lock="$(kit_lock_path "$KIT_SLOT")"
+      if KIT_LOCK_PID="$BASHPID" kit_slot_take muse-app; then muse_lock="$KIT_SLOT"
       else
         rm -f "$out"; why="$(muse_busy_why) [environment/skip-and-fallback]"
         if [ -n "$next_c" ]; then echo "fallback: $c -> $next_c ($why)" >>"$s_log_out"; s_i=$((s_i + 1)); continue; fi
@@ -484,13 +486,14 @@ run_critic_slot() { # <slot_idx> "<chain>"
       fi
     fi
     [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#"$root/"} (fallback)" >>"$s_log_out"
-    watch=""; case "$c" in agy*|gem-app*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
+    watch=""; case "$c" in agy*|gem-app*|claude*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
     ( cd "$root" && run_limited "$c_lim" "$cmd" "$watch" ) 2>"$errlog" &
     cpid=$!
-    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; exit 143' TERM INT HUP
+    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ -n "$muse_lock" ] && kit_lock_release "$muse_lock"; exit 143' TERM INT HUP
     wait "$cpid"; st=$?
     trap - TERM INT HUP
     [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
+    [ -n "$muse_lock" ] && { kit_lock_release "$muse_lock"; muse_lock=""; }
     cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
     info=""
     if [ "$c" = codex ]; then
@@ -538,7 +541,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
         "$r owner revises using docs/$r/critiques/$(today)-*" "done"
       return 0
     fi
-    [ -s "$out" ] || rm -f "$out"
+    if [ -s "$out" ]; then mv -f "$out" "$out.partial"; else rm -f "$out"; fi
     c_class="$(classify_failure "$cerr" "$st")"
     c_action="$(failure_recovery "$c_class")"
     if is_gem "$c" && is_gem_account_warning "$cerr"; then
