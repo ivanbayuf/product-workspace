@@ -443,6 +443,7 @@ export function runGeminiAppAsk({
   prompt,
   timeoutSec = 180,
   stream = false,
+  thinking,
   onDelta = null,
   env = process.env,
 }) {
@@ -454,9 +455,13 @@ export function runGeminiAppAsk({
       try { fs.accessSync(homeBin, fs.constants.X_OK); bin = homeBin; } catch { bin = 'gemini-app'; }
     }
 
-    const args = stream
-      ? ['ask', '-m', model, '--stream', '--timeout', String(timeoutSec)]
-      : ['ask', '-m', model, '--no-stream', '--timeout', String(timeoutSec)];
+    const args = [
+      'ask',
+      '-m', model,
+      stream ? '--stream' : '--no-stream',
+      '--timeout', String(timeoutSec),
+      ...(thinking ? ['--thinking', String(thinking)] : []),
+    ];
     const child = spawn(bin, args, {
       env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -528,6 +533,7 @@ async function runGeminiAppAskInProcess({
   prompt,
   timeoutSec = 180,
   stream = false,
+  thinking,
   onDelta = null,
   env = process.env,
 }) {
@@ -586,7 +592,13 @@ async function runGeminiAppAskInProcess({
   });
 
   try {
-    const args = ['ask', '--model', model, '--timeout', String(timeoutSec), stream ? '--stream' : '--no-stream'];
+    const args = [
+      'ask',
+      '--model', model,
+      '--timeout', String(timeoutSec),
+      stream ? '--stream' : '--no-stream',
+      ...(thinking ? ['--thinking', String(thinking)] : []),
+    ];
     const code = await cliModule.runGeminiCli(args, {
       env: childEnv,
       stdin: Readable.from([prompt]),
@@ -677,6 +689,14 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
+const VALID_THINKING_LEVELS = new Set(['0', '1', '2', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+
+function normalizeThinking(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  const value = String(raw).trim().toLowerCase();
+  return VALID_THINKING_LEVELS.has(value) ? value : undefined;
+}
+
 export function createGemBridgeServer({
   host = '127.0.0.1',
   apiKey,
@@ -687,6 +707,8 @@ export function createGemBridgeServer({
   maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 2),
   serviceName = 'gem-app-openai-bridge',
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
+  toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
+  defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -697,6 +719,8 @@ export function createGemBridgeServer({
 
   const allowedModels = parseModels(Array.isArray(models) ? models.join(',') : models);
   const expectedAuth = `Bearer ${apiKey}`;
+  const resolvedToolThinking = normalizeThinking(toolThinking);
+  const resolvedDefaultThinking = normalizeThinking(defaultThinking);
 
   // Bounded concurrency semaphore for `gemini-app ask` calls (matches GEM_APP_MAX=2).
   const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
@@ -833,6 +857,7 @@ export function createGemBridgeServer({
         }
       };
 
+      const requestThinking = toolsEnabled ? resolvedToolThinking : resolvedDefaultThinking;
       const askWithToolRetry = async (baseOptions) => {
         const firstText = await enqueue(() => trackedAskFn(baseOptions));
         if (!toolsEnabled) return { text: firstText, parsed: null };
@@ -890,6 +915,7 @@ export function createGemBridgeServer({
             prompt,
             timeoutSec,
             stream: true,
+            ...(requestThinking ? { thinking: requestThinking } : {}),
             ...(!toolsEnabled ? {
               onDelta: (deltaText) => {
                 streamedAny = true;
@@ -948,7 +974,13 @@ export function createGemBridgeServer({
       let replyText;
       let parsed;
       try {
-        const resObj = await askWithToolRetry({ model, prompt, timeoutSec, stream: true });
+        const resObj = await askWithToolRetry({
+          model,
+          prompt,
+          timeoutSec,
+          stream: true,
+          ...(requestThinking ? { thinking: requestThinking } : {}),
+        });
         replyText = resObj.text;
         parsed = resObj.parsed;
       } catch (err) {
