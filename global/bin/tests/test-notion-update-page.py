@@ -683,7 +683,7 @@ def test_from_main_preview_does_not_write(mod, scratch):
 
 @pytest.mark.parametrize("bad_md,expected_err", [
     ("# Too deep\n\n#### Heading\n", "heading level 4+"),
-    ("# Fence\n\n```python\nprint(1)\n```\n", "fenced code"),
+    ("# Unclosed fence\n\n```mermaid\ngraph TD\n", "unclosed fenced code"),
     ("# Html\n\n<details>\n<summary>Hi</summary>\n</details>\n", "HTML"),
     ("# Image\n\n![alt](https://example.com/a.png)\n", "images"),
     ("# Numbering\n\n1. First\n2. Second\n", "ordered list numbering"),
@@ -1537,10 +1537,10 @@ def test_from_main_changed_skips_unmapped_fences_and_notion_rich_docs(mod, scrat
     git(proj, "config", "user.email", "test@example.invalid")
     git(proj, "config", "user.name", "Changed Rich Test")
     (proj / "docs").mkdir(parents=True)
-    (proj / "docs/unmapped-diagram.md").write_text("# Unmapped\n\n```mermaid\ngraph TD\n  A-->B\n```\n")
+    (proj / "docs/unmapped-diagram.md").write_text("# Unmapped\n\n<details>\n<summary>X</summary>\n</details>\n")
     (proj / "docs/clean.md").write_text('---\nsource_page_id: "pg_clean"\n---\n\n## Clean doc\n')
     (proj / "docs/rich.md").write_text(
-        '---\nsource_page_id: "pg_rich"\n---\n\n## Rich doc\n\n```mermaid\ngraph TD\n  A-->B\n```\n'
+        '---\nsource_page_id: "pg_rich"\n---\n\n## Rich doc\n\n<details>\n<summary>Toggle</summary>\n</details>\n'
     )
     git(proj, "add", "-A")
     git(proj, "commit", "-q", "-m", "initial")
@@ -1562,7 +1562,7 @@ def test_from_main_changed_skips_unmapped_fences_and_notion_rich_docs(mod, scrat
 
     # If ONLY Notion-rich mirrored files changed, exits 1 after reporting SKIPPED.
     (proj / "docs/rich.md").write_text(
-        '---\nsource_page_id: "pg_rich"\n---\n\n## Rich v2\n\n```mermaid\ngraph LR\n  A-->B\n```\n'
+        '---\nsource_page_id: "pg_rich"\n---\n\n## Rich v2\n\n<details>\n<summary>Updated</summary>\n</details>\n'
     )
     git(proj, "add", "-A")
     git(proj, "commit", "-q", "-m", "rich only")
@@ -1571,3 +1571,46 @@ def test_from_main_changed_skips_unmapped_fences_and_notion_rich_docs(mod, scrat
     assert code2 == 1
     assert "SKIPPED docs/rich.md" in out2
     assert "need Notion connector" in err2
+
+
+def test_from_main_mirrors_mermaid_and_code_blocks(mod, scratch, monkeypatch):
+    base = scratch / "from-main-mermaid"
+    base.mkdir(parents=True, exist_ok=True)
+    origin = base / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+
+    proj = base / "proj"
+    proj.mkdir()
+    git(proj, "init", "-q", "-b", "main")
+    git(proj, "config", "user.email", "test@example.invalid")
+    git(proj, "config", "user.name", "Mermaid Test")
+    (proj / "docs").mkdir(parents=True)
+    (proj / "docs/flow.md").write_text(
+        '---\nsource_page_id: "pg_flow"\n---\n\n## Flow\n\n'
+        '```mermaid\ngraph TD\n  A[Start] --> B[End | Done]\n  %% # comment\n```\n\n'
+        '```py\nprint("ok")\n```\n'
+    )
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "add flow")
+    git(proj, "remote", "add", "origin", str(origin))
+    git(proj, "push", "-q", "-u", "origin", "main")
+
+    fake = FakeNotion()
+    fake.add_page("pg_flow", copy.deepcopy(SIMPLE_BLOCKS))
+    monkeypatch.setattr(mod, "http", fake.http)
+    monkeypatch.setenv("HOME", str(base))
+    monkeypatch.delenv("NOTION_UPDATE_TOKEN_FILE", raising=False)
+    ops = base / "ops"
+    ops.mkdir()
+    tok = ops / ".notion-define-updater.token"
+    tok.write_text("test-token\n")
+    os.chmod(tok, 0o600)
+
+    code, out, err = run(mod, ["--project", str(proj), "--from-main", "--changed", "--yes"])
+    assert code == 0, err
+    assert "Notion mirror verified" in out
+    _, rendered = mod.fetch_page("tok", "pg_flow")
+    assert rendered[0]["md"] == "## Flow"
+    assert rendered[1]["type"] == "code" and rendered[1]["block"]["code"]["language"] == "mermaid"
+    assert rendered[1]["md"] == "```mermaid\ngraph TD\n  A[Start] --> B[End | Done]\n  %% # comment\n```"
+    assert rendered[2]["type"] == "code" and rendered[2]["block"]["code"]["language"] == "python"
