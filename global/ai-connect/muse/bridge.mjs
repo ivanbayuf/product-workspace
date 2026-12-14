@@ -56,7 +56,10 @@ function museEnvironment(env) {
   childEnv.MUSE_APP_ENABLED = '1';
   childEnv.MUSE_USAGE_SCOPE = 'personal';
   childEnv.MUSE_NO_THIRD_PARTY_DATA = '1';
-  if (shouldReuseSession(env)) childEnv.MUSE_REUSE_SESSION = '1';
+  if (shouldReuseSession(env)) {
+    childEnv.MUSE_REUSE_SESSION = '1';
+    if (!childEnv.MUSE_SESSION_MAX_TURNS) childEnv.MUSE_SESSION_MAX_TURNS = '8';
+  }
   return childEnv;
 }
 

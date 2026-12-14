@@ -84,13 +84,19 @@ function messagesToResponses(messages = []) {
   return { instructions: instructions.join('\n\n'), input };
 }
 
+function extractToolFn(tool) {
+  if (tool?.type !== 'function') return null;
+  const fn = tool.function && typeof tool.function === 'object' ? tool.function : tool;
+  return typeof fn?.name === 'string' && fn.name ? fn : null;
+}
+
 function responsesTools(tools = []) {
-  return tools.filter((tool) => tool?.type === 'function' && tool.function?.name).map((tool) => ({
+  return tools.map(extractToolFn).filter(Boolean).map((fn) => ({
     type: 'function',
-    name: String(tool.function.name),
-    description: String(tool.function.description ?? ''),
-    parameters: tool.function.parameters ?? { type: 'object', properties: {} },
-    strict: Boolean(tool.function.strict),
+    name: String(fn.name),
+    description: String(fn.description ?? ''),
+    parameters: fn.parameters ?? { type: 'object', properties: {} },
+    strict: Boolean(fn.strict),
   }));
 }
 
@@ -196,7 +202,7 @@ export function normalizeResponsesResult(result, originalBody) {
     }
   }
   if (!content && typeof result.output_text === 'string') content = result.output_text;
-  const toolsAllowed = new Set((originalBody.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean));
+  const toolsAllowed = new Set((originalBody.tools ?? []).map((tool) => extractToolFn(tool)?.name).filter(Boolean));
   if (toolCalls.some((call) => !toolsAllowed.has(call.function.name))) throw new Error('Codex returned an undeclared tool');
   const choice = originalBody.tool_choice;
   const requiredTool = choice === 'required' || Boolean(choice?.function?.name || (choice?.type === 'function' && choice?.name));
@@ -257,10 +263,10 @@ async function callCodex(body, timeoutMs, signal = null) {
 }
 
 function toolInstructions(body) {
-  const tools = (body.tools ?? []).filter((tool) => tool?.type === 'function' && tool.function?.name).map((tool) => ({
-    name: String(tool.function.name),
-    description: String(tool.function.description ?? ''),
-    parameters: tool.function.parameters ?? { type: 'object', properties: {} },
+  const tools = (body.tools ?? []).map(extractToolFn).filter(Boolean).map((fn) => ({
+    name: String(fn.name),
+    description: String(fn.description ?? ''),
+    parameters: fn.parameters ?? { type: 'object', properties: {} },
   }));
   const choice = body.tool_choice ?? 'auto';
   return [
@@ -325,7 +331,7 @@ function extractAgyText(events) {
 }
 
 export function parseAgyTools(text, body) {
-  const declared = new Set((body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean));
+  const declared = new Set((body.tools ?? []).map((tool) => extractToolFn(tool)?.name).filter(Boolean));
   const choice = body.tool_choice;
   const requiredTool = choice === 'required' || Boolean(choice?.function?.name || (choice?.type === 'function' && choice?.name));
   const namedTool = choice?.function?.name ?? (choice?.type === 'function' ? choice?.name : null);
@@ -474,10 +480,18 @@ function readAgnesKey() {
 async function callAgnes(body, timeoutMs, signal = null) {
   if (signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   const key = readAgnesKey();
+  const normalizedTools = (body.tools ?? []).map(extractToolFn).filter(Boolean).map((fn) => ({
+    type: 'function',
+    function: {
+      name: String(fn.name),
+      description: String(fn.description ?? ''),
+      parameters: fn.parameters ?? { type: 'object', properties: {} },
+    },
+  }));
   const requestBody = {
     model: AGNES_MODEL,
     messages: body.messages,
-    tools: body.tools,
+    tools: normalizedTools,
     tool_choice: body.tool_choice ?? 'auto',
     stream: false,
   };
@@ -508,7 +522,7 @@ async function callAgnes(body, timeoutMs, signal = null) {
     throw new Error('Agnes returned malformed tool_calls');
   }
   const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
-  const allowedTools = new Set((body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean));
+  const allowedTools = new Set((body.tools ?? []).map((tool) => extractToolFn(tool)?.name).filter(Boolean));
   const choice = body.tool_choice;
   const namedTool = choice?.function?.name ?? (choice?.type === 'function' ? choice?.name : null);
   const requiredTool = choice === 'required' || Boolean(namedTool);

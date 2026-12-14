@@ -407,3 +407,50 @@ test('tolerates empty string tool arguments and retries new refusal phrasings', 
     assert.equal(data.choices[0].message.tool_calls[0].function.arguments, '{}');
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('clearCredentialEnvironment preserves non-secret socket/path vars while removing secrets', () => {
+  const env = {
+    GEM_BRIDGE_API_KEY: 'secret',
+    MUSE_BRIDGE_API_KEY: 'secret',
+    SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+    MUSE_CREDENTIALS_DIR: '/home/ubuntu/.local/state/muse-gateway',
+    GEM_BRIDGE_AGNES_KEY_FILE: '/tmp/agnes.key',
+    HOME: '/tmp',
+  };
+  clearCredentialEnvironment(env);
+  assert.deepEqual(env, {
+    SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+    MUSE_CREDENTIALS_DIR: '/home/ubuntu/.local/state/muse-gateway',
+    GEM_BRIDGE_AGNES_KEY_FILE: '/tmp/agnes.key',
+    HOME: '/tmp',
+  });
+});
+
+test('in-process Gemini aborts immediately even if runGeminiCli ignores signal', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-inproc-abort-'));
+  const previous = process.env.GEMINI_APP_CLI_MODULE;
+  try {
+    const mod = path.join(dir, 'cli.mjs');
+    writeFileSync(mod, 'export async function runGeminiCli() { await new Promise(() => {}); return 0; }\n');
+    process.env.GEMINI_APP_CLI_MODULE = mod;
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const started = Date.now();
+    await assert.rejects(
+      () => runGeminiAppAskOptimized({ prompt: 'hi', signal: ac.signal, env: { HOME: '/tmp', GEMINI_APP_CLI_MODULE: mod } }),
+      /Request aborted/,
+    );
+    assert.ok(Date.now() - started < 1000);
+  } finally {
+    if (previous === undefined) delete process.env.GEMINI_APP_CLI_MODULE; else process.env.GEMINI_APP_CLI_MODULE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fallback supports flat OpenAI function tool schemas', () => {
+  const flatBody = { tools: [{ type: 'function', name: 'bash', description: 'Run cmd', parameters: { type: 'object', properties: {} } }] };
+  const codex = normalizeResponsesResult({ output: [{ type: 'function_call', name: 'bash', arguments: '{}' }] }, flatBody);
+  assert.equal(codex.choices[0].message.tool_calls[0].function.name, 'bash');
+  const agy = parseAgyTools('<tool_calls>[{"name":"bash","arguments":{}}]</tool_calls>', flatBody);
+  assert.equal(agy[0].function.name, 'bash');
+});

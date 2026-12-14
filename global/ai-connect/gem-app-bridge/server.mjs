@@ -626,13 +626,26 @@ async function runGeminiAppAskInProcess({
       stream ? '--stream' : '--no-stream',
       ...(thinking ? ['--thinking', String(thinking)] : []),
     ];
-    const code = await cliModule.runGeminiCli(args, {
+    const cliPromise = Promise.resolve().then(() => cliModule.runGeminiCli(args, {
       env: childEnv,
       stdin: Readable.from([prompt]),
       stdout,
       stderr,
       signal: controller.signal,
+    }));
+    const abortPromise = new Promise((_, reject) => {
+      const fail = () => {
+        if (timedOut) {
+          reject(new Error(`gemini-app timed out after ${timeoutSec}s`));
+          return;
+        }
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      };
+      if (controller.signal.aborted) { fail(); return; }
+      controller.signal.addEventListener('abort', fail, { once: true });
     });
+    cliPromise.catch(() => {});
+    const code = await Promise.race([cliPromise, abortPromise]);
     if (signal?.aborted) {
       throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
     }
@@ -1138,8 +1151,11 @@ export function createGemBridgeServer({
   return server;
 }
 
+const PRESERVED_ENV_PATHS = new Set(['SSH_AUTH_SOCK', 'MUSE_CREDENTIALS_DIR', 'GEM_BRIDGE_AGNES_KEY_FILE']);
+
 export function clearCredentialEnvironment(env) {
   for (const key of Object.keys(env)) {
+    if (PRESERVED_ENV_PATHS.has(key)) continue;
     if (/(?:^|_)(?:API_)?(?:KEY|KEYS|TOKEN|TOKENS|SECRET|SECRETS|COOKIE|COOKIES|PASSWORD|CREDENTIAL|CREDENTIALS|AUTH)(?:_|$)/i.test(key)) delete env[key];
   }
 }
