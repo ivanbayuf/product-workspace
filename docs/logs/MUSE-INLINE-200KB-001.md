@@ -220,3 +220,40 @@
 - Did: documented that the 700 KB probe returned only `OK` without a completion marker; worker-facing guidance now says full-read above 200 KB is unverified; independent review passed with no further code changes
 - Next: commit the update and revise PR #161 title and verification notes; leave unmerged
 - Status: in progress
+
+## 2026-12-14 08:14 · dev (delegated) · Muse consumer (model and quota unverified) · This is a synthetic input-size probe. Read the entire attached input and reply with the exact final marker appearing at ...
+- Read: /tmp/muse-inline-500kb-probe.txt
+- Did: failed after 7s → /tmp/muse-inline-500kb-probe-result.md
+- Found: exit 1 (limit, login, or model ID) [quality/revise-or-escalate]
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-14 08:20 · dev · codex · restore verified 200 KB Muse cap
+- Round: edit codex → configuration, boundary tests, worker guidance, and PR verification notes
+- Did: 500,000-byte live synthetic probe failed after 7s with exit 1 (limit, login, or model ID); no retry per user's instruction; restored the host cap and exact boundary tests to 200,000 bytes
+- Verified: Stage 1 passed 91; Stage 2 passed 232; `bash -n` and `git diff --check` passed; 200 KB live probe previously passed; 500 KB and 700 KB probes failed
+- Next: independent review, update PR #161 to 200 KB, leave it unmerged
+- Status: in progress
+
+## 2026-12-14 08:18 · dev critique · gemini app (gemini-hydrogen, same bot account) · critique
+- Read: .pipeline/pending/MUSE-INLINE-200KB-001-revert.diff
+- Did: critique → docs/dev/critiques/2026-12-14-gem-app-hydrogen-16.md (21s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-14-*
+- Status: done
+
+## 2026-12-14 08:21 · dev · codex · clarify 500 KB probe evidence
+- Round: edit codex → GitHub context and worker guidance
+- Did: incorporated the review follow-up: the 500 KB probe's CLI/provider exit is not evidence of a payload-size ceiling; documented the unverified cause separately from the 700 KB missing marker
+- Next: re-review the clarified diff, update PR #161, leave it unmerged
+- Status: in progress
+
+## 2026-12-14 08:20 · dev critique · gemini app (gemini-hydrogen, same bot account) · critique
+- Read: .pipeline/pending/MUSE-INLINE-200KB-001-final.diff
+- Did: critique → docs/dev/critiques/2026-12-14-gem-app-hydrogen-17.md (21s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-14-*
+- Status: done
