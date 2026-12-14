@@ -7,7 +7,7 @@
 #   Read-only by default (writes nothing but --out). Use --edit for steps that change code or files;
 #   with --edit, --out is only a short summary of what the model did. Never point it at a file you want to keep.
 #   agy, agy-med, agy-neon, and agy-sonnet are allowed on --edit or read; agy-opus may --edit only on ★ steps (--star);
-#   gem-app and muse-app propose controlled patches only with --edit --edit-files and --edit-test, when enabled;
+#   gem-app and muse-app make controlled edits (with --edit --edit-files, or --tier <step> --edit --in ...; --edit-test optional) and support --github-write;
 #   muse-app also supports read-only, non-blocking --advisory-review (explicitly non-G6) on personal, non-sensitive inputs.
 #   --web lets claude / claude-opus search the web (codex gets live search; gem-app searches by itself; agy models search with their own tools; --web adds
 #   web tools for any claude fallback). Keep raw interviews out of web steps (SKILL.md G2).
@@ -317,6 +317,7 @@ EOF_TCE_IN
       set -- $tce_keep; [ $# -gt 0 ] || die "consumer editors cannot run this step ($tce_why) and the $tier chain has no other model"
       a="$1"; shift; fbl="$*"; set --
       [ -n "$tce_dropped" ] && echo "note: $tce_dropped left out ($tce_why)"
+      [ "$edit_commit" -eq 1 ] && echo "note: --edit-commit/--edit-push/--edit-pr skipped (fell back to native editor)"
     fi
   fi
 fi
@@ -1289,6 +1290,8 @@ while [ "$i" -lt "${#models[@]}" ]; do
       tce_lim=$(( tce_left - tce_keep_t ))
       [ "$tce_lim" -ge 1 ] || tce_lim=1
     fi
+    tce_backup="$CE_BACKUP"
+    [ -n "$tce_backup" ] && case " ${models[*]} " in *" $tce_backup "*) tce_backup="" ;; esac
     tce_dir="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/delegate-tce.XXXXXX" 2>/dev/null)" ||
       park_die "$m" "could not create temporary directory for controlled edit"
     tce_prompt="$tce_dir/prompt.txt"
@@ -1298,23 +1301,13 @@ while [ "$i" -lt "${#models[@]}" ]; do
     tce_self="$(readlink -f "$0")"
     tce_start="$(date +%s)"
     echo "▶ $m ($(alias_model "$m"), controlled-edit, limit ${tce_lim}s; ${tce_left}s left of ${tmo}s) → $rel"
-    tce_pout="$(CONTROLLED_EDITOR_ALIAS="$m" CONTROLLED_REVIEWERS="$CE_REVIEWERS" \
-      CONTROLLED_EDITOR_BACKUP="$CE_BACKUP" \
-      node "$(dirname "$tce_self")/../ai-connect/controlled-edit/run.mjs" "$tce_self" "$root" "$tce_prop" \
+    tce_aout="$(CONTROLLED_EDITOR_ALIAS="$m" CONTROLLED_REVIEWERS="$CE_REVIEWERS" \
+      CONTROLLED_EDITOR_BACKUP="$tce_backup" \
+      CONTROLLED_EDIT_AUTO=1 CONTROLLED_PROPOSAL_OUT="$tce_prop" \
+      CONTROLLED_EDIT_COMMIT="$edit_commit" CONTROLLED_EDIT_PUSH="$edit_push" \
+      CONTROLLED_EDIT_PR="$edit_pr" CONTROLLED_EDIT_COMMIT_MSG="$edit_commit_msg" \
+      node "$(dirname "$tce_self")/../ai-connect/controlled-edit/run.mjs" "$tce_self" "$root" "$tce_out" \
       "$id" "$tce_prompt" "$edit_test" "$tier_edit_files" "$tce_lim" "" "" 2>&1)"; tce_st=$?
-    tce_digest="$(printf '%s\n' "$tce_pout" | sed -n 's/^Approval required for SHA-256 \([0-9a-f]\{64\}\)\.$/\1/p' | tail -1)"
-    if [ "$tce_st" -eq 0 ] && [ -n "$tce_digest" ]; then
-      tce_apply_lim=$(( tce_lim - ($(date +%s) - tce_start) )); [ "$tce_apply_lim" -ge 1 ] || tce_apply_lim=1
-      tce_aout="$(CONTROLLED_EDITOR_ALIAS="$m" CONTROLLED_REVIEWERS="$CE_REVIEWERS" \
-        CONTROLLED_EDITOR_BACKUP="$CE_BACKUP" \
-        CONTROLLED_EDIT_COMMIT="$edit_commit" CONTROLLED_EDIT_PUSH="$edit_push" \
-        CONTROLLED_EDIT_PR="$edit_pr" CONTROLLED_EDIT_COMMIT_MSG="$edit_commit_msg" \
-        node "$(dirname "$tce_self")/../ai-connect/controlled-edit/run.mjs" "$tce_self" "$root" "$tce_out" \
-        "$id" "$tce_prompt" "$edit_test" "$tier_edit_files" "$tce_apply_lim" "$tce_prop" "$tce_digest" 2>&1)"; tce_st=$?
-    else
-      tce_aout="$tce_pout"
-      [ "$tce_st" -eq 0 ] && tce_st=1
-    fi
     tce_secs=$(( $(date +%s) - tce_start ))
     if [ "$tce_st" -eq 0 ] && [ -f "$tce_out" ]; then
       cp "$tce_out" "$outabs"
