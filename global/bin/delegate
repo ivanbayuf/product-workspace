@@ -46,7 +46,7 @@ Without it, a failure still stops the step. --star marks a ★ step (runs Opus f
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
 --inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; auto-inline uses ${INLINE_MAX}B generally or ${MUSE_INLINE_MAX}B for Muse (including in --tier/--fallback chains), unless --no-inline, --notion, --figma, or --web is passed; gem-app attaches files with no byte cap above ${INLINE_MAX}B.
 --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. --github-write executes validated <<<GITHUB_WRITE>>> actions (file on non-default branch, pr, comment, issue; never merges) via gh; add --github-dry-run to validate only. Add --github-muse-safe for Muse; it may read/write only owned non-fork repos (and only selected files or own issues in private repos) under its personal/non-commercial and no-third-party-data rules.
---edit-commit / --edit-push / --edit-pr (controlled edits) commit the approved patch + task log on the worktree branch, push it, and optionally open a PR via gh (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
+--edit-commit / --edit-push / --edit-pr (controlled and native --edit) commit the changes + task log on the worktree branch, push it, and optionally open a PR via gh (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
 --timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s) capped at DELEGATE_FIRST_TRY_MAX (default 240s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
@@ -181,7 +181,9 @@ ce_resolve_reviewers() {
   return 0
 }
 
-if [ -n "$edit_files$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ] || { [ -z "$tier" ] && { [ -n "$edit_test" ] || [ "$edit_commit" = 1 ] || [ -n "$edit_commit_msg" ]; }; }; then
+[ "$edit_commit" -eq 0 ] || [ "$mode" = edit ] || die "--edit-commit, --edit-push, --edit-pr, and --edit-commit-msg require --edit"
+
+if [ -n "$edit_files$edit_patch$edit_approval" ] || [ "$edit_auto" = 1 ] || { [ -z "$tier" ] && [ -n "$edit_test" ]; }; then
   # gem-app controlled edits are on by default (Ivan, 2026-12-12); CONSUMER_EDIT_ENABLED=0 or GEM_APP_OFF=1 turns
   # them off. Muse is on by default in its personal repos, elsewhere it needs CONSUMER_EDIT_ENABLED=1. A proposal applies only with Ivan's --edit-approve digest,
   # or in the same call with --edit-auto; either way independent review (and sandboxed tests when --edit-test is given) gates the write.
@@ -317,7 +319,6 @@ EOF_TCE_IN
       set -- $tce_keep; [ $# -gt 0 ] || die "consumer editors cannot run this step ($tce_why) and the $tier chain has no other model"
       a="$1"; shift; fbl="$*"; set --
       [ -n "$tce_dropped" ] && echo "note: $tce_dropped left out ($tce_why)"
-      [ "$edit_commit" -eq 1 ] && echo "note: --edit-commit/--edit-push/--edit-pr skipped (fell back to native editor)"
     fi
   fi
 fi
@@ -1145,6 +1146,46 @@ print("READ FULL: " + ("yes (" + ", ".join(why) + ")" if why else "no (done, not
 PYEOF
 }
 
+# Commit, push, and optionally open a PR after a native --edit step succeeds (mirrors controlled-edit/run.mjs).
+native_edit_git_finish() {
+  neg_alias="$1"; neg_out="$2"
+  neg_branch="$(git -C "$root" branch --show-current 2>/dev/null || true)"
+  if [ -z "$neg_branch" ] || [ "$neg_branch" = main ] || [ "$neg_branch" = master ]; then
+    echo "refusing to commit/push on protected or detached branch '${neg_branch:-detached}'" >&2
+    return 1
+  fi
+  neg_msg="${edit_commit_msg:-${id:-edit}: $neg_alias edit}"
+  neg_commit=""
+  if [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then
+    git -C "$root" add -A || return 1
+    git -C "$root" commit -m "$neg_msg" >/dev/null || return 1
+    neg_commit="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)"
+  fi
+  if [ "$edit_push" -eq 1 ]; then
+    git -C "$root" push -u origin "$neg_branch" >/dev/null || return 1
+  fi
+  neg_pr=""
+  if [ "$edit_pr" -eq 1 ]; then
+    neg_pr="$( (cd "$root" && gh pr view "$neg_branch" --json url --jq .url) 2>/dev/null || true )"
+    if [ -z "$neg_pr" ]; then
+      neg_title="$(printf '%s' "$neg_msg" | head -n 1 | cut -c1-120)"
+      neg_body="Automated edit by $neg_alias via delegate${id:+ ($id)}."
+      neg_pr="$( (cd "$root" && gh pr create --head "$neg_branch" --title "$neg_title" --body "$neg_body") 2>&1 )" || {
+        echo "$neg_pr" >&2; return 1;
+      }
+      neg_pr="$(printf '%s\n' "$neg_pr" | tail -n 1)"
+    fi
+  fi
+  echo "✓ git-finish: branch=$neg_branch${neg_commit:+ commit=$neg_commit}${edit_push:+ pushed=yes}${neg_pr:+ pr=$neg_pr}"
+  {
+    printf '\nGit:\n'
+    [ -n "$neg_commit" ] && printf '  Commit: %s (%s)\n' "$neg_commit" "$neg_msg" || printf '  Commit: (working tree clean)\n'
+    [ "$edit_push" -eq 1 ] && printf '  Pushed: origin/%s\n' "$neg_branch"
+    [ -n "$neg_pr" ] && printf '  PR: %s\n' "$neg_pr"
+  } >> "$neg_out"
+  return 0
+}
+
 # No --fallback: single-model behavior, no automatic switching, but skip immediately if already pool-blocked (PIPE-091).
 if [ -z "$fbl" ]; then
   now_s="$(now_epoch)"
@@ -1187,7 +1228,6 @@ if [ -z "$fbl" ]; then
         exit 1
       fi
     else
-      tel_emit done "$a"
       echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
       [ "$want_summary" -eq 1 ] && summary_report "$outabs"
       append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
@@ -1195,6 +1235,16 @@ if [ -z "$fbl" ]; then
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
       [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a" "$rel"
+      if [ "$mode" = edit ] && [ "$edit_commit" -eq 1 ]; then
+        if ! native_edit_git_finish "$a" "$outabs"; then
+          tel_emit failed
+          echo "✗ git-finish failed after $a succeeded" >&2
+          append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "git-finish failed after ${A_SECS}s → $rel" "commit/push/PR failed" \
+            "fix branch/remote state and retry" "failed"
+          exit 1
+        fi
+      fi
+      tel_emit done "$a"
       [ -n "$bu_s" ] && block_clear "$a"
     fi
   else
@@ -1345,7 +1395,6 @@ while [ "$i" -lt "${#models[@]}" ]; do
     attempt_run "$m" "$tmp"
     tel_try "$m"; [ "$A_CLASS" = quota ] && tel_pool tel_quota "$m"
     if [ -z "$A_FAIL" ]; then
-      tel_emit done "$m"
       mv "$tmp" "$outabs"
       export LOG_MODEL="$A_ACTUAL"
       echo "✓ $m done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
@@ -1355,6 +1404,16 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
       [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$m" "$rel"
+      if [ "$mode" = edit ] && [ "$edit_commit" -eq 1 ]; then
+        if ! native_edit_git_finish "$m" "$outabs"; then
+          tel_emit failed
+          echo "✗ git-finish failed after $m succeeded" >&2
+          append_log "$log" "$r (delegated)" "$m" "$short" "$readlist" "git-finish failed after ${A_SECS}s → $rel" "commit/push/PR failed" \
+            "fix branch/remote state and retry" "failed"
+          exit 1
+        fi
+      fi
+      tel_emit done "$m"
       note_m="$(block_get "$m")"
       if [ -n "$note_m" ]; then
         taken="$(block_taken_by "$m")"; block_clear "$m"
