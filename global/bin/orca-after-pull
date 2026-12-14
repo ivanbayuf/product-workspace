@@ -44,6 +44,9 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOM
     if launchctl kickstart -k "gui/$(id -u)/com.orca.gem-app-bridge" >/dev/null 2>&1; then
       say "restarted com.orca.gem-app-bridge"
     fi
+    if launchctl kickstart -k "gui/$(id -u)/com.orca.muse-app-bridge" >/dev/null 2>&1; then
+      say "restarted com.orca.muse-app-bridge"
+    fi
   fi
 fi
 

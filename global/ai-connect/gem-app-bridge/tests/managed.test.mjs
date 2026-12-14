@@ -376,3 +376,34 @@ test('strips base64 image payloads from tool results and falls back on upstream 
     assert.equal(fallbackCalls, 2);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
+
+test('tolerates empty string tool arguments and retries new refusal phrasings', async () => {
+  const key = 'test-key-12345678';
+  let calls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => {
+      calls += 1;
+      if (calls === 1) return "Tool calls aren't available on this turn — the host/bridge didn't enable tool execution.";
+      return '<tool_calls>[{"name":"one","arguments":""}]</tool_calls>';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [{ type: 'function', function: { name: 'one' } }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(calls, 2);
+    assert.equal(data.choices[0].finish_reason, 'tool_calls');
+    assert.equal(data.choices[0].message.tool_calls[0].function.arguments, '{}');
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});

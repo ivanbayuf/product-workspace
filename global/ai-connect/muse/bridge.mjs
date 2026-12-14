@@ -64,9 +64,14 @@ export function runMuseAppAsk({
   museBin,
   prompt,
   timeoutSec = 180,
+  signal = null,
   env = process.env,
 } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      return;
+    }
     const bin = museBin || resolveMuseBin({ env });
     const args = ['--usage', 'personal', '--timeout', String(timeoutSec)];
     if (shouldReuseSession(env)) args.push('--reuse-session');
@@ -82,13 +87,21 @@ export function runMuseAppAsk({
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let aborted = false;
+
+    const killChild = () => {
+      try { child.kill('SIGTERM'); } catch {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
+    };
+    const onAbort = () => {
+      aborted = true;
+      killChild();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
       timedOut = true;
-      try { child.kill('SIGTERM'); } catch {}
-      setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
-      }, 1500).unref();
+      killChild();
     }, (timeoutSec + 10) * 1000);
 
     child.stdout.on('data', (chunk) => {
@@ -99,10 +112,20 @@ export function runMuseAppAsk({
     });
     child.on('error', (err) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (aborted) {
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
+      }
       reject(new Error(`Failed to launch muse-app: ${err.message}`));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (aborted) {
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
+      }
       const hasRescuable = /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls>)/i.test(stdout);
       if (timedOut) {
         if (hasRescuable) { resolve(stripGeminiCitations(stdout)); return; }
@@ -124,10 +147,14 @@ export async function runMuseAppAskOptimized({
   museBin,
   prompt,
   timeoutSec = 180,
+  signal = null,
   env = process.env,
   onExecutionMode,
   promptFn = runMusePrompt,
 } = {}) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+  }
   const canInProcess = !museBin
     && !env.MUSE_BRIDGE_CLI_PATH
     && process.platform === 'linux'
@@ -143,6 +170,7 @@ export async function runMuseAppAskOptimized({
       prompt,
       env: childEnv,
       timeoutSec,
+      signal,
       usageScope: 'personal',
       sessionReuse: reuse ? {
         file: resolveSessionFile({ env: childEnv }),
@@ -154,7 +182,7 @@ export async function runMuseAppAskOptimized({
   }
 
   onExecutionMode?.('spawn');
-  return runMuseAppAsk({ museBin, prompt, timeoutSec, env });
+  return runMuseAppAsk({ museBin, prompt, timeoutSec, signal, env });
 }
 
 export function createMuseBridgeServer({

@@ -217,7 +217,8 @@ export function normalizeResponsesResult(result, originalBody) {
   };
 }
 
-async function callCodex(body, timeoutMs) {
+async function callCodex(body, timeoutMs, signal = null) {
+  if (signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   const { accessToken, accountId } = readCodexCredentials();
   const { instructions, input } = messagesToResponses(body.messages);
   const requestBody = {
@@ -231,6 +232,8 @@ async function callCodex(body, timeoutMs) {
     stream: true,
   };
   const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(CODEX_URL, {
@@ -248,6 +251,7 @@ async function callCodex(body, timeoutMs) {
     });
     return normalizeResponsesResult(await readResponsesResult(response), body);
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     clearTimeout(timer);
   }
 }
@@ -374,8 +378,12 @@ export function parseAgyTools(text, body) {
   return toolCalls;
 }
 
-function runAgy(body, timeoutMs) {
+function runAgy(body, timeoutMs, signal = null) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      return;
+    }
     const args = [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
       '--disable-slash-commands', '--model', AGY_CLI_MODEL, '--effort', AGY_EFFORT,
@@ -385,15 +393,24 @@ function runAgy(body, timeoutMs) {
     let output = '';
     let settled = false;
     let killTimer = null;
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
+    const killAgy = () => {
+      try { child.kill('SIGTERM'); } catch {}
+      killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1000);
       killTimer.unref();
+    };
+    const onAbort = () => {
+      killAgy();
+      finish(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }), undefined, true);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      killAgy();
       finish(new Error('agy request timed out'), undefined, true);
     }, timeoutMs);
     const finish = (err, value, preserveKillTimer = false) => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener('abort', onAbort);
       clearTimeout(timer);
       if (killTimer && !preserveKillTimer) clearTimeout(killTimer);
       if (err) reject(err); else resolve(value);
@@ -454,7 +471,8 @@ function readAgnesKey() {
   return key;
 }
 
-async function callAgnes(body, timeoutMs) {
+async function callAgnes(body, timeoutMs, signal = null) {
+  if (signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   const key = readAgnesKey();
   const requestBody = {
     model: AGNES_MODEL,
@@ -464,6 +482,8 @@ async function callAgnes(body, timeoutMs) {
     stream: false,
   };
   const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let completion;
   try {
@@ -479,6 +499,7 @@ async function callAgnes(body, timeoutMs) {
     if (!response.ok) throw new Error(`Agnes upstream HTTP ${response.status}`);
     completion = await response.json();
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     clearTimeout(timer);
   }
   const message = completion?.choices?.[0]?.message;
@@ -527,27 +548,37 @@ async function callAgnes(body, timeoutMs) {
 
 export async function runFallbackWithAdapters(body, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  signal = null,
   codex = callCodex,
   agy = runAgy,
   agnes = callAgnes,
 } = {}) {
+  const checkAbort = (err) => {
+    if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
+  };
+  checkAbort();
   const deadline = Date.now() + Math.max(1, timeoutMs);
   const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.4));
   const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.35));
   try {
-    return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, Math.max(1, deadline - Date.now()))) };
+    return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, Math.max(1, deadline - Date.now())), signal) };
   } catch (err) {
+    checkAbort(err);
     // agy and Agnes have smaller windows, so an overflow goes back to the client to compact instead.
     if (err?.code === 'CONTEXT_OVERFLOW') throw err;
   }
   const agyRemainingMs = deadline - Date.now();
   if (agyRemainingMs <= 0) throw new Error('fallback time budget exhausted');
   try {
-    return { mode: 'fallback_agy', completion: await agy(body, Math.min(agyBudgetMs, agyRemainingMs)) };
-  } catch {}
+    return { mode: 'fallback_agy', completion: await agy(body, Math.min(agyBudgetMs, agyRemainingMs), signal) };
+  } catch (err) {
+    checkAbort(err);
+  }
   const agnesRemainingMs = deadline - Date.now();
   if (agnesRemainingMs <= 0) throw new Error('fallback time budget exhausted');
-  return { mode: 'fallback_agnes', completion: await agnes(body, agnesRemainingMs) };
+  return { mode: 'fallback_agnes', completion: await agnes(body, agnesRemainingMs, signal) };
 }
 
 export async function runFallback(body, options = {}) {
