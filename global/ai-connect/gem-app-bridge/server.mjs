@@ -911,6 +911,12 @@ export function createGemBridgeServer({
           if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
           result.completion.choices = [result.completion.choices[0]];
+          if (!result.completion.usage || !result.completion.usage.total_tokens) {
+            const estPrompt = Math.ceil(prompt.length / 4);
+            const msg = result.completion.choices[0]?.message;
+            const estComp = Math.ceil(JSON.stringify(msg?.content || msg?.tool_calls || '').length / 4);
+            result.completion.usage = { prompt_tokens: estPrompt, completion_tokens: estComp, total_tokens: estPrompt + estComp };
+          }
           return result.completion;
         } catch (err) {
           if (isAbortedError(err)) {
@@ -1047,7 +1053,8 @@ export function createGemBridgeServer({
               logCompletionMetadata(413, null, err?.message);
               return;
             }
-            if (toolsEnabled && fallbackOnToolFailure) {
+            const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE/i.test(String(err?.message ?? ''));
+            if (fallbackOnToolFailure && (toolsEnabled || isQuotaOrTimeout)) {
               const completion = await tryToolFallback();
               if (!completion) return;
               const choice = completion.choices[0];
@@ -1058,6 +1065,7 @@ export function createGemBridgeServer({
               const finishReason = choice.finish_reason ?? 'stop';
               sendChunk({}, finishReason);
               if (!res.writableEnded && !res.destroyed) {
+                if (completion.usage) res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: completion.usage })}\n\n`);
                 res.write('data: [DONE]\n\n');
                 res.end();
               }
@@ -1104,7 +1112,8 @@ export function createGemBridgeServer({
           logCompletionMetadata(413, null, err?.message);
           return;
         }
-        if (toolsEnabled && fallbackOnToolFailure) {
+        const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE/i.test(String(err?.message ?? ''));
+        if (fallbackOnToolFailure && (toolsEnabled || isQuotaOrTimeout)) {
           const completion = await tryToolFallback();
           if (!completion) return;
           sendJson(res, 200, completion);
