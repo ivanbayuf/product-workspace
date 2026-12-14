@@ -57,3 +57,13 @@
 - Decided: —
 - Next: dev owner revises using docs/dev/critiques/2026-12-14-*
 - Status: done
+
+## 2026-12-14 08:10 · dev · codex · publish safe-path guard to PR branch
+- Did: committed `bc671ac` and pushed the host path/label restrictions to PR #160; Gem app review passed, `git diff --check` passed, CI is queued → `codex/muse-private-github`
+- Next: wait for CI and Ivan's PR review; do not merge without “merge”
+- Status: in progress
+
+## 2026-12-14 08:22 · dev · codex · verify private Muse source boundary
+- Did: PR #160 CI passed; private file/path restriction and `muse-safe` issue-label guard have a passing Gem app review; no raw research was attached → PR #160
+- Next: Ivan reviews and says “merge” before the host-side restriction reaches main
+- Status: done
