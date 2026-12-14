@@ -47,7 +47,7 @@ Without it, a failure still stops the step. --star marks a ★ step (runs Opus f
 --inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; auto-inline uses ${INLINE_MAX}B generally or ${MUSE_INLINE_MAX}B for a single-model Muse call without fallbacks, unless --no-inline, --notion, --figma, or --web is passed.
 --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. Add --github-muse-safe for Muse; it may read owned public repos, and only selected files or own issues in private repos, under its personal/non-commercial and no-third-party-data rules.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
---timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
+--timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s) capped at DELEGATE_FIRST_TRY_MAX (default 240s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
@@ -119,7 +119,7 @@ if [ -n "$tier" ]; then
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
   # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split the orchestrator (Codex Luna) uses. Codex runs on the
   # luna model (Ivan's large Codex Plus pool; M_STEP_CODEX overrides) for steps that read the repo or edit, gem-app
-  # takes steps with files attached, and no extra pool is added, so Claude stays out and Agy is only the backup.
+  # takes steps with files attached, and resolve_chain keeps that order first while adding uncovered cross-provider backups.
   # Bug-fix tiers (Ivan 2026-12-13) are step tiers too, so codex is luna and terra stays out of bug fixes.
   case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy)
     export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
