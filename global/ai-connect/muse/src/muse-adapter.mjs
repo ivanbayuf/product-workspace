@@ -400,7 +400,8 @@ export async function resetMuseSession({ file, lockDir = resolveLockDir() }) {
 }
 
 export async function acquireHostLock({ lockDir = resolveLockDir(), max = 1, connect = false } = {}) {
-  const args = [path.join(__dirname, 'host-lock.py'), lockDir, String(max)];
+  // -S skips site.py initialization (~40-50% faster Python startup; host-lock.py uses only core stdlib).
+  const args = ['-S', path.join(__dirname, 'host-lock.py'), lockDir, String(max)];
   if (connect) args.push('connect');
   const keeper = spawn('python3', args, { stdio: ['pipe', 'pipe', 'ignore'] });
   keeper.stdin.on('error', () => {});
@@ -506,9 +507,13 @@ export async function runMusePrompt({
       check();
       lock = await acquireHostLock({ lockDir: resolvedLockDir, max: maxJobs });
       check();
-      // The shared worker thread belongs to slot 1 only: a second job at the same time gets its own side chat,
-      // so two jobs never write into one thread.
-      if (lock.slot !== 1) sessionReuse = null;
+      // Each concurrent slot gets its own isolated shared session file so slots 2 & 3 reuse warm side chats
+      // without ever colliding with slot 1's thread.
+      if (sessionReuse && lock.slot !== 1) {
+        const ext = path.extname(sessionReuse.file);
+        const base = ext ? sessionReuse.file.slice(0, -ext.length) : sessionReuse.file;
+        sessionReuse = { ...sessionReuse, file: `${base}.slot${lock.slot}${ext}` };
+      }
       // Shared worker thread (opt-in): read or rotate the stored session only while holding the host lock.
       let stored = null;
       let rotatedForCap = false;

@@ -146,40 +146,58 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     addBlock(rendered, kind, index, index === latestUserIndex);
   }
 
+  let activeLen = 0;
+  let activeCount = 0;
+  for (const block of blocks) {
+    activeLen += block.text.length;
+    activeCount += 1;
+  }
+  const length = () => (activeCount > 0 ? activeLen + 2 * (activeCount - 1) : 0);
+  const setText = (block, nextText) => {
+    activeLen += nextText.length - block.text.length;
+    block.text = nextText;
+  };
+  const omitBlock = (block) => {
+    if (block.omitted) return;
+    block.omitted = true;
+    activeLen -= block.text.length;
+    activeCount -= 1;
+  };
   const render = () => blocks.filter((block) => !block.omitted).map((block) => block.text).join('\n\n').trim();
-  const length = () => render().length;
+
   const toolBlocks = blocks.filter((block) => block.kind === 'tool' && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
   for (const block of toolBlocks) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const newline = block.text.indexOf('\n');
     const header = newline >= 0 ? block.text.slice(0, newline) : block.text;
-    block.text = `${header}\n[older tool output trimmed to fit prompt budget]`;
-    if (length() > MAX_HISTORY_PROMPT_CHARS) block.text = `${header}\n[older tool output omitted]`;
-    if (length() > MAX_HISTORY_PROMPT_CHARS) block.omitted = true;
+    setText(block, `${header}\n[older tool output trimmed to fit prompt budget]`);
+    if (length() > MAX_HISTORY_PROMPT_CHARS) setText(block, `${header}\n[older tool output omitted]`);
+    if (length() > MAX_HISTORY_PROMPT_CHARS) omitBlock(block);
   }
 
   const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
   for (const block of oldHistory) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
-    block.omitted = true;
+    omitBlock(block);
   }
   const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
   for (const block of oldSystem) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const marker = '[older system/developer instructions omitted to fit bridge limit]';
-    block.text = `${block.text.slice(0, 160)}\n${marker}`;
+    setText(block, `${block.text.slice(0, 160)}\n${marker}`);
   }
   const currentTools = blocks.filter((block) => !block.omitted && block.kind === 'tool' && latestUserIndex >= 0 && block.index > latestUserIndex).sort((a, b) => a.index - b.index);
   for (const block of currentTools) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const marker = '\n[tool output truncated to fit bridge limit]';
     const keep = Math.max(0, block.text.length - (length() - MAX_HISTORY_PROMPT_CHARS) - marker.length);
-    block.text = `${block.text.slice(0, keep)}${marker}`;
+    setText(block, `${block.text.slice(0, keep)}${marker}`);
   }
-  if (length() > MAX_HISTORY_PROMPT_CHARS) {
+  const rendered = render();
+  if (rendered.length > MAX_HISTORY_PROMPT_CHARS) {
     throw Object.assign(new Error('Latest user message exceeds the bridge prompt limit'), { statusCode: 413 });
   }
-  return render();
+  return rendered;
 }
 
 function declaredFunctionTools(tools) {
@@ -674,16 +692,24 @@ async function runGeminiAppAskInProcess({
 
 export async function runGeminiAppAskOptimized(options = {}) {
   const startedAt = Date.now();
-  const { onExecutionMode, ...askOptions } = options;
+  const { onExecutionMode, bufferDeltas = false, ...askOptions } = options;
   const deltas = [];
-  const bufferedOptions = { ...askOptions, onDelta: askOptions.onDelta ? (delta) => deltas.push(delta) : null };
+  const wrappedOptions = {
+    ...askOptions,
+    onDelta: askOptions.onDelta
+      ? (delta) => {
+        deltas.push(delta);
+        if (!bufferDeltas) askOptions.onDelta(delta);
+      }
+      : null,
+  };
   let result;
   try {
     onExecutionMode?.('in_process');
-    result = await runGeminiAppAskInProcess(bufferedOptions);
+    result = await runGeminiAppAskInProcess(wrappedOptions);
   } catch (err) {
     if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') {
-      // A long answer can be complete even when gemini-app fails at the end (GEM-STREAM-001); keep what was written on the error, never stream it.
+      // Preserve any partial text emitted before failure (GEM-STREAM-001).
       err.partialText = deltas.join('');
       throw err;
     }
@@ -692,7 +718,9 @@ export async function runGeminiAppAskOptimized(options = {}) {
     onExecutionMode?.('spawn');
     return runGeminiAppAsk({ ...askOptions, timeoutSec: remainingSec });
   }
-  for (const delta of deltas) askOptions.onDelta(delta);
+  if (bufferDeltas && askOptions.onDelta) {
+    for (const delta of deltas) askOptions.onDelta(delta);
+  }
   return result;
 }
 
@@ -749,11 +777,12 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
-  maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 2),
+  maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 3),
   serviceName = 'gem-app-openai-bridge',
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
   toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
+  bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM === '1',
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -767,8 +796,8 @@ export function createGemBridgeServer({
   const resolvedToolThinking = normalizeThinking(toolThinking);
   const resolvedDefaultThinking = normalizeThinking(defaultThinking);
 
-  // Bounded concurrency semaphore for `gemini-app ask` calls (matches GEM_APP_MAX=2).
-  const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
+  // Bounded concurrency semaphore for `gemini-app ask` calls (matches GEM_APP_MAX=3 on Orca; Hermes caps via env).
+  const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 3));
   let activeCalls = 0;
   const waiters = [];
   const enqueue = async (fn, signal = null) => {
@@ -999,12 +1028,14 @@ export function createGemBridgeServer({
             prompt,
             timeoutSec,
             stream: true,
+            bufferDeltas: bufferStream,
             signal: requestAbort.signal,
             ...(requestThinking ? { thinking: requestThinking } : {}),
             ...(!toolsEnabled ? {
               onDelta: (deltaText) => {
                 streamedAny = true;
-                bufferedDeltas.push(deltaText);
+                if (bufferStream) bufferedDeltas.push(deltaText);
+                else sendChunk({ content: deltaText }, null);
               },
             } : {}),
           });
@@ -1028,7 +1059,9 @@ export function createGemBridgeServer({
               sendChunk({ content: parsed.text }, null);
             }
           } else if (streamedAny) {
-            for (const delta of bufferedDeltas) sendChunk({ content: delta }, null);
+            if (bufferStream) {
+              for (const delta of bufferedDeltas) sendChunk({ content: delta }, null);
+            }
           } else if (fullText) {
             sendChunk({ content: fullText }, null);
           }

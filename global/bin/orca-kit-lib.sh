@@ -71,7 +71,7 @@ muse-app     muse       2   medium personal 0  0    named
 # With a watch file, it also stops the group (exit 0) once that file ends with a finish marker and stops growing.
 # Uses perl, which every Mac has (macOS has no `timeout` command). It execs: call it only inside a ( subshell ).
 run_limited() { # <secs> <cmd> [watch-file]
-  exec perl -MPOSIX=:sys_wait_h -e 'my ($t,$c,$f,$settle)=@ARGV; $settle=2 unless defined $settle && $settle=~/^\d+(?:\.\d+)?$/;
+  exec perl -MPOSIX=:sys_wait_h -e 'my ($t,$c,$f,$settle)=@ARGV; $settle=1 unless defined $settle && $settle=~/^\d+(?:\.\d+)?$/;
     my $p=fork(); die "fork failed\n" unless defined $p;
     if(!$p){ setpgrp(0,0); exec("bash","-c",$c); exit 127 }
     sub stop {
@@ -91,7 +91,7 @@ run_limited() { # <secs> <cmd> [watch-file]
         elsif($n>0 && time-$at>=$settle && open(my $h,"<",$f)){ seek($h,-800,2) or seek($h,0,0); local $/; my $tail=<$h>; close $h; stop(0) if $tail=~/^\s*[`*_]*(GEMINI_ANSWER_END|===(END|FAILED)===)[`*_]*\s*$/m }
       }
       select(undef,undef,undef,0.05);
-    }' "$1" "$2" "${3:-}" "${ORCA_WATCH_SETTLE_SECS:-2}"
+    }' "$1" "$2" "${3:-}" "${ORCA_WATCH_SETTLE_SECS:-1}"
 }
 
 repo_root() { [ -n "${ORCA_REPO_ROOT:-}" ] && { printf '%s\n' "$ORCA_REPO_ROOT"; return 0; }; git rev-parse --show-toplevel 2>/dev/null || pwd; }
@@ -1142,9 +1142,9 @@ repo_rel() { # <path>: the path relative to the repo root, as the round marks re
   [ -L "$rr_p" ] && { printf '%s\n' "$REPO_REL_UNRESOLVED"; return 0; }
   rr_d="$(cd -P -- "$(dirname -- "$rr_p")" 2>/dev/null && pwd -P)" || { printf '%s\n' "$1"; return 0; }
   rr_b="$(basename -- "$rr_p")"
-  if [ -e "$rr_d/$rr_b" ]; then
-    # An entry with the exact name wins; only without one (case-insensitive disk) is a case-folded entry used, and
-    # never a symlink, so a case-variant symlink can't replace the resolved name.
+  if [ -e "$rr_d/$rr_b" ] && [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+    # macOS case-insensitive disk: an entry with the exact name wins; otherwise use the on-disk case-folded name
+    # (never a symlink). Case-sensitive Linux skips this O(N) directory scan entirely.
     rr_x=0; rr_c=""
     for rr_e in "$rr_d"/* "$rr_d"/.[!.]*; do
       rr_eb="${rr_e##*/}"

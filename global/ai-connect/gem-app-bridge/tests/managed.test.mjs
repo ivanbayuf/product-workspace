@@ -142,10 +142,10 @@ test('citation markers are removed at every chunk boundary', () => {
   }
 });
 
-test('null bodies and buffered errors are handled', async () => {
+test('null bodies and streamed/buffered errors are handled', async () => {
   let answer = 'ordinary'; let fallbackCalls = 0;
   const key = 'test-key-12345678';
-  const server = createGemBridgeServer({apiKey:key, models:['gemini-hydrogen','gemini-neon'], askFn: async ({onDelta}) => { if (answer === 'error') { onDelta?.('partial'); throw Error('failure'); } return answer; }, fallbackFn: async () => { fallbackCalls++; return {mode:'fallback_codex', completion:{choices:[{message:{content:null,tool_calls:[{id:'call-test',type:'function',function:{name:'one',arguments:'{}'}}]},finish_reason:'tool_calls'}]}}; }});
+  const server = createGemBridgeServer({apiKey:key, models:['gemini-hydrogen','gemini-neon'], bufferStream: true, askFn: async ({onDelta}) => { if (answer === 'error') { onDelta?.('partial'); throw Error('failure'); } return answer; }, fallbackFn: async () => { fallbackCalls++; return {mode:'fallback_codex', completion:{choices:[{message:{content:null,tool_calls:[{id:'call-test',type:'function',function:{name:'one',arguments:'{}'}}]},finish_reason:'tool_calls'}]}}; }});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const send = async (body) => fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {method:'POST', headers:{authorization:`Bearer ${key}`, 'content-type':'application/json'}, body:JSON.stringify(body)});
   const base = {model:'gemini-hydrogen', messages:[{role:'user',content:'test'}], tools:[{type:'function',function:{name:'one'}},{type:'function',function:{name:'two'}}]};
@@ -198,7 +198,7 @@ test('in-process provider failure returns an error without a duplicate spawn', (
     const executable = path.join(dir, 'gemini');
     writeFileSync(module, "export async function runGeminiCli(args, {stdout}) { stdout.write('discard'); return 1; }");
     writeFileSync(executable, "#!/bin/sh\nprintf 'replacement'\n", {mode:0o755});
-    const runner = `import {runGeminiAppAskOptimized} from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)}; let chunks=''; let modes=[]; try { await runGeminiAppAskOptimized({prompt:'test',stream:true,geminiAppBin:${JSON.stringify(executable)},onDelta:d=>chunks+=d,onExecutionMode:m=>modes.push(m)}); process.exit(1); } catch { if(chunks!==''||modes.join(',')!=='in_process') process.exit(1); }`;
+    const runner = `import {runGeminiAppAskOptimized} from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)}; let chunks=''; let modes=[]; try { await runGeminiAppAskOptimized({prompt:'test',stream:true,bufferDeltas:true,geminiAppBin:${JSON.stringify(executable)},onDelta:d=>chunks+=d,onExecutionMode:m=>modes.push(m)}); process.exit(1); } catch { if(chunks!==''||modes.join(',')!=='in_process') process.exit(1); }`;
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', runner], {env:{...process.env, GEMINI_APP_CLI_MODULE:module}, encoding:'utf8'});
     assert.equal(run.status, 0, run.stderr);
   } finally { rmSync(dir, {recursive:true, force:true}); }
@@ -217,7 +217,7 @@ test('an unavailable in-process entry can still use the executable', () => {
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
-test('bounds concurrent requests to maxConcurrent (default 2)', async () => {
+test('bounds concurrent requests to maxConcurrent (default 3)', async () => {
   const key = 'test-key-12345678';
   let active = 0;
   let maxSeen = 0;

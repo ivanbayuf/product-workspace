@@ -140,7 +140,7 @@ try {
         if (st.isSymbolicLink() || !st.isDirectory()) return ['-oControlMaster=no', '-oControlPath=none'];
         if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return ['-oControlMaster=no', '-oControlPath=none'];
         if ((st.mode & 0o077) !== 0) chmodSync(sockDir, 0o700);
-        return ['-oControlMaster=auto', '-oControlPersist=60', `-oControlPath=${controlPath}`];
+        return ['-oControlMaster=auto', '-oControlPersist=600', `-oControlPath=${controlPath}`];
       } catch {
         return ['-oControlMaster=no', '-oControlPath=none'];
       }

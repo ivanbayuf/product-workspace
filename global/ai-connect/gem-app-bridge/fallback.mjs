@@ -7,9 +7,13 @@ import { fileURLToPath } from 'node:url';
 
 const CODEX_URL = 'https://chatgpt.com/backend-api/codex/responses';
 const CODEX_MODEL = 'gpt-6-luna';
+// Note (Ivan, 2026-12-14): gpt-6-luna at high is worse than gem-app at low by a wide margin;
+// never downgrade luna effort below high, and keep gem-app primary (codex is emergency fallback only).
+const CODEX_EFFORT = process.env.GEM_BRIDGE_CODEX_EFFORT || 'high';
 const AGY_MODEL = 'gemini-4-hydrogen-high';
 const AGY_CLI_MODEL = 'gemini-4-hydrogen';
-const AGY_EFFORT = 'high';
+const AGY_EFFORT = process.env.GEM_BRIDGE_AGY_EFFORT || 'high';
+const AGY_TOOL_EFFORT = process.env.GEM_BRIDGE_AGY_TOOL_EFFORT || 'medium';
 const AGNES_URL = 'https:' + '//' + 'apihub.agnes-ai.com' + '/v1/chat/completions';
 const AGNES_MODEL = 'agnes-3.0-flash';
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -122,9 +126,21 @@ function decodeJwtClaim(token, claimNames) {
   return '';
 }
 
+let codexCredCache = null;
+
+function statMtime(filePath) {
+  try { return fs.statSync(filePath).mtimeMs; } catch { return -1; }
+}
+
 function readCodexCredentials() {
   const hermesPath = path.join(os.homedir(), '.hermes', 'auth.json');
   const codexPath = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
+  const hermesMtime = statMtime(hermesPath);
+  const codexMtime = statMtime(codexPath);
+  if (codexCredCache && codexCredCache.hermesPath === hermesPath && codexCredCache.codexPath === codexPath
+      && codexCredCache.hermesMtime === hermesMtime && codexCredCache.codexMtime === codexMtime) {
+    return codexCredCache.creds;
+  }
   const candidates = [];
   try {
     const store = JSON.parse(fs.readFileSync(hermesPath, 'utf8'));
@@ -145,31 +161,65 @@ function readCodexCredentials() {
     const accessToken = tokens?.access_token;
     if (typeof accessToken !== 'string' || accessToken.length < 20) continue;
     const accountId = tokens.account_id ?? decodeJwtClaim(accessToken, ['account_id', 'chatgpt_account_id']);
-    if (typeof accountId === 'string' && accountId) return { accessToken, accountId };
+    if (typeof accountId === 'string' && accountId) {
+      const creds = { accessToken, accountId };
+      codexCredCache = { hermesPath, codexPath, hermesMtime, codexMtime, creds };
+      return creds;
+    }
   }
+  codexCredCache = null;
   throw new Error('Codex OAuth credentials unavailable');
 }
 
 async function readResponsesResult(response) {
-  const raw = await response.text();
   const overflow = () => Object.assign(new Error('Codex context window exceeded'), { code: 'CONTEXT_OVERFLOW' });
-  if (!response.ok) throw raw.includes('context_length_exceeded') ? overflow() : new Error(`Codex upstream HTTP ${response.status}`);
+  if (!response.ok) {
+    const errRaw = await response.text();
+    throw errRaw.includes('context_length_exceeded') ? overflow() : new Error(`Codex upstream HTTP ${response.status}`);
+  }
   let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    for (const block of raw.split(/\r?\n\r?\n/)) {
-      const dataLines = block.split(/\r?\n/).filter((line) => line.startsWith('data:'));
-      if (!dataLines.length) continue;
-      const data = dataLines.map((line) => line.slice(5).trim()).join('\n');
-      if (!data || data === '[DONE]') continue;
-      try {
-        const event = JSON.parse(data);
-        if (['response.completed', 'response.done', 'response.incomplete'].includes(event.type)) parsed = event.response ?? event;
-        else if (event.type === 'response.failed' || event.type === 'error') throw data.includes('context_length_exceeded') ? overflow() : new Error('Codex response stream failed');
-      } catch (err) {
-        if (err.message === 'Codex response stream failed' || err.code === 'CONTEXT_OVERFLOW') throw err;
+  const processBlock = (block) => {
+    const dataLines = block.split(/\r?\n/).filter((line) => line.startsWith('data:'));
+    if (!dataLines.length) return;
+    const data = dataLines.map((line) => line.slice(5).trim()).join('\n');
+    if (!data || data === '[DONE]') return;
+    try {
+      const event = JSON.parse(data);
+      if (['response.completed', 'response.done', 'response.incomplete'].includes(event.type)) parsed = event.response ?? event;
+      else if (event.type === 'response.failed' || event.type === 'error') throw data.includes('context_length_exceeded') ? overflow() : new Error('Codex response stream failed');
+    } catch (err) {
+      if (err.message === 'Codex response stream failed' || err.code === 'CONTEXT_OVERFLOW') throw err;
+    }
+  };
+  const contentType = String(response.headers?.get?.('content-type') || '');
+  if (response.body && typeof response.body.getReader === 'function' && /event-stream/i.test(contentType)) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buf = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.search(/\r?\n\r?\n/)) !== -1) {
+          const block = buf.slice(0, sep);
+          const matchLen = buf.slice(sep).match(/^\r?\n\r?\n/)[0].length;
+          buf = buf.slice(sep + matchLen);
+          processBlock(block);
+        }
       }
+      buf += decoder.decode();
+      if (buf.trim()) processBlock(buf);
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    const raw = await response.text();
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      for (const block of raw.split(/\r?\n\r?\n/)) processBlock(block);
     }
   }
   if (!parsed) throw new Error('Codex returned no completed response');
@@ -233,7 +283,7 @@ async function callCodex(body, timeoutMs, signal = null) {
     input,
     tools: responsesTools(body.tools),
     tool_choice: responsesToolChoice(body.tool_choice),
-    reasoning: { effort: 'high' },
+    reasoning: { effort: CODEX_EFFORT },
     store: false,
     stream: true,
   };
@@ -390,9 +440,10 @@ function runAgy(body, timeoutMs, signal = null) {
       reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
       return;
     }
+    const agyEffort = toolEnabled(body) ? AGY_TOOL_EFFORT : AGY_EFFORT;
     const args = [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
-      '--disable-slash-commands', '--model', AGY_CLI_MODEL, '--effort', AGY_EFFORT,
+      '--disable-slash-commands', '--model', AGY_CLI_MODEL, '--effort', agyEffort,
     ];
     const child = spawn(agyBinary(), args, { env: cleanProviderEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
     const events = [];
