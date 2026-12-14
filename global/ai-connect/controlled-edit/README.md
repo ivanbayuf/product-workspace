@@ -9,19 +9,29 @@ credential owner). ChatGPT SIWC stays disabled. Native edits and both model prof
 existing routes. Note: Apache 2.0 licensing on the vendored Muse client code is separate from
 Muse service/token authorization under the [Muse Gadget SDK Token Terms of Use](https://gadgets.muse.ai/sdk-terms).
 
-1. Start with a clean linked worktree. Select the tracked files and an existing Node test file.
-   Call `delegate gem-app "<task>" --edit --edit-files file.mjs --edit-test file.test.mjs
-   --task TASK-ID --out /private/path/proposal.json` (or `delegate muse-app ...` with
+1. Start with a clean linked worktree. Select the target files (`--edit-files`, tracked or new) and
+   optionally an existing Node test file (`--edit-test`; omit `--edit-test` for docs, Markdown,
+   configs, or non-Node code).
+   Call `delegate gem-app "<task>" --edit --edit-files file.mjs [--edit-test file.test.mjs]
+   --task TASK-ID --out /private/path/proposal.json` (or `gem-app-hydrogen` / `muse-app` with
    `MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1`).
+   You can also invoke `--tier product|ux|ui|dev|bug-light|bug-normal --edit --in <file> ... --task TASK-ID --out <summary>`
+   inside a clean linked worktree: `delegate` derives `--edit-files` from `--in`, runs the eligible
+   consumer editor (`gem-app`, `gem-app-hydrogen`, or `muse-app`) through controlled edit, and falls
+   back cleanly to `codex`/`agy` when ineligible or if the controlled edit fails.
 2. Inspect the proposal and its exact before/after content. After the user approves the proposal
    and base commit, repeat the call with a new external `--out` and add `--edit-patch <proposal.json>
    --edit-approve <approved SHA-256>`. Or add `--edit-auto` to the first call (Ivan, 2026-12-13): the
    pipeline approves its own proposal (kept at `<out>.proposal.json`) and applies it in the same call,
    with steps 3 and 4 still gating the write. Without `--edit-auto`, an orchestrator waits for approval.
-3. The approved patch is tested in a disposable snapshot with network isolation and a clean
-   environment. The only test runner in this release is Node's built-in runner. Linux needs
-   Bubblewrap with unprivileged user namespaces. macOS needs `sandbox-exec`. The step fails
-   if the sandbox or tests fail.
+   Add `--edit-commit` (optionally `--edit-commit-msg "<msg>"`), `--edit-push`, or `--edit-pr` to
+   commit the applied files + task log on the worktree branch, push the branch to `origin`, and open
+   a PR via `gh` (never auto-merges; G1).
+3. When `--edit-test` is provided, the approved patch is tested in a disposable snapshot with network
+   isolation and a clean environment. The only test runner in this release is Node's built-in runner.
+   Linux needs Bubblewrap with unprivileged user namespaces. macOS needs `sandbox-exec`. The step fails
+   if the sandbox or tests fail. When `--edit-test` is omitted, step 4 (independent cross-family review)
+   still gates the write.
 4. An independent `delegate --review-of <author>` call must pass before writes to the real
    checkout. Reviewers follow the checker rule (`CONSUMER_EDIT_REVIEWERS` in `models.env`:
    `gem-app-hydrogen`, `muse-app`, `agy-sonnet`, `claude`), skipping the family of whoever actually
@@ -42,4 +52,4 @@ worktree, and the worker creates it with one empty `<<<SEARCH>>>` block (missing
 and removed again on rollback). It rejects symlinks and
 submodules, explicit capabilities and fallbacks, and critical work. The proposal and result
 must remain outside the checkout. Apply output is a summary and the working tree stays
-uncommitted for normal review. The pipeline applies its existing operator data restrictions.
+uncommitted for normal review unless `--edit-commit`, `--edit-push`, or `--edit-pr` is passed. The pipeline applies its existing operator data restrictions.
