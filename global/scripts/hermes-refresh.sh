@@ -145,7 +145,16 @@ if [ "$rc" -ne 0 ]; then
 fi
 log "clone ok: $(printf '%s' "$clone_out" | tr '\n' ' ' | cut -c1-200)"
 
-# --- 4) symlink integrity (these follow the checkout, nothing to copy) ---
+# --- 4) unified skills sync + symlink integrity (these follow the checkout, nothing to copy) ---
+if [ -x "$REPO/global/bin/skills-link" ]; then
+  sl_out=$("$REPO/global/bin/skills-link" 2>&1)
+  sl_rc=$?
+  if [ "$sl_rc" -eq 0 ] || { [ "$sl_rc" -eq 1 ] && printf '%s\n' "$sl_out" | grep -q 'skipped; source'; }; then
+    log "skills-link ok: $(printf '%s' "$sl_out" | tail -n 1)"
+  else
+    fail_alert "skills-link" "$sl_rc" "$sl_out" "skills link failed" "" "skills"
+  fi
+fi
 broken=()
 for link in \
   ${HOME}/.hermes/skills/multi-model-pipeline \

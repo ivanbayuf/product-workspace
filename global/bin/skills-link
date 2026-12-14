@@ -1,35 +1,49 @@
 #!/usr/bin/env bash
 # skills-link [--check]  (PIPE-075)
-# Links every skill in global/skills-vendor/ into each worker's skill folder on this machine, so the repo is the
-# one source of truth on the Mac and the Hermes VPS: a `git pull` of main updates every worker's skills.
-#   ~/.claude/skills (claude, OpenCode), ~/.codex/skills (codex), ~/.gemini/config/skills + ~/.gemini/skills (agy)
-# Also links global/skills/multi-model-pipeline into ~/.claude/skills and ~/.codex/skills: the Orca bots run on Codex.
-# Only touches links: a real folder of the same name is left alone and reported. Links into the vendor folder whose
-# skill was removed from the repo are deleted. --check changes nothing and exits 1 when something would change.
-# Exit 1 also when a real folder blocks a link (that worker keeps its own copy, so it is out of sync).
+# Links every skill in global/skills/ and global/skills-vendor/ into each model/runtime's skill folder on this
+# machine, so the repo is the one source of truth on the Mac and the Hermes VPS: a `git pull` of main updates
+# every model's skills.
+#   ~/.claude/skills (claude, OpenCode), ~/.codex/skills (codex), ~/.gemini/config/skills + ~/.gemini/skills
+#   (agy, gemini), ~/.hermes/skills (Hermes), ~/.agents/skills (cross-agent / OpenCode)
+# Only touches links: a real folder of the same name is left alone and reported. Links into the repo's skill
+# folders whose skill was removed from the repo are deleted. --check changes nothing and exits 1 when something
+# would change. Exit 1 also when a real folder blocks a link (that tool keeps its own copy, so it is out of sync).
 set -u
 case "$#:${1:-}" in 0:) check=0 ;; 1:--check) check=1 ;; *) echo "usage: skills-link [--check]" >&2; exit 2 ;; esac
 
 self="$0"; while [ -L "$self" ]; do l="$(readlink "$self")"; case "$l" in /*) self="$l" ;; *) self="$(dirname "$self")/$l" ;; esac; done  # ~/.local/bin links
 src="$(cd -P "$(dirname "$self")/../skills-vendor" 2>/dev/null && pwd)" || { echo "skills-link: no global/skills-vendor next to this script" >&2; exit 2; }
+own="$(cd -P "$(dirname "$self")/../skills" 2>/dev/null && pwd)" || own=""
 # Links must point into the main checkout: from a worktree they would break once the worktree is removed.
 if [ "$check" -eq 0 ] && gd="$(git -C "$src" rev-parse --git-dir 2>/dev/null)" && \
    [ "$(cd "$src" && cd "$gd" && pwd -P)" != "$(cd "$src" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" ]; then
   echo "skills-link: $src is in a git worktree; run the main checkout's global/bin/skills-link (--check is fine here)" >&2; exit 2
 fi
-pipe="$(cd -P "$src/../skills/multi-model-pipeline" 2>/dev/null && pwd)" || pipe=""
 targets=""
-for t in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills" "$HOME/.gemini/skills"; do
+for t in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills" "$HOME/.gemini/skills" "$HOME/.hermes/skills" "$HOME/.agents/skills"; do
   [ -d "$(dirname "$t")" ] && targets="$targets $t"   # only for tools installed on this machine
+done
+
+# Collect all skill directories: first-party global/skills/ takes precedence over global/skills-vendor/ on name clash.
+skill_dirs=""
+seen_names=" "
+for base in $own "$src"; do
+  [ -n "$base" ] && [ -d "$base" ] || continue
+  for d in "$base"/*/; do
+    [ -d "$d" ] || continue
+    s="$(basename "$d")"
+    case "$seen_names" in *" $s "*) continue ;; esac
+    seen_names="$seen_names$s "
+    skill_dirs="$skill_dirs ${d%/}"
+  done
 done
 
 changes=0; skipped=0
 act() { changes=$((changes + 1)); if [ "$check" -eq 1 ]; then echo "would $1"; else echo "$1"; fi; }
 for t in $targets; do
   [ -d "$t" ] || { act "create $t"; [ "$check" -eq 1 ] || mkdir -p "$t"; }
-  extra=""; case "$t" in "$HOME/.claude/skills"|"$HOME/.codex/skills") [ -n "$pipe" ] && extra="$pipe/" ;; esac
-  for d in "$src"/*/ $extra; do
-    s="$(basename "$d")"; want="${d%/}"; dest="$t/$s"
+  for want in $skill_dirs; do
+    s="$(basename "$want")"; dest="$t/$s"
     if [ -L "$dest" ]; then
       [ "$(readlink "$dest")" = "$want" ] && continue
       act "relink $dest -> $want (was $(readlink "$dest"))"
@@ -44,7 +58,11 @@ for t in $targets; do
   # Our links whose skill is gone from the repo.
   for l in "$t"/*; do
     [ -L "$l" ] || continue
-    case "$(readlink "$l")" in "$src"/*) [ -e "$l" ] || { act "remove $l (skill no longer in the repo)"; [ "$check" -eq 1 ] || rm "$l"; } ;; esac
+    ltgt="$(readlink "$l")"
+    case "$ltgt" in
+      "$src"/*) [ -e "$l" ] || { act "remove $l (skill no longer in the repo)"; [ "$check" -eq 1 ] || rm "$l"; } ;;
+      *) [ -n "$own" ] && case "$ltgt" in "$own"/*) [ -e "$l" ] || { act "remove $l (skill no longer in the repo)"; [ "$check" -eq 1 ] || rm "$l"; } ;; esac ;;
+    esac
   done
 done
 echo "skills-link: $changes change(s)$( [ "$check" -eq 1 ] && echo " needed"), $skipped skipped; source $src"
