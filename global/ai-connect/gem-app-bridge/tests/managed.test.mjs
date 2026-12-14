@@ -326,3 +326,131 @@ test('aborts in-flight ask when client disconnects and maps context overflow to 
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
+test('strips base64 image payloads from tool results and falls back on upstream NATIVE_TURN_TIMEOUT', async () => {
+  const b64 = 'A'.repeat(400);
+  const prompt = formatMessagesToPrompt([
+    { role: 'user', content: 'inspect' },
+    { role: 'tool', tool_call_id: 'c1', name: 'figcraft_screenshot', content: `{"image":"data:image/png;base64,${b64}"}` },
+  ]);
+  assert.ok(prompt.includes('[base64 image omitted]'));
+  assert.ok(!prompt.includes(b64));
+
+  const key = 'test-key-12345678';
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => {
+      throw new Error('gemini-app in-process call failed (exit 1): Error: [NATIVE_TURN_TIMEOUT] Native response failed verification');
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: { role: 'assistant', content: 'recovered via fallback' },
+            finish_reason: 'stop',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    for (const stream of [false, true]) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-hydrogen',
+          stream,
+          messages: [{ role: 'user', content: 'hi' }],
+          tools: [{ type: 'function', function: { name: 'one' } }],
+        }),
+      });
+      assert.equal(res.status, 200);
+      assert.match(await res.text(), /recovered via fallback/);
+    }
+    assert.equal(fallbackCalls, 2);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('tolerates empty string tool arguments and retries new refusal phrasings', async () => {
+  const key = 'test-key-12345678';
+  let calls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => {
+      calls += 1;
+      if (calls === 1) return "Tool calls aren't available on this turn — the host/bridge didn't enable tool execution.";
+      return '<tool_calls>[{"name":"one","arguments":""}]</tool_calls>';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [{ type: 'function', function: { name: 'one' } }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(calls, 2);
+    assert.equal(data.choices[0].finish_reason, 'tool_calls');
+    assert.equal(data.choices[0].message.tool_calls[0].function.arguments, '{}');
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('clearCredentialEnvironment preserves non-secret socket/path vars while removing secrets', () => {
+  const env = {
+    GEM_BRIDGE_API_KEY: 'secret',
+    MUSE_BRIDGE_API_KEY: 'secret',
+    SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+    MUSE_CREDENTIALS_DIR: '/home/ubuntu/.local/state/muse-gateway',
+    GEM_BRIDGE_AGNES_KEY_FILE: '/tmp/agnes.key',
+    HOME: '/tmp',
+  };
+  clearCredentialEnvironment(env);
+  assert.deepEqual(env, {
+    SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+    MUSE_CREDENTIALS_DIR: '/home/ubuntu/.local/state/muse-gateway',
+    GEM_BRIDGE_AGNES_KEY_FILE: '/tmp/agnes.key',
+    HOME: '/tmp',
+  });
+});
+
+test('in-process Gemini aborts immediately even if runGeminiCli ignores signal', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-inproc-abort-'));
+  const previous = process.env.GEMINI_APP_CLI_MODULE;
+  try {
+    const mod = path.join(dir, 'cli.mjs');
+    writeFileSync(mod, 'export async function runGeminiCli() { await new Promise(() => {}); return 0; }\n');
+    process.env.GEMINI_APP_CLI_MODULE = mod;
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const started = Date.now();
+    await assert.rejects(
+      () => runGeminiAppAskOptimized({ prompt: 'hi', signal: ac.signal, env: { HOME: '/tmp', GEMINI_APP_CLI_MODULE: mod } }),
+      /Request aborted/,
+    );
+    assert.ok(Date.now() - started < 1000);
+  } finally {
+    if (previous === undefined) delete process.env.GEMINI_APP_CLI_MODULE; else process.env.GEMINI_APP_CLI_MODULE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fallback supports flat OpenAI function tool schemas', () => {
+  const flatBody = { tools: [{ type: 'function', name: 'bash', description: 'Run cmd', parameters: { type: 'object', properties: {} } }] };
+  const codex = normalizeResponsesResult({ output: [{ type: 'function_call', name: 'bash', arguments: '{}' }] }, flatBody);
+  assert.equal(codex.choices[0].message.tool_calls[0].function.name, 'bash');
+  const agy = parseAgyTools('<tool_calls>[{"name":"bash","arguments":{}}]</tool_calls>', flatBody);
+  assert.equal(agy[0].function.name, 'bash');
+});

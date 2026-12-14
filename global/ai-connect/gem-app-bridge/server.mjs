@@ -96,8 +96,8 @@ export function extractTextContent(content) {
 }
 
 const MAX_SYSTEM_CHARS = 3500;
-const MAX_TOOL_OUTPUT_CHARS = 40_000;
-const MAX_HISTORY_PROMPT_CHARS = 64_000;
+const MAX_TOOL_OUTPUT_CHARS = 20_000;
+const MAX_HISTORY_PROMPT_CHARS = 48_000;
 const MAX_PROMPT_CHARS = 120_000;
 const MAX_TOOL_CATALOG_CHARS = 24_000;
 
@@ -127,6 +127,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       continue;
     }
     if (role === 'tool') {
+      text = text.replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{200,}/g, '[base64 image omitted]');
       const truncated = text.length > MAX_TOOL_OUTPUT_CHARS;
       if (truncated) {
         text = `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n[tool output truncated after ${MAX_TOOL_OUTPUT_CHARS} characters]`;
@@ -345,7 +346,9 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
       const name = typeof fn?.name === 'string' ? fn.name : (typeof fn?.tool === 'string' ? fn.tool : (typeof fn?.tool_name === 'string' ? fn.tool_name : ''));
       let args = fn?.arguments ?? fn?.args ?? fn?.input ?? {};
       if (typeof args === 'string') {
-        try { args = JSON.parse(args); } catch { valid = false; break; }
+        const trimmedArgs = args.trim();
+        if (!trimmedArgs) args = {};
+        else { try { args = JSON.parse(trimmedArgs); } catch { valid = false; break; } }
       }
       if (!allowedNames.has(name) || (selectedName && name !== selectedName) || !args || typeof args !== 'object' || Array.isArray(args)) {
         valid = false;
@@ -372,7 +375,9 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
 }
 function isToolExecutionRefusal(text) {
   return /(?:cannot|can't|could not|couldn't|unable to|do not have|don't have|lack)\b.{0,60}\b(?:shell|terminal|bash|command|file\s*system|local\s+files?|tool\s+calls?|execute)/i.test(text)
-    || /\btool\s+(?:calls?|execution|use)\b.{0,40}\b(?:disabled|prohibited|unavailable|not\s+available|(?:aren['’]t|isn['’]t|are\s+not|is\s+not|not)\s+enabled)\b/i.test(text)
+    || /\btool\s+(?:calls?|execution|use)\b.{0,40}\b(?:disabled|prohibited|unavailable|(?:not|aren['’]t|isn['’]t|are\s+not|is\s+not)\s+(?:available|enabled|permitted))\b/i.test(text)
+    || /\b(?:didn['’]t|did\s+not)\s+enable\s+tool\s+(?:calls?|execution|use)\b/i.test(text)
+    || /\bonly\s+text\s+responses?\s+(?:are|were)\s+permitted\b/i.test(text)
     || /(?:\b(?:i|we)\s+|^\s*)(?:currently\s+)?(?:don['’]t|do not)\s+(?:currently\s+)?have\s+access\b/i.test(text)
     || /\b(?:i|we)\s+(?:currently\s+)?(?:don['’]t|do not)\s+(?:currently\s+)?have\s+(?:(?:any|live|direct|active|notion|figcraft|mcp)\s+)*tools?\s+access\b/i.test(text)
     || /(?:\b(?:i|we)(?:['’](?:m|re)|\s+(?:am|are))?\s+|^\s*)(?:currently\s+)?unable\s+to\s+access\b/i.test(text)
@@ -621,13 +626,26 @@ async function runGeminiAppAskInProcess({
       stream ? '--stream' : '--no-stream',
       ...(thinking ? ['--thinking', String(thinking)] : []),
     ];
-    const code = await cliModule.runGeminiCli(args, {
+    const cliPromise = Promise.resolve().then(() => cliModule.runGeminiCli(args, {
       env: childEnv,
       stdin: Readable.from([prompt]),
       stdout,
       stderr,
       signal: controller.signal,
+    }));
+    const abortPromise = new Promise((_, reject) => {
+      const fail = () => {
+        if (timedOut) {
+          reject(new Error(`gemini-app timed out after ${timeoutSec}s`));
+          return;
+        }
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      };
+      if (controller.signal.aborted) { fail(); return; }
+      controller.signal.addEventListener('abort', fail, { once: true });
     });
+    cliPromise.catch(() => {});
+    const code = await Promise.race([cliPromise, abortPromise]);
     if (signal?.aborted) {
       throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
     }
@@ -753,9 +771,24 @@ export function createGemBridgeServer({
   const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
   let activeCalls = 0;
   const waiters = [];
-  const enqueue = async (fn) => {
+  const enqueue = async (fn, signal = null) => {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
     if (activeCalls >= concurrencyLimit) {
-      await new Promise((resolve) => waiters.push(resolve));
+      await new Promise((resolve, reject) => {
+        const wake = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          const idx = waiters.indexOf(wake);
+          if (idx !== -1) waiters.splice(idx, 1);
+          reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        };
+        waiters.push(wake);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
     }
     activeCalls += 1;
     try {
@@ -901,7 +934,7 @@ export function createGemBridgeServer({
         const firstText = await enqueue(() => {
           if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
           return trackedAskFn(baseOptions);
-        });
+        }, requestAbort.signal);
         if (!toolsEnabled || requestAbort.signal.aborted) return { text: firstText, parsed: null };
         const firstParsed = parseToolCallsOutput(firstText, tools, body.tool_choice);
         if (firstParsed.toolCalls.length > 0 || (!firstParsed.malformed && !isToolExecutionRefusal(firstParsed.text))) {
@@ -912,7 +945,7 @@ export function createGemBridgeServer({
         const retryText = await enqueue(() => {
           if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
           return trackedAskFn({ ...baseOptions, prompt: retryPrompt });
-        });
+        }, requestAbort.signal);
         return { text: retryText, parsed: parseToolCallsOutput(retryText, tools, body.tool_choice) };
       };
 
@@ -1011,6 +1044,23 @@ export function createGemBridgeServer({
               logCompletionMetadata(413, null, err?.message);
               return;
             }
+            if (toolsEnabled && fallbackOnToolFailure) {
+              const completion = await tryToolFallback();
+              if (!completion) return;
+              const choice = completion.choices[0];
+              if (choice.message?.content) sendChunk({ content: choice.message.content }, null);
+              for (const [index, toolCall] of (choice.message?.tool_calls ?? []).entries()) {
+                sendChunk({ tool_calls: [{ index, ...toolCall }] }, null);
+              }
+              const finishReason = choice.finish_reason ?? 'stop';
+              sendChunk({}, finishReason);
+              if (!res.writableEnded && !res.destroyed) {
+                res.write('data: [DONE]\n\n');
+                res.end();
+              }
+              logCompletionMetadata(200, finishReason, err?.message);
+              return;
+            }
             sendJson(res, 502, {
               error: { message: 'Gem-app request failed before output.', type: 'server_error' },
             });
@@ -1049,6 +1099,13 @@ export function createGemBridgeServer({
         if (isContextOverflowError(err)) {
           sendJson(res, 413, { error: { message: 'Input exceeds context window of this model', type: 'invalid_request_error', code: 'context_length_exceeded' } });
           logCompletionMetadata(413, null, err?.message);
+          return;
+        }
+        if (toolsEnabled && fallbackOnToolFailure) {
+          const completion = await tryToolFallback();
+          if (!completion) return;
+          sendJson(res, 200, completion);
+          logCompletionMetadata(200, completion.choices[0].finish_reason ?? 'stop', err?.message);
           return;
         }
         sendJson(res, 502, {
@@ -1094,8 +1151,11 @@ export function createGemBridgeServer({
   return server;
 }
 
+const PRESERVED_ENV_PATHS = new Set(['SSH_AUTH_SOCK', 'MUSE_CREDENTIALS_DIR', 'GEM_BRIDGE_AGNES_KEY_FILE']);
+
 export function clearCredentialEnvironment(env) {
   for (const key of Object.keys(env)) {
+    if (PRESERVED_ENV_PATHS.has(key)) continue;
     if (/(?:^|_)(?:API_)?(?:KEY|KEYS|TOKEN|TOKENS|SECRET|SECRETS|COOKIE|COOKIES|PASSWORD|CREDENTIAL|CREDENTIALS|AUTH)(?:_|$)/i.test(key)) delete env[key];
   }
 }

@@ -140,3 +140,19 @@ test('muse bridge retries once on refusal and falls back when configured', async
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('runMuseAppAsk aborts spawned child immediately when signal aborts', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'muse-abort-'));
+  try {
+    const fakeBin = path.join(dir, 'muse-app');
+    writeFileSync(fakeBin, '#!/bin/sh\nsleep 10\n', { mode: 0o755 });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 40);
+    const started = Date.now();
+    await assert.rejects(
+      () => runMuseAppAsk({ museBin: fakeBin, prompt: 'hi', signal: ac.signal }),
+      /Request aborted/,
+    );
+    assert.ok(Date.now() - started < 2000);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
