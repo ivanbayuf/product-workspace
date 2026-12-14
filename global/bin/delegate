@@ -122,7 +122,7 @@ if [ -n "$tier" ]; then
   # takes steps with files attached, and no extra pool is added, so Claude stays out and Agy is only the backup.
   # Bug-fix tiers (Ivan 2026-12-13) are step tiers too, so codex is luna and terra stays out of bug fixes.
   case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy)
-    export ORCA_RESOLVE_EXTEND=0 M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
+    export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
   esac
   # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
   # one qualified model per uncovered shared quota pool (cross-provider failover), from models.env metadata.
@@ -828,9 +828,15 @@ attempt_run() {
     A_ST=142; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
     A_FAIL="time limit used up (--timeout ${tmo}s covers all models)"; A_CLASS=budget; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return
   fi
-  # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s.
+  # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s,
+  # and caps the first attempt at DELEGATE_FIRST_TRY_MAX (default 240s) so a hung primary leaves plenty of budget for fallbacks.
   ar_lim=$ar_left
-  if [ "${AR_NEXT:-0}" -eq 1 ]; then ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300; ar_lim=$(( ar_left - ar_keep )); fi
+  if [ "${AR_NEXT:-0}" -eq 1 ]; then
+    ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300
+    ar_lim=$(( ar_left - ar_keep ))
+    ar_cap="${DELEGATE_FIRST_TRY_MAX:-240}"
+    case "$ar_cap" in ''|*[!0-9]*|0) ;; *) [ "$ar_lim" -gt "$ar_cap" ] && ar_lim="$ar_cap" ;; esac
+  fi
   export DELEGATE_STEP_TIMEOUT="$ar_lim"
   if [ -n "${DELEGATE_TEST_RUN:-}" ]; then
     ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
@@ -888,6 +894,7 @@ attempt_run() {
     else
       A_CLASS=temporary
       A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
+      case "$ar_alias" in gem-app|gem-app-hydrogen) A_NORETRY=1 ;; esac
     fi
   elif [ ! -s "$ar_out" ]; then
     A_FAIL="no output"; A_CLASS=temporary; A_NORETRY=1

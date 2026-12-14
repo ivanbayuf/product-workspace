@@ -38,6 +38,7 @@ die() { echo "error: $*" >&2; exit 1; }
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
+DELEGATE_FIRST_TRY_MAX="${DELEGATE_FIRST_TRY_MAX:-240}"
 INLINE_MAX="${INLINE_MAX:-90000}"
 MUSE_INLINE_MAX="${MUSE_INLINE_MAX:-200000}"
 # Model metadata (Stage 2): the same table as MODEL_META in global/config/models.env, used when that file is
@@ -525,7 +526,25 @@ alias_model() {
 # DELEGATE_WEB=1 lets claude/claude-opus use web search and fetch, and codex live web search (desk research).
 sq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
-json_esc() { printf '%s' "$1" | perl -pe 's/\\/\\\\/g; s/"/\\"/g; s/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'; }
+json_esc() {
+  je_s="$1"
+  case "$je_s" in
+    *\\*|*\"*|*$'\n'*|*$'\r'*|*$'\t'*|*[[:cntrl:]]*)
+      je_s="${je_s//\\/\\\\}"
+      je_s="${je_s//\"/\\\"}"
+      je_s="${je_s//$'\n'/\\n}"
+      je_s="${je_s//$'\r'/\\r}"
+      je_s="${je_s//$'\t'/\\t}"
+      case "$je_s" in
+        *[[:cntrl:]]*)
+          printf '%s' "$je_s" | perl -pe 's/[\x00-\x1f]/sprintf("\\u%04x",ord($&))/ge'
+          return
+          ;;
+      esac
+      ;;
+  esac
+  printf '%s' "$je_s"
+}
 
 in_folders() {
   oc_in="${1:-}"
