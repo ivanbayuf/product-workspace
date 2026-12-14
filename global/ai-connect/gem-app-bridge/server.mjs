@@ -685,6 +685,7 @@ export function createGemBridgeServer({
   fallbackFn = runFallback,
   timeoutSec = 180,
   maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 2),
+  serviceName = 'gem-app-openai-bridge',
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
@@ -728,7 +729,7 @@ export function createGemBridgeServer({
     const urlPath = (req.url || '/').split('?')[0];
 
     if (req.method === 'GET' && urlPath === '/health') {
-      return sendJson(res, 200, { ok: true, service: 'gem-app-openai-bridge', models: allowedModels });
+      return sendJson(res, 200, { ok: true, service: serviceName, models: allowedModels });
     }
 
     const authHeader = String(req.headers.authorization || '');

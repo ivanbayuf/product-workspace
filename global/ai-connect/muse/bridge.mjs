@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+/**
+ * Localhost-only (127.0.0.1:41938) OpenAI-compatible HTTP bridge for `muse-app`.
+ * Lets OpenCode (Orca) and Hermes (`hermes-agent`) use `muse-app` as a personal,
+ * non-commercial chat operator with full tool-calling support.
+ */
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  clearCredentialEnvironment,
+  createGemBridgeServer,
+  parseModels,
+  stripGeminiCitations,
+} from '../gem-app-bridge/server.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_MUSE_BIN = path.resolve(__dirname, '../../bin/muse-app');
+
+export function resolveMuseBin({ env = process.env, home = env.HOME || os.homedir() } = {}) {
+  const candidates = [
+    env.MUSE_BRIDGE_CLI_PATH,
+    env.MUSE_GATEWAY_OWNER === '1' ? path.join(home, '.local/bin/muse-gateway') : '',
+    DEFAULT_MUSE_BIN,
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  return DEFAULT_MUSE_BIN;
+}
+
+function museEnvironment(env) {
+  const allowed = [
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE',
+    'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
+    'SSL_CERT_FILE', 'SSL_CERT_DIR',
+    'MUSE_GATEWAY_SSH', 'MUSE_GATEWAY_OWNER', 'MUSE_CREDENTIALS_DIR',
+    'MUSE_MAX_CONCURRENT', 'MUSE_REUSE_SESSION', 'MUSE_SESSION_FILE', 'MUSE_SESSION_MAX_TURNS',
+    'MUSE_SSH_CONTROL_MASTER',
+  ];
+  const childEnv = Object.fromEntries(allowed.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
+  childEnv.MUSE_APP_ENABLED = '1';
+  childEnv.MUSE_USAGE_SCOPE = 'personal';
+  childEnv.MUSE_NO_THIRD_PARTY_DATA = '1';
+  return childEnv;
+}
+
+export function runMuseAppAsk({
+  museBin,
+  prompt,
+  timeoutSec = 180,
+  env = process.env,
+} = {}) {
+  return new Promise((resolve, reject) => {
+    const bin = museBin || resolveMuseBin({ env });
+    const args = ['--usage', 'personal', '--timeout', String(timeoutSec)];
+    if (env.MUSE_REUSE_SESSION === '1') args.push('--reuse-session');
+
+    const child = spawn(bin, args, {
+      env: museEnvironment(env),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt, 'utf8');
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGTERM'); } catch {}
+      setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+      }, 1500).unref();
+    }, (timeoutSec + 10) * 1000);
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(`Failed to launch muse-app: ${err.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const hasRescuable = /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls>)/i.test(stdout);
+      if (timedOut) {
+        if (hasRescuable) { resolve(stripGeminiCitations(stdout)); return; }
+        reject(new Error(`muse-app timed out after ${timeoutSec}s`));
+        return;
+      }
+      if (code !== 0) {
+        if (hasRescuable) { resolve(stripGeminiCitations(stdout)); return; }
+        const detail = stderr.trim().split('\n')[0] || `exit ${code}`;
+        reject(new Error(`muse-app failed: ${detail}`));
+        return;
+      }
+      resolve(stripGeminiCitations(stdout));
+    });
+  });
+}
+
+export function createMuseBridgeServer({
+  host = '127.0.0.1',
+  apiKey,
+  models = ['muse-app'],
+  askFn = runMuseAppAsk,
+  fallbackFn,
+  timeoutSec = 180,
+  maxConcurrent = Number(process.env.MUSE_BRIDGE_MAX_CONCURRENT || 2),
+  fallbackOnToolFailure = process.env.MUSE_BRIDGE_TOOL_FALLBACK !== '0',
+} = {}) {
+  return createGemBridgeServer({
+    host,
+    apiKey,
+    models: parseModels(Array.isArray(models) ? models.join(',') : models),
+    askFn,
+    ...(fallbackFn ? { fallbackFn } : {}),
+    timeoutSec,
+    maxConcurrent,
+    serviceName: 'muse-app-openai-bridge',
+    fallbackOnToolFailure,
+  });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const host = process.env.MUSE_BRIDGE_HOST || '127.0.0.1';
+  const port = Number(process.env.MUSE_BRIDGE_PORT || 41938);
+  const apiKey = process.env.MUSE_BRIDGE_API_KEY || '';
+  const models = parseModels(process.env.MUSE_BRIDGE_MODELS || 'muse-app');
+  const timeoutSec = Number(process.env.MUSE_BRIDGE_TIMEOUT_SEC || 180);
+  clearCredentialEnvironment(process.env);
+
+  const server = createMuseBridgeServer({ host, apiKey, models, timeoutSec });
+  server.listen(port, host, () => {
+    console.log(JSON.stringify({ status: 'listening', host, port, models }));
+  });
+}
