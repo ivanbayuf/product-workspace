@@ -23,7 +23,6 @@ Principles:
 4. **Push changes only what was agreed.** Update existing Notion pages in place, keep their format (`Related pages:`, sections, toggles, callouts, tables, icons), and add `YYYY-MM-DD · what changed` at the top of `## Log` in the canonical git file before mirroring. Never create, delete or archive Notion pages unless asked; delete or archive needs a "go". Flag linked pages the change affects.
 5. **Workers edit on a work branch in git, never Notion directly.** Worker drafts/edits go to a work branch (or `--out` file) and reach the default branch only on Ivan's `"merge"` or `"push"` / `"push notion"` / `"push to Notion"`.
 6. **No daily Notion → Git mirror.** Git is never overwritten from Notion unless Ivan explicitly asks for a one-time import. Both git docs and `docs/decisions/log.md` beat bot memory.
-7. **Auto-wire mirror-on-merge on every new repo.** When initializing a new project repo (or adding its first `docs/` / `source_page_id` doc), automatically run `setup-notion-mirror` (creates `.github/workflows/mirror-notion.yml` and ensures `PW_TOKEN` + `NOTION_TOKEN` secrets) so every merge to its default branch mirrors to Notion without manual setup.
 
 ## Notion structure (every project)
 Every project uses the same Notion tree mirroring `ux.md` / `prd.md`. Reuse existing pages; create a slot's page only when its work exists (until then mark `"not created yet"`).
