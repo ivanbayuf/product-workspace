@@ -29,8 +29,25 @@ bin="$(dirname "$0")"
 [ -n "$role" ] || role="$(infer_role "$(repo_rel "$draft")")"
 fixout=".pipeline/review-round/$id-$(date +%Y%m%d-%H%M%S)-fix.md"
 echo "▶ round 2: $fixer fixes $nblock [BLOCKING] item(s) in $draft"
-"$bin/delegate" "$fixer" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
-  --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || {
-  echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
+case "$fixer" in
+  gem-app|gem-app-hydrogen|muse-app)
+    fixinstr="$(umask 077; mktemp "${TMPDIR:-/tmp}/review-round.XXXXXX")" || die "cannot create temp instruction file"
+    trap 'rm -f "$fixinstr"' EXIT
+    {
+      printf 'Fix ONLY the [BLOCKING] items from the critique below by editing %s. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items.\n\nCritique (%s):\n' "$draft" "$crit"
+      cat "$crit"
+    } > "$fixinstr"
+    "$bin/delegate" "$fixer" "@$fixinstr" \
+      --edit --edit-files "$draft" --edit-auto --out "$fixout" --task "$id" ${role:+--role "$role"} || {
+      rm -f "$fixinstr"
+      echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
+    rm -f "$fixinstr"
+    ;;
+  *)
+    "$bin/delegate" "$fixer" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
+      --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || {
+      echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
+    ;;
+esac
 echo "▶ re-review"
 "$bin/critique" "$draft" --task "$id" --prev "$crit" ${role:+--role "$role"} "${ins[@]}"

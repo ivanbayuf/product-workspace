@@ -309,26 +309,30 @@ alias_available() {
 }
 
 # --- Model metadata (Stage 2, spec v1.1 §4/§7) ---
+# Zero-fork lookup: sets _MM_FAM _MM_CAP _MM_EFF _MM_SEC _MM_G3 _MM_ED _MM_USE in current shell.
+_model_meta_row() {
+  _mm_t="$1"
+  while read -r _mm_a _MM_FAM _MM_CAP _MM_EFF _MM_SEC _MM_G3 _MM_ED _MM_USE _mm_rest; do
+    [ "$_mm_a" = "$_mm_t" ] && [ -n "$_MM_USE" ] && return 0
+  done <<EOF_MMR
+$MODEL_META
+EOF_MMR
+  _MM_FAM=""; _MM_CAP=""; _MM_EFF=""; _MM_SEC=""; _MM_G3=""; _MM_ED=""; _MM_USE=""
+  return 1
+}
 # model_meta <alias> <field>: prints one MODEL_META column (family cap effort sec g3 edit use); 1 when unknown.
 model_meta() {
-  mm_target="$1"; mm_field="$2"
-  case "$mm_field" in family|cap|effort|sec|g3|edit|use) ;; *) return 1 ;; esac
-  while read -r mm_a mm_fam mm_cap mm_eff mm_sec mm_g3 mm_ed mm_use _mm_rest; do
-    [ "$mm_a" = "$mm_target" ] && [ -n "$mm_use" ] || continue
-    case "$mm_field" in
-      family) printf '%s\n' "$mm_fam" ;;
-      cap)    printf '%s\n' "$mm_cap" ;;
-      effort) printf '%s\n' "$mm_eff" ;;
-      sec)    printf '%s\n' "$mm_sec" ;;
-      g3)     printf '%s\n' "$mm_g3" ;;
-      edit)   printf '%s\n' "$mm_ed" ;;
-      use)    printf '%s\n' "$mm_use" ;;
-    esac
-    return 0
-  done <<EOF_MM
-$MODEL_META
-EOF_MM
-  return 1
+  case "$2" in family|cap|effort|sec|g3|edit|use) ;; *) return 1 ;; esac
+  _model_meta_row "$1" || return 1
+  case "$2" in
+    family) printf '%s\n' "$_MM_FAM" ;;
+    cap)    printf '%s\n' "$_MM_CAP" ;;
+    effort) printf '%s\n' "$_MM_EFF" ;;
+    sec)    printf '%s\n' "$_MM_SEC" ;;
+    g3)     printf '%s\n' "$_MM_G3" ;;
+    edit)   printf '%s\n' "$_MM_ED" ;;
+    use)    printf '%s\n' "$_MM_USE" ;;
+  esac
 }
 # Aliases that have a metadata row, in table order (the resolver's cost-efficient order).
 model_meta_aliases() {
@@ -342,49 +346,73 @@ EOF_MMA
 }
 # G3 (★ steps): capability + security metadata, not model names. Needs g3=1, cap=3 and sec=full.
 model_g3_eligible() {
-  [ "$(model_meta "$1" g3 2>/dev/null)" = 1 ] && [ "$(model_meta "$1" cap 2>/dev/null)" = 3 ] &&
-    [ "$(model_meta "$1" sec 2>/dev/null)" = full ]
+  _model_meta_row "$1" && [ "$_MM_G3" = 1 ] && [ "$_MM_CAP" = 3 ] && [ "$_MM_SEC" = full ]
 }
 # ★-reserved models (use=star: the Opus aliases). G3 runs them first.
-model_star_reserved() { [ "$(model_meta "$1" use 2>/dev/null)" = star ]; }
-g3_models() { for gm_a in $(model_meta_aliases); do model_g3_eligible "$gm_a" && printf '%s ' "$gm_a"; done; echo; }
+model_star_reserved() { _model_meta_row "$1" && [ "$_MM_USE" = star ]; }
+g3_models() {
+  while read -r gm_a _gm2 gm_cap _gm4 gm_sec gm_g3 _gm7 gm_use _gm_rest; do
+    [ -n "$gm_use" ] || continue
+    case "$gm_a" in ''|'#'*) continue ;; esac
+    [ "$gm_g3" = 1 ] && [ "$gm_cap" = 3 ] && [ "$gm_sec" = full ] && printf '%s ' "$gm_a"
+  done <<EOF_G3M
+$MODEL_META
+EOF_G3M
+  echo
+}
 tier_need() { case "$1" in cheap*) echo 1 ;; medium) echo 2 ;; *) echo 3 ;; esac; }
 
 # resolve_chain <tier> <read|edit> [--available]
-# The one availability-aware resolver for --tier steps. Keeps the tier's preference order (TIER_* in models.env),
-# then, in the subscriptions profile, adds one qualified model for each shared quota pool the chain does not cover,
-# taking the first available one in MODEL_META order. Qualified: profile allows it, use=any, sec=full, cap >= the
-# tier's need, may --edit on edit steps; on star only G3-eligible models. So an exhausted pool on one provider fails
-# over to another provider, with no model-to-model tables. ORCA_RESOLVE_EXTEND=0 keeps the preference list only.
-# With --available, models that are unavailable right now (blocked pool, missing CLI, profile) are left out.
 resolve_chain() {
   rc_tier="$1"; rc_mode="${2:-read}"; rc_avail="${3:-}"
-  rc_tv="TIER_$(printf '%s' "$rc_tier" | tr a-z- A-Z_)_$( [ "$rc_mode" = edit ] && echo EDIT || echo READ)"
-  rc_pref="$(eval "echo \${$rc_tv:-}")"
+  rc_suf="READ"; [ "$rc_mode" = edit ] && rc_suf="EDIT"
+  case "$rc_tier" in
+    product)       rc_tbase="PRODUCT" ;;
+    ux)            rc_tbase="UX" ;;
+    ui)            rc_tbase="UI" ;;
+    dev)           rc_tbase="DEV" ;;
+    review)        rc_tbase="REVIEW" ;;
+    bug-light)     rc_tbase="BUG_LIGHT" ;;
+    bug-normal)    rc_tbase="BUG_NORMAL" ;;
+    bug-heavy)     rc_tbase="BUG_HEAVY" ;;
+    cheap)         rc_tbase="CHEAP" ;;
+    cheap-extract) rc_tbase="CHEAP_EXTRACT" ;;
+    cheap-newcode) rc_tbase="CHEAP_NEWCODE" ;;
+    medium)        rc_tbase="MEDIUM" ;;
+    high)          rc_tbase="HIGH" ;;
+    star)          rc_tbase="STAR" ;;
+    *)             rc_tbase="$(printf '%s' "$rc_tier" | tr a-z- A-Z_)" ;;
+  esac
+  rc_tv="TIER_${rc_tbase}_${rc_suf}"
+  eval "rc_pref=\${$rc_tv:-}"
   [ -n "$rc_pref" ] || return 1
   rc_out=""
   for rc_m in $rc_pref; do case " $rc_out " in *" $rc_m "*) ;; *) rc_out="$rc_out $rc_m" ;; esac; done
   if [ "$MODEL_PROFILE" = subscriptions ] && [ "${ORCA_RESOLVE_EXTEND:-1}" != 0 ]; then
-    rc_need="$(tier_need "$rc_tier")"; rc_pools=""
+    case "$rc_tier" in cheap*) rc_need=1 ;; medium) rc_need=2 ;; *) rc_need=3 ;; esac
+    rc_pools=""
     for rc_m in $rc_out; do rc_pools="$rc_pools $(pool_key "$rc_m")"; done
-    for rc_m in $(model_meta_aliases); do
+    while read -r rc_m _rc_fam rc_cap _rc_eff rc_sec rc_g3 rc_ed rc_use _rc_rest; do
+      [ -n "$rc_use" ] || continue
+      case "$rc_m" in ''|'#'*) continue ;; esac
       case " $rc_out " in *" $rc_m "*) continue ;; esac
       rc_pk="$(pool_key "$rc_m")"
       case " $rc_pools " in *" $rc_pk "*) continue ;; esac
       is_alias "$rc_m" && profile_allows_alias "$rc_m" || continue
       if [ "$rc_tier" = star ]; then
-        model_g3_eligible "$rc_m" || continue
+        [ "$rc_g3" = 1 ] && [ "$rc_cap" = 3 ] && [ "$rc_sec" = full ] || continue
       else
-        [ "$(model_meta "$rc_m" use)" = any ] && [ "$(model_meta "$rc_m" sec)" = full ] || continue
-        [ "$(model_meta "$rc_m" cap)" -ge "$rc_need" ] 2>/dev/null || continue
+        [ "$rc_use" = any ] && [ "$rc_sec" = full ] || continue
+        [ "$rc_cap" -ge "$rc_need" ] 2>/dev/null || continue
       fi
       if [ "$rc_mode" = edit ]; then
-        rc_e="$(model_meta "$rc_m" edit)"
-        [ "$rc_e" = 1 ] || { [ "$rc_e" = star ] && [ "$rc_tier" = star ]; } || continue
+        [ "$rc_ed" = 1 ] || { [ "$rc_ed" = star ] && [ "$rc_tier" = star ]; } || continue
       fi
       alias_available "$rc_m" "" || continue
       rc_out="$rc_out $rc_m"; rc_pools="$rc_pools $rc_pk"
-    done
+    done <<EOF_RCM
+$MODEL_META
+EOF_RCM
   fi
   if [ "$rc_avail" = --available ]; then
     rc_keep=""; for rc_m in $rc_out; do alias_available "$rc_m" "" && rc_keep="$rc_keep $rc_m"; done
@@ -409,14 +437,15 @@ telemetry_record() {
     esac
     tr_sep=","
   done
-  { mkdir -p "$(dirname "$tr_f")" && printf '%s}\n' "$tr_line" >> "$tr_f"; } 2>/dev/null || true
+  { mkdir -p "${tr_f%/*}" && printf '%s}\n' "$tr_line" >> "$tr_f"; } 2>/dev/null || true
   return 0
 }
 
 # Model family for cross-family review checks (G6). MODEL_META decides; the case list covers aliases without a row.
 family() {
-  fm_f="$(model_meta "$1" family 2>/dev/null || true)"
-  [ -n "$fm_f" ] && { echo "$fm_f"; return 0; }
+  if _model_meta_row "$1" && [ -n "$_MM_FAM" ]; then
+    echo "$_MM_FAM"; return 0
+  fi
   case "$1" in
     agy-sonnet|agy-opus|claude|claude-opus) echo claude ;;
     agy|agy-med|agy-neon|gem-app|gem-app-hydrogen) echo gemini ;;
@@ -1191,8 +1220,10 @@ clean_worker_output() {
     printf 'could not make caller-owned output copy for cleanup\n' >&2
     return 1
   fi
-  cwo_mode="$(stat -c '%a' "$cwo_src" 2>/dev/null)"
-  [ -n "$cwo_mode" ] || cwo_mode="$(stat -f '%Lp' "$cwo_src" 2>/dev/null)"
+  case "${OSTYPE:-}" in
+    darwin*) cwo_mode="$(stat -f '%Lp' "$cwo_src" 2>/dev/null)"; [ -n "$cwo_mode" ] || cwo_mode="$(stat -c '%a' "$cwo_src" 2>/dev/null)" ;;
+    *)       cwo_mode="$(stat -c '%a' "$cwo_src" 2>/dev/null)"; [ -n "$cwo_mode" ] || cwo_mode="$(stat -f '%Lp' "$cwo_src" 2>/dev/null)" ;;
+  esac
   if ! cwo_info="$("$KIT_LIB_DIR/orca-kit-clean" "$cwo_tmp" 2>&1)"; then
     rm -f "$cwo_tmp"
     printf 'output cleaner failed: %s\n' "$cwo_info" >&2
