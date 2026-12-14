@@ -93,6 +93,11 @@
 - Next: resolve the native response timeout or decide whether to accept the limitation; PR remains unmerged
 - Status: in progress
 
+## 2026-12-14 11:31 · dev · Codex · prepare one-shot native diagnostic
+- Did: inspected the installed CLI diagnostic hooks; they are not wired into its normal ask path. Prepared an isolated temporary CLI copy with a one-request metadata recorder and attempted the authorized read. The call stopped before model output because the OAuth access token is expired; no diagnostic result was written. Disarmed the one-shot recorder; installed CLI and credentials were not changed.
+- Next: after Gem sign-in is refreshed, resume the approved diagnostic read
+- Status: in progress
+
 ## 2026-12-14 11:07 · dev (delegated) · gemini app (gemini-neon, bot account) · Read the attached synthetic file. Reply with its TITLE and CHECK_CODE exactly, and add one brief sentence confirming you...
 - Read: /tmp/gem-file-attach-smoke.txt
 - Did: wrote → /tmp/gem-file-attach-smoke.out.md (141 bytes, 15s)
@@ -143,3 +148,11 @@
 - Decided: —
 - Next: dev owner reviews /tmp/gem-file-attach-final-review.out and continues the pipeline
 - Status: done
+
+## 2026-12-14 11:36 · dev (delegated) · gemini app (gemini-neon, bot account) · From the attached GitHub file, identify the project title and summarize its purpose in one sentence using only what the ...
+- Read: GitHub snapshot (--github-*)
+- Did: failed after 1s → /tmp/heartbreak-gem-diagnostic.out.md
+- Found: no output
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
