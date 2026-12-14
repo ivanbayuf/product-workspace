@@ -475,7 +475,9 @@ user_ins="$ins"; user_ins_nl="$ins_nl"  # the caller's own --in files, before --
 # --skill <name> (PIPE-075): the orchestrator names the skills; every worker gets that skill's SKILL.md as an input
 # (workers with tools can also open the rest of the skill folder; gem-app reads the attached file).
 dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done
-DELEGATE_SKILLS_DIR="$(cd -P "$(dirname "$dself")/../skills-vendor" 2>/dev/null && pwd)"; export DELEGATE_SKILLS_DIR
+DELEGATE_SKILLS_DIR="$(cd -P "$(dirname "$dself")/../skills-vendor" 2>/dev/null && pwd)"
+[ -n "$DELEGATE_SKILLS_DIR" ] || [ -z "${KIT_REPO_GLOBAL:-}" ] || DELEGATE_SKILLS_DIR="$(cd -P "$KIT_REPO_GLOBAL/skills-vendor" 2>/dev/null && pwd)"
+export DELEGATE_SKILLS_DIR
 if [ -n "${skl:-}" ]; then
   sk_names=""
   for s in ${skl//,/ }; do
@@ -921,7 +923,9 @@ if [ "$controlled_edit" -eq 1 ]; then
   prompt_input="$(mktemp)" || exit 1
   chmod 600 "$prompt_input" || exit 1
   printf '%s' "$instr" > "$prompt_input"
-  self="$(readlink -f "$0")"
+  self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$dself")"
+  ce_runner="$(dirname "$self")/../ai-connect/controlled-edit/run.mjs"
+  [ -f "$ce_runner" ] || [ -z "${KIT_REPO_GLOBAL:-}" ] || ce_runner="$KIT_REPO_GLOBAL/ai-connect/controlled-edit/run.mjs"
   ce_end=$(( $(date +%s) + tmo ))
   # SPEED-001: --timeout covers the whole edit; --edit-auto runs propose+test+review+apply in one Node process and one snapshot.
   cedit() { ce_left=$(( ce_end - $(date +%s) )); [ "$ce_left" -ge 1 ] || ce_left=1
@@ -929,7 +933,7 @@ if [ "$controlled_edit" -eq 1 ]; then
     CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" \
     CONTROLLED_EDIT_COMMIT="$edit_commit" CONTROLLED_EDIT_PUSH="$edit_push" \
     CONTROLLED_EDIT_PR="$edit_pr" CONTROLLED_EDIT_COMMIT_MSG="$edit_commit_msg" \
-    node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
+    node "$ce_runner" "$self" "$root" "$1" \
     "$id" "$prompt_input" "$edit_test" "$edit_files" "$ce_left" "$2" "$3"; }
   if [ "$edit_auto" = 1 ]; then
     proposal="$outabs.proposal.json"
@@ -1371,7 +1375,9 @@ while [ "$i" -lt "${#models[@]}" ]; do
     tce_prop="$tce_dir/proposal.json"
     tce_out="$tce_dir/result.txt"
     printf '%s' "$instr" > "$tce_prompt"
-    tce_self="$(readlink -f "$0")"
+    tce_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$dself")"
+    tce_runner="$(dirname "$tce_self")/../ai-connect/controlled-edit/run.mjs"
+    [ -f "$tce_runner" ] || [ -z "${KIT_REPO_GLOBAL:-}" ] || tce_runner="$KIT_REPO_GLOBAL/ai-connect/controlled-edit/run.mjs"
     tce_start="$(date +%s)"
     echo "▶ $m ($(alias_model "$m"), controlled-edit, limit ${tce_lim}s; ${tce_left}s left of ${tmo}s) → $rel"
     tce_aout="$(CONTROLLED_EDITOR_ALIAS="$m" CONTROLLED_REVIEWERS="$CE_REVIEWERS" \
@@ -1379,7 +1385,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       CONTROLLED_EDIT_AUTO=1 CONTROLLED_PROPOSAL_OUT="$tce_prop" \
       CONTROLLED_EDIT_COMMIT="$edit_commit" CONTROLLED_EDIT_PUSH="$edit_push" \
       CONTROLLED_EDIT_PR="$edit_pr" CONTROLLED_EDIT_COMMIT_MSG="$edit_commit_msg" \
-      node "$(dirname "$tce_self")/../ai-connect/controlled-edit/run.mjs" "$tce_self" "$root" "$tce_out" \
+      node "$tce_runner" "$tce_self" "$root" "$tce_out" \
       "$id" "$tce_prompt" "$edit_test" "$tier_edit_files" "$tce_lim" "" "" 2>&1)"; tce_st=$?
     tce_secs=$(( $(date +%s) - tce_start ))
     if [ "$tce_st" -eq 0 ] && [ -f "$tce_out" ]; then

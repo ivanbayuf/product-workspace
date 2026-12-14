@@ -41,9 +41,9 @@ if [ "${1:-}" = "--preflight" ]; then
     fi
   fi
   if [ "$pf_edit" -eq 1 ]; then
-    if [ "$pf_alias" = "gem-app" ]; then
-      bad "gem-app cannot run --edit steps (read-only attached-input worker)"
-    fi
+    case "$pf_alias" in
+      gem-app|gem-app-hydrogen|muse-app) bad "$pf_alias cannot run --edit steps (read-only attached-input worker; use controlled-edit or codex/claude/agy)" ;;
+    esac
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       pf_br="$(git branch --show-current 2>/dev/null || true)"
       case "$pf_br" in
@@ -61,10 +61,14 @@ if [ "${1:-}" = "--preflight" ]; then
     else
       ok "Figma runtime allowed (Orca)"
     fi
-    [ "$pf_alias" = "gem-app" ] && bad "gem-app cannot use Figma MCP"
+    case "$pf_alias" in
+      gem-app|gem-app-hydrogen|muse-app) bad "$pf_alias cannot use Figma MCP" ;;
+    esac
   fi
   if [ "$pf_notion" -eq 1 ]; then
-    [ "$pf_alias" = "gem-app" ] && bad "gem-app cannot read Notion directly (attach a local export instead)"
+    case "$pf_alias" in
+      gem-app|gem-app-hydrogen|muse-app) bad "$pf_alias cannot read Notion directly (attach a local export instead)" ;;
+    esac
     pf_nm=0
     for nm_cfg in "$HOME/.gemini/config/mcp_config.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc"; do
       [ -f "$nm_cfg" ] && grep -qiE 'notion|Workers' "$nm_cfg" 2>/dev/null && { pf_nm=1; break; }
@@ -83,12 +87,15 @@ fi
 live=0; [ "${1:-}" = "--live" ] && live=1
 
 echo "Tools"
-tools="git node perl orca-kit-clean $ORCA_BIN claude codex agy rtk graphify"
+tools="git node perl orca-kit-clean claude codex agy rtk graphify"
+is_hermes_runtime || tools="$tools $ORCA_BIN"
 for t in $tools; do
   if command -v "$t" >/dev/null 2>&1; then ok "$t"; else bad "$t not found"; fi
 done
 command -v gemini-app >/dev/null 2>&1 && ok "gemini-app (optional gem-app fallback)" || warn "gemini-app not found (optional gem-app fallback unavailable)"
-"$ORCA_BIN" status --json >/dev/null 2>&1 && ok "Orca running" || warn "Orca not running (open the app)"
+if ! is_hermes_runtime; then
+  "$ORCA_BIN" status --json >/dev/null 2>&1 && ok "Orca running" || warn "Orca not running (open the app)"
+fi
 
 echo "Same setup as the other machine (PIPE-075; warns only, never installs)"
 pin_check() { # <name> <pinned> <version command...>
@@ -101,7 +108,8 @@ pin_check() { # <name> <pinned> <version command...>
 pin_check rtk "${PIN_RTK:-}" rtk --version
 pin_check graphify "${PIN_GRAPHIFY:-}" graphify --version
 dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done  # called via ~/.local/bin
-if sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; then ok "worker skills linked to global/skills-vendor"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
+sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; sl_rc=$?
+if [ "$sl_rc" -eq 0 ] || { [ "$sl_rc" -eq 1 ] && printf '%s\n' "$sl" | grep -q '0 change(s) needed.*skipped; source'; }; then ok "worker skills linked (global/skills + global/skills-vendor)"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
 nm_state=""
 for nm_cfg in "$HOME/.gemini/config/mcp_config.json" "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc"; do
   [ -f "$nm_cfg" ] || continue
@@ -200,6 +208,8 @@ bot_engine_match() {
     agy*:antigravity|agy*:agy) return 0 ;;
     claude*:claude) return 0 ;;
     codex*:codex) return 0 ;;
+    gem-app*:gem-app*|gem-app*:gemini*) return 0 ;;
+    muse-app*:muse*) return 0 ;;
     *) return 1 ;;
   esac
 }

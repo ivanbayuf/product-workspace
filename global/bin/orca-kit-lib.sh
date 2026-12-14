@@ -6,7 +6,14 @@ KIT_HOME="${KIT_HOME:-${ORCA_KIT_HOME:-$HOME/.config/orca-kit}}"
 KIT_ENV_MODEL_PROFILE="${MODEL_PROFILE:-}"
 # Repo defaults bootstrap older local configs; local values still override ordinary settings.
 KIT_LIB_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ -f "$KIT_LIB_DIR/../config/models.env" ] && . "$KIT_LIB_DIR/../config/models.env"
+KIT_REPO_GLOBAL=""
+for _krg in "$KIT_LIB_DIR/.." "$HOME/code/product-workspace/global" "$HOME/product-workspace/global"; do
+  if [ -d "$_krg/config" ] && [ -d "$_krg/bin" ]; then
+    KIT_REPO_GLOBAL="$(cd -P "$_krg" 2>/dev/null && pwd)"
+    break
+  fi
+done
+[ -n "$KIT_REPO_GLOBAL" ] && [ -f "$KIT_REPO_GLOBAL/config/models.env" ] && . "$KIT_REPO_GLOBAL/config/models.env"
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
 MODEL_PROFILE="${ORCA_KIT_PROFILE:-${KIT_ENV_MODEL_PROFILE:-${MODEL_PROFILE:-subscriptions}}}"
@@ -259,7 +266,10 @@ alias_cli_bin() {
     codex) echo "codex" ;;
     agy|agy-med|agy-neon|agy-sonnet|agy-opus) echo "agy" ;;
     gem-app|gem-app-hydrogen) echo "gemini-app" ;;
-    muse-app) echo "$KIT_LIB_DIR/muse-app" ;;
+    muse-app)
+      if [ -x "$KIT_LIB_DIR/muse-app" ]; then echo "$KIT_LIB_DIR/muse-app"
+      elif [ -n "${KIT_REPO_GLOBAL:-}" ] && [ -x "$KIT_REPO_GLOBAL/bin/muse-app" ]; then echo "$KIT_REPO_GLOBAL/bin/muse-app"
+      else echo "$KIT_LIB_DIR/muse-app"; fi ;;
     *) return 1 ;;
   esac
 }
@@ -558,7 +568,7 @@ alias_model() {
     agy-neon)    echo "antigravity (${M_AGY_NEON:-gemini-4-neon-high})" ;;
     agy-sonnet)  echo "antigravity (${M_AGY_SONNET:-claude-sonnet-5-5-medium})" ;;
     agy-opus)    echo "antigravity (${M_AGY_OPUS:-claude-opus-5-5-medium})" ;;
-    muse-app)    echo "Muse consumer (model and quota unverified)" ;;
+    muse-app)    echo "Muse consumer (verified G6 critic)" ;;
     gem-app)     echo "gemini app (${M_GEM_APP:-gemini-neon}, bot account)" ;;
     gem-app-hydrogen) echo "gemini app (${M_GEM_APP_HYDROGEN:-gemini-hydrogen}, same bot account)" ;;
     *)           echo "$1" ;;
@@ -878,9 +888,10 @@ EOF_INS
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     muse-app)
+      ma_bin="$(alias_cli_bin muse-app)"
       ma_reuse=""; [ "${MUSE_EPHEMERAL_NEW_SESSION:-0}" = 1 ] || ma_reuse=" --reuse-session"
       ma_tmo=""; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) ma_tmo=" --timeout $DELEGATE_STEP_TIMEOUT" ;; esac
-      echo "'$(sq "$KIT_LIB_DIR/muse-app")' --pipeline-output$ma_reuse$ma_tmo < '$q_pf' > '$q_out'"
+      echo "'$(sq "$ma_bin")' --pipeline-output$ma_reuse$ma_tmo < '$q_pf' > '$q_out'"
       ;;
     gem-app|gem-app-hydrogen)
       gmodel="${M_GEM_APP:-gemini-neon}"
@@ -1067,10 +1078,20 @@ gem_slot_take() {
     gs_d="$KIT_HOME/locks/$(kit_slot_name gem-app "$gs_i")"
     if ! mkdir "$gs_d" 2>/dev/null; then
       gs_h="$(cat "$gs_d/pid" 2>/dev/null)"
+      if [ -z "$gs_h" ]; then
+        sleep 0.1 2>/dev/null || sleep 1
+        gs_h="$(cat "$gs_d/pid" 2>/dev/null)"
+      fi
       if [ -n "$gs_h" ] && kill -0 "$gs_h" 2>/dev/null; then gs_i=$((gs_i + 1)); continue; fi
-      rm -rf "$gs_d"; mkdir "$gs_d" 2>/dev/null || { gs_i=$((gs_i + 1)); continue; }
+      gs_g="$gs_d.clean"
+      if mkdir "$gs_g" 2>/dev/null; then
+        gs_h2="$(cat "$gs_d/pid" 2>/dev/null)"
+        if [ -z "$gs_h2" ] || ! kill -0 "$gs_h2" 2>/dev/null; then rm -rf "$gs_d"; fi
+        rmdir "$gs_g" 2>/dev/null || rm -rf "$gs_g"
+      fi
+      mkdir "$gs_d" 2>/dev/null || { gs_i=$((gs_i + 1)); continue; }
     fi
-    echo "$gs_pid" > "$gs_d/pid"; GEM_SLOT="$gs_d"; return 0
+    printf '%s\n' "$gs_pid" > "$gs_d/pid"; GEM_SLOT="$gs_d"; return 0
   done
   return 1
 }
@@ -1143,7 +1164,7 @@ edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may
   # edit=1, star on a ★ step, or 0 inside a controlled edit allows it; a missing or unknown value always refuses.
   # gem-app and muse-app stay read-only whatever the metadata says (a custom MODEL_META can't widen them).
   er_e="$(model_meta "$1" edit 2>/dev/null)"
-  case "$1" in gem-app|muse-app) er_e=0 ;; esac
+  case "$1" in gem-app|gem-app-hydrogen|muse-app) er_e=0 ;; esac
   case "$er_e" in
     1) return 0 ;;
     star) [ "$2" = 1 ] && return 0; echo "$1 may --edit only on ★ steps (pass --star)" ;;
