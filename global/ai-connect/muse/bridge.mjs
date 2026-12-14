@@ -90,15 +90,24 @@ export function runMuseAppAsk({
     let stdout = '';
     let stderr = '';
     let timedOut = false;
-    let aborted = false;
+    let settled = false;
 
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err); else resolve(value);
+    };
     const killChild = () => {
+      try { child.stdout.destroy(); } catch {}
+      try { child.stderr.destroy(); } catch {}
       try { child.kill('SIGTERM'); } catch {}
       setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
     };
     const onAbort = () => {
-      aborted = true;
       killChild();
+      finish(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -114,34 +123,22 @@ export function runMuseAppAsk({
       stderr += chunk.toString('utf8');
     });
     child.on('error', (err) => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (aborted) {
-        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
-        return;
-      }
-      reject(new Error(`Failed to launch muse-app: ${err.message}`));
+      finish(new Error(`Failed to launch muse-app: ${err.message}`));
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      if (aborted) {
-        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
-        return;
-      }
       const hasRescuable = /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls>)/i.test(stdout);
       if (timedOut) {
-        if (hasRescuable) { resolve(stripGeminiCitations(stdout)); return; }
-        reject(new Error(`muse-app timed out after ${timeoutSec}s`));
+        if (hasRescuable) { finish(null, stripGeminiCitations(stdout)); return; }
+        finish(new Error(`muse-app timed out after ${timeoutSec}s`));
         return;
       }
       if (code !== 0) {
-        if (hasRescuable) { resolve(stripGeminiCitations(stdout)); return; }
+        if (hasRescuable) { finish(null, stripGeminiCitations(stdout)); return; }
         const detail = stderr.trim().split('\n')[0] || `exit ${code}`;
-        reject(new Error(`muse-app failed: ${detail}`));
+        finish(new Error(`muse-app failed: ${detail}`));
         return;
       }
-      resolve(stripGeminiCitations(stdout));
+      finish(null, stripGeminiCitations(stdout));
     });
   });
 }

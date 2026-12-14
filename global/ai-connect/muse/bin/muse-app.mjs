@@ -130,13 +130,17 @@ try {
       if (process.env.MUSE_SSH_CONTROL_MASTER === '0') return ['-oControlMaster=no', '-oControlPath=none'];
       try {
         const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
-        const sockDir = path.join(os.tmpdir(), `muse-ssh-${uid}`);
+        // macOS os.tmpdir() (/var/folders/.../T/) is ~49 bytes, pushing cm-%C + OpenSSH's temp suffix past macOS's 104-byte sun_path limit.
+        const baseTmp = process.platform === 'darwin' ? '/tmp' : os.tmpdir();
+        const sockDir = path.join(baseTmp, `mssh-${uid}`);
+        const controlPath = path.join(sockDir, 'c-%C');
+        if (controlPath.length + 40 + 18 > 100) return ['-oControlMaster=no', '-oControlPath=none'];
         mkdirSync(sockDir, { recursive: true, mode: 0o700 });
         const st = lstatSync(sockDir);
         if (st.isSymbolicLink() || !st.isDirectory()) return ['-oControlMaster=no', '-oControlPath=none'];
         if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return ['-oControlMaster=no', '-oControlPath=none'];
         if ((st.mode & 0o077) !== 0) chmodSync(sockDir, 0o700);
-        return ['-oControlMaster=auto', '-oControlPersist=60', `-oControlPath=${path.join(sockDir, 'cm-%C')}`];
+        return ['-oControlMaster=auto', '-oControlPersist=60', `-oControlPath=${controlPath}`];
       } catch {
         return ['-oControlMaster=no', '-oControlPath=none'];
       }
