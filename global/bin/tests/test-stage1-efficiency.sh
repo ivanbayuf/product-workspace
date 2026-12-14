@@ -117,10 +117,51 @@ ck "gem-app runs directly as Product primary critic (non-Gemini author)" 0 "$st_
 ck_has "gem-app product critique passed" "✓ gem-app   verdict: pass" "$out_gp"
 gem_args="$(cat "$SB/gem-args.txt" 2>/dev/null)"
 ck_has "gemini-app called directly with ask" "ask -m" "$gem_args"
-ck_has "reviewed file attached via -f" "docs/product/s1.md" "$gem_args"
-ck_has "--in source attached via -f" "docs/product/src.md" "$gem_args"
+ck_no "inlined critique skips duplicate -f" " -f " "$gem_args"
 gem_out_file="$(ls -t "$SB/repo/docs/product/critiques/"*-gem-app*.md 2>/dev/null | head -n1)"
 ck_no "span citation markers stripped from gem-app critique output" "start_span" "$(cat "$gem_out_file" 2>/dev/null)"
+
+# When inputs exceed INLINE_MAX, critique falls back to -f attachments
+python3 -c 'print("# Big Draft\n" + ("x" * 95000))' > "$SB/repo/docs/product/s1-big.md"
+out_gp_att="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
+  KIT_HOME="$SB/k3" PATH="$SB/bin:$PATH" GEM_ARGS_LOG="$SB/gem-args-att.txt" \
+  "$CRITIQUE" docs/product/s1-big.md --role product --only gem-app --review-of claude --in docs/product/src.md --task S1PA 2>&1)"; st_gp_att=$?
+gem_args_att="$(cat "$SB/gem-args-att.txt" 2>/dev/null)"
+ck "non-inlined gem-app critique exits 0" 0 "$st_gp_att"
+ck_has "non-inlined critique passes -f" " -f " "$gem_args_att"
+ck_has "non-inlined critique attaches target via -f" "docs/product/s1-big.md" "$gem_args_att"
+ck_has "non-inlined critique attaches --in via -f" "docs/product/src.md" "$gem_args_att"
+
+# Non-zero gemini-app exit with GEMINI_ANSWER_END is rescued and normalized to ===END===
+cat > "$SB/bin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+printf '## Issues\nNone.\n## Keep\nClear.\n## Confidence\nHigh.\nVERDICT: pass\nGEMINI_ANSWER_END\n'
+exit 1
+EOS
+chmod +x "$SB/bin/gemini-app"
+out_gp_res="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
+  KIT_HOME="$SB/k3" PATH="$SB/bin:$PATH" \
+  "$CRITIQUE" docs/product/s1.md --role product --only gem-app --review-of codex --task S1PRES 2>&1)"; st_gp_res=$?
+ck "gem-app non-zero exit with GEMINI_ANSWER_END is rescued" 0 "$st_gp_res"
+ck_has "rescued gem-app critique passes" "✓ gem-app   verdict: pass" "$out_gp_res"
+
+# Failure with empty stdout surfaces first stderr line in fallback reason
+cat > "$SB/bin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+echo "[NATIVE_TURN_ABORTED] Native response failed verification" >&2
+exit 1
+EOS
+chmod +x "$SB/bin/gemini-app"
+cat > "$SB/bin/claude" <<'EOS'
+#!/usr/bin/env bash
+printf '## Issues\nNone.\n## Keep\nClear.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n'
+EOS
+chmod +x "$SB/bin/claude"
+out_gp_err="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
+  KIT_HOME="$SB/k3" PATH="$SB/bin:$PATH" \
+  "$CRITIQUE" docs/product/s1.md --role product --only gem-app --fallback "claude" --review-of codex --task S1PERR 2>&1)"; st_gp_err=$?
+ck "gem-app stderr failure falls back to claude cleanly" 0 "$st_gp_err"
+ck_has "critique surfaces stderr line on empty output failure" "no output: [NATIVE_TURN_ABORTED] Native response failed verification [environment/retry-once-or-fallback]" "$out_gp_err"
 
 # Same-family G6 check: gem-app reviewing agy-neon (gemini) must be skipped
 out_gg="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
@@ -240,6 +281,7 @@ ck "compatibility class (exit 77) + recovery" "compatibility:skip-and-fallback" 
 ck "compatibility class (text) + recovery" "compatibility:skip-and-fallback" "$(cf "unknown option --foo" 1)"
 ck "environment class (timeout 142) + recovery" "environment:retry-once-or-fallback" "$(cf "" 142)"
 ck "environment class (503) + recovery" "environment:retry-once-or-fallback" "$(cf "503 Service Unavailable" 1)"
+ck "environment class (NATIVE_TURN_ABORTED) + recovery" "environment:retry-once-or-fallback" "$(cf "[NATIVE_TURN_ABORTED] Native response failed verification" 1)"
 ck "syntax class + recovery" "syntax:repair-or-fallback" "$(cf "JSONDecodeError: invalid json" 1)"
 ck "quality class + recovery" "quality:revise-or-escalate" "$(cf "missing finish marker" 0)"
 
