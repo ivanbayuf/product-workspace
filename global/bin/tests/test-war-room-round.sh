@@ -130,5 +130,30 @@ printf 'Based on the supplied topic, a fair comparison must account for each pre
 check 'cleaner heading is valid UTF-8' ok "$("$WT/global/bin/orca-kit-clean" "$SB/utf8.md" | python3 -c 'import sys; sys.stdin.buffer.read().decode("utf-8"); print("ok")' 2>&1)"
 contains 'debaters are told to use their own knowledge' 'never refuse for lack of supplied evidence' "$(cat "$WT/global/bin/war-room-round")"
 
+echo 'case 8: flags before run_dir work (no argument-order trap)'
+: > "$STUB_CALLS"
+out8="$("$WR" --deep "$SB/war-room/flag-first" 'High-stakes scenario' 2>&1)"; rc=$?
+check 'flags before run_dir exits 0' 0 "$rc"
+check 'flag-first deep round runs 2 answers, 2 critiques, 1 synthesis' 5 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+
+echo 'case 9: deep-mode debater failure falls back to unused deep alias instead of aborting'
+: > "$STUB_CALLS"; touch "$SB/fail/claude-opus"
+out9="$("$WR" --deep "$SB/war-room/deep-fb" 'High-stakes scenario' 2>&1)"; rc=$?
+check 'deep debater fallback exits 0' 0 "$rc"
+contains 'bot is told agy-opus took over for claude-opus' 'used fallback agy-opus instead' "$out9"
+check 'agy-opus ran for answer and critique' 2 "$(grep -c '^agy-opus$' "$STUB_CALLS")"
+check 'no gem-app or muse-app ran in deep fallback' 0 "$(grep -Ec '^(muse-app|gem-app|gem-app-hydrogen)$' "$STUB_CALLS" || true)"
+rm "$SB/fail/claude-opus"
+
+echo 'case 10: --synth <fallback> resumes from saved answers/critiques without re-running debaters'
+: > "$STUB_CALLS"; touch "$SB/fail/gem-app"; RES="$SB/war-room/resume-synth"
+out10a="$("$WR" "$RES" 'Personal question to resume' 2>&1)"; rc=$?
+check 'initial synthesis failure exits 3' 3 "$rc"
+: > "$STUB_CALLS"; rm "$SB/fail/gem-app"
+out10b="$("$WR" "$RES" 'Personal question to resume' --synth gem-app-hydrogen 2>&1)"; rc=$?
+check 'resumed synthesis exits 0' 0 "$rc"
+check 'resumed synthesis runs only the synthesizer (1 call, no debaters)' 1 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+check 'resumed synthesis ran gem-app-hydrogen' 1 "$(grep -c '^gem-app-hydrogen$' "$STUB_CALLS")"
+
 echo "checks passed: $PASS, failed: $FAIL"
 [ "$FAIL" -eq 0 ] && echo 'ALL CASES PASS' || { echo 'FAILURES PRESENT'; exit 1; }
