@@ -82,3 +82,8 @@
 - Did: Ivan approved merge; final branch head `ab39ed0` is mergeable and CI passed → `codex/muse-private-github`
 - Next: merge PR #160 through GitHub
 - Status: done
+
+## 2026-12-14 09:23 · dev · Codex · correct task-log timestamp
+- Did: corrected the prior entry's timestamp; the merge approval and CI result are unchanged → `codex/muse-private-github`
+- Next: merge PR #160 through GitHub
+- Status: done
