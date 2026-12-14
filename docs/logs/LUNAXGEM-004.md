@@ -41,3 +41,12 @@
 - Off switch: set GEM_BRIDGE_THINK=0 in that host's run-bridge.sh and restart the bridge.
 - Next: —
 - Status: done
+
+## 2026-12-13 15:00 · dev (delegated) · claude sonnet · Inspect the current Luna X Gem bridge configuration and runtime to verify exactly which model handles ordinary chat/tool...
+- Read: see task log
+- Did: wrote → docs/dev/LUNAXGEM-004-bridge-check.md (5162 bytes, 41s)
+- Found: LUNAXGEM-004 bridge check (2026-12-13, read-only)
+- Decided: —
+- Next: dev owner reviews docs/dev/LUNAXGEM-004-bridge-check.md and continues the pipeline
+- Status: done
+- Round: edit claude -> docs/dev/LUNAXGEM-004-bridge-check.md

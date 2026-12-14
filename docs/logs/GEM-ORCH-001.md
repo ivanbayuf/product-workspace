@@ -312,3 +312,37 @@
 - Decided: Step A is live; no push. Step B planner fallback remains deferred.
 - Next: Wait for a separate Step B request.
 - Status: done
+
+## 2026-12-11 22:46 WIB · Dev · Codex · Bridge fallback G6 review setup
+- Read: User confirmed Codex/GPT authored the installed bridge files; checked SHA-256 against attached snapshots.
+- Did: Recorded exact-file author marks for the read-only G6 review; the first delegate attempt was rejected because the task log's unrelated latest mark attributed the work to gem-app.
+- Found: `server.mjs` and `fallback.mjs` snapshots match installed files byte-for-byte.
+- Decided: Use gem-app (Gemini Neon) as requested, with `--review-of codex` and the exact installed source attached.
+- Next: Complete review, syntax checks, LaunchAgent restart, `/health`, and live Tests A and B.
+- Status: in progress
+- Round: edit codex -> /Users/ivanbayu/.orca/gem-app-bridge/server.mjs
+- Round: edit codex -> /Users/ivanbayu/.orca/gem-app-bridge/fallback.mjs
+
+## 2026-12-11 22:57 · dev (delegated) · gemini app (gemini-neon, bot account) · Perform a read-only Dev G6 review of these exact installed source files as a Codex-authored change. Review for correctne...
+- Read: /Users/ivanbayu/.orca/gem-app-bridge/server.mjs, /Users/ivanbayu/.orca/gem-app-bridge/fallback.mjs
+- Did: failed after 641s → /tmp/gem-bridge-review.jbo4vP/review.md
+- Found: timed out after 600s (--timeout 600s covers all models) [environment/retry-once-or-fallback]
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-11 23:36 · dev (delegated) · gemini app (gemini-neon, bot account) · Perform a read-only Dev G6 review of these exact installed source files as a Codex-authored change. Review for correctne...
+- Read: /Users/ivanbayu/.orca/gem-app-bridge/server.mjs, /Users/ivanbayu/.orca/gem-app-bridge/fallback.mjs
+- Did: wrote → /tmp/gem-bridge-review.jbo4vP/review-retry.md (8468 bytes, 322s)
+- Found: VERDICT: fail
+- Decided: —
+- Next: dev owner reviews /tmp/gem-bridge-review.jbo4vP/review-retry.md and continues the pipeline
+- Status: done
+
+## 2026-12-11 23:42 WIB · Dev · gem-app (gemini-neon) · G6 review and syntax check
+- Read: Exact installed `server.mjs` and `fallback.mjs`; review at `/tmp/gem-bridge-review.jbo4vP/review-retry.md`.
+- Did: Completed cross-family read-only review; reran `node --check` on both modules and `sh -n` on `run-bridge.sh`.
+- Found: G6 verdict `fail` with 8 blocking findings. Syntax checks pass. Reviewer says Test A (tool-refusal fallback) and Test B (upstream-error fallback) remain unverified.
+- Decided: Do not restart the LaunchAgent or run live tests against code with blocking review findings.
+- Next: Await Ivan's go to delegate fixes, then rerun G6 review and the requested live checks.
+- Status: paused

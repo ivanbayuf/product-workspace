@@ -338,3 +338,76 @@
 - Decided: keep Muse executable tools disabled.
 - Next: validate restricted delegation and host-owned approval binding, starting with a receipt-only check on Hermes. Production rollout remains pending.
 - Status: done
+
+## 2026-12-11 08:43 · dev · Codex · Hermes approval binding verification
+- Did: ran the existing approval suite on Hermes bf0203a794 with Python 3.14 and PTB 22.8 in a temporary profile.
+- Found: 12/12 passed, including exact message binding, replay and expiry rejection, and single-use receipt consumption.
+- Next: review and deploy a receipt-only publisher and hook integration before testing live Telegram approval. Muse tools stayed disabled.
+- Status: offline verification done; live validation pending
+
+## 2026-12-12 23:28 · dev (delegated) · Codex subscription · model fallback
+- Read: —
+- Did: fallback: claude -> codex (skip: no retry, after 14s)
+- Found: the model said it could not do the step: I could not run the live status check on the Hermes VPS. This machine has no SSH. Kept as /tmp/MUSE-BRIDGE-LIVE-CHECK.md.partial
+- Decided: —
+- Next: continue the step
+- Status: in progress
+
+## 2026-12-12 23:28 · dev (delegated) · antigravity (gemini-4-hydrogen-high) · model fallback
+- Read: —
+- Did: fallback: codex -> agy (skip: no retry, after 31s)
+- Found: the model said it could not do the step: I could not inspect the live bridge: SSH could not resolve the `hermes` hostname. Kept as /tmp/MUSE-BRIDGE-LIVE-CHECK.md.partial
+- Decided: —
+- Next: continue the step
+- Status: in progress
+
+## 2026-12-12 23:29 · dev (delegated) · gemini app (gemini-neon, bot account) · model fallback
+- Read: —
+- Did: fallback: agy -> gem-app (quota, blocked until 2026-12-12T16:59:01Z, after 8s)
+- Found: —
+- Decided: —
+- Next: continue the step
+- Status: in progress
+
+## 2026-12-12 23:29 · dev (delegated) · gemini app (gemini-neon, bot account) · Perform a read-only live status investigation of the Muse bridge on the Hermes VPS as used by product-workspace. Identif...
+- Read: docs/logs/MUSE-GADGET-BRIDGE-001.md
+- Did: parked after 26s → /tmp/MUSE-BRIDGE-LIVE-CHECK.md
+- Found: the model said it could not perform the read-only live status investigation of the Muse bridge o. Kept as /tmp/MUSE-BRIDGE-LIVE-CHECK.md.partial
+- Decided: —
+- Next: ask Ivan which model to run next (no allowed model left)
+- Status: failed
+
+## 2026-12-13 · dev · Claude Sonnet · no-history feasibility research
+- Read: `/tmp/MUSE-NO-APP-HISTORY-CHECK.md`, official Muse Gadget SDK docs and source.
+- Did: researched supported session/history controls → `/tmp/MUSE-NO-APP-HISTORY-RESEARCH.md`; no messages sent or live settings changed.
+- Found: no supported no-history, ephemeral, delete, or archive API was found; both bridges create visible Muse chats. Vendored SDK internals and server-side behavior remain unverified.
+- Decided: no bridge changes; do not promise invisibility or deletion without provider support.
+- Next: use another model for work that must stay out of Muse app history, or request a documented no-history/delete feature from Meta.
+- Status: done
+
+## 2026-12-13 01:03 · dev (delegated) · claude sonnet · Inspect the current Muse bridge and prompt-routing paths used by both Orca and Hermes in this repository. Determine whet...
+- Read: docs/logs/MUSE-GADGET-BRIDGE-001.md
+- Did: wrote → /tmp/MUSE-ORCA-HERMES-ROUTING-INVESTIGATION.md (6400 bytes, 56s)
+- Found: Muse routing investigation (Orca and Hermes)
+- Decided: —
+- Next: dev owner reviews /tmp/MUSE-ORCA-HERMES-ROUTING-INVESTIGATION.md and continues the pipeline
+- Status: done
+- Round: edit claude -> /tmp/MUSE-ORCA-HERMES-ROUTING-INVESTIGATION.md
+
+## 2026-12-13 01:06 · dev (delegated) · claude sonnet · Read-only investigation: user wants messages routed through Muse from both Orca and Hermes to still receive Muse respons...
+- Read: docs/logs/MUSE-GADGET-BRIDGE-001.md
+- Did: wrote → /tmp/MUSE-NO-APP-HISTORY-CHECK.md (6925 bytes, 54s)
+- Found: Muse: can Orca and Hermes messages stay out of the Muse app history?
+- Decided: —
+- Next: dev owner reviews /tmp/MUSE-NO-APP-HISTORY-CHECK.md and continues the pipeline
+- Status: done
+- Round: edit claude -> /tmp/MUSE-NO-APP-HISTORY-CHECK.md
+
+## 2026-12-13 01:50 · dev (delegated) · claude sonnet · Find a supported way for Orca and Hermes to receive Muse responses without user/assistant messages appearing in the Muse...
+- Read: /tmp/MUSE-NO-APP-HISTORY-CHECK.md, docs/logs/MUSE-GADGET-BRIDGE-001.md
+- Did: wrote → /tmp/MUSE-NO-APP-HISTORY-RESEARCH.md (12975 bytes, 113s)
+- Found: Muse: can Orca and Hermes get Muse replies without messages showing in the Muse 
+- Decided: —
+- Next: dev owner reviews /tmp/MUSE-NO-APP-HISTORY-RESEARCH.md and continues the pipeline
+- Status: done
+- Round: edit claude -> /tmp/MUSE-NO-APP-HISTORY-RESEARCH.md
