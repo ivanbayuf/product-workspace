@@ -76,6 +76,7 @@ Parallel with UI Phase 3 (screens).
 - Content from versioned files, not hard-coded strings.
 - Analytics events per `prd.md` §14 (names + counts only).
 - Parallel branches allowed for independent features (one branch each).
+- Prefer one-shot delegated edits (`delegate --tier dev --edit --in <files> ... [--edit-test ...] [--edit-push|--edit-pr]`) in a clean linked worktree so `muse-app` / `gem-app` (or `codex` / `agy` on fallback) write, log, commit, push, and open the PR directly without manual orchestrator git steps.
 
 **Output:** working feature on branch.
 
