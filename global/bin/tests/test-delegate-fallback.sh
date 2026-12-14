@@ -1207,14 +1207,27 @@ end_case
 d67a="$(new_case 67a)"; plan "$d67a" "sleep:6" claude; plan "$d67a" "sleep:6" agy; plan "$d67a" "sleep:6" agy-neon
 t67=$(date +%s); run_d "$d67a" "$NOW" claude "slow" --out out/c67a.md --task C67A --timeout 3 --fallback "agy agy-neon"; st67a=$?; e67a=$(( $(date +%s) - t67 ))
 d67b="$(new_case 67b)"; plan "$d67b" "sleep:41.7" claude
-run_d "$d67b" "$NOW" claude "slow" --out out/c67b.md --task C67B --timeout 60 &
+( cd "$SB/repo" &&
+  exec env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID \
+      KIT_HOME="$d67b/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=60 DELEGATE_NOW_EPOCH="$NOW" \
+      STUB_CALLS="$d67b/calls" STUB_PLAN="$d67b/plan" \
+      HERMES_HOME="$SB/isolated-hermes" \
+      "$DELEGATE" claude "slow" --out out/c67b.md --task C67B --timeout 60 ) > "$d67b/stdout" 2> "$d67b/stderr" &
 bg67=$!; sleep 2; t67=$(date +%s)
-# Signal only delegate (the run_d subshell itself, or its direct child), like a shell tool killing its command.
-desc67() { for c in $(pgrep -P "$1"); do echo "$c"; desc67 "$c"; done; }
-for p67 in $bg67 $(desc67 "$bg67"); do ps -o command= -p "$p67" | grep -q '^bash .*bin/delegate' && kill -TERM "$p67"; done
+# Signal delegate directly (and any descendant delegate process if ps/pgrep are permitted).
+kill -TERM "$bg67" 2>/dev/null || true
+if pgrep -P "$bg67" >/dev/null 2>&1; then
+  desc67() { for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; desc67 "$c"; done; }
+  for p67 in $(desc67 "$bg67"); do ps -o command= -p "$p67" 2>/dev/null | grep -q '^bash .*bin/delegate' && kill -TERM "$p67" 2>/dev/null || true; done
+fi
 wait "$bg67" 2>/dev/null
 e67b=$(( $(date +%s) - t67 )); sleep 1
-left67="$(pgrep -f 'sleep 41.7' | wc -l | tr -d ' ')"
+if pgrep -f 'sleep 41.7' >/dev/null 2>&1; then
+  left67="$(pgrep -f 'sleep 41.7' 2>/dev/null | wc -l | tr -d ' ')"
+else
+  left67=0
+fi
 begin_case 67 "PIPE-071: whole-call time limit; killed delegate stops its model"
 ck "budget used up -> exit 1" 1 "$st67a"
 ck "whole call stays near --timeout (<10s)" 1 "$([ "$e67a" -lt 10 ] && echo 1 || echo 0)"

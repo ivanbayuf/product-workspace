@@ -1115,35 +1115,58 @@ park_die() {
 # PIPE-067: cut the worker's ===SUMMARY=== block out of the deliverable and print it with a READ FULL flag.
 # READ FULL: yes whenever the block is missing, STATUS isn't done, NEEDS IVAN isn't no, or OPEN isn't none.
 summary_report() {
-  python3 - "$1" <<'PYEOF'
-import re, sys
-p = sys.argv[1]
-try:
-    body = open(p, encoding="utf-8").read()
-except OSError:
-    sys.exit(0)
-m = re.search(r"^[ \t]*===SUMMARY===[ \t]*$", body, re.M)
-if not m:
-    print("SUMMARY: missing\nREAD FULL: yes (no summary block)")
-    sys.exit(0)
-block = body[m.end():].strip()
-open(p, "w", encoding="utf-8").write(body[:m.start()].rstrip() + "\n")
-f = {}
-for line in block.splitlines():
-    k, _, v = line.partition(":")
-    if k.strip().upper() in ("STATUS", "GIST", "NEEDS IVAN", "OPEN"):
-        f[k.strip().upper()] = v.strip()
-    elif f and line.strip():
-        last = list(f)[-1]; f[last] += " " + line.strip()
-why = []
-if f.get("STATUS", "").lower().split()[:1] != ["done"]: why.append("status " + (f.get("STATUS") or "missing"))
-if not f.get("NEEDS IVAN", "").lower().startswith("no"): why.append("needs Ivan")
-if f.get("OPEN", "").lower().rstrip(".") not in ("none", "nothing", "-"): why.append("open items")
-print("SUMMARY:")
-for k in ("STATUS", "GIST", "NEEDS IVAN", "OPEN"):
-    print(f"  {k}: {f.get(k, '(missing)')}")
-print("READ FULL: " + ("yes (" + ", ".join(why) + ")" if why else "no (done, nothing open, nothing for Ivan)"))
-PYEOF
+  [ -f "$1" ] || return 0
+  if ! grep -q '^[[:space:]]*===SUMMARY===[[:space:]]*$' "$1" 2>/dev/null; then
+    printf 'SUMMARY: missing\nREAD FULL: yes (no summary block)\n'
+    return 0
+  fi
+  sr_tmp="$1.sum.$$"
+  awk -v out="$sr_tmp" '
+    BEGIN { in_sum = 0; last = "" }
+    !in_sum && /^[[:space:]]*===SUMMARY===[[:space:]]*$/ { in_sum = 1; next }
+    !in_sum { body = body (NR == 1 ? "" : "\n") $0; next }
+    {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      sub(/[[:space:]]+$/, "", line)
+      if (line == "") next
+      idx = index(line, ":")
+      if (idx > 0) {
+        k = toupper(substr(line, 1, idx - 1))
+        sub(/^[[:space:]]+/, "", k); sub(/[[:space:]]+$/, "", k)
+        if (k == "STATUS" || k == "GIST" || k == "NEEDS IVAN" || k == "OPEN") {
+          v = substr(line, idx + 1)
+          sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v)
+          f[k] = v; last = k; next
+        }
+      }
+      if (last != "") f[last] = (f[last] != "" ? f[last] " " : "") line
+    }
+    END {
+      sub(/[[:space:]\n]+$/, "", body)
+      print body > out
+      close(out)
+      st = tolower(f["STATUS"]); split(st, stw, /[[:space:]]+/)
+      ni = tolower(f["NEEDS IVAN"])
+      op = tolower(f["OPEN"]); sub(/\.$/, "", op)
+      nwhy = 0
+      if (stw[1] != "done") why[++nwhy] = "status " (f["STATUS"] != "" ? f["STATUS"] : "missing")
+      if (substr(ni, 1, 2) != "no") why[++nwhy] = "needs Ivan"
+      if (op != "none" && op != "nothing" && op != "-") why[++nwhy] = "open items"
+      print "SUMMARY:"
+      keys[1] = "STATUS"; keys[2] = "GIST"; keys[3] = "NEEDS IVAN"; keys[4] = "OPEN"
+      for (i = 1; i <= 4; i++) {
+        k = keys[i]
+        printf "  %s: %s\n", k, (f[k] != "" ? f[k] : "(missing)")
+      }
+      if (nwhy > 0) {
+        w = why[1]; for (i = 2; i <= nwhy; i++) w = w ", " why[i]
+        printf "READ FULL: yes (%s)\n", w
+      } else {
+        print "READ FULL: no (done, nothing open, nothing for Ivan)"
+      }
+    }
+  ' "$1" && mv -f "$sr_tmp" "$1"
 }
 
 # Commit, push, and optionally open a PR after a native --edit step succeeds (mirrors controlled-edit/run.mjs).

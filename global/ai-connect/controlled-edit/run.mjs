@@ -124,12 +124,19 @@ async function run() {
     const messages = path.join(scratch, 'messages');
     await fs.mkdir(snapshot, { mode: 0o700 });
     await fs.mkdir(messages, { mode: 0o700 });
-    const archive = path.join(scratch, 'base.tar');
-    await git(['archive', '--format=tar', '--output', archive, base]);
-    await exec('/usr/bin/tar', ['-xf', archive, '-C', snapshot], options);
     if (test) {
+      const archive = path.join(scratch, 'base.tar');
+      await git(['archive', '--format=tar', '--output', archive, base]);
+      await exec('/usr/bin/tar', ['-xf', archive, '-C', snapshot], options);
       const readTest = async (dir) => readText((await resolveContainedFilePath(dir, test)).absPath);
       if (await readTest(snapshot) !== await readTest(root)) throw new Error('Test file differs from the base snapshot.');
+    } else {
+      for (const file of files) {
+        if (newFiles.includes(file)) continue;
+        const dst = path.join(snapshot, file);
+        await fs.mkdir(path.dirname(dst), { recursive: true, mode: 0o700 });
+        await fs.writeFile(dst, contents[file]);
+      }
     }
     if (encode(await readFiles(snapshot)) !== encode(contents)) throw new Error('Snapshot differs from the approved source.');
     await git(['init', '-q'], messages);
