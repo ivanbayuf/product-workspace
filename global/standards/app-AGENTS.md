@@ -66,6 +66,6 @@ New projects: duplicate *Project Template* (under Projects & Work), rename and f
 ## Context and tokens
 - Check `graphify-out/GRAPH_REPORT.md` or query graph before reading many files.
 - One session per task; logs hold paths and 1-line summaries, never pasted content.
-- UI work: read `SKILL.md` of relevant design skills in `~/.claude/skills/` (`frontend-design`, `mobile-native`, `animate-expo`, `gestures`, etc.).
+- UI work: read `SKILL.md` of relevant design skills in `~/code/product-workspace/global/skills-vendor/` (synced to every model's skill folder via `skills-link`: `frontend-design`, `mobile-native`, `animate-expo`, `gestures`, etc.).
 - If RTK blocks a long file, read with `rtk bypass cat <file>`; never `rtk bulk-read` (sends files to Gemini).
 - Log timestamps: run `date "+%Y-%m-%d %H:%M"` for real time; never guess.
