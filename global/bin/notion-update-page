@@ -1027,7 +1027,7 @@ def validate_mirror_markdown(lines):
             continue
         if re.match(r"^#{4,}", s):
             die("heading level 4+ is not supported (line %d)" % n)
-        if re.match(r"^#{1,3}(?:[^\s]|$)", s):
+        if re.match(r"^#{1,3}(?:[^#\s]|$)", s):
             die("malformed heading on line %d: %r" % (n, s[:80]))
         if re.match(r"^```|^~~~|^={3,}$|^(\*\s*){3,}$|^(_\s*){3,}$", s):
             die("unsupported or lossy Markdown on line %d: %r" % (n, s[:80]))
