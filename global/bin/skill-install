@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""skill-install [--dry-run] <git-url> [skill-name ...]
+
+Installs or updates vendor skills into global/skills-vendor/ from a git URL
+(including GitHub /tree/<ref>/<subpath> or /blob/<ref>/<subpath> URLs).
+"""
+import argparse
+import filecmp
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BLOCKED_SKILLS = {"manage-skills", "graphify"}
+IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "dist", "build"}
+IGNORE_FILES = {".DS_Store"}
+VALID_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"skill-install: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def git_out(args, cwd=None) -> str:
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def resolve_repo() -> Path:
+    cwd_top = git_out(["rev-parse", "--show-toplevel"])
+    if cwd_top and (Path(cwd_top) / "global" / "skills-vendor").is_dir():
+        return Path(cwd_top)
+    script_repo = Path(__file__).resolve().parents[2]
+    if (script_repo / "global" / "skills-vendor").is_dir():
+        return script_repo
+    die("cannot find global/skills-vendor in this repository", 2)
+
+
+def parse_url(raw_url: str):
+    m = re.match(r"^(https?://github\.com/[^/]+/[^/]+)/(tree|blob)/([^/]+)(?:/(.*))?$", raw_url)
+    if not m:
+        return raw_url, None, ""
+    base, kind, ref, subpath = m.group(1), m.group(2), m.group(3), (m.group(4) or "").strip("/")
+    if kind == "blob" and subpath.endswith("/SKILL.md"):
+        subpath = subpath[: -len("/SKILL.md")]
+    elif kind == "blob" and subpath == "SKILL.md":
+        subpath = ""
+    return f"{base}.git", ref, subpath
+
+
+def extract_skill_name(skill_dir: Path, clone_dir: Path, clone_url: str) -> str:
+    skill_md = skill_dir / "SKILL.md"
+    if skill_md.is_file():
+        lines = skill_md.read_text(encoding="utf-8", errors="replace").splitlines()
+        if lines and lines[0].strip() == "---":
+            for line in lines[1:]:
+                if line.strip() == "---":
+                    break
+                m = re.match(r"^\s*name\s*:\s*(.+?)\s*$", line)
+                if m:
+                    val = re.sub(r"\s+#.*$", "", m.group(1)).strip().strip("\"'")
+                    if val:
+                        return val
+    if skill_dir == clone_dir:
+        base = clone_url.rstrip("/").rsplit("/", 1)[-1]
+        return base[:-4] if base.endswith(".git") else base
+    return skill_dir.name
+
+
+def discover_skills(search_root: Path):
+    if (search_root / "SKILL.md").is_file():
+        return [search_root]
+    found = []
+    for root, dirs, files in os.walk(search_root):
+        dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS)
+        if "SKILL.md" in files:
+            found.append(Path(root))
+            dirs[:] = []
+    return found
+
+
+def copy_clean(src: Path, dst: Path, repo_root: Path) -> None:
+    root_real = repo_root.resolve()
+
+    def ignore_fn(dirpath, names):
+        out = []
+        dp = Path(dirpath)
+        for n in names:
+            if n in IGNORE_DIRS or n in IGNORE_FILES:
+                out.append(n)
+                continue
+            p = dp / n
+            if p.is_symlink():
+                try:
+                    p.resolve().relative_to(root_real)
+                except ValueError:
+                    out.append(n)
+        return out
+
+    shutil.copytree(src, dst, symlinks=False, ignore=ignore_fn)
+
+
+def dirs_equal(a: Path, b: Path) -> bool:
+    cmp = filecmp.dircmp(a, b, ignore=list(IGNORE_FILES))
+    if cmp.left_only or cmp.right_only or cmp.diff_files or cmp.funny_files:
+        return False
+    return all(dirs_equal(a / sub, b / sub) for sub in cmp.common_dirs)
+
+
+def main(argv) -> int:
+    parser = argparse.ArgumentParser(prog="skill-install")
+    parser.add_argument("--dry-run", action="store_true", help="preview changes without writing")
+    parser.add_argument("url", help="git repository URL or GitHub tree/blob URL")
+    parser.add_argument("skills", nargs="*", help="optional skill name filter(s)")
+    args = parser.parse_args(argv)
+
+    repo = resolve_repo()
+    vendor_dir = repo / "global" / "skills-vendor"
+    own_dir = repo / "global" / "skills"
+
+    branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"], cwd=repo)
+    if not args.dry_run and os.environ.get("SKILL_INSTALL_ALLOW_MAIN") != "1":
+        if branch in ("main", "master"):
+            die(f"refusing to install on '{branch}'; open a worktree/branch first (G7)")
+
+    clone_url, clone_ref, subpath = parse_url(args.url)
+    with tempfile.TemporaryDirectory() as tmp:
+        clone_dir = Path(tmp) / "repo"
+        cmd = ["git", "clone", "--depth", "1"]
+        if clone_ref:
+            r = subprocess.run([*cmd, "--branch", clone_ref, clone_url, str(clone_dir)], capture_output=True, text=True)
+            if r.returncode != 0:
+                r = subprocess.run([*cmd, clone_url, str(clone_dir)], capture_output=True, text=True)
+        else:
+            r = subprocess.run([*cmd, clone_url, str(clone_dir)], capture_output=True, text=True)
+        if r.returncode != 0:
+            die(f"failed to clone {clone_url}")
+
+        search_root = clone_dir
+        if subpath:
+            parts = Path(subpath).parts
+            if ".." in parts or "." in parts:
+                die(f"invalid subpath '{subpath}'")
+            search_root = clone_dir / subpath
+            if not search_root.is_dir():
+                die(f"subpath '{subpath}' not found in repo")
+
+        found_dirs = discover_skills(search_root)
+        if not found_dirs:
+            die(f"no SKILL.md found in {args.url}")
+
+        entries = [(sd, extract_skill_name(sd, clone_dir, clone_url)) for sd in found_dirs]
+        avail = [name for _, name in entries if VALID_NAME_RE.match(name) and name not in (".", "..")]
+        if args.skills:
+            missing = [req for req in args.skills if req not in avail]
+            if missing:
+                die(f"skill '{missing[0]}' not found (available: {' '.join(avail) or 'none'})")
+
+        added = updated = unchanged = skipped = 0
+        seen_names = set()
+        for sd, name in entries:
+            if not VALID_NAME_RE.match(name) or name in (".", ".."):
+                print(f"skip {sd.name}: invalid skill name '{name}'")
+                skipped += 1
+                continue
+            if name in seen_names:
+                print(f"skip {sd.name}: duplicate skill name '{name}' in repo")
+                skipped += 1
+                continue
+            seen_names.add(name)
+            if args.skills and name not in args.skills:
+                continue
+            if name in BLOCKED_SKILLS:
+                print(f"skip {name}: blocked by policy (never vendored)")
+                skipped += 1
+                continue
+            if (own_dir / name).is_dir():
+                print(f"skip {name}: first-party skill in global/skills/{name} takes precedence")
+                skipped += 1
+                continue
+
+            stage = Path(tmp) / "stage" / name
+            copy_clean(sd, stage, clone_dir)
+            dest = vendor_dir / name
+            if not dest.exists():
+                added += 1
+                if args.dry_run:
+                    print(f"would add {name} -> global/skills-vendor/{name}")
+                else:
+                    shutil.copytree(stage, dest)
+                    print(f"+ added {name} -> global/skills-vendor/{name}")
+            elif dirs_equal(dest, stage):
+                unchanged += 1
+                print(f"= unchanged {name}")
+            else:
+                updated += 1
+                if args.dry_run:
+                    print(f"would update {name} -> global/skills-vendor/{name}")
+                else:
+                    shutil.rmtree(dest)
+                    shutil.copytree(stage, dest)
+                    print(f"~ updated {name} -> global/skills-vendor/{name}")
+
+    print(f"skill-install: {added} added, {updated} updated, {unchanged} unchanged, {skipped} skipped -> global/skills-vendor/")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

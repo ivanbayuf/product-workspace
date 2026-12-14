@@ -35,7 +35,7 @@
       "scope_line": "Fix requests: follow the SKILL.md 'Bug fixes' playbook: size each item, pick a tier from the Model menu, verify before and after (no copy here, so it cannot drift).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Use my design skills in ~/.claude/skills when relevant.",
+        "- Use my design skills in `~/code/product-workspace/global/skills-vendor/` (linked into every model's skill folder via `skills-link`) when relevant.",
         "- Calls: `delegate --tier ui \"<step>\" --in <file> (one per file) --out <file> --task <task-id>`; `--tier dev --edit` when it builds code, `--tier star` on ★ steps."
       ]
     },

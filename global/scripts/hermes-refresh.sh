@@ -171,13 +171,22 @@ fi
 # --- 5) gem-app OpenAI tool bridge ---
 if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "${HOME}/.hermes" ]; then
   mkdir -p "${HOME}/.hermes/gem-app-bridge"
+  gem_bridge_changed=0
   for f in server.mjs fallback.mjs; do
     src="$REPO/global/ai-connect/gem-app-bridge/$f"
     dst="${HOME}/.hermes/gem-app-bridge/$f"
     [ -f "$src" ] || continue
     cmp -s "$src" "$dst" 2>/dev/null && continue
-    cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst" && log "refreshed gem-app-bridge/$f"
+    cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst" && {
+      log "refreshed gem-app-bridge/$f"
+      gem_bridge_changed=1
+    }
   done
+  if [ "$gem_bridge_changed" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+    if systemctl --user is-active --quiet gem-app-bridge.service 2>/dev/null; then
+      systemctl --user restart gem-app-bridge.service 2>/dev/null && log "restarted gem-app-bridge.service"
+    fi
+  fi
 fi
 
 post_head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)
