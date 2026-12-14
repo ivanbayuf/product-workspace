@@ -24,5 +24,5 @@
 
 ## Never
 - Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch or write to Notion unless asked; pushing a work branch and opening a PR is fine).
-- Source files: edit them yourself or delegate it (`SKILL.md` G4). Product/UX docs: yourself only tiny typos, and on my "push" the edits agreed in chat.
+- Source files: edit known fixes yourself, otherwise delegate (`SKILL.md` G4). Product/UX docs: yourself only tiny typos, and on my "push" the edits agreed in chat.
 - Changes to `product-workspace` (rules, skills, bots, scripts) follow its `AGENTS.md`, "Changing product-workspace".

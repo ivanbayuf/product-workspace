@@ -23,6 +23,8 @@ Worker reproduces first (SKILL.md Principle 6):
 
 ## Stage 3: Fix (one writer per file)
 
+Bug fixes never go direct under G4; the orchestrator hands them to a worker.
+
 1. One writer per file (never parallel or same-turn).
 2. Light and normal bugs with known files and a Node test: `delegate gem-app --edit --edit-files … --edit-test … --edit-auto` (neon) first. Otherwise, or when neon fails, call `delegate --tier bug-light|bug-normal|bug-heavy` (SKILL.md 'Bug fixes' playbook) with `--edit`.
 3. Note (SKILL.md Judgment): symptom, expected behavior, file/function, change only what bug requires, reproduce-first + rerun/paste (`not verified: <why>` if none); light fixes add: touch nothing else, 1-line revert.

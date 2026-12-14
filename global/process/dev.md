@@ -87,7 +87,7 @@ Parallel with UI Phase 3 (screens).
 
 1. **Review:** security, quality, patterns, defects; fix findings.
 2. **Architecture review (optional):** structure + testability.
-3. **Build + tests:** if failing, fix with cheapest capable model → escalate to review if security/quality issue → retest until green.
+3. **Build + tests:** if failing, fix with cheapest capable model → escalate to review if security/quality issue → retest; after `ROUND_LIMIT` failed rounds, go up one tier per the SKILL.md Model menu, as in the Bug fixes playbook.
 4. **Final polish:** hard bugs the earlier steps couldn't solve, performance, motion, edge cases.
 5. **Build + tests again** after polish; fail → fix → retest.
 6. **User approval:** a plain summary of what changed; his "merge" approves it.
