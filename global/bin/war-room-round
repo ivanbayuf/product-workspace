@@ -97,7 +97,14 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
         env.update(M_CODEX=model, M_CODEX_EFFORT=effort)
         alias = "codex"
     # --no-summary: War Room reads every answer in full, so the pipeline SUMMARY block is wasted tokens.
-    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline", "--no-summary"]
+    # Cap per-step timeout (default 240s, overridable via WAR_ROOM_STEP_TIMEOUT) so a hung worker fails over quickly;
+    # bump to >=900s automatically when inputs reach delegate's 100 KB Big-input threshold.
+    raw_tmo = os.environ.get("WAR_ROOM_STEP_TIMEOUT", "240").strip()
+    step_tmo_n = int(raw_tmo) if raw_tmo.isdigit() and int(raw_tmo) >= 30 else 240
+    in_bytes = sum(Path(f).stat().st_size for f in ins if Path(f).is_file())
+    if in_bytes >= 102400 and step_tmo_n < 900:
+        step_tmo_n = 900
+    cmd = ["delegate", alias, instr, "--out", str(out), "--task", task, "--inline", "--no-summary", "--timeout", str(step_tmo_n)]
     for f in ins:
         cmd += ["--in", str(f)]
     if web:
@@ -157,12 +164,26 @@ def strip(text):
 
 
 def parallel(jobs):
-    """Run jobs at once, except Muse jobs, which run one after another (Muse takes one call at a time)."""
+    """Run jobs at once, except Muse jobs, which run one after another (Muse takes one call at a time).
+    On Hermes Linux (2c2g), cap active worker threads at HERMES_MAX_PARALLEL (default 2) unless WAR_ROOM_MAX_PARALLEL overrides."""
     muse = [j for j in jobs if len(j) > 2 and j[2] == "muse-app"]
     rest = [j for j in jobs if j not in muse]
     run_muse = lambda: [fn(*args) for fn, *args in muse]
-    with ThreadPoolExecutor(max(1, len(rest) + 1)) as ex:
-        for f in [ex.submit(run_muse)] + [ex.submit(*j) for j in rest]:
+    tasks = ([run_muse] if muse else []) + rest
+    force_hermes = os.environ.get("DELEGATE_FORCE_HERMES") == "1"
+    force_orca = os.environ.get("DELEGATE_FORCE_ORCA") == "1" or bool(os.environ.get("ORCA_AGENT_SESSION_ID"))
+    is_hermes = force_hermes or (not force_orca and (
+        sys.platform != "darwin"
+        or any(os.environ.get(k) for k in ("HERMES_PROFILE", "HERMES_PROFILE_NAME", "HERMES_SESSION_PROFILE"))
+    ))
+    raw_cap = os.environ.get("WAR_ROOM_MAX_PARALLEL", "").strip()
+    if not raw_cap and is_hermes:
+        raw_cap = os.environ.get("HERMES_MAX_PARALLEL", "2").strip()
+    cap = int(raw_cap) if raw_cap.isdigit() and int(raw_cap) >= 1 else (2 if is_hermes else max(1, len(tasks)))
+    workers = max(1, min(len(tasks), cap))
+    with ThreadPoolExecutor(workers) as ex:
+        futs = ([ex.submit(run_muse)] if muse else []) + [ex.submit(*j) for j in rest]
+        for f in futs:
             f.result()
 
 

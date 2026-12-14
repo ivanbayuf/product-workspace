@@ -1,8 +1,8 @@
 """Hold a POSIX advisory lock until the caller closes stdin.
 
 Usage: host-lock.py <dir> [max] [connect]
-  max      how many Muse jobs may run at once (1 or 2, default 1). Takes the first free slot:
-           muse-host.lock, then muse-host.2.lock. Prints "locked <slot>". Exit 75 when all are busy.
+  max      how many Muse jobs may run at once (1..3, default 1). Takes the first free slot:
+           muse-host.lock, muse-host.2.lock, then muse-host.3.lock. Prints "locked <slot>". Exit 75 when all are busy.
   connect  instead wait (up to 60s) for muse-connect.lock, so only one job signs in at a time and a
            sign-in refresh never races another job's. Prints "locked 1". Exit 75 on timeout.
 """
@@ -14,7 +14,7 @@ import sys
 
 directory = sys.argv[1]
 max_slots = 1
-if len(sys.argv) > 2 and sys.argv[2] in ("1", "2"):
+if len(sys.argv) > 2 and sys.argv[2] in ("1", "2", "3"):
     max_slots = int(sys.argv[2])
 connect = len(sys.argv) > 3 and sys.argv[3] == "connect"
 os.makedirs(directory, mode=0o700, exist_ok=True)

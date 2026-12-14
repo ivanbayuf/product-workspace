@@ -323,7 +323,9 @@ out_7a3="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions 
 kill "$h1" "$h2" 2>/dev/null || true; wait "$h1" "$h2" 2>/dev/null || true
 ck "two at once: both slots busy, a third call falls back to claude" "0|claude" "$st_7a3|$(tr '\n' ' ' < "$SB/calls-7a2" | sed 's/ *$//')"
 ck_has "two at once: the busy message says two" "gem-app busy (two calls at a time)" "$out_7a3"
-ck "a limit above 2 counts as 1" "1" "$(KIT_HOME="$SB/k7a2" GEM_APP_MAX=5 bash -c '. "'"$LIB"'"; GEM_APP_MAX=5; kit_slots_max gem-app')"
+ck "three at once: GEM_APP_MAX=3 allows 3 slots on Orca" "3" "$(KIT_HOME="$SB/k7a2" DELEGATE_FORCE_ORCA=1 GEM_APP_MAX=3 bash -c '. "'"$LIB"'"; GEM_APP_MAX=3; kit_slots_max gem-app')"
+ck "Hermes 2c2g caps GEM_APP_MAX=3 at 2 slots" "2" "$(KIT_HOME="$SB/k7a2" DELEGATE_FORCE_HERMES=1 GEM_APP_MAX=3 bash -c '. "'"$LIB"'"; GEM_APP_MAX=3; kit_slots_max gem-app')"
+ck "a limit above 3 counts as 1" "1" "$(KIT_HOME="$SB/k7a2" DELEGATE_FORCE_ORCA=1 GEM_APP_MAX=5 bash -c '. "'"$LIB"'"; GEM_APP_MAX=5; kit_slots_max gem-app')"
 rm -rf "$SB/k7a2"
 
 # 7b. Account warning sets 7-day block, emits stderr alert, and falls back

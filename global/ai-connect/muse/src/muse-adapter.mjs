@@ -19,12 +19,12 @@ export const PINNED_MUSE_CLIENT_DIST_DIR = path.resolve(__dirname, '../vendor/mu
 export const DEFAULT_TIMEOUT_MS = 120_000;
 export const MAX_TIMEOUT_MS = 600_000;
 export const PHASE1_MAX_CONCURRENT = 1; // Default when nothing sets MUSE_MAX_CONCURRENT
-export const MUSE_MAX_CONCURRENT_CAP = 2; // Never more than 2 Muse jobs at once on one account
+export const MUSE_MAX_CONCURRENT_CAP = 3; // Never more than 3 Muse jobs at once on one account
 
 /**
  * How many Muse jobs may run at once on this host: MUSE_MAX_CONCURRENT from the environment, else the
  * MUSE_MAX_CONCURRENT line of the repo's global/config/models.env (so one line there sets both the Mac and the
- * gateway owner, which reads its own checkout), else 1. Anything other than 1 or 2 counts as 1.
+ * gateway owner, which reads its own checkout), else 1. Anything other than 1..3 counts as 1.
  */
 export function resolveMaxConcurrent(env = process.env, { modelsEnvPath = path.resolve(__dirname, '../../../config/models.env') } = {}) {
   let raw = env.MUSE_MAX_CONCURRENT;

@@ -129,7 +129,13 @@ mkdir -p "$o_dir" || die "cannot create the folder for --out"
 stem="${oabs%.md}"
 dl="$(dirname "$0")/delegate"
 tmpd="$(mktemp -d)"
-trap 'rm -rf "$tmpd"' EXIT
+sw_pids=""
+sw_cleanup() {
+  if [ -n "$sw_pids" ]; then kill -TERM $sw_pids 2>/dev/null || true; wait 2>/dev/null || true; fi
+  rm -rf "$tmpd"
+}
+trap 'sw_cleanup' EXIT
+trap 'sw_cleanup; echo "✗ swarm was killed; stopped its workers too" >&2; exit 143' TERM INT HUP
 
 # Slot manifest (resume). Fingerprint: instructions, worker spec, role, task, and each --in file's path + checksum.
 sw_fp="$( {
@@ -247,8 +253,38 @@ while :; do
     j=$((j + 1))
   done
   [ -n "$pending" ] || break
-  for j in $pending; do run_slot "$j" "${slot_alias[$j]}" & done
-  wait
+  # Cap active concurrent workers on Hermes Linux (default 2 via kit_max_parallel / HERMES_MAX_PARALLEL; override with SWARM_MAX_PARALLEL).
+  sw_par="${SWARM_MAX_PARALLEL:-$(kit_max_parallel)}"
+  case "$sw_par" in ''|*[!0-9]*|0) sw_par=0 ;; esac
+  if [ "$sw_par" -gt 0 ]; then
+    sw_active=""; sw_pids=""
+    for j in $pending; do
+      rm -f "$tmpd/$j.rc"
+      while :; do
+        sw_alive=""; sw_cnt=0; sw_pids=""
+        for sw_item in $sw_active; do
+          sw_j="${sw_item%%:*}"; sw_p="${sw_item#*:}"
+          if [ -f "$tmpd/$sw_j.rc" ] || ! kill -0 "$sw_p" 2>/dev/null; then
+            wait "$sw_p" 2>/dev/null || true
+          else
+            sw_alive="$sw_alive $sw_item"; sw_pids="$sw_pids $sw_p"; sw_cnt=$((sw_cnt + 1))
+          fi
+        done
+        sw_active="$sw_alive"
+        [ "$sw_cnt" -lt "$sw_par" ] && break
+        sleep 0.2
+      done
+      run_slot "$j" "${slot_alias[$j]}" &
+      sw_active="$sw_active $j:$!"; sw_pids="$sw_pids $!"
+    done
+    wait
+    sw_pids=""
+  else
+    sw_pids=""
+    for j in $pending; do run_slot "$j" "${slot_alias[$j]}" & sw_pids="$sw_pids $!"; done
+    wait
+    sw_pids=""
+  fi
   for j in $pending; do collect_slot "$j"; done
   save_manifest
   [ "$replace" -eq 1 ] || break

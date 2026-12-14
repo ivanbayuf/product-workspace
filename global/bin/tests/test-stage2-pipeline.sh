@@ -507,6 +507,20 @@ ln -s "$HOLD" "$d9b/kit/locks/muse-app.2.lock"; : > "$d9b/calls"
 hold_stop
 ck "two at once: both slots busy, no third Muse call" "1|" "$st|$(calls_of "$d9b")"
 ck_has "two at once: the busy message says two" "muse-app busy (two Muse calls at a time)" "$(cat "$d9b/stdout")"
+# Three at once (MUSE_MAX_CONCURRENT=3 on Orca): slots 1+2 held -> Muse runs in slot 3 and frees it; all 3 held -> busy.
+# On Hermes Linux, HERMES_MAX_PARALLEL=2 caps Muse slots at 2 even when MUSE_MAX_CONCURRENT=3.
+d9b3="$(new_case 9b3)"; mkdir -p "$d9b3/kit/locks"; hold_start; ln -s "$HOLD" "$d9b3/kit/locks/muse-app.lock"; ln -s "$HOLD" "$d9b3/kit/locks/muse-app.2.lock"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=3 DELEGATE_FORCE_ORCA=1; run_d "$d9b3" muse-app "summarise" --in docs/ux/m.md --out out/c9b3a.md --task C9B3A ); st=$?
+ck "three at once: Muse runs in slot 3 beside two busy ones and frees slot 3" "0|muse-app|no" \
+  "$st|$(calls_of "$d9b3")|$([ -L "$d9b3/kit/locks/muse-app.3.lock" ] && echo yes || echo no)"
+: > "$d9b3/calls"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=3 DELEGATE_FORCE_HERMES=1; run_d "$d9b3" muse-app "summarise" --in docs/ux/m.md --out out/c9b3h.md --task C9B3H ); st=$?
+ck "Hermes caps MUSE_MAX_CONCURRENT=3 at 2 slots (slots 1+2 busy -> no 3rd call)" "1|" "$st|$(calls_of "$d9b3")"
+ln -s "$HOLD" "$d9b3/kit/locks/muse-app.3.lock"; : > "$d9b3/calls"
+( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=3 DELEGATE_FORCE_ORCA=1; run_d "$d9b3" muse-app "summarise" --in docs/ux/m.md --out out/c9b3b.md --task C9B3B ); st=$?
+hold_stop
+ck "three at once: all three slots busy, no fourth Muse call" "1|" "$st|$(calls_of "$d9b3")"
+ck_has "three at once: the busy message says three" "muse-app busy (three Muse calls at a time)" "$(cat "$d9b3/stdout")"
 d9c="$(new_case 9c)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1; run_d "$d9c" muse-app "summarise" --in docs/ux/m.md --out out/c9c.md --task C9C ); st=$?
 ck "free lock: muse-app runs and the lock is released afterwards" "0|muse-app|no" "$st|$(calls_of "$d9c")|$([ -L "$d9c/kit/locks/muse-app.lock" ] && echo yes || echo no)"

@@ -20,7 +20,7 @@ solution_words: 700-900
 timeout_seconds: 60
 round_shell_timeout_seconds: 1800  # shell tool timeout for each war-room-round call (ms = x1000)
 retry_before_fallback: 1
-fallbacks: gem-app -> gem-app-hydrogen, gem-app-hydrogen -> gem-app, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus, codex-luna -> gem-app-hydrogen
+fallbacks: gem-app -> codex-luna, gem-app-hydrogen -> codex-luna, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus, codex-luna -> gem-app-hydrogen
 ```
 
 Standard mode uses Muse, the gem-app Gemini aliases and Codex Luna (high effort), so it uses some Codex quota but no Claude or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex Luna without Muse or gem-app.
@@ -35,7 +35,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - **Each challenge from Ivan:** `war-room-round <run_dir> "<his challenge, verbatim>"`.
 - **Quick questions** (a fact, a clarification, "what did you mean"): answer directly from the last reply, no round.
 - **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-*.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
-- **Failures:** a debater that fails (any model: Muse after its one call, the others after one silent retry, and in `--deep` mode its configured fallback if unused) is dropped for that step and the debate goes on with the rest; the script prints a `note:` line for each. Tell Ivan in one line which model missed which step. Fewer than 2 answers stops the round (exit 3). The synthesizer is not dropped: exit 3 names it and its fallback; if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--synth <fallback>` (the script resumes from the saved answers/critiques without re-running debaters; if `gem-app-hydrogen` also fails because the `gem-app` pool is down, use `--synth codex-luna`). Never pass `--fallback` to `delegate`.
+- **Failures:** a debater that fails (any model: Muse after its one call, the others after one silent retry, and in `--deep` mode its configured fallback if unused) is dropped for that step and the debate goes on with the rest; the script prints a `note:` line for each. Tell Ivan in one line which model missed which step. Fewer than 2 answers stops the round (exit 3). The synthesizer is not dropped: exit 3 names it and its fallback (`codex-luna` for `gem-app`); if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--synth <fallback>` (the script resumes from the saved answers/critiques without re-running debaters). Never pass `--fallback` to `delegate`.
 - **Shell timeout:** run every `war-room-round` call with the shell tool timeout set to `round_shell_timeout_seconds` (ms = ×1000). A round takes minutes; the default shell limit (often 120s) kills it mid-round and the work is lost. Never report a killed round as a debate result.
 - Remember the active `run_dir` (also `/tmp/war-room/latest`).
 
