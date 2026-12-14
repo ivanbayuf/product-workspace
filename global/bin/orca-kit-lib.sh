@@ -39,6 +39,7 @@ die() { echo "error: $*" >&2; exit 1; }
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
 INLINE_MAX="${INLINE_MAX:-90000}"
+MUSE_INLINE_MAX="${MUSE_INLINE_MAX:-200000}"
 # Model metadata (Stage 2): the same table as MODEL_META in global/config/models.env, used when that file is
 # not beside the scripts (a copied kit). Columns: alias family cap effort sec g3 edit use (see models.env).
 MODEL_META_DEFAULT="

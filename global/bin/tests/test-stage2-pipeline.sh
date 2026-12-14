@@ -746,6 +746,59 @@ rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------
 say ""
+say "15. Muse inline input size boundary"
+# ---------------------------------------------------------------------------
+python3 - "$SB/repo/docs/ux/muse-inline-at-limit.txt" "$SB/repo/docs/ux/muse-inline-over-limit.txt" "$SB/repo/docs/ux/muse-inline-fallback.txt" <<'PY'
+from pathlib import Path
+import sys
+unit = b"Synthetic safe Muse input for size-boundary testing.\n"
+for name, size in zip(sys.argv[1:], (200000, 200001, 100001)):
+    Path(name).write_bytes((unit * ((size + len(unit) - 1) // len(unit)))[:size])
+PY
+printf '# Task log: MUSEINLINE\n' > "$SB/repo/docs/logs/MUSEINLINE.md"
+d15a="$(new_case 15a)"; plan "$d15a" ok muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+  run_d "$d15a" muse-app "Read the synthetic test input." --out docs/ux/muse-limit-at.md --task MUSEINLINE \
+  --in docs/ux/muse-inline-at-limit.txt --inline --timeout 1200; st=$?
+ck "Muse accepts exactly 200,000 bytes in the inline path" "0|muse-app" "$st|$(calls_of "$d15a")"
+
+d15b="$(new_case 15b)"; plan "$d15b" ok muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_INLINE_MAX=200000 \
+  run_d "$d15b" muse-app "Read the synthetic test input." --out docs/ux/muse-limit-over.md --task MUSEINLINE \
+  --in docs/ux/muse-inline-over-limit.txt --inline --timeout 1200; st=$?
+ck "Muse rejects 200,001 bytes before the model runner" "1|" "$st|$(calls_of "$d15b")"
+ck_has "over-limit error names the combined cap" "combined limit 200000 bytes" "$(cat "$d15b/stderr")"
+
+d15c="$(new_case 15c)"; plan "$d15c" ok codex; plan "$d15c" ok muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1 \
+  run_d "$d15c" --tier ux "Read the synthetic test input." --out docs/ux/muse-limit-fallback.md --task MUSEINLINE \
+  --in docs/ux/muse-inline-fallback.txt --timeout 1200; st=$?
+ck "fallback tier keeps the generic inline path when Muse would be followed by other models" "0|codex" "$st|$(calls_of "$d15c")"
+ck_has "Muse is skipped from the fallback tier above the generic inline cap" "muse-app left out" "$(cat "$d15c/stderr" "$d15c/stdout")"
+
+d15e="$(new_case 15e)"; plan "$d15e" ok codex; plan "$d15e" ok muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+  run_d "$d15e" muse-app "Read the synthetic test input." --fallback codex --out docs/ux/muse-limit-explicit-fallback.md --task MUSEINLINE \
+  --in docs/ux/muse-inline-fallback.txt --inline --timeout 1200; st=$?
+ck "explicit Muse call skips Muse over the general inline limit when it has a fallback" "0|codex" "$st|$(calls_of "$d15e")"
+ck_has "explicit Muse fallback reports why Muse was skipped" "muse-app left out" "$(cat "$d15e/stderr" "$d15e/stdout")"
+
+d15f="$(new_case 15f)"; plan "$d15f" ok codex; plan "$d15f" ok muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+  run_d "$d15f" codex "Read the synthetic test input." --fallback muse-app --out docs/ux/codex-muse-fallback.md --task MUSEINLINE \
+  --in docs/ux/muse-inline-fallback.txt --inline --timeout 1200; st=$?
+ck "Muse at the end of an explicit fallback chain is skipped over the general inline limit" "0|codex" "$st|$(calls_of "$d15f")"
+ck_has "fallback Muse skip is reported" "muse-app left out" "$(cat "$d15f/stderr" "$d15f/stdout")"
+
+d15d="$(new_case 15d)"; plan "$d15d" ok muse-app
+MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+  run_d "$d15d" muse-app "Read the synthetic test input." --out docs/ux/muse-timeout-gate.md --task MUSEINLINE \
+  --in docs/ux/muse-inline-at-limit.txt --inline; st=$?
+ck "200,000-byte Muse input requires the long timeout before any runner starts" "1|" "$st|$(calls_of "$d15d")"
+ck_has "long-timeout error reports Big input" "use --timeout 1200" "$(cat "$d15d/stderr")"
+
+# ---------------------------------------------------------------------------
+say ""
 say "8. Bash 3.2 compatibility (static)"
 # ---------------------------------------------------------------------------
 b4="$(grep -nE 'declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^)|&>>|\|&|coproc |local -n|declare -n|;;&' \
