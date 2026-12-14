@@ -83,12 +83,15 @@ class SoulgenTest(unittest.TestCase):
 
     def test_app_agents_keeps_notion_principles_and_no_stale_wording(self):
         app = (soulgen.ROOT / "global" / "standards" / "app-AGENTS.md").read_text(encoding="utf-8")
-        for phrase in ('Nothing reaches Notion before "push"', "Git is a read-only copy of Notion",
-                       "Git never blocks or touches Notion", "notion-update-page", "## Log",
-                       "merge approval for this docs-only PR"):
+        for phrase in ("GitHub's default branch is the source of truth",
+                       'Nothing reaches Notion before "push"',
+                       "notion-update-page", "source_page_id", "## Log",
+                       "No daily Notion → Git mirror"):
             self.assertIn(phrase, app)
         souls = soulgen.MANIFEST_PATH.read_text(encoding="utf-8") + soulgen.TEMPLATE_PATH.read_text(encoding="utf-8")
-        for stale in ("Rule #11", "small-task path", "primary alias", "Dev triage", "take the recommended option"):
+        for stale in ("Rule #11", "small-task path", "primary alias", "Dev triage",
+                      "take the recommended option", "Git is a read-only copy of Notion",
+                      "Git never blocks or touches Notion", "merge approval for this docs-only PR"):
             self.assertNotIn(stale, app + souls)
 
     def test_reordered_shared_headings_raise(self):

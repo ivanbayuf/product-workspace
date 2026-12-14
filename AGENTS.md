@@ -30,13 +30,13 @@ Moved from SKILL.md (PIPE-040).
 
 ## Rules
 
-1. Git is canonical for documentation, decisions, and change history, except app Product/UX docs: Notion is canonical, git holds a read-only mirror.
-2. Workers own execution/quality; user alone approves stages, `main` merges, and public releases (app-repo Product/UX live Notion mirror updates follow `global/standards/app-AGENTS.md`). No agent approves anything.
+1. Git (each repo's default branch) is canonical for all documentation, decisions, code, and change history — including app Product/UX docs. Notion is a read-only mirror updated from GitHub on Ivan's `"push"` / `"push to Notion"` per `global/standards/app-AGENTS.md`.
+2. Workers own execution/quality; user alone approves stages, default-branch merges (`"merge"`), Notion mirror pushes (`"push"` / `"push to Notion"`), and public releases. No agent approves anything.
 3. No agent may fabricate outcomes/evidence, discard another contributor's work, or silently overwrite approved content.
-4. Log each finished step with one short entry in `docs/logs/<task-id>.md` per `global/process/task-logs.md` (app Product/UX `"push"`: the Notion page `## Log` counts until the daily mirror writes `docs/logs/`).
+4. Log each finished step with one short entry in `docs/logs/<task-id>.md` per `global/process/task-logs.md`.
 5. Never put secrets, tokens, credentials, or personal data in files, logs, or prompts.
 6. Data rule: raw research (interviews, participant details) goes only to paid models (Claude, Codex, all `agy*` Google AI Pro models, and `gem-app` on the Gemini bot accounts; Ivan accepted 2026-12-08 that their Gemini history and training setting stay on). `muse-app` is not paid and never gets raw research. Ivan accepted Muse for other personal work on 2026-12-12 on the condition that its "improve" data setting stays off; if that setting is turned on, stop using Muse until Ivan decides again (limits: Default Muse planning below, and the `MUSE_NO_THIRD_PARTY_DATA=1` attestation `delegate` requires). Every other pipeline model is paid; do not add a free model without updating this rule.
-7. Public portfolio deployment is User-gated; internal Notion updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from `main` merges and portfolio deployment).
+7. Public portfolio deployment is User-gated; Notion mirror updates for app-repo Product/UX follow `global/standards/app-AGENTS.md` (separate from portfolio deployment).
 8. **To-Do requests:** To view, add, complete, or remove to-dos, follow `global/bots/todo.md`, use `python3 global/scripts/todo.py ...`, and return `todo.py digest` verbatim (no custom Markdown headings/lists) so Orca and Hermes match.
 9. **Code edits (Orca & Hermes):** Delegate when another model is candidate #1; run in place only when your exact runtime model is candidate #1, per `global/skills/multi-model-pipeline/SKILL.md` Guardrail G4 (no copy here, prevents drift). `product-workspace` changes still go in a separate worktree off `main` (see "Changing product-workspace" and "Checkout and worktrees").
 10. **Reply style (all bots):** Follow `global/standards/replies.md`: detailed with context, focused on the question, plain words, no jargon/filler.
