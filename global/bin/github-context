@@ -117,6 +117,15 @@ def fetch(args):
         issue = gh_api(f"repos/{repo}/issues/{number}")
         if args.model == "muse-app" and (issue.get("user") or {}).get("login", "").lower() != viewer.lower():
             raise FetchError("Muse can receive only issues authored by your GitHub account.")
+        if (
+            args.model == "muse-app"
+            and data.get("visibility") == "private"
+            and not any(
+                str((label or {}).get("name", "")).casefold() == "muse-safe"
+                for label in (issue.get("labels") or [])
+            )
+        ):
+            raise FetchError("For private repositories, Muse issue context requires the explicit 'muse-safe' label.")
         body = (
             f"URL: {issue.get('html_url', '')}\n"
             f"Title: {json.dumps(plain(issue.get('title')), ensure_ascii=False)}\n"
@@ -210,6 +219,12 @@ def fetch(args):
             raise FetchError("file paths must be relative repository paths without dot segments")
         data = repo_data(repo, cache)
         muse_repo_guard(repo, data, "file")
+        if (
+            args.model == "muse-app"
+            and data.get("visibility") == "private"
+            and not path.startswith("docs/muse-safe/")
+        ):
+            raise FetchError("For private repositories, Muse file context is limited to curated docs/muse-safe/ paths.")
         encoded_path = urllib.parse.quote(path, safe="/-._")
         result = gh_api(f"repos/{repo}/contents/{encoded_path}")
         if (

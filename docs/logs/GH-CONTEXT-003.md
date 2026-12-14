@@ -41,3 +41,19 @@
 - Did: committed `1b1838c` and opened PR #160 for review → https://github.com/ivanbayuf/product-workspace/pull/160
 - Next: Ivan reviews PR #160 and says “merge” to make the private-file path live
 - Status: in progress
+
+## 2026-12-14 08:07 · dev · codex · enforce Muse-safe private paths
+- Did: restricted private Muse file reads to `docs/muse-safe/` and private issue reads to owner-authored issues labeled `muse-safe`; updated policy docs → `global/bin/github-context`
+- Next: independent review of the new path and label guards
+- Status: in progress
+- Round: edit codex -> global/bin/github-context
+- Round: edit codex -> docs/dev/GH-CONTEXT-001.md
+- Round: edit codex -> global/skills/multi-model-pipeline/references/invoking-workers.md
+
+## 2026-12-14 08:09 · dev critique · gemini app (gemini-hydrogen, same bot account) · critique
+- Read: global/bin/github-context
+- Did: critique → docs/dev/critiques/2026-12-14-gem-app-hydrogen-11.md (45s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-14-*
+- Status: done
