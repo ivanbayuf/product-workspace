@@ -30,3 +30,8 @@
 - Did: restricted orchestrator direct edits to known fixes (one attempt, stop signals, pre-declared bracketed fallback, bugs never direct) across pipeline rules, references, dev process, and bot SOULs; verified Stage 1 passed 91/91, test_soulgen passed 10/10, soulgen --check passed for all 16 Orca/Hermes SOULs, and git diff --check / repo-guard check passed; cross-family critique passed with 4 follow-up notes → docs/dev/critiques/2026-12-14-gem-app-hydrogen-18.md, branch dev/orchestrator-scope-001
 - Next: open PR against main and wait for Ivan's merge approval (4 follow-up notes from critique remain open for later triage)
 - Status: in progress
+
+## 2026-12-14 09:10 · dev · gem-app-hydrogen · close orchestrator-scope PR
+- Did: Ivan approved merge for PR #163; closing task log on branch dev/orchestrator-scope-001 → https://github.com/ivanbayuf/product-workspace/pull/163
+- Next: merge PR #163 after CI tests pass; Mac and Hermes auto-pull main and refresh SOULs
+- Status: done
