@@ -436,12 +436,16 @@ ck "swarm state stays out of the repo" "" "$(cd "$SB/repo" && git status --porce
 tlsw="$(tail -n1 "$d7c/kit/telemetry.jsonl" 2>/dev/null)"
 ck "swarm records telemetry (workers, ok, replaced)" "2 2 1" "$(tj "$tlsw" workers) $(tj "$tlsw" ok) $(tj "$tlsw" replaced)"
 
-# Real delegate behind swarm (integration, stub model): default profile in a subscriptions run.
+# Real delegate behind swarm (integration, stub model): default profile in a subscriptions run (3 workers: muse-app, gem-app, codex luna when opted in).
+ck "shipped SWARM_WORKERS is 3" "3" "$(sed -n 's/^SWARM_WORKERS="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
+ck "shipped SWARM_PREFERENCE is muse-app gem-app codex" "muse-app gem-app codex" "$(sed -n 's/^SWARM_PREFERENCE="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
+ck "shipped M_SWARM_CODEX is gpt-6-luna" "gpt-6-luna" "$(sed -n 's/^M_SWARM_CODEX="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
 d7z="$(new_case 7z)"
 ( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7z/kit" \
     DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7z/calls" STUB_PLAN="$d7z/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
     "$SWARM" "extract" --out docs/ux/s7z.md --task S7Z --in docs/ux/notes.md ) > "$d7z/out" 2>&1; st=$?
-ck "real delegate: default swarm (gem-app + codex) merges 2 answers" "0|gem-app codex" "$st|$(srcs docs/ux/s7z.md)"
+ck "real delegate: default swarm (muse-app + gem-app + codex) merges 3 answers" "0|muse-app gem-app codex" "$st|$(srcs docs/ux/s7z.md)"
 
 # ---------------------------------------------------------------------------
 say ""
