@@ -151,7 +151,9 @@ $c_ins_nl
 EOF_SL
 fi
 muse_full=0
-if body="$(inline_files "$all_inline")"; then
+c_inline_limit="${INLINE_MAX:-90000}"
+[ "$only" = muse-app ] && c_inline_limit="${MUSE_INLINE_MAX:-200000}"
+if body="$(inline_files "$all_inline" "$c_inline_limit")"; then
   muse_full=1
   if [ -n "$c_ins_nl" ]; then
     review_body="Full text of the file under review and its cited sources is below; do not open these files again. Open another repo file only if a cited source is not included below.
@@ -238,28 +240,8 @@ fi
 gem_ins="$abs${prevabs:+
 $prevabs}${c_ins_nl:+
 $c_ins_nl}"
-gem_in_ok=1; gem_in_why=""; gem_in_n=0
-while IFS= read -r gi; do
-  [ -n "$gi" ] || continue
-  if [ ! -f "$gi" ] || [ -L "$gi" ]; then gem_in_ok=0; gem_in_why="input gem-app cannot attach ($gi)"; break; fi
-  gem_in_n=$((gem_in_n + 1))
-done <<EOF_GEM_CHK
-$gem_ins
-EOF_GEM_CHK
-if [ "$gem_in_ok" -eq 1 ] && [ "$gem_in_n" -gt 16 ]; then
-  gem_in_ok=0; gem_in_why="more than 16 files (gemini-app limit)"
-fi
-if [ -z "$auth_fam" ] && [ -z "$review_of" ] && [ -z "$only" ]; then
-  role_author=""
-  case "$r" in
-    product) role_author="$ROLE_PRODUCT" ;;
-    ux)      role_author="$ROLE_UX" ;;
-    dev)     role_author="$ROLE_DEV" ;;
-  esac
-  if [ -n "$role_author" ]; then
-    auth_fam="$(family "$role_author")"; auth_add "$auth_fam"
-  fi
-fi
+gem_in_ok=1; gem_in_why=""
+gem_in_why="$(gem_validate_inputs "$gem_ins")" || gem_in_ok=0
 
 is_gem() { case "$1" in gem-app|gem-app-hydrogen) return 0 ;; esac; return 1; }
 # Muse has no tools or file access, so it critiques only when every file is in the prompt, and only where it may run
@@ -498,22 +480,12 @@ run_critic_slot() { # <slot_idx> "<chain>"
     info=""
     if [ "$c" = codex ]; then
       if [ "$st" -eq 0 ] && [ -s "$worker_out" ]; then
-        clean_out="$(umask 077; mktemp "${out}.clean.XXXXXX" 2>/dev/null)"
-        worker_mode="$(stat -c '%a' "$worker_out" 2>/dev/null)"
-        [ -n "$worker_mode" ] || worker_mode="$(stat -f '%Lp' "$worker_out" 2>/dev/null)"
-        if [ -z "$clean_out" ] || ! cp "$worker_out" "$clean_out" 2>/dev/null; then
-          echo "✗ cannot read and stage Codex critique output beside ${out#"$root/"}" >>"$s_log_out"
-          [ -z "$clean_out" ] || rm -f "$clean_out"
+        if ! info="$(clean_worker_output "$worker_out" "$out" 2>"$slot_dir/$s_idx.cleanerr")"; then
+          echo "✗ $(cat "$slot_dir/$s_idx.cleanerr")" >>"$s_log_out"
           st=1
-        elif ! info="$("$(dirname "$0")/orca-kit-clean" "$clean_out" 2>&1)"; then
-          echo "✗ Codex output cleaner failed: $info" >>"$s_log_out"
-          rm -f "$clean_out"; st=1
-        elif [ -z "$worker_mode" ] || ! chmod "$worker_mode" "$clean_out" 2>/dev/null || ! mv -f "$clean_out" "$out"; then
-          echo "✗ Codex critique output publish failed" >>"$s_log_out"
-          rm -f "$clean_out"; st=1
         fi
       fi
-      rm -f "$worker_out"
+      rm -f "$worker_out" "$slot_dir/$s_idx.cleanerr"
     fi
     if [ -n "$worker_out" ] && [ "$worker_out" != "$out" ]; then rm -f "$worker_out"; fi
     ok=0

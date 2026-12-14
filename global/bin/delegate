@@ -148,7 +148,7 @@ if [ -n "$edit_files$edit_test$edit_patch$edit_approval" ] || [ "$edit_auto" = 1
     muse-app)
       [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] ||
         die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
-      [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
+      muse_can_run ||
         die "Muse controlled edits require MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1"
       ;;
     *)
@@ -212,7 +212,7 @@ if [ -n "$tier" ]; then
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || mt_why="MUSE_SENSITIVE_DATA=1"
     { [ "$mode" = read ] && [ "$star$notion$figma$web" = 0000 ]; } || mt_why="${mt_why:-edit, ★, web or MCP step}"
     [ -n "$ins" ] || mt_why="${mt_why:-no --in files}"
-    { [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ]; } ||
+    muse_can_run ||
       mt_why="${mt_why:-this repo is not on the Muse personal list}"
     if [ -n "$mt_why" ]; then
       mt_keep=""; for mt_m in $a $fbl; do [ "$mt_m" = muse-app ] || mt_keep="$mt_keep $mt_m"; done
@@ -227,7 +227,7 @@ case " $a $fbl " in
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
     { [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && { [ "$web" -eq 0 ] || { [ "$mode" = read ] && [ "$advisory_review" -eq 0 ]; }; } ||
       die "Muse supports only non-critical read-only (web allowed), advisory review, or controlled-edit requests without MCP tools"
-    [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
+    muse_can_run ||
       die "Muse requires MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1 for non-commercial inputs"
     ;;
 esac
@@ -360,18 +360,11 @@ command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not ins
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
 [ "$notion" -eq 1 ] && { gem_ok=0; gem_why="--notion step (gem-app cannot read Notion)"; }
 [ "$figma" -eq 1 ] && { gem_ok=0; gem_why="--figma step (gem-app cannot read Figma)"; }
-gem_in=0; gem_bad=""; gem_n=0
+gem_in=0; gem_in_err=""
 case "
 $user_ins_nl
 " in *[![:space:]]*) gem_in=1 ;; esac  # skills alone are not material to work on
-while IFS= read -r gi; do
-  [ -n "$gi" ] || continue
-  # gem-app gets only attached regular files: a folder or link input would silently be missing from its answer.
-  if [ ! -f "$gi" ] || [ -L "$gi" ]; then gem_bad="$gi"; continue; fi
-  gem_n=$((gem_n + 1))
-done <<EOF_GEMIN
-$ins_nl
-EOF_GEMIN
+gem_in_err="$(gem_validate_inputs "$ins_nl")" || :
 # gem-app always runs `gemini-app ask`, which searches the web by itself when the step asks (PIPE-081).
 # Web steps need no input files; other steps do, since gem-app cannot read the repo itself.
 gem_web=0
@@ -380,8 +373,7 @@ if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|inte
 else
   { [ "$gem_in" -eq 1 ] || [ "$controlled_edit" -eq 1 ]; } || { gem_ok=0; gem_why="no --in files"; }
 fi
-[ -z "$gem_bad" ] || { gem_ok=0; gem_why="input it cannot attach ($gem_bad)"; }
-[ "$gem_n" -le 16 ] || { gem_ok=0; gem_why="more than 16 files (gemini-app limit)"; }
+[ -z "$gem_in_err" ] || { gem_ok=0; gem_why="$gem_in_err"; }
 if [ "$gem_ok" -eq 1 ]; then
   case " $a $fbl " in
     *" gem-app "*|*" gem-app-hydrogen "*) ;;
@@ -899,22 +891,11 @@ attempt_run() {
   elif [ ! -s "$ar_out" ]; then
     A_FAIL="no output"; A_CLASS=temporary; A_NORETRY=1
   else
-    # Worker output can be owned by a different account (Hermes pipeline-codex).
-    # Clean a caller-owned sibling copy before replacing the worker file.
-    ar_clean_tmp="$(umask 077; mktemp "${ar_out}.clean.XXXXXX" 2>/dev/null)"
-    if [ -z "$ar_clean_tmp" ] || ! cp "$ar_out" "$ar_clean_tmp" 2>/dev/null; then
-      [ -n "$ar_clean_tmp" ] && rm -f "$ar_clean_tmp"
-      A_FAIL="could not make caller-owned output copy for cleanup"; A_CLASS=temporary; A_PARTIAL=1
+    ar_clean_err="$KIT_HOME/runs/$ar_stamp.cleanerr"
+    if ! info="$(clean_worker_output "$ar_out" "$ar_out" 2>"$ar_clean_err")"; then
+      A_FAIL="$(cat "$ar_clean_err")"; rm -f "$ar_clean_err"; A_CLASS=temporary; A_PARTIAL=1
     else
-      ar_out_mode="$(stat -c '%a' "$ar_out" 2>/dev/null)"
-      [ -n "$ar_out_mode" ] || ar_out_mode="$(stat -f '%Lp' "$ar_out" 2>/dev/null)"
-      if ! info="$("$(dirname "$0")/orca-kit-clean" "$ar_clean_tmp" 2>&1)"; then
-        rm -f "$ar_clean_tmp"
-        A_FAIL="output cleaner failed: $info"; A_CLASS=temporary; A_PARTIAL=1
-      elif [ -z "$ar_out_mode" ] || ! chmod "$ar_out_mode" "$ar_clean_tmp" 2>/dev/null || ! mv -f "$ar_clean_tmp" "$ar_out"; then
-        rm -f "$ar_clean_tmp"
-        A_FAIL="could not publish cleaned output"; A_CLASS=temporary; A_PARTIAL=1
-      fi
+      rm -f "$ar_clean_err"
     fi
     if [ -z "$A_FAIL" ]; then
     bm="$(printf '%s\n' "$info" | sed -n 's/^model=//p')"

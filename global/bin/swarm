@@ -88,18 +88,10 @@ sw_eligible() { # <alias>; sets SW_WHY when not eligible
   case "$1" in
     gem-app|gem-app-hydrogen)
       [ -n "$in_files" ] || [ "$web" -eq 1 ] || { SW_WHY="$1 needs --in files"; return 1; }  # web steps need none (PIPE-081)
-      se_n=0
-      while IFS= read -r se_f; do
-        [ -n "$se_f" ] || continue
-        { [ -f "$se_f" ] && [ ! -L "$se_f" ]; } || { SW_WHY="gem-app cannot attach $se_f"; return 1; }
-        se_n=$((se_n + 1))
-      done <<EOF_SW_IN
-$in_files
-EOF_SW_IN
-      [ "$se_n" -le 16 ] || { SW_WHY="gem-app takes at most 16 files"; return 1; } ;;
+      SW_WHY="$(gem_validate_inputs "$in_files")" || return 1 ;;
     muse-app)
       [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || { SW_WHY="Muse is prohibited when MUSE_SENSITIVE_DATA=1"; return 1; }
-      [ "${MUSE_APP_ENABLED:-0}" = 1 ] && [ "${MUSE_USAGE_SCOPE:-}" = personal ] && [ "${MUSE_NO_THIRD_PARTY_DATA:-0}" = 1 ] ||
+      muse_can_run ||
         { SW_WHY="not opted in (MUSE_APP_ENABLED=1, MUSE_USAGE_SCOPE=personal, MUSE_NO_THIRD_PARTY_DATA=1)"; return 1; }
       muse_busy && { SW_WHY="busy (every Muse slot in use)"; return 1; } ;;
   esac

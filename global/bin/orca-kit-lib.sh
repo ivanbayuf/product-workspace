@@ -11,18 +11,7 @@ KIT_LIB_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
 MODEL_PROFILE="${ORCA_KIT_PROFILE:-${KIT_ENV_MODEL_PROFILE:-${MODEL_PROFILE:-subscriptions}}}"
 case "$MODEL_PROFILE" in
-  subscriptions)
-    ROLE_PRODUCT=claude ROLE_UX=agy-sonnet ROLE_UI=claude ROLE_DEV=codex
-    CODEX_FALLBACK=agy-neon
-    TIER_CHEAP_READ='codex agy claude' TIER_CHEAP_EDIT='codex claude agy'
-    TIER_CHEAP_EXTRACT_READ='codex agy claude' TIER_CHEAP_EXTRACT_EDIT='codex claude agy'
-    TIER_CHEAP_NEWCODE_READ='codex agy claude' TIER_CHEAP_NEWCODE_EDIT='codex claude agy'
-    TIER_MEDIUM_READ='claude agy-sonnet codex' TIER_MEDIUM_EDIT='claude agy-sonnet codex'
-    TIER_HIGH_READ='claude agy-neon codex' TIER_HIGH_EDIT='claude agy-neon codex'
-    TIER_STAR_READ='agy-opus claude-opus agy-neon' TIER_STAR_EDIT='agy-opus claude-opus agy-neon'
-    CRITICS_PRODUCT='gem-app-hydrogen agy-sonnet' CRITICS_UX='gem-app-hydrogen agy-sonnet' CRITICS_DEV='gem-app-hydrogen agy-sonnet'
-    CRITIC_FALLBACK_PRODUCT='muse-app agy-sonnet claude' CRITIC_FALLBACK_UX='muse-app agy-sonnet claude'
-    CRITIC_FALLBACK_DEV='muse-app agy-sonnet claude' ;;
+  subscriptions) ;;
   *) echo "error: MODEL_PROFILE must be subscriptions (got '$MODEL_PROFILE')" >&2; exit 2 ;;
 esac
 # shellcheck source=/dev/null
@@ -57,7 +46,9 @@ gem-app-hydrogen gemini  2   high   bot      0  0    named
 muse-app     muse       2   medium personal 0  0    named
 "
 : "${MODEL_META:=$MODEL_META_DEFAULT}"
-# Tier chains (PIPE-088, PIPE-091): defaults when models.env doesn't set them; models.env is where Ivan changes them.
+# Tier chains and role defaults (PIPE-088, PIPE-091): fallbacks when models.env doesn't set them; models.env is where Ivan changes them.
+: "${ROLE_PRODUCT:=claude}" "${ROLE_UX:=agy-sonnet}" "${ROLE_UI:=claude}" "${ROLE_DEV:=codex}"
+: "${CODEX_FALLBACK:=agy-neon}"
 : "${TIER_CHEAP_READ:=codex agy claude}" "${TIER_CHEAP_EDIT:=codex claude agy}"
 : "${TIER_CHEAP_EXTRACT_READ:=codex agy claude}" "${TIER_CHEAP_EXTRACT_EDIT:=codex claude agy}"
 : "${TIER_CHEAP_NEWCODE_READ:=codex agy claude}" "${TIER_CHEAP_NEWCODE_EDIT:=codex claude agy}"
@@ -65,6 +56,7 @@ muse-app     muse       2   medium personal 0  0    named
 : "${TIER_HIGH_READ:=claude agy-neon codex}" "${TIER_HIGH_EDIT:=claude agy-neon codex}"
 : "${TIER_STAR_READ:=agy-opus claude-opus agy-neon}" "${TIER_STAR_EDIT:=agy-opus claude-opus agy-neon}"
 : "${BIG_INPUT_KB:=100}"
+: "${CRITICS_PRODUCT:=gem-app-hydrogen agy-sonnet}" "${CRITICS_UX:=gem-app-hydrogen agy-sonnet}" "${CRITICS_DEV:=gem-app-hydrogen agy-sonnet}"
 : "${CRITIC_FALLBACK_PRODUCT:=muse-app agy-sonnet claude}" "${CRITIC_FALLBACK_UX:=muse-app agy-sonnet claude}" "${CRITIC_FALLBACK_DEV:=muse-app agy-sonnet claude}"
 
 # run_limited <seconds> "<command string>" [watch-file]
@@ -403,14 +395,6 @@ family() {
   esac
 }
 
-# Backward-compatible error classifier for legacy callers: quota vs temporary.
-classify_err() {
-  lc="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
-  case "$lc" in
-    *quota*|*"usage limit"*|*"rate limit"*|*"too many requests"*|*429*|*"insufficient_quota"*|*"limit reached"*|*"exceeded your"*|*resets*|*"try again after"*) echo quota ;;
-    *) echo temporary ;;
-  esac
-}
 
 # 6-class deterministic failure classifier (Stage 1):
 #   quota | security | compatibility | environment | syntax | quality
@@ -1140,4 +1124,51 @@ EOF_IF
   done <<EOF_IF
 $1
 EOF_IF
+}
+
+# Validate gem-app attachment constraints: regular non-symlink files, at most 16.
+# Returns 0 on success; prints a concise reason on stdout and returns 1 otherwise.
+gem_validate_inputs() {
+  gvi_n=0
+  while IFS= read -r gvi_f; do
+    [ -n "$gvi_f" ] || continue
+    if [ ! -f "$gvi_f" ] || [ -L "$gvi_f" ]; then
+      printf 'input gem-app cannot attach (%s)\n' "$gvi_f"
+      return 1
+    fi
+    gvi_n=$((gvi_n + 1))
+  done <<EOF_GVI
+$1
+EOF_GVI
+  if [ "$gvi_n" -gt 16 ]; then
+    printf 'more than 16 files (gemini-app limit)\n'
+    return 1
+  fi
+  return 0
+}
+
+# Clean worker output via a caller-owned sibling copy and publish atomically to <dst>.
+# Prints orca-kit-clean output on stdout; prints diagnostic on stderr and returns 1 on error.
+clean_worker_output() {
+  cwo_src="$1"; cwo_dst="$2"
+  cwo_tmp="$(umask 077; mktemp "${cwo_dst}.clean.XXXXXX" 2>/dev/null)"
+  if [ -z "$cwo_tmp" ] || ! cp "$cwo_src" "$cwo_tmp" 2>/dev/null; then
+    [ -n "$cwo_tmp" ] && rm -f "$cwo_tmp"
+    printf 'could not make caller-owned output copy for cleanup\n' >&2
+    return 1
+  fi
+  cwo_mode="$(stat -c '%a' "$cwo_src" 2>/dev/null)"
+  [ -n "$cwo_mode" ] || cwo_mode="$(stat -f '%Lp' "$cwo_src" 2>/dev/null)"
+  if ! cwo_info="$("$KIT_LIB_DIR/orca-kit-clean" "$cwo_tmp" 2>&1)"; then
+    rm -f "$cwo_tmp"
+    printf 'output cleaner failed: %s\n' "$cwo_info" >&2
+    return 1
+  fi
+  if [ -z "$cwo_mode" ] || ! chmod "$cwo_mode" "$cwo_tmp" 2>/dev/null || ! mv -f "$cwo_tmp" "$cwo_dst"; then
+    rm -f "$cwo_tmp"
+    printf 'could not publish cleaned output\n' >&2
+    return 1
+  fi
+  printf '%s\n' "$cwo_info"
+  return 0
 }
