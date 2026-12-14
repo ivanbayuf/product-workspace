@@ -1026,11 +1026,22 @@ kit_lock_release() { # <name>: removes the lock only if this process holds it
   [ "$(readlink "$kr_l" 2>/dev/null)" = "${KIT_LOCK_PID:-$$}" ] && rm -f "$kr_l"
   return 0
 }
-# Jobs at once (Ivan, 2026-12-13): GEM_APP_MAX and MUSE_MAX_CONCURRENT in models.env, 1 or 2 (anything else = 1).
-# Slot 1 keeps the old lock name, slot 2 adds ".2", so a holder from before this change is still respected.
+# Host-level parallel cap: on Hermes Linux (2c2g VPS), at most HERMES_MAX_PARALLEL (default 2) simultaneous jobs
+# across swarm, war-room, gem-app slots, and muse-app slots. Empty on Orca Mac (no host cap).
+kit_max_parallel() {
+  if is_hermes_runtime; then
+    case "${HERMES_MAX_PARALLEL:-2}" in ''|*[!0-9]*|0) echo 2 ;; *) echo "${HERMES_MAX_PARALLEL:-2}" ;; esac
+  fi
+}
+# Jobs at once (Ivan, 2026-12-14): GEM_APP_MAX and MUSE_MAX_CONCURRENT in models.env, 1..3 (anything else = 1),
+# capped at HERMES_MAX_PARALLEL (default 2) on Hermes Linux.
+# Slot 1 keeps the old lock name, slots 2 and 3 add ".2"/".3", so an older holder is still respected.
 kit_slots_max() { # <gem-app|muse-app>
   case "$1" in gem-app) km_v="${GEM_APP_MAX:-1}" ;; muse-app) km_v="${MUSE_MAX_CONCURRENT:-1}" ;; *) km_v=1 ;; esac
-  case "$km_v" in 2) echo 2 ;; *) echo 1 ;; esac
+  case "$km_v" in 2|3) ;; *) km_v=1 ;; esac
+  km_cap="$(kit_max_parallel)"
+  if [ -n "$km_cap" ] && [ "$km_v" -gt "$km_cap" ]; then km_v="$km_cap"; fi
+  echo "$km_v"
 }
 kit_slot_name() { [ "$2" -le 1 ] && echo "$1" || echo "$1.$2"; } # <name> <n>
 kit_slot_take() { # <name>: takes the first free slot (kit_lock_take), sets KIT_SLOT to its lock name; 1 when all are busy
@@ -1063,8 +1074,20 @@ gem_slot_take() {
   done
   return 1
 }
-gem_busy_why() { [ "$(kit_slots_max gem-app)" = 2 ] && echo "gem-app busy (two calls at a time)" || echo "gem-app busy (one call at a time)"; }
-muse_busy_why() { [ "$(kit_slots_max muse-app)" = 2 ] && echo "muse-app busy (two Muse calls at a time)" || echo "muse-app busy (one Muse call at a time)"; }
+gem_busy_why() {
+  case "$(kit_slots_max gem-app)" in
+    3) echo "gem-app busy (three calls at a time)" ;;
+    2) echo "gem-app busy (two calls at a time)" ;;
+    *) echo "gem-app busy (one call at a time)" ;;
+  esac
+}
+muse_busy_why() {
+  case "$(kit_slots_max muse-app)" in
+    3) echo "muse-app busy (three Muse calls at a time)" ;;
+    2) echo "muse-app busy (two Muse calls at a time)" ;;
+    *) echo "muse-app busy (one Muse call at a time)" ;;
+  esac
+}
 # post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
 # The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
 # pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.

@@ -71,11 +71,11 @@ check 'no plain Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|
 check 'Muse opt-in flags reached both calls' 2 "$(wc -l < "$MUSE_ENV_OK" | tr -d ' ')"
 check 'debaters and critics search the web (Muse too); the synthesizer does not' 'codex codex gem-app-hydrogen gem-app-hydrogen muse-app muse-app' "$(sort "$WEB_CALLS" | tr '\n' ' ' | sed 's/ $//')"
 
-echo 'case 3: gem-app synthesis fallback is hydrogen'
+echo 'case 3: gem-app synthesis fallback is codex-luna'
 : > "$STUB_CALLS"; touch "$SB/fail/gem-app"
 out2="$("$WR" "$R" 'Another personal question' --synth gem-app 2>&1)"; rc=$?
 check 'synthesis failure exits 3' 3 "$rc"
-contains 'failure names configured fallback' 'Fallback: gem-app-hydrogen' "$out2"
+contains 'failure names configured fallback' 'Fallback: codex-luna' "$out2"
 check 'failed gem-app gets one retry' 2 "$(grep -c '^gem-app$' "$STUB_CALLS")"
 rm "$SB/fail/gem-app"
 

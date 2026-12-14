@@ -562,19 +562,20 @@ test('runMusePrompt classifies raw transport quota, auth, revocation, and timeou
   }
 });
 
-test('muse-app [two at once]: the limit comes from MUSE_MAX_CONCURRENT or models.env, and is never above 2', async () => {
+test('muse-app [up to three at once]: the limit comes from MUSE_MAX_CONCURRENT or models.env, and is never above 3', async () => {
   const dir = await mkTempDir('muse-max-');
   const envFile = path.join(dir, 'models.env');
   await fs.writeFile(envFile, '# x\nMUSE_MAX_CONCURRENT=2   # jobs at once\n');
   assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: envFile }), 2);
   assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: '1' }, { modelsEnvPath: envFile }), 1);
+  assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: '3' }, { modelsEnvPath: envFile }), 3);
   assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: '5' }, { modelsEnvPath: envFile }), 1);
   assert.equal(resolveMaxConcurrent({ MUSE_MAX_CONCURRENT: 'two' }, { modelsEnvPath: envFile }), 1);
   assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: path.join(dir, 'missing.env') }), 1);
-  await fs.writeFile(envFile, 'MUSE_MAX_CONCURRENT="${MUSE_MAX_CONCURRENT:-2}"  # jobs at once\n');
-  assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: envFile }), 2);
+  await fs.writeFile(envFile, 'MUSE_MAX_CONCURRENT="${MUSE_MAX_CONCURRENT:-3}"  # jobs at once\n');
+  assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: envFile }), 3);
   // The repo's own setting
-  assert.equal(resolveMaxConcurrent({}), 2);
+  assert.equal(resolveMaxConcurrent({}), 3);
 });
 
 test('muse-app [two at once]: two slots, a third job is refused, sign-ins never overlap, slot 2 never uses the shared thread', async () => {
