@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { enforcePermittedUsage, isMuseEnabled, normalizeMuseExitCode, parseGatewayStderrCode, parseTimeoutMs, resetMuseSession, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
 import { parseSessionMaxTurns, resolveSessionFile, sessionReuseWanted, SessionStoreError } from '../src/session-store.mjs';
 
@@ -123,10 +126,25 @@ try {
     if (reuse && !resetOnly && (args.sessionMaxTurns !== undefined || process.env.MUSE_SESSION_MAX_TURNS)) {
       command.push('--session-max-turns', String(maxTurns));
     }
+    const sshControlArgs = (() => {
+      if (process.env.MUSE_SSH_CONTROL_MASTER === '0') return ['-oControlMaster=no', '-oControlPath=none'];
+      try {
+        const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
+        const sockDir = path.join(os.tmpdir(), `muse-ssh-${uid}`);
+        mkdirSync(sockDir, { recursive: true, mode: 0o700 });
+        const st = lstatSync(sockDir);
+        if (st.isSymbolicLink() || !st.isDirectory()) return ['-oControlMaster=no', '-oControlPath=none'];
+        if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return ['-oControlMaster=no', '-oControlPath=none'];
+        if ((st.mode & 0o077) !== 0) chmodSync(sockDir, 0o700);
+        return ['-oControlMaster=auto', '-oControlPersist=60', `-oControlPath=${path.join(sockDir, 'cm-%C')}`];
+      } catch {
+        return ['-oControlMaster=no', '-oControlPath=none'];
+      }
+    })();
     const response = await new Promise((resolve, reject) => {
       const child = execFile('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
         '-oConnectTimeout=8', '-oForwardAgent=no', '-oForwardX11=no', '-oClearAllForwardings=yes',
-        '-oPermitLocalCommand=no', '-oControlMaster=no', '-oControlPath=none',
+        '-oPermitLocalCommand=no', ...sshControlArgs,
         '-oServerAliveInterval=5', '-oServerAliveCountMax=2', '--', gateway, ...command], {
         signal: controller.signal, timeout: timeout + 8000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024,
       }, (error, stdout, stderr) => {
