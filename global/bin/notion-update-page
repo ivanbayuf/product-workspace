@@ -37,7 +37,7 @@ v2 rules (Ivan, 2026-11-26):
   keep a mode-600 token file (VPS integration token vs Mac token are per-machine); the token
   is a capability, never an approval anchor, so no approval trust flows through it.
 """
-import argparse, contextlib, difflib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+import argparse, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 from datetime import datetime, timezone
 
 NV = "2022-06-28"
@@ -994,21 +994,21 @@ def fetch_canonical_sha(cfg, branch=None):
 
 
 def read_canonical_file(cfg, sha, md_path, branch):
-    """Read a Markdown file at canonical commit sha."""
+    """Read and pre-check a Markdown file at canonical commit sha."""
     r = subprocess.run(["git", "-C", cfg["_project"], "show", "%s:%s" % (sha, md_path)],
                        text=True, capture_output=True)
     if r.returncode != 0:
         die("cannot read %s from canonical source origin/%s: %s" %
             (md_path, branch, r.stderr.strip()))
-    return r.stdout.splitlines()
+    lines = r.stdout.splitlines()
+    reject_fenced_code(lines)
+    return lines
 
 
 def canonical_file_lines(cfg, p, branch=None):
     """Fetch and read the mapped Markdown at the canonical remote branch tip."""
     branch, sha = fetch_canonical_sha(cfg, branch=branch)
-    lines = read_canonical_file(cfg, sha, p["md_path"], branch)
-    reject_fenced_code(lines)
-    return sha, lines
+    return sha, read_canonical_file(cfg, sha, p["md_path"], branch)
 
 
 def changed_canonical_files(cfg, sha, since_ref=None):
@@ -1032,12 +1032,11 @@ def changed_canonical_files(cfg, sha, since_ref=None):
                                 "--", "*.md"], capture_output=True)
         else:
             r = subprocess.run(["git", "-C", repo, "ls-tree", "-z", "-r", "--name-only",
-                                sha], capture_output=True)
+                                sha, "--", "*.md"], capture_output=True)
     if r.returncode != 0:
         die("cannot list changed Markdown files: %s" %
             r.stderr.decode("utf-8", errors="replace").strip())
-    paths = [p for p in r.stdout.decode("utf-8", errors="strict").split("\0")
-             if p and p.endswith(".md")]
+    paths = [p for p in r.stdout.decode("utf-8", errors="strict").split("\0") if p]
     return sorted(set(paths))
 
 
@@ -1218,7 +1217,6 @@ def cmd_from_main(cfg, args):
     branch = canonical_branch(cfg)
     source = "origin/" + branch
     targets = []
-    skipped = []
     if getattr(args, "changed", False):
         branch, sha = fetch_canonical_sha(cfg, branch=branch)
         source = "origin/" + branch
@@ -1230,21 +1228,8 @@ def cmd_from_main(cfg, args):
                 continue
             safe_key = re.sub(r"[^A-Za-z0-9._-]+", "-", md_path).strip("-") or "page"
             p = {"key": safe_key, "md_path": md_path, "page_id": page_id}
-            err_buf = io.StringIO()
-            try:
-                with contextlib.redirect_stderr(err_buf):
-                    reject_fenced_code(canonical_lines)
-                    entries = validate_mirror_markdown(canonical_lines)
-            except SystemExit:
-                reason = err_buf.getvalue().strip().removeprefix("BLOCKED:").strip()
-                skipped.append((md_path, reason))
-                continue
-            targets.append((p, entries))
-        for md_path, reason in skipped:
-            print("SKIPPED %s — %s (mirror via Notion connector)" % (md_path, reason))
+            targets.append((p, validate_mirror_markdown(canonical_lines)))
         if not targets:
-            if skipped:
-                die("all %d changed mirrored file(s) need Notion connector" % len(skipped))
             print("No changed mirrored Markdown files on %s at %s." % (source, sha))
             return
     elif getattr(args, "file_path", None):
