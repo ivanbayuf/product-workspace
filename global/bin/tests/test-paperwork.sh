@@ -41,15 +41,14 @@ rm "$SB/plan/codex"
 echo "critique READ FULL"
 printf 'draft\n' > docs/ux/d.md
 echo critpass > "$SB/plan/gem-app-hydrogen"; echo critpass > "$SB/plan/agy-sonnet"
-o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
+o="$("$BIN/critique" docs/ux/d.md --role ux --review-of agy-sonnet --task T2 2>&1)"
 has "pass -> READ FULL: no" "READ FULL: no (pass" "$o"
 echo critfail > "$SB/plan/gem-app-hydrogen"
-o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 2>&1)"
+o="$("$BIN/critique" docs/ux/d.md --role ux --review-of agy-sonnet --task T2 2>&1)"
 has "fail -> READ FULL: yes" "READ FULL: yes (blocking issues)" "$o"
-o="$("$BIN/critique" docs/ux/d.md --role ux --task T2 --swap gem-app 2>&1)"
-# gem-app may critique UX only for a known non-Gemini author (G6). With no log, the author is the UX role owner
-# (agy-sonnet, Claude family), so gem-app runs. The unknown-author skip is checked in test-stage1-efficiency.sh.
-has "gem-app UX critique runs for the role owner's non-Gemini family (G6)" "yes" "$(grep -qx gem-app "$SB/calls" && echo yes)"
+o="$("$BIN/critique" docs/ux/d.md --role ux --review-of agy-sonnet --task T2 --swap gem-app 2>&1)"
+# gem-app may critique UX only for a known non-Gemini author (G6); passing --review-of agy-sonnet supplies it.
+has "gem-app UX critique runs for a known non-Gemini author (G6)" "yes" "$(grep -qx gem-app "$SB/calls" && echo yes)"
 
 echo "swarm"
 rm -f "$SB/plan/"*; echo fail > "$SB/plan/agy-med"
@@ -103,19 +102,19 @@ has "inline: folder falls back" "--inline skipped" "$o"
 echo critpass > "$SB/plan/gem-app-hydrogen"; echo critpass > "$SB/plan/agy-sonnet"
 printf 'DRAFT-LINE-7\n' > docs/ux/d2.md
 printf 'CITED-SOURCE-99\n' > docs/ux/src99.md
-"$BIN/critique" docs/ux/d2.md --in docs/ux/src99.md --role ux --task T5 >/dev/null 2>&1
+"$BIN/critique" docs/ux/d2.md --in docs/ux/src99.md --role ux --review-of agy-sonnet --task T5 >/dev/null 2>&1
 cprompt="$(cat "$(latest critique-gem-app-hydrogen)")"
 has "critique: draft inlined" "DRAFT-LINE-7" "$cprompt"
 has "critique --in: cited source inlined" "CITED-SOURCE-99" "$cprompt"
-"$BIN/critique" docs/ux/big.md --role ux --task T5 >/dev/null 2>&1
+"$BIN/critique" docs/ux/big.md --role ux --review-of agy-sonnet --task T5 >/dev/null 2>&1
 has "critique: big draft read by path" "Open and read the file under review" "$(cat "$(latest critique-gem-app-hydrogen)")"
 
 echo "critique skills (PIPE-077)"
-"$BIN/critique" docs/ux/d2.md --role ux --task T6 >/dev/null 2>&1
+"$BIN/critique" docs/ux/d2.md --role ux --review-of agy-sonnet --task T6 >/dev/null 2>&1
 pf="$(cat "$(latest critique-gem-app-hydrogen)")"
 has "critique: UX default skills named" "Skills for this review: user-research, research-synthesis" "$pf"
 has "critique: skill text inlined" "skills-vendor/research-synthesis/SKILL.md =====" "$pf"
-"$BIN/critique" docs/ux/d2.md --role ux --task T6 --skill antislop >/dev/null 2>&1
+"$BIN/critique" docs/ux/d2.md --role ux --review-of agy-sonnet --task T6 --skill antislop >/dev/null 2>&1
 has "critique: --skill replaces defaults" "Skills for this review: antislop." "$(cat "$(latest critique-gem-app-hydrogen)")"
 o="$("$BIN/critique" docs/ux/d2.md --role ux --task T6 --skill nope 2>&1)"; st=$?
 ck "critique: unknown skill exits 1" 1 "$st"; has "critique: unknown skill named" "unknown skill 'nope'" "$o"

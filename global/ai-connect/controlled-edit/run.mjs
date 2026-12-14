@@ -144,7 +144,7 @@ async function run() {
       const input = path.join(messages, `${alias}-input.txt`);
       const answer = path.join(messages, `${alias}-answer.txt`);
       await fs.writeFile(input, data, { mode: 0o600, flag: 'wx' });
-      const { stdout } = await exec(delegate, [alias, instructions, '--in', input, '--inline',
+      const { stdout } = await exec(delegate, [alias, instructions, '--in', input, '--inline', '--no-summary',
         '--out', answer, '--task', 'CONTROLLED-WORKER', '--role', 'dev', '--timeout', String(limit),
         ...reviewOf], { cwd: messages, ...options, timeout: limit * 1000 + 5000 }).catch((err) => {
         const detail = `${err?.stderr || ''}\n${err?.stdout || ''}`
@@ -188,7 +188,7 @@ async function run() {
     } else {
       ({ text: patch, alias: author } = await withBackup(editor, editorBackup, (alias) => ask(alias,
         'Propose a patch using only the attached files and format. Do not use tools or search.',
-        encode({ task: prompt, files: contents, newFiles, format: contract }), [], true)));
+        encode({ task: prompt, files: contents, newFiles, format: contract }), [], Boolean(editorBackup))));
     }
     if (![editor, editorBackup].includes(author)) throw new Error('The proposal names an unexpected author.');
     const blocks = parseSearchReplacePatch(patch);
@@ -197,13 +197,29 @@ async function run() {
     const proposal = encode({ root, branch, base, task, editor, author, reviewers, files, newFiles, test, taskHash: sha256(prompt),
       patch, diff: preview.diff });
     if (Buffer.byteLength(proposal) > sizeLimit) throw new Error('Proposal exceeds the safe size limit.');
+    const autoApprove = process.env.CONTROLLED_EDIT_AUTO === '1' && !approval;
+    let effectiveApproval = approval;
     if (!approval) {
       await verifyBase();
-      await fs.writeFile(output, proposal, { mode: 0o600, flag: 'wx' });
-      console.log(`Approval required for SHA-256 ${sha256(proposal)}.`);
-      return;
+      const proposalDigest = sha256(proposal);
+      if (autoApprove) {
+        const proposalOutArg = process.env.CONTROLLED_PROPOSAL_OUT || `${output}.proposal.json`;
+        const proposalOut = path.join(await fs.realpath(path.dirname(proposalOutArg)), path.basename(proposalOutArg));
+        if (inside(root, proposalOut) || inside(common, proposalOut)) throw new Error('Place controlled-edit outputs outside the checkout and Git metadata.');
+        await fs.writeFile(proposalOut, proposal, { mode: 0o600, flag: 'wx' });
+        console.log(`Approval required for SHA-256 ${proposalDigest}.`);
+        console.log(`Auto-approving ${proposalDigest} (--edit-auto); tests and review still gate the write.`);
+        effectiveApproval = proposalDigest;
+        await exec('python3', [lockTool, 'claim', lockId, '--owner', 'controlled-edit', ...lockArgs], { cwd: root });
+        claimed = true;
+      } else {
+        await fs.writeFile(output, proposal, { mode: 0o600, flag: 'wx' });
+        console.log(`Approval required for SHA-256 ${proposalDigest}.`);
+        return;
+      }
+    } else if (approvedFile !== proposal) {
+      throw new Error('Proposal does not match the current base and exact patch.');
     }
-    if (approvedFile !== proposal) throw new Error('Proposal does not match the current base and exact patch.');
     policy(encode(preview.diff));
     if (test) {
       await runIsolatedTest(snapshot, test, share(true));
@@ -231,8 +247,8 @@ async function run() {
     try {
       if (encode(applied.diff) !== encode(preview.diff)) throw new Error('Applied diff changed after approval.');
       const summaryLine = test
-        ? `Applied approved patch ${approval}. Isolated tests and ${reviewedBy} review passed.\n`
-        : `Applied approved patch ${approval}. Independent ${reviewedBy} review passed (no Node test).\n`;
+        ? `Applied approved patch ${effectiveApproval}. Isolated tests and ${reviewedBy} review passed.\n`
+        : `Applied approved patch ${effectiveApproval}. Independent ${reviewedBy} review passed (no Node test).\n`;
       await fs.writeFile(output, summaryLine, {
         flag: 'wx', mode: 0o600,
       });
@@ -252,7 +268,7 @@ async function run() {
         const foundLine = test
           ? `Isolated Node tests and independent ${reviewModel} review passed.`
           : `Independent ${reviewModel} review passed (no Node test).`;
-        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${approval} to base ${base}.\n- Found: ${foundLine}\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
+        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${effectiveApproval} to base ${base}.\n- Found: ${foundLine}\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
       } finally { await handle.close(); }
     } catch (error) {
       try {
