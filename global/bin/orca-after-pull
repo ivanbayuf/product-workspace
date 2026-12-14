@@ -27,6 +27,18 @@ if [ -d "$ORCA_HOME/bin" ]; then
   done
 fi
 
+# 1b) Gem-app OpenAI tool bridge (for Orca/OpenCode chat operator tool access).
+if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOME" ]; then
+  mkdir -p "$ORCA_HOME/gem-app-bridge"
+  for f in server.mjs fallback.mjs; do
+    src="$REPO/global/ai-connect/gem-app-bridge/$f"; dst="$ORCA_HOME/gem-app-bridge/$f"
+    [ -f "$src" ] || continue
+    cmp -s "$src" "$dst" && continue
+    if cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"; then say "refreshed gem-app-bridge/$f"
+    else rm -f "$dst.new"; fail "copy gem-app-bridge/$f"; fi
+  done
+fi
+
 # 2) Bot files.
 if out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca 2>&1)" && \
    out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca --check 2>&1)"; then
