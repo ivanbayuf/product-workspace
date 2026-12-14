@@ -16,6 +16,8 @@ import {
   parseModels,
   stripGeminiCitations,
 } from '../gem-app-bridge/server.mjs';
+import { runMusePrompt } from './src/muse-adapter.mjs';
+import { parseSessionMaxTurns, resolveSessionFile } from './src/session-store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_MUSE_BIN = path.resolve(__dirname, '../../bin/muse-app');
@@ -35,11 +37,17 @@ export function resolveMuseBin({ env = process.env, home = env.HOME || os.homedi
   return DEFAULT_MUSE_BIN;
 }
 
+function shouldReuseSession(env = process.env) {
+  if (String(env.MUSE_EPHEMERAL_NEW_SESSION ?? '').trim() === '1') return false;
+  if (String(env.MUSE_REUSE_SESSION ?? '').trim() === '0') return false;
+  return true;
+}
+
 function museEnvironment(env) {
   const allowed = [
     'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
-    'SSL_CERT_FILE', 'SSL_CERT_DIR',
+    'SSL_CERT_FILE', 'SSL_CERT_DIR', 'SSH_AUTH_SOCK', 'SSH_AGENT_PID',
     'MUSE_GATEWAY_SSH', 'MUSE_GATEWAY_OWNER', 'MUSE_CREDENTIALS_DIR',
     'MUSE_MAX_CONCURRENT', 'MUSE_REUSE_SESSION', 'MUSE_SESSION_FILE', 'MUSE_SESSION_MAX_TURNS',
     'MUSE_SSH_CONTROL_MASTER',
@@ -48,6 +56,7 @@ function museEnvironment(env) {
   childEnv.MUSE_APP_ENABLED = '1';
   childEnv.MUSE_USAGE_SCOPE = 'personal';
   childEnv.MUSE_NO_THIRD_PARTY_DATA = '1';
+  if (shouldReuseSession(env)) childEnv.MUSE_REUSE_SESSION = '1';
   return childEnv;
 }
 
@@ -60,7 +69,7 @@ export function runMuseAppAsk({
   return new Promise((resolve, reject) => {
     const bin = museBin || resolveMuseBin({ env });
     const args = ['--usage', 'personal', '--timeout', String(timeoutSec)];
-    if (env.MUSE_REUSE_SESSION === '1') args.push('--reuse-session');
+    if (shouldReuseSession(env)) args.push('--reuse-session');
 
     const child = spawn(bin, args, {
       env: museEnvironment(env),
@@ -111,11 +120,48 @@ export function runMuseAppAsk({
   });
 }
 
+export async function runMuseAppAskOptimized({
+  museBin,
+  prompt,
+  timeoutSec = 180,
+  env = process.env,
+  onExecutionMode,
+  promptFn = runMusePrompt,
+} = {}) {
+  const canInProcess = !museBin
+    && !env.MUSE_BRIDGE_CLI_PATH
+    && process.platform === 'linux'
+    && env.MUSE_GATEWAY_OWNER === '1'
+    && !env.MUSE_GATEWAY_SSH
+    && Boolean(String(env.MUSE_CREDENTIALS_DIR ?? '').trim());
+
+  if (canInProcess) {
+    onExecutionMode?.('in_process');
+    const childEnv = museEnvironment(env);
+    const reuse = shouldReuseSession(childEnv);
+    const res = await promptFn({
+      prompt,
+      env: childEnv,
+      timeoutSec,
+      usageScope: 'personal',
+      sessionReuse: reuse ? {
+        file: resolveSessionFile({ env: childEnv }),
+        reset: false,
+        maxTurns: parseSessionMaxTurns(childEnv.MUSE_SESSION_MAX_TURNS),
+      } : null,
+    });
+    return stripGeminiCitations(res?.text ?? '');
+  }
+
+  onExecutionMode?.('spawn');
+  return runMuseAppAsk({ museBin, prompt, timeoutSec, env });
+}
+
 export function createMuseBridgeServer({
   host = '127.0.0.1',
   apiKey,
   models = ['muse-app'],
-  askFn = runMuseAppAsk,
+  askFn = runMuseAppAskOptimized,
   fallbackFn,
   timeoutSec = 180,
   maxConcurrent = Number(process.env.MUSE_BRIDGE_MAX_CONCURRENT || 2),
