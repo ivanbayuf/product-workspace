@@ -734,6 +734,91 @@ last_edited_time: "2026-12-07T03:04:00.000Z"
     ]
 
 
+def test_from_main_file_zero_config_autodetects_default_branch_and_frontmatter(mod, scratch, monkeypatch):
+    base = scratch / "from-main-zero-cfg"
+    base.mkdir(parents=True, exist_ok=True)
+    origin = base / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+    git(origin, "symbolic-ref", "HEAD", "refs/heads/heartbreak-recovery")
+
+    proj = base / "proj"
+    proj.mkdir()
+    git(proj, "init", "-q", "-b", "heartbreak-recovery")
+    git(proj, "config", "user.email", "test@example.invalid")
+    git(proj, "config", "user.name", "Zero Config Test")
+    (proj / "docs/product").mkdir(parents=True)
+    (proj / "docs/product/2-define.md").write_text(
+        '---\ntitle: "2. Define"\nsource_page_id: "pg_auto"\n---\n\n## Overview\n\n- From default branch\n'
+    )
+    (proj / "docs/product/2-3-hmw.md").write_text(
+        '---\nnotion_page_id: "pg_alt"\n---\n\n### HMW\n\n- Alternate key\n'
+    )
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "initial canonical docs")
+    git(proj, "remote", "add", "origin", str(origin))
+    git(proj, "push", "-q", "-u", "origin", "heartbreak-recovery")
+    assert not (proj / ".notion-update.json").exists()
+
+    fake = FakeNotion()
+    fake.add_page("pg_auto", copy.deepcopy(SIMPLE_BLOCKS))
+    fake.add_page("pg_alt", copy.deepcopy(SIMPLE_BLOCKS))
+    monkeypatch.setattr(mod, "http", fake.http)
+    monkeypatch.setenv("HOME", str(base))
+    monkeypatch.delenv("NOTION_UPDATE_TOKEN_FILE", raising=False)
+
+    # Preview works with no .notion-update.json and no token file yet.
+    code, out, err = run(mod, ["--project", str(proj), "--from-main",
+                               "--file", "./docs/product/2-define.md", "--dry-run"])
+    assert code == 0, err
+    assert "origin/heartbreak-recovery:docs/product/2-define.md" in out
+    assert "## Overview" in out
+    assert fake.writes == 0
+
+    # Live mirror uses default ~/ops/.notion-define-updater.token (mode 600) and source_page_id.
+    ops = base / "ops"
+    ops.mkdir()
+    tok = ops / ".notion-define-updater.token"
+    tok.write_text("test-token\n")
+    os.chmod(tok, 0o600)
+
+    code2, out2, err2 = run(mod, ["--project", str(proj), "--from-main",
+                                  "--file", "docs/product/2-define.md", "--yes"])
+    assert code2 == 0, err2
+    assert "Notion mirror verified" in out2
+    _, rendered = mod.fetch_page("tok", "pg_auto")
+    assert [r["md"] for r in rendered] == ["## Overview", "- From default branch"]
+    assert list((ops / "notion-backups").glob("docs-product-2-define.md-*.json"))
+
+    # Also resolves notion_page_id and local refs/remotes/origin/HEAD.
+    git(proj, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/heartbreak-recovery")
+    code3, out3, err3 = run(mod, ["--project", str(proj), "--from-main",
+                                  "--file", "docs/product/2-3-hmw.md", "--yes"])
+    assert code3 == 0, err3
+    assert "Notion mirror verified" in out3
+    _, rendered_alt = mod.fetch_page("tok", "pg_alt")
+    assert [r["md"] for r in rendered_alt] == ["### HMW", "- Alternate key"]
+
+
+def test_from_main_file_refuses_missing_frontmatter_and_bad_flags(mod, scratch):
+    env = build_env(mod, scratch / "from-main-file-errors", simple=True)
+    os.unlink(env["proj"] / ".notion-update.json")
+    code, _, err = run(mod, ["--project", str(env["proj"]), "--from-main",
+                             "--file", env["md_path"], "--dry-run"])
+    assert code == 1
+    assert "no source_page_id or notion_page_id" in err
+    assert env["fake"].writes == 0
+
+    code2, _, err2 = run(mod, ["--project", str(env["proj"]),
+                               "--file", env["md_path"], "--dry-run"])
+    assert code2 == 1
+    assert "--file is only supported with --from-main" in err2
+
+    code3, _, err3 = run(mod, ["--project", str(env["proj"]), "--from-main",
+                               "--page", env["key"], "--file", env["md_path"], "--dry-run"])
+    assert code3 == 1
+    assert "choose only one of --page or --file" in err3
+
+
 def test_from_main_successful_mapping_replaces_content_keeps_page_metadata(mod, scratch):
     env = build_env(mod, scratch / "from-main-success", simple=False)
     canonical_md = """# Canonical title
