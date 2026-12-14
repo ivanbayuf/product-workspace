@@ -159,6 +159,18 @@ if [ "${#broken[@]}" -gt 0 ]; then
   exit 1
 fi
 
+# --- 5) gem-app OpenAI tool bridge ---
+if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "${HOME}/.hermes" ]; then
+  mkdir -p "${HOME}/.hermes/gem-app-bridge"
+  for f in server.mjs fallback.mjs; do
+    src="$REPO/global/ai-connect/gem-app-bridge/$f"
+    dst="${HOME}/.hermes/gem-app-bridge/$f"
+    [ -f "$src" ] || continue
+    cmp -s "$src" "$dst" 2>/dev/null && continue
+    cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst" && log "refreshed gem-app-bridge/$f"
+  done
+fi
+
 post_head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)
 [ -n "$post_head" ] && printf '%s\n' "$post_head" > "$TIP"
 log "cycle ok"
