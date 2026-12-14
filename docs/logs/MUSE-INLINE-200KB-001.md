@@ -179,3 +179,44 @@
 - Did: one live Muse call read a synthetic 200,000-byte input and returned its exact end marker in 18s; updated `docs/dev/GH-CONTEXT-001.md`; provider model identity and repeatability remain unverified
 - Next: commit the reviewed branch and open a PR
 - Status: done
+
+## 2026-12-14 08:05 · dev (delegated) · Muse consumer (model and quota unverified) · This is a synthetic input-size probe. Read the entire attached input and reply with the exact final marker appearing at ...
+- Read: /tmp/muse-inline-700kb-probe.txt
+- Did: failed after 8s → /tmp/muse-inline-700kb-probe-result.md
+- Found: no finish marker: the answer is cut off or is not a real answer. Kept as /tmp/muse-inline-700kb-probe-result.md.partial (re-run, or accept it with --no-marker)
+- Decided: —
+- Next: retry with another alias (see the tier chains in SKILL.md Model menu)
+- Status: failed
+
+## 2026-12-14 08:06 · dev · codex · raise Muse inline cap to 700 KB
+- Did: raised `MUSE_INLINE_MAX` to 700,000 bytes and updated boundary/docs; Stage 1 passed 91, Stage 2 passed 232, syntax and diff checks passed
+- Did: live synthetic 700,000-byte probe failed after 8s because Muse returned no completion marker; `delegate` kept the partial output; no Muse retry was made
+- Found: 200,000-byte live marker probe passed earlier; 700,000-byte provider-side full-read acceptance remains unverified
+- Next: final independent review, update PR #161, leave it unmerged
+- Status: in progress
+
+## 2026-12-14 08:07 · dev · codex · mark implementation author
+- Round: edit codex → `global/config/models.env`, `global/bin/orca-kit-lib.sh`, tests and documentation
+- Next: final independent review, update PR #161
+- Status: in progress
+
+## 2026-12-14 08:07 · dev critique · gemini app (gemini-hydrogen, same bot account) · critique
+- Read: .pipeline/pending/MUSE-INLINE-700KB-001-final.diff
+- Did: critique → docs/dev/critiques/2026-12-14-gem-app-hydrogen-14.md (28s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-14-*
+- Status: done
+
+## 2026-12-14 08:09 · dev critique · gemini app (gemini-hydrogen, same bot account) · critique
+- Read: .pipeline/pending/MUSE-INLINE-700KB-001-final2.diff
+- Did: critique → docs/dev/critiques/2026-12-14-gem-app-hydrogen-15.md (19s)
+- Found: verdict: pass
+- Decided: —
+- Next: dev owner revises using docs/dev/critiques/2026-12-14-*
+- Status: done
+
+## 2026-12-14 08:09 · dev · codex · document 700 KB validation status
+- Did: documented that the 700 KB probe returned only `OK` without a completion marker; worker-facing guidance now says full-read above 200 KB is unverified; independent review passed with no further code changes
+- Next: commit the update and revise PR #161 title and verification notes; leave unmerged
+- Status: in progress
