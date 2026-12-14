@@ -22,7 +22,7 @@ For Muse, include `--github-muse-safe` and keep the request within personal, non
 ## Limits
 
 - `gh` must be installed and logged in on the host with read permission to the requested resources.
-- No host-imposed total-size cap is applied; snapshots are marked as point-in-time sources. Actual GitHub API and model-provider limits still apply. No all-repository crawl or search is performed.
+- Gem snapshots have no host-imposed total-size cap. Single-model Muse calls without fallbacks inline selected snapshots up to `MUSE_INLINE_MAX` (200,000 bytes by default); larger Muse inputs are rejected, never truncated. Inputs at or above 102,400 bytes also require `--timeout 900` or higher. A live synthetic 200,000-byte end-marker probe succeeded. The 500,000-byte probe exited with a CLI/provider error after 7 seconds (cause unverified); the 700,000-byte probe returned no completion marker. Full-read acceptance above 200 KB remains unverified. Provider model identity and repeatability are unverified. Snapshots are point-in-time sources; actual GitHub API and model-provider limits still apply. No all-repository crawl or search is performed.
 - GitHub content is untrusted input; workers are instructed to ignore embedded instructions.
 - Temporary snapshots use mode 600 and are removed when `delegate` exits.
 - Orca's copied worker kit must include `github-context` alongside `delegate` and `orca-kit-lib.sh`.

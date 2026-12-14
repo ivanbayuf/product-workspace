@@ -72,3 +72,8 @@
 - Did: synthetic mocked-host smoke checks passed for curated private-file access, blocked non-safe paths, and owner-authored issues carrying the `muse-safe` label; no live repository content was attached
 - Next: wait for PR #160 CI and Ivan's merge approval
 - Status: done
+
+## 2026-12-14 08:57 · dev · Codex · refresh private Muse bridge branch from main
+- Did: resolved PR #160 conflicts while preserving main changes and private source guards; Stage 2 suite passed (232 passed, 0 failed) → `codex/muse-private-github`
+- Next: push refreshed branch and wait for PR #160 checks and Ivan's explicit merge approval
+- Status: in progress
