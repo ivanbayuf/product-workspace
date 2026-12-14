@@ -243,3 +243,44 @@ test('bounds concurrent requests to maxConcurrent (default 2)', async () => {
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
+test('passes low thinking by default on tool turns and forwards --thinking to CLI', async () => {
+  const key = 'test-key-12345678';
+  const seen = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ thinking, prompt }) => {
+      seen.push({ thinking, hasTools: prompt.includes('[AVAILABLE TOOLS') });
+      return prompt.includes('[AVAILABLE TOOLS') ? '<tool_calls>[{"name":"one","arguments":{}}]</tool_calls>' : 'ok';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }], tools: [{ type: 'function', function: { name: 'one' } }] }),
+    });
+    assert.equal(r1.status, 200);
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(r2.status, 200);
+    assert.deepEqual(seen, [
+      { thinking: 'low', hasTools: true },
+      { thinking: undefined, hasTools: false },
+    ]);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-thinking-'));
+  try {
+    const executable = path.join(dir, 'gemini');
+    writeFileSync(executable, '#!/bin/sh\nprintf "%s" "$*"\n', { mode: 0o755 });
+    const out = await runGeminiAppAsk({ geminiAppBin: executable, prompt: 'hi', thinking: 'low' });
+    assert.match(out, /--thinking low/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
