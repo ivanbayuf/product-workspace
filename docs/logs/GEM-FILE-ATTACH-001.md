@@ -88,6 +88,11 @@
 - Next: package the reviewed code and tests in a PR with the live Heartbreak failure clearly recorded; do not merge until the provider read succeeds or the limitation is accepted
 - Status: in progress
 
+## 2026-12-14 11:23 · dev · Codex · publish reviewed Gem attachment change
+- Did: committed the reviewed code, test updates, and task log; merged the latest `origin/main`; pushed branch `codex/gem-attachment-fix`; opened PR #166 with the live read limitation stated
+- Next: resolve the native response timeout or decide whether to accept the limitation; PR remains unmerged
+- Status: in progress
+
 ## 2026-12-14 11:07 · dev (delegated) · gemini app (gemini-neon, bot account) · Read the attached synthetic file. Reply with its TITLE and CHECK_CODE exactly, and add one brief sentence confirming you...
 - Read: /tmp/gem-file-attach-smoke.txt
 - Did: wrote → /tmp/gem-file-attach-smoke.out.md (141 bytes, 15s)
