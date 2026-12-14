@@ -102,3 +102,8 @@
 - Did: committed `22a1b31`, pushed the branch, and opened PR #164; 44 tests passed and Claude Opus review passed → PR #164
 - Next: Ivan reviews PR #164 and says “merge” before it reaches `main`
 - Status: in progress
+
+## 2026-12-14 11:01 · dev · Codex · close NOTION-GITHUB-001
+- Did: implementation and review complete; CI passed and Ivan approved PR #164 merge → `codex/notion-github-canon-phase2`
+- Next: merge PR #164 through GitHub
+- Status: done
