@@ -147,11 +147,6 @@ def block_md(token, b, include_children=True):
     elif t == "callout":
         icon = b["callout"].get("icon", {}).get("emoji", "")
         own = "> " + (icon + " " if icon else "") + rt_md(b["callout"]["rich_text"])
-    elif t == "code":
-        lang = b["code"].get("language", "plain text")
-        info = "" if lang == "plain text" else lang
-        txt = "".join(rt.get("plain_text", "") for rt in b["code"].get("rich_text", []))
-        own = "```%s\n%s\n```" % (info, txt)
     elif t == "divider":
         own = "---"
     elif t == "image":
@@ -1012,6 +1007,7 @@ def canonical_file_lines(cfg, p, branch=None):
     """Fetch and read the mapped Markdown at the canonical remote branch tip."""
     branch, sha = fetch_canonical_sha(cfg, branch=branch)
     lines = read_canonical_file(cfg, sha, p["md_path"], branch)
+    reject_fenced_code(lines)
     return sha, lines
 
 
@@ -1111,29 +1107,17 @@ def parse_yaml_front_matter(lines):
 def validate_mirror_markdown(lines):
     """Strip leading YAML front matter and reject syntax the current serializer cannot preserve faithfully."""
     body_lines, line_offset = strip_yaml_front_matter(lines)
-    in_fence, fence_char, fence_start = False, None, 0
     for n, raw in enumerate(body_lines, 1 + line_offset):
-        s = raw.strip()
-        if in_fence:
-            if s == fence_char:
-                in_fence = False
-            continue
-        fm = re.match(r"^(```|~~~)(.*)$", s)
-        if fm:
-            info = fm.group(2).strip()
-            if len(info.split()) > 1:
-                die("unsupported fenced code info string on line %d: %r" % (n, s[:80]))
-            in_fence, fence_char, fence_start = True, fm.group(1), n
-            continue
         if "\t" in raw[:len(raw) - len(raw.lstrip())]:
             die("tab indentation is not supported (line %d)" % n)
+        s = raw.strip()
         if not s:
             continue
         if re.match(r"^#{4,}", s):
             die("heading level 4+ is not supported (line %d)" % n)
         if re.match(r"^#{1,3}(?:[^#\s]|$)", s):
             die("malformed heading on line %d: %r" % (n, s[:80]))
-        if re.match(r"^={3,}$|^(\*\s*){3,}$|^(_\s*){3,}$", s):
+        if re.match(r"^```|^~~~|^={3,}$|^(\*\s*){3,}$|^(_\s*){3,}$", s):
             die("unsupported or lossy Markdown on line %d: %r" % (n, s[:80]))
         if re.match(r"^\d+[.)]\s", s) and not re.match(r"^1\.\s", s):
             die("ordered list numbering other than 1. is not preserved (line %d)" % n)
@@ -1166,8 +1150,6 @@ def validate_mirror_markdown(lines):
                 text = re.sub(pat, "", s, count=1)
                 break
         _validate_inline_md(text, n)
-    if in_fence:
-        die("unclosed fenced code block starting on line %d" % fence_start)
     return build_create_blocks(body_lines)
 
 
@@ -1179,7 +1161,7 @@ def _mirror_canonical_page(cfg, p, entries):
     _, rendered = fetch_page(cfg["_token"], p["page_id"])
     supported = {"paragraph", "heading_1", "heading_2", "heading_3",
                  "bulleted_list_item", "numbered_list_item", "to_do", "quote",
-                 "table", "table_row", "divider", "code"}
+                 "table", "table_row", "divider"}
     def page_block_types(blocks, depth=0):
         found = []
         for block in blocks:
@@ -1251,6 +1233,7 @@ def cmd_from_main(cfg, args):
             err_buf = io.StringIO()
             try:
                 with contextlib.redirect_stderr(err_buf):
+                    reject_fenced_code(canonical_lines)
                     entries = validate_mirror_markdown(canonical_lines)
             except SystemExit:
                 reason = err_buf.getvalue().strip().removeprefix("BLOCKED:").strip()
@@ -1311,11 +1294,6 @@ def block_md_from_payload(block):
         return "[table %d cols]" % block.get("table", {}).get("table_width", 0)
     if t == "table_row":
         return "| " + " | ".join(rt_md(c) for c in block["table_row"].get("cells", [])) + " |"
-    if t == "code":
-        lang = block.get("code", {}).get("language", "plain text")
-        info = "" if lang == "plain text" else lang
-        txt = "".join((rt.get("text") or {}).get("content", "") for rt in block["code"].get("rich_text", []))
-        return "```%s\n%s\n```" % (info, txt)
     if t == "divider":
         return "---"
     text = rt_md(block[t].get("rich_text", []))
@@ -1332,25 +1310,6 @@ def block_md_from_payload(block):
     return text
 
 
-_CODE_LANG_ALIASES = {
-    "": "plain text", "text": "plain text", "txt": "plain text", "plaintext": "plain text",
-    "sh": "shell", "zsh": "shell", "js": "javascript", "ts": "typescript",
-    "py": "python", "yml": "yaml", "md": "markdown",
-}
-
-
-def _notion_code_language(lang):
-    key = lang.strip().lower()
-    return _CODE_LANG_ALIASES.get(key, key or "plain text")
-
-
-def _code_rich_text(code_text):
-    chunks = [code_text[k:k + 2000] for k in range(0, len(code_text), 2000)] or [""]
-    anno = {"bold": False, "italic": False, "strikethrough": False,
-            "code": False, "underline": False, "color": "default"}
-    return [{"type": "text", "text": {"content": c}, "annotations": anno} for c in chunks]
-
-
 def build_create_blocks(lines):
     """Whole md file -> [{"block": <top payload>, "children": [<payload>...]}].
 
@@ -1363,23 +1322,6 @@ def build_create_blocks(lines):
         stripped = raw.strip()
         if not stripped:
             i += 1
-            continue
-        fm = re.match(r"^(```|~~~)(.*)$", stripped)
-        if fm:
-            child_indent = None
-            fence = fm.group(1)
-            lang = _notion_code_language(fm.group(2))
-            j = i + 1
-            while j < len(lines) and lines[j].strip() != fence:
-                j += 1
-            if j >= len(lines):
-                die("unclosed fenced code block starting on line %d" % (i + 1))
-            code_text = "\n".join(lines[i + 1:j])
-            entries.append({"block": {
-                "object": "block", "type": "code",
-                "code": {"rich_text": _code_rich_text(code_text), "language": lang}},
-                "children": []})
-            i = j + 1
             continue
         if stripped.startswith("|"):
             child_indent = None
@@ -1452,7 +1394,7 @@ def block_sig(b):
     if t == "table":
         return ("table", d.get("table_width"), bool(d.get("has_column_header")),
                 bool(d.get("has_row_header")))
-    extra = d.get("checked") if t == "to_do" else (d.get("language", "plain text") if t == "code" else None)
+    extra = d.get("checked") if t == "to_do" else None
     return (t, tuple(_rt_sig(x) for x in d.get("rich_text", [])), extra)
 
 
