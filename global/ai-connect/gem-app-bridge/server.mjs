@@ -97,8 +97,8 @@ export function extractTextContent(content) {
 
 const MAX_SYSTEM_CHARS = 3500;
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
-const MAX_HISTORY_PROMPT_CHARS = 48_000;
-const MAX_PROMPT_CHARS = 120_000;
+const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 48_000);
+const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
 const MAX_TOOL_CATALOG_CHARS = 24_000;
 
 export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false } = {}) {
@@ -1028,6 +1028,9 @@ export function createGemBridgeServer({
           }
           sendChunk({}, finishReason);
           if (!res.writableEnded && !res.destroyed) {
+            const promptTokens = Math.ceil(prompt.length / 4);
+            const completionTokens = Math.ceil(String(fullText ?? '').length / 4);
+            res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens } })}\n\n`);
             res.write('data: [DONE]\n\n');
             res.end();
           }
@@ -1139,7 +1142,7 @@ export function createGemBridgeServer({
             finish_reason: finishReason,
           },
         ],
-        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(String(replyText ?? '').length / 4), total_tokens: Math.ceil(prompt.length / 4) + Math.ceil(String(replyText ?? '').length / 4) },
       });
       logCompletionMetadata(200, finishReason);
       return;
