@@ -44,7 +44,7 @@ aliases: $ALIASES
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
---inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; read steps with --in auto-inline up to ${INLINE_MAX}B unless --no-inline, --notion, --figma, or --web is passed.
+--inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; auto-inline uses ${INLINE_MAX}B generally or ${MUSE_INLINE_MAX}B for a single-model Muse call without fallbacks, unless --no-inline, --notion, --figma, or --web is passed.
 --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. Add --github-muse-safe for Muse; public, owned content only, under its personal/non-commercial and no-third-party-data rules.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
 --timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
@@ -254,7 +254,7 @@ if [ "$github_on" -eq 1 ]; then
     die "GitHub context fetch failed; no model was run"
   fi
   github_context_bytes="$(wc -c < "$github_context_file")"
-  if [ "$github_context_bytes" -gt "${INLINE_MAX:-90000}" ]; then
+  if [ "$a" != muse-app ] && [ "$github_context_bytes" -gt "${INLINE_MAX:-90000}" ]; then
     echo "note: GitHub snapshot is ${github_context_bytes} bytes with no host-imposed size cap; the model provider may reject inputs beyond its context limit." >&2
   fi
   ins="$ins $github_context_file"
@@ -454,16 +454,19 @@ for i in $ins; do inputs="$inputs
 - (none named: use AGENTS.md and the task log to find what you need)"
 muse_inline_ok=0  # 1 = every --in file's full text is in the prompt (Muse needs it; gem-app then skips attaching them)
 github_inline_limit=""
+input_inline_limit="${INLINE_MAX:-90000}"
+muse_primary=0
+if [ "$a" = muse-app ] && [ -z "$fbl" ]; then input_inline_limit="$MUSE_INLINE_MAX"; muse_primary=1; fi
 if [ "$github_on" -eq 1 ] && [ "$a" = muse-app ]; then
-  github_inline_limit=$(( $(wc -c < "$github_context_file") + ${INLINE_MAX:-90000} ))
+  github_inline_limit="$input_inline_limit"
 fi
-# --inline / auto-inline (PIPE-068, PIPE-091): embed inputs up to INLINE_MAX, or all selected GitHub context.
+# --inline / auto-inline (PIPE-068, PIPE-091): use Muse's higher inline limit only without fallbacks.
 ctxline="Repo: $root. Follow AGENTS.md there; process doc only if phase rules are unclear: $(role_doc "$r") (current phase).
 Task log: ${log#"$root/"} (read its latest entry for context)."
 readline="Open and read every input file listed above before you answer (use your file tools or shell). Base the answer on what you actually read."
 if [ "$mode" = read ] && [ -n "$ins_nl" ]; then
   if [ "$inline_explicit" -eq 1 ]; then
-    if body="$(inline_files "$ins_nl" "$github_inline_limit")"; then
+    if body="$(inline_files "$ins_nl" "${github_inline_limit:-$input_inline_limit}")"; then
       muse_inline_ok=1
       inputs=" (full text below)
 $body"
@@ -471,10 +474,14 @@ $body"
       readline="Base the answer only on the inputs above. Do not open files or run tools."
       [ "$web" -eq 1 ] && readline="Base the answer on the inputs above and on web search. Do not open files or run other tools."
     else
-      echo "note: --inline skipped (inputs over ${INLINE_MAX:-90000} bytes, a folder, or binary): the worker reads them by path." >&2
+      if [ "$muse_primary" -eq 1 ]; then
+        echo "note: --inline skipped (combined inputs exceed Muse's ${input_inline_limit}-byte limit, a folder, or binary); Muse requires inline text." >&2
+      else
+        echo "note: --inline skipped (inputs over ${input_inline_limit} bytes, a folder, or binary): the worker reads them by path." >&2
+      fi
     fi
   elif [ "$no_inline" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] && [ -n "$user_ins_nl" ]; then
-    if body="$(inline_files "$ins_nl" "$github_inline_limit")"; then
+    if body="$(inline_files "$ins_nl" "${github_inline_limit:-$input_inline_limit}")"; then
       muse_inline_ok=1
       inputs=" (full text below; do not re-open these files)
 $body"
@@ -487,12 +494,13 @@ fi
 case " $a $fbl " in
   *" muse-app "*)
     if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
-      if [ -n "$tier" ] && [ -n "$(echo " $a $fbl " | sed 's/ muse-app / /g')" ] && [ "$(echo $a $fbl)" != muse-app ]; then
+      if [ -n "$fbl" ]; then
         mi_keep=""; for mi_m in $a $fbl; do [ "$mi_m" = muse-app ] || mi_keep="$mi_keep $mi_m"; done
-        set -- $mi_keep; a="$1"; shift; fbl="$*"; set --
-        echo "note: muse-app left out (inputs too big to inline)"
+        set -- $mi_keep; [ $# -gt 0 ] || die "Muse needs inline inputs up to ${input_inline_limit} bytes; no fallback model remains"
+        a="$1"; shift; fbl="$*"; set --
+        echo "note: muse-app left out (fallback inputs exceed the ${INLINE_MAX:-90000}-byte inline limit or cannot be inlined); use a single-model Muse call for the ${MUSE_INLINE_MAX}-byte limit"
       else
-        die "Muse requires inlined inputs"
+        die "Muse requires inlined inputs (combined limit ${input_inline_limit} bytes)"
       fi
     fi
     ;;
