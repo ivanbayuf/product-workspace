@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Host-mediated GitHub write helper for tool-less delegated models (gem-app, gem-app-hydrogen, muse-app).
+
+Supports both:
+  - Envelope mode (`--from-file <path>`): parses a structured <<<GITHUB_WRITE>>> ... <<<END_GITHUB_WRITE>>>
+    JSON action block produced by a delegated model and executes validated GitHub writes via `gh api`.
+  - Direct CLI subcommands (`file`, `pr`, `comment`, `issue`) for host/pipeline scripts.
+
+Safety invariants:
+  - Never writes files directly to `main`, `master`, or the repository's default branch.
+  - Never merges pull requests (G1: human approval required for merges).
+  - Blocks sensitive file paths and raw secret patterns before calling GitHub.
+  - For `muse-app`: enforces `--muse-safe`, rejects `MUSE_SENSITIVE_DATA=1`, and restricts writes to
+    the authenticated user's own non-fork user repositories.
+"""
+
+import argparse
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+PROTECTED_BRANCHES = {"main", "master", "HEAD"}
+
+SENSITIVE_FILE_PATTERNS = [
+    re.compile(r"(^|/)\.env(\.|$)", re.I),
+    re.compile(r"\.(pem|key|p12|pfx|p8|jks)$", re.I),
+    re.compile(r"(^|/)(id_rsa|id_ed25519|pairing\.json|identity\.json|sdk_token|auth\.json)$", re.I),
+    re.compile(r"(^|/)(\.envrc|\.npmrc|\.netrc|\.pypirc|\.git-credentials|kubeconfig|id_ecdsa|id_dsa)$", re.I),
+    re.compile(r"(^|/)(?:secrets?|credentials|service[-_]account)(?:[./]|$)", re.I),
+]
+
+RAW_SECRET_PATTERNS = [
+    ("private_key_block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("github_pat", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
+    ("openai_api_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
+    ("google_oauth_token", re.compile(r"\bya29\.[A-Za-z0-9._-]{12,}\b")),
+    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{12,}\b")),
+    ("bearer_token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*\b", re.I)),
+    ("jwt_token", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
+]
+
+ENVELOPE_RE = re.compile(r"<<<GITHUB_WRITE>>>\s*([\s\S]*?)\s*<<<END_GITHUB_WRITE>>>")
+
+
+class WriteError(Exception):
+    pass
+
+
+def gh_api(path, method="GET", payload=None, allow_404=False):
+    cmd = ["gh", "api", "--method", method, path]
+    input_data = None
+    if payload is not None:
+        cmd.extend(["--input", "-"])
+        input_data = json.dumps(payload)
+    result = subprocess.run(
+        cmd,
+        input=input_data,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode:
+        if allow_404 and ("404" in result.stderr or "Not Found" in result.stderr):
+            return None
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        hint = detail[-1][:200] if detail else "check `gh auth status` and repository permissions"
+        raise WriteError(f"GitHub API {method} {path} failed: {hint}")
+    if not result.stdout.strip():
+        return {}
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise WriteError("GitHub returned an unreadable response.") from exc
+
+
+def check_secrets(label, text):
+    if not isinstance(text, str):
+        return
+    for name, pattern in RAW_SECRET_PATTERNS:
+        if pattern.search(text):
+            raise WriteError(f"Blocked GitHub write ({label}): matched secret pattern '{name}'.")
+
+
+def validate_repo_name(repo):
+    if not isinstance(repo, str) or not REPO_RE.fullmatch(repo):
+        raise WriteError(f"Invalid repository reference '{repo}': expected OWNER/REPO.")
+    return repo
+
+
+def validate_branch_name(branch, default_branch=None):
+    if (
+        not isinstance(branch, str)
+        or not branch
+        or not BRANCH_RE.fullmatch(branch)
+        or branch.startswith("/")
+        or branch.endswith("/")
+        or branch.startswith("-")
+        or ".." in branch
+        or "//" in branch
+        or branch.endswith(".lock")
+    ):
+        raise WriteError(f"Invalid branch name: '{branch}'.")
+    if branch in PROTECTED_BRANCHES or (default_branch and branch == default_branch):
+        raise WriteError(
+            f"Refusing direct write to protected/default branch '{branch}'. Use a feature branch instead."
+        )
+    return branch
+
+
+def validate_file_path(file_path):
+    if not isinstance(file_path, str) or not file_path or "\0" in file_path or "\\" in file_path or file_path.startswith("/"):
+        raise WriteError(f"Invalid repository file path: '{file_path}'.")
+    parts = file_path.split("/")
+    if any(p in ("", ".", "..", ".git") for p in parts):
+        raise WriteError(f"Unsafe repository file path: '{file_path}'.")
+    for pattern in SENSITIVE_FILE_PATTERNS:
+        if pattern.search(file_path):
+            raise WriteError(f"Refusing to write sensitive file path: '{file_path}'.")
+    return file_path
+
+
+def parse_envelope(text):
+    matches = ENVELOPE_RE.findall(text or "")
+    if not matches:
+        raise WriteError("Missing <<<GITHUB_WRITE>>> ... <<<END_GITHUB_WRITE>>> block in model output.")
+    actions = []
+    for raw in matches:
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```[A-Za-z0-9_-]*\n?", "", cleaned)
+            cleaned = re.sub(r"\n?```$", "", cleaned).strip()
+        try:
+            parsed = json.loads(cleaned)
+        except json.JSONDecodeError as exc:
+            raise WriteError(f"Invalid JSON inside <<<GITHUB_WRITE>>> block: {exc.msg}") from exc
+        if isinstance(parsed, dict) and "actions" in parsed and isinstance(parsed["actions"], list):
+            actions.extend(parsed["actions"])
+        elif isinstance(parsed, dict):
+            actions.append(parsed)
+        elif isinstance(parsed, list):
+            actions.extend(parsed)
+        else:
+            raise WriteError("<<<GITHUB_WRITE>>> JSON must be an action object, array, or {\"actions\": [...]}.")
+    if not actions:
+        raise WriteError("<<<GITHUB_WRITE>>> block contains no actions.")
+    return actions
+
+
+class GitHubWriter:
+    def __init__(self, model, muse_safe=False, dry_run=False):
+        self.model = model
+        self.muse_safe = muse_safe
+        self.dry_run = dry_run
+        self.repo_cache = {}
+        self.viewer = None
+
+        if self.model == "muse-app":
+            if os.environ.get("MUSE_SENSITIVE_DATA") == "1":
+                raise WriteError("Muse GitHub writes are prohibited when MUSE_SENSITIVE_DATA=1.")
+            if not self.muse_safe:
+                raise WriteError(
+                    "Muse GitHub writes require --muse-safe (--github-muse-safe) attesting personal, "
+                    "non-commercial scope with no third-party or sensitive data."
+                )
+
+    def get_viewer(self):
+        if self.viewer is None:
+            user = gh_api("user")
+            login = user.get("login") if isinstance(user, dict) else None
+            if not login:
+                raise WriteError("Could not confirm authenticated GitHub account for Muse ownership guard.")
+            self.viewer = login
+        return self.viewer
+
+    def get_repo(self, repo):
+        validate_repo_name(repo)
+        if repo not in self.repo_cache:
+            if self.dry_run:
+                self.repo_cache[repo] = {
+                    "full_name": repo,
+                    "default_branch": "main",
+                    "visibility": "private",
+                    "fork": False,
+                    "owner": {"type": "User", "login": repo.split("/")[0]},
+                }
+            else:
+                self.repo_cache[repo] = gh_api(f"repos/{repo}")
+        data = self.repo_cache[repo]
+        if self.model == "muse-app" and not self.dry_run:
+            viewer = self.get_viewer()
+            owner = data.get("owner") or {}
+            if data.get("fork") is True or owner.get("type") != "User" or owner.get("login", "").lower() != viewer.lower():
+                raise WriteError("Muse GitHub writes are limited to your own non-fork user repositories.")
+        return data
+
+    def ensure_branch(self, repo, branch, base_branch):
+        ref_path = f"repos/{repo}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}"
+        existing = gh_api(ref_path, allow_404=True)
+        if existing and isinstance(existing, dict) and existing.get("object", {}).get("sha"):
+            return False
+        base_ref = gh_api(f"repos/{repo}/git/ref/heads/{urllib.parse.quote(base_branch, safe='/')}")
+        sha = (base_ref.get("object") or {}).get("sha") if isinstance(base_ref, dict) else None
+        if not sha:
+            raise WriteError(f"Could not resolve base branch '{base_branch}' in {repo}.")
+        gh_api(f"repos/{repo}/git/refs", method="POST", payload={"ref": f"refs/heads/{branch}", "sha": sha})
+        return True
+
+    def execute_action(self, action):
+        if not isinstance(action, dict):
+            raise WriteError("Each GitHub write action must be a JSON object.")
+        kind = str(action.get("action") or action.get("type") or "").strip().lower()
+        repo = validate_repo_name(action.get("repo"))
+        repo_info = self.get_repo(repo)
+        default_branch = repo_info.get("default_branch") or "main"
+
+        if kind == "file":
+            file_path = validate_file_path(action.get("path"))
+            branch = validate_branch_name(action.get("branch"), default_branch)
+            base_branch = str(action.get("base") or default_branch).strip()
+            content = action.get("content")
+            if not isinstance(content, str):
+                raise WriteError("File write action requires string 'content'.")
+            message = str(action.get("message") or f"Update {file_path} via {self.model}").strip()
+            check_secrets(f"{repo}:{file_path}", content)
+            check_secrets("commit message", message)
+            if self.dry_run:
+                return {"action": "file", "repo": repo, "branch": branch, "path": file_path, "dry_run": True}
+            created_branch = self.ensure_branch(repo, branch, base_branch)
+            encoded_path = urllib.parse.quote(file_path, safe="/-._")
+            existing = gh_api(
+                f"repos/{repo}/contents/{encoded_path}?ref={urllib.parse.quote(branch, safe='')}",
+                allow_404=True,
+            )
+            payload = {
+                "message": message,
+                "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+                "branch": branch,
+            }
+            if isinstance(existing, dict) and existing.get("sha"):
+                payload["sha"] = existing["sha"]
+            res = gh_api(f"repos/{repo}/contents/{encoded_path}", method="PUT", payload=payload)
+            commit_sha = ((res.get("commit") or {}).get("sha") or "")[:7]
+            html_url = (res.get("content") or {}).get("html_url") or ""
+            return {
+                "action": "file",
+                "repo": repo,
+                "branch": branch,
+                "branch_created": created_branch,
+                "path": file_path,
+                "commit": commit_sha,
+                "url": html_url,
+            }
+
+        if kind == "pr":
+            head = validate_branch_name(action.get("head") or action.get("branch"), default_branch)
+            base = str(action.get("base") or default_branch).strip()
+            title = str(action.get("title") or "").strip()
+            body = str(action.get("body") or "").strip()
+            draft = bool(action.get("draft", False))
+            if not title:
+                raise WriteError("PR action requires a non-empty 'title'.")
+            check_secrets("pr title", title)
+            check_secrets("pr body", body)
+            if self.dry_run:
+                return {"action": "pr", "repo": repo, "head": head, "base": base, "title": title, "dry_run": True}
+            res = gh_api(
+                f"repos/{repo}/pulls",
+                method="POST",
+                payload={"title": title, "body": body, "head": head, "base": base, "draft": draft},
+            )
+            return {
+                "action": "pr",
+                "repo": repo,
+                "number": res.get("number"),
+                "url": res.get("html_url") or "",
+            }
+
+        if kind in ("comment", "issue-comment", "pr-comment"):
+            number = action.get("number")
+            if not isinstance(number, int) or number < 1:
+                raise WriteError("Comment action requires a positive integer 'number'.")
+            body = str(action.get("body") or "").strip()
+            if not body:
+                raise WriteError("Comment action requires a non-empty 'body'.")
+            check_secrets(f"comment {repo}#{number}", body)
+            if self.dry_run:
+                return {"action": "comment", "repo": repo, "number": number, "dry_run": True}
+            res = gh_api(
+                f"repos/{repo}/issues/{number}/comments",
+                method="POST",
+                payload={"body": body},
+            )
+            return {
+                "action": "comment",
+                "repo": repo,
+                "number": number,
+                "url": res.get("html_url") or "",
+            }
+
+        if kind == "issue":
+            title = str(action.get("title") or "").strip()
+            body = str(action.get("body") or "").strip()
+            labels = action.get("labels") or []
+            if not title:
+                raise WriteError("Issue action requires a non-empty 'title'.")
+            if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
+                raise WriteError("Issue 'labels' must be a list of strings.")
+            check_secrets("issue title", title)
+            check_secrets("issue body", body)
+            if self.dry_run:
+                return {"action": "issue", "repo": repo, "title": title, "dry_run": True}
+            payload = {"title": title, "body": body}
+            if labels:
+                payload["labels"] = labels
+            res = gh_api(f"repos/{repo}/issues", method="POST", payload=payload)
+            return {
+                "action": "issue",
+                "repo": repo,
+                "number": res.get("number"),
+                "url": res.get("html_url") or "",
+            }
+
+        raise WriteError(f"Unsupported GitHub write action '{kind}'. Allowed: file, pr, comment, issue.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, choices=("gem-app", "gem-app-hydrogen", "muse-app"))
+    parser.add_argument("--muse-safe", action="store_true", help="Attest personal, non-commercial Muse write scope")
+    parser.add_argument("--dry-run", action="store_true", help="Validate actions without calling GitHub write APIs")
+    parser.add_argument("--from-file", help="Path to worker output containing <<<GITHUB_WRITE>>> JSON block(s)")
+
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_file = sub.add_parser("file", help="Create or update a file on a non-default branch")
+    p_file.add_argument("--repo", required=True)
+    p_file.add_argument("--branch", required=True)
+    p_file.add_argument("--base", default="")
+    p_file.add_argument("--path", required=True)
+    p_file.add_argument("--message", required=True)
+    p_file.add_argument("--content-file", required=True)
+
+    p_pr = sub.add_parser("pr", help="Open a pull request from a non-default branch")
+    p_pr.add_argument("--repo", required=True)
+    p_pr.add_argument("--head", required=True)
+    p_pr.add_argument("--base", default="")
+    p_pr.add_argument("--title", required=True)
+    p_pr.add_argument("--body", default="")
+    p_pr.add_argument("--draft", action="store_true")
+
+    p_comment = sub.add_parser("comment", help="Post a comment on an issue or pull request")
+    p_comment.add_argument("--repo", required=True)
+    p_comment.add_argument("--number", type=int, required=True)
+    p_comment.add_argument("--body", required=True)
+
+    p_issue = sub.add_parser("issue", help="Create an issue")
+    p_issue.add_argument("--repo", required=True)
+    p_issue.add_argument("--title", required=True)
+    p_issue.add_argument("--body", default="")
+    p_issue.add_argument("--label", action="append", default=[])
+
+    args = parser.parse_args()
+    try:
+        writer = GitHubWriter(args.model, muse_safe=args.muse_safe, dry_run=args.dry_run)
+        actions = []
+        if args.from_file:
+            with open(args.from_file, "r", encoding="utf-8") as fh:
+                actions = parse_envelope(fh.read())
+        elif args.cmd == "file":
+            with open(args.content_file, "r", encoding="utf-8") as fh:
+                content = fh.read()
+            actions = [{
+                "action": "file",
+                "repo": args.repo,
+                "branch": args.branch,
+                "base": args.base or None,
+                "path": args.path,
+                "message": args.message,
+                "content": content,
+            }]
+        elif args.cmd == "pr":
+            actions = [{
+                "action": "pr",
+                "repo": args.repo,
+                "head": args.head,
+                "base": args.base or None,
+                "title": args.title,
+                "body": args.body,
+                "draft": args.draft,
+            }]
+        elif args.cmd == "comment":
+            actions = [{
+                "action": "comment",
+                "repo": args.repo,
+                "number": args.number,
+                "body": args.body,
+            }]
+        elif args.cmd == "issue":
+            actions = [{
+                "action": "issue",
+                "repo": args.repo,
+                "title": args.title,
+                "body": args.body,
+                "labels": args.label,
+            }]
+        else:
+            parser.error("provide --from-file or a subcommand (file, pr, comment, issue)")
+
+        results = [writer.execute_action(act) for act in actions]
+        sys.stdout.write(json.dumps({"ok": True, "results": results}, indent=2) + "\n")
+        return 0
+    except (WriteError, OSError) as exc:
+        print(f"github-write: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

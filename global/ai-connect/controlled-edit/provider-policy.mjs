@@ -42,7 +42,7 @@ export function enforceEditProviderPolicy({
   env = process.env,
 }) {
   const key = String(provider ?? 'gem-app').trim().toLowerCase();
-  if (!['gem-app', 'muse-app'].includes(key)) {
+  if (!['gem-app', 'gem-app-hydrogen', 'muse-app'].includes(key)) {
     throw new PolicyError('UNSUPPORTED_PROVIDER', `Unsupported consumer worker "${provider}".`);
   }
 

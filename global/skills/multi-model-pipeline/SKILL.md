@@ -116,8 +116,8 @@ Model reference (for reading reports; specialists are reached through their tier
 | Alias | Profile | Role / limits |
 |---|---|---|
 | Native Codex, Claude, agy aliases | `subscriptions` | Default tier members, as configured in `models.env`; use tiers rather than naming aliases. |
-| `gem-app`, `gem-app-hydrogen` | `subscriptions` | Attached-input read-only synthesis, cross-family G6 critiques (Product/UX/Dev) and controlled edits (`--edit --edit-files`, on by default; `--edit-auto` applies without approval, tests and review still gate it); never a plain `--edit` worker or ★. |
-| `muse-app` | `subscriptions` | Personal/non-commercial delegated workloads via `global/bin/muse-app`; its own family, so a G6 checker for other families' work; never ★, never raw research (G2). |
+| `gem-app`, `gem-app-hydrogen` | `subscriptions` | Attached-input read-only synthesis, cross-family G6 critiques (Product/UX/Dev), controlled edits (`--edit --edit-files` or `--tier <step> --edit --in ...`, `--edit-test` optional, `--edit-commit`/`--edit-push`/`--edit-pr` supported), and host-mediated GitHub writes (`--github-write`); never a plain `--edit` worker or ★. |
+| `muse-app` | `subscriptions` | Personal/non-commercial delegated workloads via `global/bin/muse-app`, controlled edits (`--edit-files` or `--tier dev|ux --edit --in ...`), host-mediated GitHub writes (`--github-write --github-muse-safe`), and G6 checker for other families' work; never ★, never raw research (G2). |
 | Opus aliases | `subscriptions` | ★ steps only, Opus first (G3); fallback follows the star chain. |
 
 Quota and blocked-model handling are managed by the routing configuration; check the active profile and model-block settings when a tier is exhausted.

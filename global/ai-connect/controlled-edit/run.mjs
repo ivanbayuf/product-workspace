@@ -68,7 +68,7 @@ async function run() {
   const output = path.join(await fs.realpath(path.dirname(out)), path.basename(out));
   if (inside(root, output) || inside(common, output)) throw new Error('Place controlled-edit outputs outside the checkout and Git metadata.');
   const files = [...new Set(fileList.split(',').map(normalizeAuthorizedPath))].sort();
-  const test = normalizeAuthorizedPath(testArg);
+  const test = testArg ? normalizeAuthorizedPath(testArg) : '';
   if (files.some((file) => file.startsWith('docs/logs/'))) throw new Error('Task logs are managed by the pipeline.');
   const base = await git(['rev-parse', 'HEAD']);
   const tree = (await git(['ls-tree', '-rz', base])).split('\0').filter(Boolean);
@@ -80,7 +80,7 @@ async function run() {
     }
     tracked.add(entry.slice(delimiter + 1));
   }
-  if (!tracked.has(test)) throw new Error('The test file must be tracked.');
+  if (test && !tracked.has(test)) throw new Error('The test file must be tracked.');
   // Listed files that aren't tracked are new files (GEM-EDIT-AUTO-001): they must not exist yet, and the worker
   // creates each one with a single empty SEARCH block.
   const newFiles = [];
@@ -127,8 +127,10 @@ async function run() {
     const archive = path.join(scratch, 'base.tar');
     await git(['archive', '--format=tar', '--output', archive, base]);
     await exec('/usr/bin/tar', ['-xf', archive, '-C', snapshot], options);
-    const readTest = async (dir) => readText((await resolveContainedFilePath(dir, test)).absPath);
-    if (await readTest(snapshot) !== await readTest(root)) throw new Error('Test file differs from the base snapshot.');
+    if (test) {
+      const readTest = async (dir) => readText((await resolveContainedFilePath(dir, test)).absPath);
+      if (await readTest(snapshot) !== await readTest(root)) throw new Error('Test file differs from the base snapshot.');
+    }
     if (encode(await readFiles(snapshot)) !== encode(contents)) throw new Error('Snapshot differs from the approved source.');
     await git(['init', '-q'], messages);
     const contract = [
@@ -219,7 +221,9 @@ async function run() {
       throw new Error('Proposal does not match the current base and exact patch.');
     }
     policy(encode(preview.diff));
-    await runIsolatedTest(snapshot, test, share(true));
+    if (test) {
+      await runIsolatedTest(snapshot, test, share(true));
+    }
     const checkers = reviewers.filter((alias) => family(alias) !== family(author));
     if (!checkers.length) throw new Error('No independent reviewer is available for this author.');
     let review;
@@ -242,7 +246,10 @@ async function run() {
     let published = false;
     try {
       if (encode(applied.diff) !== encode(preview.diff)) throw new Error('Applied diff changed after approval.');
-      await fs.writeFile(output, `Applied approved patch ${effectiveApproval}. Isolated tests and ${reviewedBy} review passed.\n`, {
+      const summaryLine = test
+        ? `Applied approved patch ${effectiveApproval}. Isolated tests and ${reviewedBy} review passed.\n`
+        : `Applied approved patch ${effectiveApproval}. Independent ${reviewedBy} review passed (no Node test).\n`;
+      await fs.writeFile(output, summaryLine, {
         flag: 'wx', mode: 0o600,
       });
       published = true;
@@ -258,7 +265,10 @@ async function run() {
       try {
         const info = await handle.stat();
         if (!info.isFile() || info.nlink !== 1) throw new Error('Task log is not a regular file.');
-        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${effectiveApproval} to base ${base}.\n- Found: Isolated Node tests and independent ${reviewModel} review passed.\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
+        const foundLine = test
+          ? `Isolated Node tests and independent ${reviewModel} review passed.`
+          : `Independent ${reviewModel} review passed (no Node test).`;
+        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${effectiveApproval} to base ${base}.\n- Found: ${foundLine}\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
       } finally { await handle.close(); }
     } catch (error) {
       try {
@@ -267,6 +277,51 @@ async function run() {
         if (published) await fs.unlink(output);
       }
       throw error;
+    }
+    const doPr = process.env.CONTROLLED_EDIT_PR === '1';
+    const doPush = doPr || process.env.CONTROLLED_EDIT_PUSH === '1';
+    const doCommit = doPush || process.env.CONTROLLED_EDIT_COMMIT === '1';
+    if (doCommit) {
+      if (!branch || branch === 'main' || branch === 'master') {
+        throw new Error('Refusing to commit or push on main/master.');
+      }
+      await git(['add', '--', ...applied.modifiedFiles, taskLog]);
+      const commitMsg = (process.env.CONTROLLED_EDIT_COMMIT_MSG || '').trim() || `${task}: ${author} controlled edit`;
+      await git(['commit', '-m', commitMsg]);
+      const commitSha = await git(['rev-parse', '--short', 'HEAD']);
+      console.log(`Committed ${commitSha} on ${branch}.`);
+      await fs.appendFile(output, `Committed ${commitSha} on ${branch}.\n`);
+      if (doPush) {
+        await git(['push', '-u', 'origin', branch]);
+        console.log(`Pushed ${branch} to origin.`);
+        await fs.appendFile(output, `Pushed ${branch} to origin.\n`);
+      }
+      if (doPr) {
+        let prUrl = '';
+        try {
+          prUrl = (await exec('gh', ['pr', 'view', branch, '--json', 'url', '--jq', '.url'], { cwd: root, ...options })).stdout.trim();
+        } catch {
+          prUrl = '';
+        }
+        if (!prUrl) {
+          const prTitle = commitMsg.split(/\r?\n/)[0].slice(0, 120);
+          const prBody = [
+            `Controlled edit by \`${author}\` (reviewed by \`${reviewedBy}\`).`,
+            '',
+            `- Task: \`${task}\``,
+            `- Base: \`${base.slice(0, 12)}\``,
+            `- Commit: \`${commitSha}\``,
+            `- Files: ${applied.modifiedFiles.map((f) => `\`${f}\``).join(', ')}`,
+            '',
+            'Opened for human review (G1: never auto-merged).',
+          ].join('\n');
+          prUrl = (await exec('gh', ['pr', 'create', '--head', branch, '--title', prTitle, '--body', prBody], { cwd: root, ...options })).stdout.trim();
+        }
+        if (prUrl) {
+          console.log(`Opened PR: ${prUrl}`);
+          await fs.appendFile(output, `PR: ${prUrl}\n`);
+        }
+      }
     }
   } finally {
     if (claimed) await exec('python3', [lockTool, 'release', lockId], { cwd: root });
