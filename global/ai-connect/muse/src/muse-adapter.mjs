@@ -17,7 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const PINNED_MUSE_CLIENT_DIST_DIR = path.resolve(__dirname, '../vendor/muse-client/dist');
 
 export const DEFAULT_TIMEOUT_MS = 120_000;
-export const MAX_TIMEOUT_MS = 300_000;
+export const MAX_TIMEOUT_MS = 600_000;
 export const PHASE1_MAX_CONCURRENT = 1; // Default when nothing sets MUSE_MAX_CONCURRENT
 export const MUSE_MAX_CONCURRENT_CAP = 2; // Never more than 2 Muse jobs at once on one account
 
