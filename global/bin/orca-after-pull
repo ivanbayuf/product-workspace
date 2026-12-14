@@ -30,13 +30,21 @@ fi
 # 1b) Gem-app OpenAI tool bridge (for Orca/OpenCode chat operator tool access).
 if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOME" ]; then
   mkdir -p "$ORCA_HOME/gem-app-bridge"
+  gem_bridge_changed=0
   for f in server.mjs fallback.mjs; do
     src="$REPO/global/ai-connect/gem-app-bridge/$f"; dst="$ORCA_HOME/gem-app-bridge/$f"
     [ -f "$src" ] || continue
     cmp -s "$src" "$dst" && continue
-    if cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"; then say "refreshed gem-app-bridge/$f"
+    if cp "$src" "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"; then
+      say "refreshed gem-app-bridge/$f"
+      gem_bridge_changed=1
     else rm -f "$dst.new"; fail "copy gem-app-bridge/$f"; fi
   done
+  if [ "$gem_bridge_changed" -eq 1 ] && command -v launchctl >/dev/null 2>&1; then
+    if launchctl kickstart -k "gui/$(id -u)/com.orca.gem-app-bridge" >/dev/null 2>&1; then
+      say "restarted com.orca.gem-app-bridge"
+    fi
+  fi
 fi
 
 # 2) Bot files.

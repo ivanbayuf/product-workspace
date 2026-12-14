@@ -284,3 +284,45 @@ test('passes low thinking by default on tool turns and forwards --thinking to CL
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('aborts in-flight ask when client disconnects and maps context overflow to 413', async () => {
+  const key = 'test-key-12345678';
+  let abortedSeen = false;
+  let mode = 'hang';
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: ({ signal }) => new Promise((_resolve, reject) => {
+      if (mode === 'overflow') {
+        reject(new Error('Prompt too long: exceeds context limit'));
+        return;
+      }
+      signal?.addEventListener('abort', () => {
+        abortedSeen = true;
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      }, { once: true });
+    }),
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    await assert.rejects(() => fetch(url, {
+      method: 'POST',
+      signal: ac.signal,
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    }));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(abortedSeen, true);
+
+    mode = 'overflow';
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    assert.equal(res.status, 413);
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+

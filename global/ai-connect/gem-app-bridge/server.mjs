@@ -97,7 +97,7 @@ export function extractTextContent(content) {
 
 const MAX_SYSTEM_CHARS = 3500;
 const MAX_TOOL_OUTPUT_CHARS = 40_000;
-const MAX_HISTORY_PROMPT_CHARS = 80_000;
+const MAX_HISTORY_PROMPT_CHARS = 64_000;
 const MAX_PROMPT_CHARS = 120_000;
 const MAX_TOOL_CATALOG_CHARS = 24_000;
 
@@ -444,10 +444,15 @@ export function runGeminiAppAsk({
   timeoutSec = 180,
   stream = false,
   thinking,
+  signal = null,
   onDelta = null,
   env = process.env,
 }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      return;
+    }
     const childEnv = geminiEnvironment(env);
     const homeBin = path.join(env.HOME || os.homedir(), '.npm-global/bin/gemini-app');
     let bin = geminiAppBin || env.GEM_BRIDGE_CLI_PATH || env.GEMINI_APP_BIN;
@@ -473,22 +478,22 @@ export function runGeminiAppAsk({
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let aborted = false;
     const stripper = stream ? createCitationStripper() : null;
+
+    const killChild = () => {
+      try { child.kill('SIGTERM'); } catch {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
+    };
+    const onAbort = () => {
+      aborted = true;
+      killChild();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
-      setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }, 1500).unref();
+      killChild();
     }, (timeoutSec + 10) * 1000);
 
     child.stdout.on('data', (chunk) => {
@@ -504,10 +509,20 @@ export function runGeminiAppAsk({
     });
     child.on('error', (err) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (aborted) {
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
+      }
       reject(new Error(`Failed to launch gemini-app: ${err.message}`));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (aborted) {
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
+      }
       if (stream && typeof onDelta === 'function') {
         const rest = stripper.flush();
         if (rest) onDelta(rest);
@@ -519,7 +534,8 @@ export function runGeminiAppAsk({
       }
       if (code !== 0) {
         if (hasRescuableOutput(stdout)) { resolve(stripGeminiCitations(stdout)); return; }
-        reject(new Error(`gemini-app exited ${code}`));
+        const detail = stderr.trim().split('\n')[0];
+        reject(new Error(detail ? `gemini-app exited ${code}: ${detail}` : `gemini-app exited ${code}`));
         return;
       }
       resolve(stripGeminiCitations(stdout));
@@ -534,9 +550,13 @@ async function runGeminiAppAskInProcess({
   timeoutSec = 180,
   stream = false,
   thinking,
+  signal = null,
   onDelta = null,
   env = process.env,
 }) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+  }
   let cliModule;
   try {
     const cliEnv = geminiAppBin ? { ...env, GEM_BRIDGE_CLI_PATH: geminiAppBin } : env;
@@ -557,6 +577,8 @@ async function runGeminiAppAskInProcess({
 
   const childEnv = geminiEnvironment(env);
   const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
+  signal?.addEventListener('abort', onAbort, { once: true });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -606,6 +628,9 @@ async function runGeminiAppAskInProcess({
       stderr,
       signal: controller.signal,
     });
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
     const joined = stdoutParts.join('');
     if (timedOut) {
       if (hasRescuableOutput(joined)) return stripGeminiCitations(joined);
@@ -613,10 +638,12 @@ async function runGeminiAppAskInProcess({
     }
     if (code !== 0) {
       if (hasRescuableOutput(joined)) return stripGeminiCitations(joined);
-      throw new Error(`gemini-app in-process call failed (exit ${code})`);
+      const detail = stderrParts.join('').trim().split('\n')[0];
+      throw new Error(detail ? `gemini-app in-process call failed (exit ${code}): ${detail}` : `gemini-app in-process call failed (exit ${code})`);
     }
     return stripGeminiCitations(joined);
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     if (stream && typeof onDelta === 'function') {
       const rest = stripper.flush();
       if (rest) onDelta(rest);
@@ -809,7 +836,13 @@ export function createGemBridgeServer({
       const toolsCount = Array.isArray(body.tools) ? body.tools.length : 0;
       let executionMode = 'in_process';
       let metadataLogged = false;
-      const logCompletionMetadata = (status, finishReason) => {
+      const requestAbort = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) requestAbort.abort(new Error('Client disconnected'));
+      });
+      const isAbortedError = (err) => requestAbort.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
+      const isContextOverflowError = (err) => err?.code === 'CONTEXT_OVERFLOW' || /(?:context|prompt|input).{0,30}(?:too\s+long|exceed|limit)|context_length_exceeded|status\s*413/i.test(String(err?.message ?? ''));
+      const logCompletionMetadata = (status, finishReason, errorMessage = null) => {
         if (metadataLogged) return;
         metadataLogged = true;
         console.log(JSON.stringify({
@@ -821,6 +854,7 @@ export function createGemBridgeServer({
           prompt_chars: prompt.length,
           status,
           finish_reason: finishReason,
+          ...(errorMessage ? { error: String(errorMessage).slice(0, 200) } : {}),
           duration_ms: Date.now() - requestStartedAt,
         }));
       };
@@ -833,41 +867,52 @@ export function createGemBridgeServer({
       const id = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
       const tryToolFallback = async () => {
+        if (requestAbort.signal.aborted) return null;
         if (!fallbackOnToolFailure) {
           sendJson(res, 502, { error: { message: 'Tool execution refused.', type: 'server_error' } });
-          logCompletionMetadata(502, null);
+          logCompletionMetadata(502, null, 'Tool execution refused.');
           return null;
         }
         try {
-          const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000 });
+          const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000, signal: requestAbort.signal });
           if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
           result.completion.choices = [result.completion.choices[0]];
           return result.completion;
         } catch (err) {
-          if (err?.code === 'CONTEXT_OVERFLOW') {
+          if (isAbortedError(err)) {
+            logCompletionMetadata(499, 'aborted', 'Client disconnected');
+            return null;
+          }
+          if (isContextOverflowError(err)) {
             // OpenCode and Hermes both compact the history on a 413, so a real overflow must not look like a retryable 502.
             sendJson(res, 413, { error: { message: 'Input exceeds context window of this model', type: 'invalid_request_error', code: 'context_length_exceeded' } });
-            logCompletionMetadata(413, null);
+            logCompletionMetadata(413, null, err?.message || 'context_length_exceeded');
             return null;
           }
           sendJson(res, 502, { error: { message: 'Tool fallback failed.', type: 'server_error' } });
-          logCompletionMetadata(502, null);
+          logCompletionMetadata(502, null, err?.message || 'Tool fallback failed.');
           return null;
         }
       };
 
       const requestThinking = toolsEnabled ? resolvedToolThinking : resolvedDefaultThinking;
       const askWithToolRetry = async (baseOptions) => {
-        const firstText = await enqueue(() => trackedAskFn(baseOptions));
-        if (!toolsEnabled) return { text: firstText, parsed: null };
+        const firstText = await enqueue(() => {
+          if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+          return trackedAskFn(baseOptions);
+        });
+        if (!toolsEnabled || requestAbort.signal.aborted) return { text: firstText, parsed: null };
         const firstParsed = parseToolCallsOutput(firstText, tools, body.tool_choice);
         if (firstParsed.toolCalls.length > 0 || (!firstParsed.malformed && !isToolExecutionRefusal(firstParsed.text))) {
           return { text: firstText, parsed: firstParsed };
         }
         const sample = JSON.stringify([{ name: '<tool_name>', arguments: {} }]);
         const retryPrompt = `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou MUST select a declared tool above to fulfill the request. Never claim you lack tool access.\nRespond ONLY with:\n<tool_calls>${sample}</tool_calls>`;
-        const retryText = await enqueue(() => trackedAskFn({ ...baseOptions, prompt: retryPrompt }));
+        const retryText = await enqueue(() => {
+          if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+          return trackedAskFn({ ...baseOptions, prompt: retryPrompt });
+        });
         return { text: retryText, parsed: parseToolCallsOutput(retryText, tools, body.tool_choice) };
       };
 
@@ -915,6 +960,7 @@ export function createGemBridgeServer({
             prompt,
             timeoutSec,
             stream: true,
+            signal: requestAbort.signal,
             ...(requestThinking ? { thinking: requestThinking } : {}),
             ...(!toolsEnabled ? {
               onDelta: (deltaText) => {
@@ -954,11 +1000,21 @@ export function createGemBridgeServer({
           }
           logCompletionMetadata(200, finishReason);
         } catch (err) {
+          if (isAbortedError(err)) {
+            logCompletionMetadata(499, 'aborted', 'Client disconnected');
+            if (!res.writableEnded && !res.destroyed) res.end();
+            return;
+          }
           if (!headersSent) {
+            if (isContextOverflowError(err)) {
+              sendJson(res, 413, { error: { message: 'Input exceeds context window of this model', type: 'invalid_request_error', code: 'context_length_exceeded' } });
+              logCompletionMetadata(413, null, err?.message);
+              return;
+            }
             sendJson(res, 502, {
               error: { message: 'Gem-app request failed before output.', type: 'server_error' },
             });
-            logCompletionMetadata(502, null);
+            logCompletionMetadata(502, null, err?.message);
             return;
           }
           sendChunk({ content: '\n[gem-app bridge error: request failed after output]' }, 'stop');
@@ -966,7 +1022,7 @@ export function createGemBridgeServer({
             res.write('data: [DONE]\n\n');
             res.end();
           }
-          logCompletionMetadata(200, 'error');
+          logCompletionMetadata(200, 'error', err?.message);
         }
         return;
       }
@@ -979,15 +1035,26 @@ export function createGemBridgeServer({
           prompt,
           timeoutSec,
           stream: true,
+          signal: requestAbort.signal,
           ...(requestThinking ? { thinking: requestThinking } : {}),
         });
         replyText = resObj.text;
         parsed = resObj.parsed;
       } catch (err) {
+        if (isAbortedError(err)) {
+          logCompletionMetadata(499, 'aborted', 'Client disconnected');
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return;
+        }
+        if (isContextOverflowError(err)) {
+          sendJson(res, 413, { error: { message: 'Input exceeds context window of this model', type: 'invalid_request_error', code: 'context_length_exceeded' } });
+          logCompletionMetadata(413, null, err?.message);
+          return;
+        }
         sendJson(res, 502, {
           error: { message: 'Gem-app request failed.', type: 'server_error' },
         });
-        logCompletionMetadata(502, null);
+        logCompletionMetadata(502, null, err?.message);
         return;
       }
       const toolCalls = parsed?.toolCalls ?? [];
