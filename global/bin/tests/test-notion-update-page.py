@@ -691,6 +691,7 @@ def test_from_main_preview_does_not_write(mod, scratch):
     ("# Nested inline\n\n***bold italic***\n", "nested inline formatting"),
     ("# Underscore\n\nSome _italic_ text\n", "underscore emphasis"),
     ("# Unclosed\n\nBroken `code\n", "malformed inline"),
+    ("---\nsource_page_id: pg1\n---\n\n# Body\n", "YAML front matter"),
 ])
 def test_from_main_rejects_lossy_markdown_before_notion(mod, scratch, bad_md, expected_err):
     slug = re.sub(r"[^a-z0-9]+", "-", expected_err.lower()).strip("-")
@@ -702,36 +703,6 @@ def test_from_main_rejects_lossy_markdown_before_notion(mod, scratch, bad_md, ex
     assert code == 1
     assert expected_err in err
     assert env["fake"].writes == writes
-
-
-def test_from_main_strips_yaml_front_matter_and_keeps_mid_file_divider(mod, scratch):
-    env = build_env(mod, scratch / "from-main-frontmatter", simple=True)
-    canonical_md = """---
-title: "2. Define"
-source_page_id: "pg1"
-last_edited_time: "2026-12-07T03:04:00.000Z"
----
-
-### Phase summary
-
-- First point
-
----
-
-- After divider
-"""
-    rewrite_branch_md(env, "main", canonical_md)
-    code, out, err = run(mod, ["--project", str(env["proj"]), "--from-main",
-                               "--page", env["key"], "--yes"])
-    assert code == 0, err
-    assert "Notion mirror verified" in out
-    _, rendered = mod.fetch_page("tok", "pg1")
-    assert [r["md"] for r in rendered] == [
-        "### Phase summary",
-        "- First point",
-        "---",
-        "- After divider",
-    ]
 
 
 def test_from_main_successful_mapping_replaces_content_keeps_page_metadata(mod, scratch):
