@@ -151,9 +151,11 @@ $c_ins_nl
 EOF_SL
 fi
 muse_full=0
+c_pf_inlined=0
 c_inline_limit="${INLINE_MAX:-90000}"
-[ "$only" = muse-app ] && c_inline_limit="${MUSE_INLINE_MAX:-200000}"
+muse_review_body=""
 if body="$(inline_files "$all_inline" "$c_inline_limit")"; then
+  c_pf_inlined=1
   muse_full=1
   if [ -n "$c_ins_nl" ]; then
     review_body="Full text of the file under review and its cited sources is below; do not open these files again. Open another repo file only if a cited source is not included below.
@@ -162,13 +164,26 @@ $body"
     review_body="Full text is below; do not open these files again. Check every claim against its source; open any source not included below.
 $body"
   fi
+  muse_review_body="$review_body"
   read_line="Base the review on the text above."
-elif [ -n "$c_ins_nl" ] && body="$(inline_files "$base_inline")"; then
-  review_body="Full text of the file under review is below; do not open it again. Check claims against these sources:$src_list
+else
+  if muse_body="$(inline_files "$all_inline" "${MUSE_INLINE_MAX:-400000}")"; then
+    muse_full=1
+    if [ -n "$c_ins_nl" ]; then
+      muse_review_body="Full text of the file under review and its cited sources is below; do not open these files again. Open another repo file only if a cited source is not included below.
+$muse_body"
+    else
+      muse_review_body="Full text is below; do not open these files again. Check every claim against its source; open any source not included below.
+$muse_body"
+    fi
+  fi
+  if [ -n "$c_ins_nl" ] && body="$(inline_files "$base_inline")"; then
+    review_body="Full text of the file under review is below; do not open it again. Check claims against these sources:$src_list
 $body"
-  read_line="Base the review on the text above and the listed source files."
-elif [ -n "$src_list" ]; then
-  review_body="Sources to check alongside the file under review:$src_list"
+    read_line="Base the review on the text above and the listed source files."
+  elif [ -n "$src_list" ]; then
+    review_body="Sources to check alongside the file under review:$src_list"
+  fi
 fi
 
 skill_block=""
@@ -339,10 +354,16 @@ done
 }
 
 write_critic_prompt() { # <alias> <prompt_file>
+  w_body="$review_body"
+  w_read="$read_line"
+  if [ "$1" = muse-app ] && [ "$c_pf_inlined" -ne 1 ]; then
+    w_body="$muse_review_body"
+    w_read="Base the review on the text above."
+  fi
   cat > "$2" <<EOF
 You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.
 Review: $abs
-$review_body
+$w_body
 Focus: $(focus "$1")
 $skill_block
 Context if needed: AGENTS.md in $root, and $(role_doc "$r") (current phase only).
@@ -359,7 +380,7 @@ One line: how sure you are and what you couldn't check.
 Then one line, exactly: VERDICT: pass   (no [BLOCKING] issues)   or   VERDICT: fail
 $np_line
 Never invent facts, sources, or numbers. Mark unknowns as unknown.
-$read_line If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
+$w_read If you cannot open it, say in 1-3 sentences why and finish with a last line containing exactly ===FAILED=== instead.
 Otherwise finish with one last line containing exactly ===END=== (nothing after it). Do not wrap your answer in code fences.
 EOF
 }
@@ -420,7 +441,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
     elif is_gem "$c"; then
       # Direct eligible Gem app dispatch (no recursive delegate wrapper): skip -f when inline_files already included everything.
       c_gem_ins="$gem_ins"
-      [ "$muse_full" -eq 1 ] && c_gem_ins=""
+      [ "$c_pf_inlined" -eq 1 ] && c_gem_ins=""
       cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog" "$c_gem_ins")" || {
         rm -f "$out"; echo "skip: no headless mode for '$c'" >>"$s_log_out"
         s_i=$((s_i + 1)); continue
