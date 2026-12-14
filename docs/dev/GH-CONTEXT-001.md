@@ -17,7 +17,7 @@ delegate gem-app "Inspect this source file" --github-file OWNER/REPO:path/to/fil
 
 Repeat any `--github-*` source flag to attach a combined snapshot. `--github-repo` includes metadata and README. Issue snapshots include the body and up to 30 newest comments. Pull request snapshots include metadata, changed file patches and up to 30 recent review comments. File references must be relative repository paths; empty files are valid inputs.
 
-For Muse, include `--github-muse-safe` and keep the request within personal, non-commercial use. The host verifies that each repository is public, is not a fork, and is owned by the authenticated GitHub user; each requested issue or PR must be authored by that user, and only the user's own comments are included. The flag attests that the chosen material contains no raw research, private, sensitive, third-party, or proprietary data. Existing Muse opt-in variables remain required.
+For Muse, include `--github-muse-safe` and keep the request within personal, non-commercial use. The host permits user-owned, non-fork public repositories. For private repositories, Muse can receive explicitly selected files only under `docs/muse-safe/`, or the user's own issues only when labeled `muse-safe`; full repo snapshots and PR patches are blocked. Each issue available to Muse must be authored by the authenticated user, and only the user's own comments are included. The flag attests that the selected material contains no raw research or interview data, personal or sensitive data, third-party data, or proprietary material. Existing Muse opt-in variables remain required.
 
 ## Limits
 
