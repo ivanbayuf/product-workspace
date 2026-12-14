@@ -25,6 +25,8 @@ done
 nblock="$(grep -cE '\[BLOCKING\]' "$crit")"
 [ "$nblock" -gt 0 ] || die "no [BLOCKING] items in $crit: nothing to fix (a pass needs no round 2)"
 bin="$(dirname "$0")"
+# Infer role from the draft path when --role is omitted (otherwise delegate infers 'dev' from fixout under .pipeline/).
+[ -n "$role" ] || role="$(infer_role "$(repo_rel "$draft")")"
 fixout=".pipeline/review-round/$id-$(date +%Y%m%d-%H%M%S)-fix.md"
 echo "▶ round 2: $fixer fixes $nblock [BLOCKING] item(s) in $draft"
 "$bin/delegate" "$fixer" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \

@@ -1204,8 +1204,8 @@ ck_has "review without --in warns" "review step with no --in" "$(cat "$d66c/stde
 end_case
 
 # 67 PIPE-071: --timeout covers the whole call incl. fallbacks; a killed delegate stops its model.
-d67a="$(new_case 67a)"; plan "$d67a" "sleep:6" claude; plan "$d67a" "sleep:6" agy
-t67=$(date +%s); run_d "$d67a" "$NOW" claude "slow" --out out/c67a.md --task C67A --timeout 3 --fallback "agy"; st67a=$?; e67a=$(( $(date +%s) - t67 ))
+d67a="$(new_case 67a)"; plan "$d67a" "sleep:6" claude; plan "$d67a" "sleep:6" agy; plan "$d67a" "sleep:6" agy-neon
+t67=$(date +%s); run_d "$d67a" "$NOW" claude "slow" --out out/c67a.md --task C67A --timeout 3 --fallback "agy agy-neon"; st67a=$?; e67a=$(( $(date +%s) - t67 ))
 d67b="$(new_case 67b)"; plan "$d67b" "sleep:41.7" claude
 run_d "$d67b" "$NOW" claude "slow" --out out/c67b.md --task C67B --timeout 60 &
 bg67=$!; sleep 2; t67=$(date +%s)

@@ -398,6 +398,7 @@ else
 fi
 
 root="$(repo_root)"
+ORCA_REPO_ROOT="$root"  # unexported: avoids redundant git rev-parse calls in helper functions
 case "$out" in /*) outabs="$out" ;; *) outabs="$root/$out" ;; esac
 if [ "$controlled_edit" -eq 1 ]; then
   [ -d "$(dirname "$outabs")" ] && [ ! -e "$outabs" ] && [ ! -L "$outabs" ] ||
@@ -505,10 +506,12 @@ fi
 
 # Never edit the product-workspace main checkout on main: work goes in a worktree (AGENTS.md "Checkout and worktrees").
 pw_main=""
-if pw_gcd="$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
-  pw_main="$(dirname "$pw_gcd")"
-fi
 pw_dirty() { git -C "$pw_main" status --porcelain -- . ':!docs/logs' ':!indexes/todos.md' 2>/dev/null; }
+if [ "$mode" = edit ]; then
+  if pw_gcd="$(git -C "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    pw_main="$(dirname "$pw_gcd")"
+  fi
+fi
 if [ "$mode" = edit ] && [ -n "$pw_main" ] && [ "$(git -C "$pw_main" branch --show-current 2>/dev/null)" = main ]; then
   [ "$root" = "$pw_main" ] && die "--edit in the product-workspace main checkout ($pw_main, branch main) is not allowed. Make a worktree first: git -C $pw_main worktree add ../.wt-<topic> -b claude/<topic> main, and run from there."
   pw_before="$(pw_dirty)"
@@ -767,7 +770,7 @@ if [ "$controlled_edit" -eq 1 ]; then
   printf '%s' "$instr" > "$prompt_input"
   self="$(readlink -f "$0")"
   ce_end=$(( $(date +%s) + tmo ))
-  # SPEED-001: --timeout covers the whole edit; the apply call after an --edit-auto proposal gets only what is left.
+  # SPEED-001: --timeout covers the whole edit; --edit-auto runs propose+test+review+apply in one Node process and one snapshot.
   cedit() { ce_left=$(( ce_end - $(date +%s) )); [ "$ce_left" -ge 1 ] || ce_left=1
     CONTROLLED_EDITOR_ALIAS="$a" CONTROLLED_REVIEWERS="$controlled_reviewers" \
     CONTROLLED_EDITOR_BACKUP="$controlled_editor_backup" node "$(dirname "$self")/../ai-connect/controlled-edit/run.mjs" "$self" "$root" "$1" \
@@ -776,15 +779,7 @@ if [ "$controlled_edit" -eq 1 ]; then
     proposal="$outabs.proposal.json"
     # A proposal left by an earlier --edit-auto try that stopped (failed test or review) would block a rerun.
     rm -f "$proposal"
-    pout="$(cedit "$proposal" "" "")"; status=$?
-    printf '%s\n' "$pout"
-    digest="$(printf '%s\n' "$pout" | sed -n 's/^Approval required for SHA-256 \([0-9a-f]\{64\}\)\.$/\1/p' | tail -1)"
-    if [ "$status" -eq 0 ] && [ -n "$digest" ]; then
-      echo "Auto-approving $digest (--edit-auto); tests and review still gate the write."
-      cedit "$outabs" "$proposal" "$digest"; status=$?
-    elif [ "$status" -eq 0 ]; then
-      echo "✗ --edit-auto: no proposal digest" >&2; status=1
-    fi
+    CONTROLLED_EDIT_AUTO=1 CONTROLLED_PROPOSAL_OUT="$proposal" cedit "$outabs" "" ""; status=$?
   else
     cedit "$outabs" "$edit_patch" "$edit_approval"; status=$?
   fi
@@ -1014,7 +1009,7 @@ if [ -z "$fbl" ]; then
   if [ -z "$A_FAIL" ]; then
     tel_emit done "$a"
     echo "✓ $a done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
-    summary_report "$outabs"
+    [ "$want_summary" -eq 1 ] && summary_report "$outabs"
     append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
       "$( [ "$mode" = edit ] && echo "edited files; summary" || { [ "$advisory_review" -eq 1 ] && echo "wrote advisory review (non-G6)" || echo "wrote"; } ) → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
       "${A_HEADING:-no heading}" \
@@ -1111,7 +1106,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       mv "$tmp" "$outabs"
       export LOG_MODEL="$A_ACTUAL"
       echo "✓ $m done in ${A_SECS}s → $rel   [model: $A_ACTUAL]"
-      summary_report "$outabs"
+      [ "$want_summary" -eq 1 ] && summary_report "$outabs"
       append_log "$log" "$r (delegated)" "$m" "$short" "$readlist" \
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \

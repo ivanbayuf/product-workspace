@@ -64,25 +64,30 @@ muse-app     muse       2   medium personal 0  0    named
 # With a watch file, it also stops the group (exit 0) once that file ends with a finish marker and stops growing.
 # Uses perl, which every Mac has (macOS has no `timeout` command). It execs: call it only inside a ( subshell ).
 run_limited() { # <secs> <cmd> [watch-file]
-  exec perl -MPOSIX=:sys_wait_h -e 'my ($t,$c,$f)=@ARGV; my $p=fork(); die "fork failed\n" unless defined $p;
+  exec perl -MPOSIX=:sys_wait_h -e 'my ($t,$c,$f,$settle)=@ARGV; $settle=2 unless defined $settle && $settle=~/^\d+(?:\.\d+)?$/;
+    my $p=fork(); die "fork failed\n" unless defined $p;
     if(!$p){ setpgrp(0,0); exec("bash","-c",$c); exit 127 }
-    sub stop { kill("TERM",-$p); select(undef,undef,undef,2); kill("KILL",-$p); waitpid($p,0); exit $_[0] }
+    sub stop {
+      kill("TERM",-$p);
+      for(1..40){ exit $_[0] if waitpid($p,WNOHANG)==$p; select(undef,undef,undef,0.05); }
+      kill("KILL",-$p); waitpid($p,0); exit $_[0]
+    }
     # Killed by the caller (e.g. a shell-tool timeout): stop the model too, never leave it running unseen (PIPE-071).
     $SIG{TERM}=$SIG{INT}=$SIG{HUP}=sub{ stop(143) };
     my $end=time+$t; my ($sz,$at)=(-1,time);
     while(1){
       if(waitpid($p,WNOHANG)==$p){ my $s=$?; exit(($s & 127) ? 128+($s & 127) : ($s >> 8)) }
       stop(142) if time>=$end;
-      # Watch file: a finish marker near the end and no growth for 5s means the answer is done; stop a process that hangs on (PIPE-072).
+      # Watch file: a finish marker near the end and no growth for $settle seconds means the answer is done; stop a process that hangs on (PIPE-072).
       if(length $f){ my $n=-s $f; $n=-1 unless defined $n;
         if($n!=$sz){ ($sz,$at)=($n,time) }
-        elsif($n>0 && time-$at>=5 && open(my $h,"<",$f)){ seek($h,-800,2) or seek($h,0,0); local $/; my $tail=<$h>; close $h; stop(0) if $tail=~/^\s*(GEMINI_ANSWER_END|===(END|FAILED)===)\s*$/m }
+        elsif($n>0 && time-$at>=$settle && open(my $h,"<",$f)){ seek($h,-800,2) or seek($h,0,0); local $/; my $tail=<$h>; close $h; stop(0) if $tail=~/^\s*[`*_]*(GEMINI_ANSWER_END|===(END|FAILED)===)[`*_]*\s*$/m }
       }
-      select(undef,undef,undef,0.5);
-    }' "$1" "$2" "${3:-}"
+      select(undef,undef,undef,0.05);
+    }' "$1" "$2" "${3:-}" "${ORCA_WATCH_SETTLE_SECS:-2}"
 }
 
-repo_root() { git rev-parse --show-toplevel 2>/dev/null || pwd; }
+repo_root() { [ -n "${ORCA_REPO_ROOT:-}" ] && { printf '%s\n' "$ORCA_REPO_ROOT"; return 0; }; git rev-parse --show-toplevel 2>/dev/null || pwd; }
 
 today() { date +%Y-%m-%d; }
 now()   { date "+%Y-%m-%d %H:%M"; }
@@ -210,14 +215,22 @@ pool_key() {
 #   <pool>=<epoch>|<alias that took over, or none>
 block_file() { printf '%s\n' "$KIT_HOME/model-blocks.env"; }
 block_get() {
-  bf="$(block_file)"; [ -f "$bf" ] || return 0
-  k="$(pool_key "$1")"
-  sed -n "s/^$k=\([0-9][0-9]*\).*$/\1/p" "$bf" | tail -n1
+  bf="$KIT_HOME/model-blocks.env"; [ -f "$bf" ] || return 0
+  k="$(pool_key "$1")"; bg_val=""
+  while IFS='=' read -r bg_k bg_v || [ -n "$bg_k" ]; do
+    [ "$bg_k" = "$k" ] || continue
+    bg_e="${bg_v%%|*}" ; case "$bg_e" in ''|*[!0-9]*) ;; *) bg_val="$bg_e" ;; esac
+  done < "$bf"
+  [ -n "$bg_val" ] && printf '%s\n' "$bg_val"
 }
 block_taken_by() {
-  bf="$(block_file)"; [ -f "$bf" ] || return 0
-  k="$(pool_key "$1")"
-  sed -n "s/^$k=[0-9][0-9]*|\(.*\)$/\1/p" "$bf" | tail -n1
+  bf="$KIT_HOME/model-blocks.env"; [ -f "$bf" ] || return 0
+  k="$(pool_key "$1")"; bt_val=""
+  while IFS='=' read -r bt_k bt_v || [ -n "$bt_k" ]; do
+    [ "$bt_k" = "$k" ] || continue
+    case "$bt_v" in [0-9]*\|*) bt_e="${bt_v%%|*}" ; case "$bt_e" in *[!0-9]*) ;; *) bt_val="${bt_v#*|}" ;; esac ;; esac
+  done < "$bf"
+  [ -n "$bt_val" ] && printf '%s\n' "$bt_val"
 }
 block_set() {
   bf="$(block_file)"; mkdir -p "$KIT_HOME"; bft="$bf.tmp.$$"
@@ -298,16 +311,35 @@ alias_available() {
 # --- Model metadata (Stage 2, spec v1.1 §4/§7) ---
 # model_meta <alias> <field>: prints one MODEL_META column (family cap effort sec g3 edit use); 1 when unknown.
 model_meta() {
-  case "$2" in
-    family) mm_c=2 ;; cap) mm_c=3 ;; effort) mm_c=4 ;; sec) mm_c=5 ;; g3) mm_c=6 ;; edit) mm_c=7 ;; use) mm_c=8 ;;
-    *) return 1 ;;
-  esac
-  printf '%s\n' "$MODEL_META" | awk -v a="$1" -v c="$mm_c" '
-    $1 == a && NF >= 8 { print $c; f = 1; exit }
-    END { exit (f ? 0 : 1) }'
+  mm_target="$1"; mm_field="$2"
+  case "$mm_field" in family|cap|effort|sec|g3|edit|use) ;; *) return 1 ;; esac
+  while read -r mm_a mm_fam mm_cap mm_eff mm_sec mm_g3 mm_ed mm_use _mm_rest; do
+    [ "$mm_a" = "$mm_target" ] && [ -n "$mm_use" ] || continue
+    case "$mm_field" in
+      family) printf '%s\n' "$mm_fam" ;;
+      cap)    printf '%s\n' "$mm_cap" ;;
+      effort) printf '%s\n' "$mm_eff" ;;
+      sec)    printf '%s\n' "$mm_sec" ;;
+      g3)     printf '%s\n' "$mm_g3" ;;
+      edit)   printf '%s\n' "$mm_ed" ;;
+      use)    printf '%s\n' "$mm_use" ;;
+    esac
+    return 0
+  done <<EOF_MM
+$MODEL_META
+EOF_MM
+  return 1
 }
 # Aliases that have a metadata row, in table order (the resolver's cost-efficient order).
-model_meta_aliases() { printf '%s\n' "$MODEL_META" | awk 'NF >= 8 && $1 !~ /^#/ { print $1 }'; }
+model_meta_aliases() {
+  while read -r mm_a _mm2 _mm3 _mm4 _mm5 _mm6 _mm7 mm_use _mm_rest; do
+    [ -n "$mm_use" ] || continue
+    case "$mm_a" in ''|'#'*) continue ;; esac
+    printf '%s\n' "$mm_a"
+  done <<EOF_MMA
+$MODEL_META
+EOF_MMA
+}
 # G3 (★ steps): capability + security metadata, not model names. Needs g3=1, cap=3 and sec=full.
 model_g3_eligible() {
   [ "$(model_meta "$1" g3 2>/dev/null)" = 1 ] && [ "$(model_meta "$1" cap 2>/dev/null)" = 3 ] &&
@@ -929,6 +961,8 @@ muse_personal_optin() {
 # holder's PID, so taking it and naming the holder is one atomic step (no window with a lock but no PID). A lock whose
 # holder is gone is cleared only under a second ".clean" lock, and re-checked there, so two callers can never remove
 # each other's fresh lock. A reused PID keeps a lock busy until that process ends (fails safe: busy, never overlap).
+# Portable current shell/subshell PID (macOS Bash 3.2 has no $BASHPID, so $$ returns the parent PID in subshells).
+subshell_pid() { [ -n "${BASHPID:-}" ] && printf '%s\n' "$BASHPID" || sh -c 'echo $PPID'; }
 pid_alive() { [ -n "$1" ] && { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }; }
 kit_lock_path() { printf '%s/locks/%s.lock\n' "$KIT_HOME" "$1"; }
 kit_lock_busy() { # <name>: 0 when another live process holds it
