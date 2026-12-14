@@ -11,9 +11,10 @@ Models, lengths and fallbacks come from the settings block in global/bots/war-ro
 Files in <run_dir>/context/ are passed to every model every round; <run_dir>/decisions.md
 (agreed terms and settled points) is kept up to date by the synthesizer and passed every round.
 Prints the reply to send Ivan on stdout. A debater that fails (any model; Muse after one call, others after
-one retry) is dropped for that round and the debate goes on with the rest ("note:" lines on stderr say who).
+one retry, plus an unused fallback if configured) is dropped for that step and the debate goes on with the rest
+("note:" lines on stderr say who).
 Exit 0 ok, 2 usage, 3 the synthesizer failed twice or fewer than 2 debaters answered (message says which;
-for the synthesizer rerun with --synth <fallback>).
+for the synthesizer rerun with --synth <fallback> — resumes from saved answers/critiques).
 """
 import json, os, random, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ from pathlib import Path
 SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
 DECISIONS_MARK = "---DECISIONS---"
 CODEX_LUNA = ["gpt-6-luna", "high"]
-NOTES = []  # one line per dropped debater step; printed for the bot and kept in state.json
+NOTES = []  # one line per dropped/fallback debater step; printed for the bot and kept in state.json
 MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|codex|gpt|luna|terra|hydrogen|neon)\b", re.I)
 
 
@@ -108,25 +109,43 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
     r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        stdin=subprocess.DEVNULL, env=env)
     ok = r.returncode == 0 and Path(out).exists() and Path(out).stat().st_size > 0
-    return ok, (r.stdout + r.stderr).strip().splitlines()[-1:] or [""]
+    lines = [ln.strip() for ln in (r.stdout + "\n" + r.stderr).splitlines() if ln.strip()]
+    diag = next((ln for ln in lines if ln.startswith("✗ ") or ln.startswith("error:")), lines[-1] if lines else "")
+    return ok, [diag]
 
 
-def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=False):
-    """optional (debater steps): on failure drop this step and return False; the debate goes on with the rest."""
+def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=False, used_aliases=None, slot_key=None):
+    """optional (debater steps): on failure try an unused fallback if configured, else drop and return None."""
     attempts = (1,) if alias == "muse-app" else (1, 2)
     for attempt in attempts:
         if Path(out).exists():
             Path(out).unlink()
         ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}", web)
         if ok:
-            return True
+            if slot_key is not None and used_aliases is not None:
+                used_aliases[slot_key] = alias
+            return alias
     if optional:
+        alt = fb.get(alias)
+        in_use = set(used_aliases.values()) if used_aliases else set()
+        if alt and alt != alias and alt != "muse-app" and alt not in in_use:
+            if Path(out).exists():
+                Path(out).unlink()
+            ok_alt, why_alt = delegate(run_dir, alt, instr, ins, out, f"{task}-fb", web)
+            if ok_alt:
+                note = f"{alias} failed on {Path(out).name} ({why[0].strip()}); used fallback {alt} instead."
+                print(f"note: {note}", file=sys.stderr)
+                NOTES.append(note)
+                if slot_key is not None and used_aliases is not None:
+                    used_aliases[slot_key] = alt
+                return alt
+            why = why_alt
         if Path(out).exists():
             Path(out).unlink()
         note = f"{alias} failed on {Path(out).name} ({why[0].strip()}); skipped, the debate goes on without it."
         print(f"note: {note}", file=sys.stderr)
         NOTES.append(note)
-        return False
+        return None
     if alias == "muse-app":
         die(f"muse-app failed ({why[0]}). Stopped without automatic retry or fallback.", 3)
     die(f"{alias} failed twice ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
@@ -142,7 +161,7 @@ def parallel(jobs):
     muse = [j for j in jobs if len(j) > 2 and j[2] == "muse-app"]
     rest = [j for j in jobs if j not in muse]
     run_muse = lambda: [fn(*args) for fn, *args in muse]
-    with ThreadPoolExecutor(len(rest) + 1) as ex:
+    with ThreadPoolExecutor(max(1, len(rest) + 1)) as ex:
         for f in [ex.submit(run_muse)] + [ex.submit(*j) for j in rest]:
             f.result()
 
@@ -151,28 +170,33 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if argv else 2
-    run_dir = Path(argv[0]).resolve()
-    rest = argv[1:]
     flags = {"--fresh": False, "--deep": False, "--solution": False}
     over = {}
-    text = None
+    pos = []
     i = 0
-    while i < len(rest):
-        a = rest[i]
-        if a in flags:
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        elif a in flags:
             flags[a] = True
         elif a in ("--a", "--b", "--c", "--synth"):
-            if i + 1 >= len(rest):
+            if i + 1 >= len(argv):
                 die(f"{a} needs an alias")
-            over[a[2:]] = rest[i + 1]
+            over[a[2:]] = argv[i + 1]
             i += 1
         elif a.startswith("--"):
             die(f"unknown option {a}")
-        elif text is None:
-            text = a
         else:
-            die("give the topic/challenge as one quoted argument")
+            pos.append(a)
         i += 1
+    if not pos:
+        die("missing <run_dir>")
+    if len(pos) > 2:
+        die("give the topic/challenge as one quoted argument")
+    run_dir = Path(pos[0]).resolve()
+    text = pos[1] if len(pos) > 1 else None
     if not flags["--solution"] and not text:
         die("missing topic/challenge text")
 
@@ -247,15 +271,19 @@ def main(argv):
     rd = run_dir / f"round-{n}"
     rd.mkdir(exist_ok=True)
     if n == 1:
-        (run_dir / "topic.md").write_text(text.strip() + "\n")
+        topic_f = run_dir / "topic.md"
+        same_prompt = topic_f.exists() and topic_f.read_text(encoding="utf-8").strip() == text.strip()
+        topic_f.write_text(text.strip() + "\n")
         task = "Answer Ivan's topic in topic.md."
-        base = [run_dir / "topic.md"]
+        base = [topic_f]
     else:
-        (rd / "challenge.md").write_text(text.strip() + "\n")
+        chal_f = rd / "challenge.md"
+        same_prompt = chal_f.exists() and chal_f.read_text(encoding="utf-8").strip() == text.strip()
+        chal_f.write_text(text.strip() + "\n")
         task = ("Ivan challenged the last answer: his challenge is in challenge.md. Answer it critically: "
                 "does it hold, partly hold, or not, and what should the answer be now.")
         last = run_dir / f"round-{n - 1}" / "reply.md"
-        base = [run_dir / "topic.md", rd / "challenge.md"] + ([] if flags["--fresh"] or not last.exists() else [last])
+        base = [run_dir / "topic.md", chal_f] + ([] if flags["--fresh"] or not last.exists() else [last])
     ins = base + [decisions] + context
     count = {2: "two", 3: "three"}.get(len(debaters), str(len(debaters)))
     # The inputs are inlined and delegate --inline already says not to open files or run tools.
@@ -264,36 +292,54 @@ def main(argv):
               "its URL; never invent a source. Mark the rest `based on general knowledge` or `assumption`; "
               "never refuse for lack of supplied evidence.\n\n" + rules(n, cfg["max_words"]))
 
-    # 1. All debaters in parallel (serial when Muse is one of them).
-    parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}", fb, True, True)
-              for k, al in debaters.items()])
-    order = [k for k in debaters if (rd / f"answer-{k}.md").exists()]
-    if len(order) < 2:
-        die(f"only {len(order)} of {len(debaters)} debaters answered; no debate this round. " + " ".join(NOTES), 3)
+    # Resume path: if an earlier attempt on this exact round failed at synthesis (no reply.md),
+    # reuse the saved anonymized answers (and round-1 critiques) instead of re-running debaters.
+    resumed_answers = sorted(rd.glob("answer-[0-9]*.md"), key=lambda p: int(p.stem.split("-")[1]))
+    can_resume = (same_prompt and not (rd / "reply.md").exists() and len(resumed_answers) >= 2
+                  and str(n) in state.get("mapping", {}))
 
-    # 2. Strip model names, relabel at random (mapping only in state.json).
-    random.shuffle(order)
-    labels = [str(i + 1) for i in range(len(order))]
-    for label, src in zip(labels, order):
-        (rd / f"answer-{label}.md").write_text(strip((rd / f"answer-{src}.md").read_text(encoding="utf-8")))
-    state["mapping"][str(n)] = {f"answer-{l}": src for l, src in zip(labels, order)}
-    synth_ins = [rd / f"answer-{l}.md" for l in labels]
+    if can_resume:
+        synth_ins = list(resumed_answers)
+        if n == 1:
+            resumed_critiques = sorted(
+                (p for p in rd.glob("critique-of-[0-9]*.md") if not p.name.endswith("-raw.md")),
+                key=lambda p: int(p.stem.split("-")[-1]),
+            )
+            synth_ins += resumed_critiques
+    else:
+        # 1. All debaters in parallel (serial when Muse is one of them).
+        actual_debaters = dict(debaters)
+        parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}",
+                   fb, True, True, actual_debaters, k)
+                  for k, al in debaters.items()])
+        order = [k for k in debaters if (rd / f"answer-{k}.md").exists()]
+        if len(order) < 2:
+            die(f"only {len(order)} of {len(debaters)} debaters answered; no debate this round. " + " ".join(NOTES), 3)
 
-    # 3. Round 1 only: blind cross-critique; each author critiques the next answer in a ring.
-    if n == 1:
-        cinstr = ("Critique the answer in {f}. Give at least 3 concrete weaknesses, the strongest case against "
-                  "its main point, and one fix each.\n\n" + rules(n, cfg["max_words"]))
-        jobs = []
-        for i, author in enumerate(order):
-            other = labels[(i + 1) % len(labels)]
-            jobs.append((run_model, run_dir, debaters[author], cinstr.format(f=f"answer-{other}.md"),
-                         [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
-                         f"WR-{slug}-{n}C{other}", fb, True, True))
-        parallel(jobs)
-        done = [k for k in labels if (rd / f"critique-of-{k}-raw.md").exists()]  # a failed critique is skipped
-        for k in done:
-            (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))
-        synth_ins += [rd / f"critique-of-{k}.md" for k in done]
+        # 2. Strip model names, relabel at random (mapping only in state.json).
+        random.shuffle(order)
+        labels = [str(i + 1) for i in range(len(order))]
+        for label, src in zip(labels, order):
+            (rd / f"answer-{label}.md").write_text(strip((rd / f"answer-{src}.md").read_text(encoding="utf-8")))
+        state["mapping"][str(n)] = {f"answer-{l}": src for l, src in zip(labels, order)}
+        state_f.write_text(json.dumps(state, indent=2))
+        synth_ins = [rd / f"answer-{l}.md" for l in labels]
+
+        # 3. Round 1 only: blind cross-critique; each author critiques the next answer in a ring.
+        if n == 1:
+            cinstr = ("Critique the answer in {f}. Give at least 3 concrete weaknesses, the strongest case against "
+                      "its main point, and one fix each.\n\n" + rules(n, cfg["max_words"]))
+            jobs = []
+            for i, author in enumerate(order):
+                other = labels[(i + 1) % len(labels)]
+                jobs.append((run_model, run_dir, actual_debaters[author], cinstr.format(f=f"answer-{other}.md"),
+                             [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
+                             f"WR-{slug}-{n}C{other}", fb, True, True))
+            parallel(jobs)
+            done = [k for k in labels if (rd / f"critique-of-{k}-raw.md").exists()]  # a failed critique is skipped
+            for k in done:
+                (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))
+            synth_ins += [rd / f"critique-of-{k}.md" for k in done]
 
     # 4. Synthesis: the reply Ivan reads.
     extra = [p for p in base if p.name != "topic.md"]
