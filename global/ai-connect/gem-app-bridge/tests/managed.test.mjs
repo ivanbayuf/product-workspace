@@ -871,3 +871,140 @@ test('Desktop App parity: bridge walks neon -> hydrogen -> auto and isolates per
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Desktop App thread reuse: follow-ups after huge deep research send only delta with continuation handle', async () => {
+  const key = 'test-key-12345678';
+  const observed = [];
+  const hugeResearch = 'DEEP_RESEARCH_REPORT ' + 'x'.repeat(25_000);
+  let turn = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ model, prompt, continuation, captureContinuation, onContinuationHandle }) => {
+      turn += 1;
+      observed.push({
+        model,
+        promptLen: prompt.length,
+        hasHuge: prompt.includes('DEEP_RESEARCH_REPORT'),
+        hasOk: prompt.includes('ok thanks'),
+        continuationConvId: continuation?.conversationId ?? null,
+        captureContinuation: Boolean(captureContinuation),
+      });
+      onContinuationHandle?.({
+        conversationId: 'conv-desktop-1',
+        bytes: Buffer.from(`handle-v${turn}`),
+      });
+      if (turn === 1) return hugeResearch;
+      return `reply-${turn}`;
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+
+    // Turn 1: initial request -> fresh thread, captures continuation handle
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'You are helpful.' },
+          { role: 'user', content: 'Run deep research on X.' },
+        ],
+      }),
+    });
+    assert.equal(r1.status, 200);
+    const body1 = await r1.json();
+    assert.equal(body1.choices[0].message.content, hugeResearch);
+    assert.equal(observed[0].continuationConvId, null);
+    assert.equal(observed[0].captureContinuation, true);
+
+    // Turn 2: simple follow-up after huge deep research -> sends ONLY delta, NOT hugeResearch!
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'You are helpful.' },
+          { role: 'user', content: 'Run deep research on X.' },
+          { role: 'assistant', content: hugeResearch },
+          { role: 'user', content: 'ok thanks' },
+        ],
+      }),
+    });
+    assert.equal(r2.status, 200);
+    assert.equal((await r2.json()).choices[0].message.content, 'reply-2');
+    assert.equal(observed[1].continuationConvId, 'conv-desktop-1');
+    assert.equal(observed[1].hasHuge, false);
+    assert.equal(observed[1].hasOk, true);
+    assert.ok(observed[1].promptLen < 200, `Expected tiny delta prompt, got ${observed[1].promptLen}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Desktop App thread reuse: stale continuation handle evicts and retries cleanly with full prompt', async () => {
+  const key = 'test-key-12345678';
+  const calls = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ prompt, continuation, onContinuationHandle }) => {
+      calls.push({ continued: Boolean(continuation), prompt });
+      if (continuation) {
+        const err = new Error('gemini-app in-process call failed (exit 1): Error: [CONTINUATION_STALE_HANDLE] stale');
+        err.code = 'CONTINUATION_STALE_HANDLE';
+        throw err;
+      }
+      onContinuationHandle?.({
+        conversationId: 'conv-fresh-2',
+        bytes: Buffer.from('fresh-handle'),
+      });
+      return calls.length === 1 ? 'first-answer' : 'recovered-answer';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [{ role: 'user', content: 'turn one' }],
+      }),
+    });
+    assert.equal(r1.status, 200);
+
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'user', content: 'turn one' },
+          { role: 'assistant', content: 'first-answer' },
+          { role: 'user', content: 'turn two' },
+        ],
+      }),
+    });
+    assert.equal(r2.status, 200);
+    assert.equal((await r2.json()).choices[0].message.content, 'recovered-answer');
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1].continued, true);
+    assert.equal(calls[2].continued, false);
+    assert.match(calls[2].prompt, /turn one/);
+    assert.match(calls[2].prompt, /turn two/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

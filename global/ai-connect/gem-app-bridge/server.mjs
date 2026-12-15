@@ -549,6 +549,122 @@ function appendToolInstructions(prompt, tools, toolChoice) {
   return result;
 }
 
+const THREAD_REUSE_MAX_ENTRIES = Number(process.env.GEM_BRIDGE_THREAD_MAX_ENTRIES || 64);
+const THREAD_REUSE_TTL_MS = Number(process.env.GEM_BRIDGE_THREAD_TTL_MS || 2 * 60 * 60 * 1000);
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(String(text)).digest('hex');
+}
+
+export function computeToolsSignature(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return 'no-tools';
+  const normalized = tools.map((tool) => {
+    const fn = tool?.function ?? tool ?? {};
+    return {
+      name: String(fn.name ?? ''),
+      parameters: fn.parameters ?? null,
+    };
+  });
+  return sha256(JSON.stringify(normalized));
+}
+
+function canonicalMessageFingerprint(msg) {
+  if (!msg || typeof msg !== 'object') return 'empty';
+  const role = String(msg.role || 'user').toLowerCase();
+  const text = extractTextContent(msg.content).trim();
+  const toolCalls = Array.isArray(msg.tool_calls)
+    ? msg.tool_calls.map((c) => ({
+      name: String(c?.function?.name ?? c?.name ?? ''),
+      arguments: typeof c?.function?.arguments === 'string'
+        ? c.function.arguments.trim()
+        : JSON.stringify(c?.function?.arguments ?? {}),
+    }))
+    : [];
+  const toolName = String(msg.name || '');
+  return sha256(JSON.stringify({ role, text, toolCalls, toolName }));
+}
+
+export function computePrefixHashes(messages, { model, toolsSig }) {
+  const hashes = [sha256(JSON.stringify({ v: 1, model: String(model || ''), toolsSig: String(toolsSig || '') }))];
+  if (!Array.isArray(messages)) return hashes;
+  for (let i = 0; i < messages.length; i += 1) {
+    hashes.push(sha256(`${hashes[i]}|${canonicalMessageFingerprint(messages[i])}`));
+  }
+  return hashes;
+}
+
+export function extendPrefixHash(baseHash, msg) {
+  return sha256(`${baseHash}|${canonicalMessageFingerprint(msg)}`);
+}
+
+export function formatDeltaPrompt(deltaMessages, { toolsEnabled = false, toolChoice = 'auto', collectImages = null } = {}) {
+  const bodyText = formatMessagesToPrompt(deltaMessages, {
+    trimOversizedSystem: false,
+    toolsNeeded: toolsEnabled,
+    collectImages,
+  });
+  if (!bodyText) return '';
+  if (!toolsEnabled) return bodyText;
+  const namedTool = toolChoice?.function?.name ?? (toolChoice?.type === 'function' ? toolChoice?.name : null);
+  const reminder = namedTool
+    ? `You MUST invoke tool "${namedTool}" using <tool_calls>[{"name":"${namedTool}","arguments":{...}}]</tool_calls>.`
+    : toolChoice === 'required'
+      ? 'You MUST invoke a declared tool using <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>.'
+      : 'If a tool is needed, respond with <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>; otherwise reply in plain text.';
+  return `${bodyText}\n\n[TOOL REMINDER]\n${reminder}`;
+}
+
+export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, ttlMs = THREAD_REUSE_TTL_MS } = {}) {
+  const entries = new Map();
+  const prune = (now = Date.now()) => {
+    for (const [k, v] of entries) {
+      if (now - v.updatedAt > ttlMs) entries.delete(k);
+    }
+    while (entries.size > maxEntries) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) break;
+      entries.delete(oldest);
+    }
+  };
+  return {
+    findBestMatch(messages, { model, toolsSig }) {
+      if (!Array.isArray(messages) || messages.length < 2) return null;
+      const now = Date.now();
+      prune(now);
+      const hashes = computePrefixHashes(messages, { model, toolsSig });
+      for (let k = messages.length - 1; k >= 1; k -= 1) {
+        const hit = entries.get(hashes[k]);
+        if (hit && now - hit.updatedAt <= ttlMs) {
+          hit.updatedAt = now;
+          return {
+            matchedCount: k,
+            matchedHash: hashes[k],
+            handle: hit.handle,
+            deltaMessages: messages.slice(k),
+          };
+        }
+      }
+      return null;
+    },
+    save(hash, handle) {
+      if (!hash || !handle?.conversationId || !Buffer.isBuffer(handle?.bytes)) return;
+      const now = Date.now();
+      entries.delete(hash);
+      entries.set(hash, {
+        handle: { conversationId: handle.conversationId, bytes: Buffer.from(handle.bytes) },
+        updatedAt: now,
+      });
+      prune(now);
+    },
+    delete(hash) {
+      if (hash) entries.delete(hash);
+    },
+    get size() {
+      return entries.size;
+    },
+  };
+}
+
 export function buildChatPrompt(messages, body = {}) {
   const toolsEnabled = Array.isArray(body.tools) && body.tools.length > 0 && body.tool_choice !== 'none';
   const tools = toolsEnabled ? declaredFunctionTools(body.tools) : [];
@@ -854,6 +970,186 @@ export function runGeminiAppAsk({
   });
 }
 
+let nativeProviderModulePromise;
+let nativeProviderModulePath;
+const cliAuthManagerCache = new Map();
+
+async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
+  if (typeof cliModule?.createCliAuthManager !== 'function') return null;
+  const pkgRoot = path.resolve(path.dirname(cliPath), '../..');
+  const nativePath = path.join(pkgRoot, 'src/native-provider.mjs');
+  const transportPath = path.join(pkgRoot, 'src/gateway/native-transport.mjs');
+  try {
+    if (!fs.statSync(nativePath).isFile() || !fs.statSync(transportPath).isFile()) return null;
+  } catch {
+    return null;
+  }
+  if (!nativeProviderModulePromise || nativeProviderModulePath !== nativePath) {
+    nativeProviderModulePath = nativePath;
+    nativeProviderModulePromise = Promise.all([
+      import(pathToFileURL(nativePath).href),
+      import(pathToFileURL(transportPath).href),
+    ]).catch((err) => {
+      nativeProviderModulePromise = undefined;
+      nativeProviderModulePath = undefined;
+      throw err;
+    });
+  }
+  const [nativeMod, transportMod] = await nativeProviderModulePromise;
+  if (typeof nativeMod?.NativeDirectProvider !== 'function' || typeof transportMod?.openDirectTurn !== 'function') return null;
+  const authKey = `${cliPath}|${childEnv.GEMINI_CLI_AUTH_PATH || ''}|${childEnv.GEMINI_CLI_HOME || ''}|${childEnv.HOME || ''}`;
+  let authManager = cliAuthManagerCache.get(authKey);
+  if (!authManager) {
+    const rawAuth = cliModule.createCliAuthManager({ env: childEnv });
+    authManager = {
+      getValidAccessToken: async ({ signal, forceRefresh = false } = {}) => {
+        if (typeof rawAuth?.getValidAccessToken === 'function') return rawAuth.getValidAccessToken();
+        if (typeof rawAuth?.getValidCredential === 'function') {
+          const cred = await rawAuth.getValidCredential({ ...(signal ? { signal } : {}), ...(forceRefresh ? { forceRefresh: true } : {}) });
+          if (cred?.access) return cred.access;
+        }
+        for (const method of ['getAccessToken', 'ensureAccessToken', 'resolveAccessToken', 'loadAccessToken']) {
+          if (typeof rawAuth?.[method] === 'function') {
+            const res = await rawAuth[method]();
+            const token = typeof res === 'string' ? res : (res?.access ?? res?.accessToken ?? res?.token);
+            if (token) return token;
+          }
+        }
+        throw new Error(`Unsupported CLI authManager methods: ${Object.keys(rawAuth || {}).join(',')}`);
+      },
+    };
+    cliAuthManagerCache.set(authKey, authManager);
+  }
+  return {
+    NativeDirectProvider: nativeMod.NativeDirectProvider,
+    openTurn: transportMod.openDirectTurn,
+    authManager,
+  };
+}
+
+async function runGeminiAppAskNative({
+  NativeDirectProvider,
+  openTurn,
+  authManager,
+  model,
+  prompt,
+  images = [],
+  timeoutSec = 180,
+  stream = false,
+  thinking,
+  signal = null,
+  onDelta = null,
+  continuation = null,
+  captureContinuation = false,
+  onContinuationHandle = null,
+}) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
+  signal?.addEventListener('abort', onAbort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`gemini-app timed out after ${timeoutSec}s`));
+  }, (timeoutSec + 10) * 1000);
+  const parts = [];
+  const stripper = stream ? createCitationStripper() : null;
+  try {
+    const timeoutMs = Math.min(600_000, Math.max(1_000, Math.floor(timeoutSec * 1000)));
+    const runOnce = async (forceRefresh = false) => {
+      const accessToken = await authManager.getValidAccessToken({ signal: controller.signal, forceRefresh });
+      const provider = new NativeDirectProvider(
+        { getValidAccessToken: async () => accessToken },
+        {
+          openTurn,
+          modelAlias: model,
+          timeoutMs,
+          allowAutoModel: true,
+          allowTextSnapshotReplacement: true,
+        },
+      );
+      const content = images.length > 0
+        ? [
+          ...(prompt ? [{ type: 'text', text: prompt }] : []),
+          ...images.map((img) => ({
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType || 'image/png'};base64,${Buffer.from(img.data).toString('base64')}` },
+          })),
+        ]
+        : prompt;
+      const body = {
+        model,
+        messages: [{ role: 'user', content }],
+        ...(thinking ? { thinking_level: String(thinking) } : {}),
+      };
+      const context = {
+        signal: controller.signal,
+        timeoutMs,
+        incrementalOutput: Boolean(stream),
+        captureContinuation: Boolean(captureContinuation || continuation),
+        ...(continuation && Buffer.isBuffer(continuation.bytes) && continuation.conversationId
+          ? { continuation: { bytes: continuation.bytes, expectedConvId: continuation.conversationId } }
+          : {}),
+      };
+      return provider.runTurn(
+        `bridge-${crypto.randomBytes(6).toString('hex')}`,
+        body,
+        async (event) => {
+          const text = typeof event?.content === 'string' ? event.content : '';
+          if (!text) return;
+          parts.push(text);
+          if (stream && typeof onDelta === 'function') {
+            const clean = stripper.push(text);
+            if (clean) onDelta(clean);
+          }
+        },
+        context,
+      );
+    };
+    let result;
+    try {
+      result = await runOnce(false);
+    } catch (err) {
+      if (
+        parts.length === 0
+        && !controller.signal.aborted
+        && ['NATIVE_PERMISSION_OR_AUTH', 'NATIVE_AUTH_REJECTED', 'NATIVE_PERMISSION_REJECTED'].includes(err?.code)
+      ) {
+        result = await runOnce(true);
+      } else {
+        throw err;
+      }
+    }
+    if (result?.continuationHandle?.conversationId && Buffer.isBuffer(result.continuationHandle.bytes)) {
+      onContinuationHandle?.(result.continuationHandle);
+    }
+    if (stream && typeof onDelta === 'function' && stripper) {
+      const tail = stripper.flush();
+      if (tail) onDelta(tail);
+    }
+    const rawText = parts.length > 0 ? parts.join('') : (typeof result?.content === 'string' ? result.content : '');
+    const joined = stripGeminiCitations(rawText).trim();
+    if (!joined) {
+      throw new Error('gemini-app returned empty response');
+    }
+    return joined;
+  } catch (err) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
+    const joined = stripGeminiCitations(parts.join('')).trim();
+    if (timedOut && hasRescuableOutput(joined)) {
+      return joined;
+    }
+    const code = err?.code ? `[${err.code}] ` : '';
+    const wrapped = new Error(`gemini-app in-process call failed (exit 1): Error: ${code}${err?.message || String(err)}`);
+    if (err?.code) wrapped.code = err.code;
+    throw wrapped;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    clearTimeout(timer);
+  }
+}
+
 async function runGeminiAppAskInProcess({
   geminiAppBin,
   model = 'gemini-neon',
@@ -864,6 +1160,9 @@ async function runGeminiAppAskInProcess({
   thinking,
   signal = null,
   onDelta = null,
+  continuation = null,
+  captureContinuation = false,
+  onContinuationHandle = null,
   env = process.env,
 }) {
   if (signal?.aborted) {
@@ -888,6 +1187,28 @@ async function runGeminiAppAskInProcess({
   }
 
   const childEnv = geminiEnvironment(env);
+  if (captureContinuation || continuation) {
+    let nativeRuntime = null;
+    try {
+      nativeRuntime = await loadNativeProviderRuntime(geminiCliModulePath, cliModule, childEnv);
+    } catch {}
+    if (nativeRuntime) {
+      return runGeminiAppAskNative({
+        ...nativeRuntime,
+        model,
+        prompt,
+        images,
+        timeoutSec,
+        stream,
+        thinking,
+        signal,
+        onDelta,
+        continuation,
+        captureContinuation,
+        onContinuationHandle,
+      });
+    }
+  }
   const controller = new AbortController();
   const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
   signal?.addEventListener('abort', onAbort, { once: true });
@@ -1351,6 +1672,7 @@ export function createGemBridgeServer({
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
   bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM !== '0',
   quotaCooldownMs = Number(process.env.GEM_BRIDGE_QUOTA_COOLDOWN_MS ?? 300_000),
+  threadReuse = process.env.GEM_BRIDGE_THREAD_REUSE !== '0',
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -1365,6 +1687,7 @@ export function createGemBridgeServer({
   const resolvedDefaultThinking = normalizeThinking(defaultThinking);
   const resolvedQuotaCooldownMs = Number.isFinite(quotaCooldownMs) && quotaCooldownMs > 0 ? quotaCooldownMs : 0;
   const quotaBlockedUntilByModel = new Map();
+  const threadStore = threadReuse ? createThreadReuseStore() : null;
 
   // Bounded concurrency semaphore for `gemini-app ask` calls (default 2 to avoid single-account rate limits/aborts).
   const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
@@ -1607,6 +1930,20 @@ export function createGemBridgeServer({
 
       const stream = Boolean(body.stream);
       const toolsCount = Array.isArray(body.tools) ? body.tools.length : 0;
+      const toolsSig = computeToolsSignature(tools);
+      const threadMatch = threadStore ? threadStore.findBestMatch(body.messages, { model, toolsSig }) : null;
+      const deltaImages = [];
+      const deltaPrompt = threadMatch
+        ? formatDeltaPrompt(threadMatch.deltaMessages, { toolsEnabled, toolChoice: body.tool_choice, collectImages: deltaImages })
+        : '';
+      const optimizedDeltaImages = deltaImages.length > 0
+        ? await Promise.all(deltaImages.map((img) => compressImageIfNeeded(img)))
+        : deltaImages;
+      const canContinue = Boolean(threadMatch && (deltaPrompt || optimizedDeltaImages.length > 0));
+      let usedContinuation = false;
+      let sentPromptChars = prompt.length;
+      let capturedHandle = null;
+      let effectiveGeminiModel = model;
       let executionMode = 'in_process';
       let metadataLogged = false;
       const requestAbort = new AbortController();
@@ -1651,7 +1988,8 @@ export function createGemBridgeServer({
           stream,
           tools_count: toolsCount,
           ...(optimizedImages.length ? { images_count: optimizedImages.length } : {}),
-          prompt_chars: prompt.length,
+          prompt_chars: sentPromptChars,
+          ...(usedContinuation ? { continued: true } : {}),
           status,
           finish_reason: finishReason,
           ...(errorMessage ? { error: String(errorMessage).slice(0, 200) } : {}),
@@ -1669,17 +2007,71 @@ export function createGemBridgeServer({
         let lastErr;
         for (let i = 0; i < chain.length; i += 1) {
           const m = chain[i];
-          const nextOpts = m === 'gemini-auto'
+          const allowContinueThisAttempt = Boolean(
+            threadStore
+            && canContinue
+            && options?.allowContinuation !== false
+            && m === model
+            && i === 0,
+          );
+          const baseOpts = m === 'gemini-auto'
             ? (({ thinking: _omitThinking, ...rest }) => ({ ...rest, model: m }))(options)
             : { ...options, model: m };
+          const attemptCapture = Boolean(threadStore);
+          const onContinuationHandle = (handle) => {
+            capturedHandle = handle;
+            effectiveGeminiModel = m;
+          };
+          if (allowContinueThisAttempt) {
+            usedContinuation = true;
+            sentPromptChars = deltaPrompt.length;
+            try {
+              const res = await invokeAskFn({
+                ...baseOpts,
+                prompt: deltaPrompt,
+                ...(optimizedDeltaImages.length ? { images: optimizedDeltaImages } : { images: [] }),
+                continuation: threadMatch.handle,
+                captureContinuation: true,
+                onContinuationHandle,
+              });
+              effectiveGeminiModel = m;
+              return res;
+            } catch (contErr) {
+              if (requestAbort.signal.aborted) throw contErr;
+              // Evict stale or rejected continuation handle and retry fresh with full prompt.
+              threadStore.delete(threadMatch.matchedHash);
+              usedContinuation = false;
+              capturedHandle = null;
+              if (isQuotaDowngradeError(contErr)) {
+                lastErr = contErr;
+                continue;
+              }
+            }
+          }
+          usedContinuation = false;
+          sentPromptChars = String(baseOpts.prompt ?? '').length;
           try {
-            return await invokeAskFn(nextOpts);
+            const res = await invokeAskFn({
+              ...baseOpts,
+              ...(attemptCapture ? { captureContinuation: true, onContinuationHandle } : {}),
+            });
+            effectiveGeminiModel = m;
+            return res;
           } catch (err) {
             lastErr = err;
             if (requestAbort.signal.aborted || !isQuotaDowngradeError(err)) throw err;
           }
         }
         throw lastErr;
+      };
+      const saveThreadHandle = (assistantMsg) => {
+        if (!threadStore || !capturedHandle) return;
+        const hashes = computePrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
+        const reqHash = hashes[hashes.length - 1];
+        threadStore.save(reqHash, capturedHandle);
+        if (assistantMsg) {
+          threadStore.save(extendPrefixHash(reqHash, assistantMsg), capturedHandle);
+        }
       };
       const id = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
@@ -1734,7 +2126,7 @@ export function createGemBridgeServer({
         const retryPrompt = `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou MUST select a declared tool above to fulfill the request. Never claim you lack tool access.\nRespond ONLY with:\n<tool_calls>${sample}</tool_calls>`;
         const retryText = await enqueue(() => {
           if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
-          return trackedAskFn({ ...baseOptions, prompt: retryPrompt });
+          return trackedAskFn({ ...baseOptions, prompt: retryPrompt, allowContinuation: false });
         }, requestAbort.signal);
         return { text: retryText, parsed: parseToolCallsOutput(retryText, tools, body.tool_choice) };
       };
@@ -1818,6 +2210,7 @@ export function createGemBridgeServer({
           let finishReason = 'stop';
           if (toolsEnabled) {
             if (parsed.toolCalls.length) {
+              saveThreadHandle({ role: 'assistant', content: null, tool_calls: parsed.toolCalls });
               finishReason = 'tool_calls';
               parsed.toolCalls.forEach((toolCall, index) => {
                 sendChunk({ tool_calls: [{ index, ...toolCall }] }, null);
@@ -1832,13 +2225,16 @@ export function createGemBridgeServer({
               }
               finishReason = choice.finish_reason ?? 'stop';
             } else if (parsed.text) {
+              saveThreadHandle({ role: 'assistant', content: parsed.text });
               sendChunk({ content: parsed.text }, null);
             }
           } else if (streamedAny) {
+            saveThreadHandle({ role: 'assistant', content: fullText });
             if (bufferStream) {
               for (const delta of bufferedDeltas) sendChunk({ content: delta }, null);
             }
           } else if (fullText) {
+            saveThreadHandle({ role: 'assistant', content: fullText });
             sendChunk({ content: fullText }, null);
           }
           sendChunk({}, finishReason);
@@ -1956,6 +2352,11 @@ export function createGemBridgeServer({
         return;
       }
       const finishReason = toolCalls.length ? 'tool_calls' : 'stop';
+      saveThreadHandle({
+        role: 'assistant',
+        content: toolCalls.length ? null : (parsed?.text ?? replyText),
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      });
       sendJson(res, 200, {
         id,
         object: 'chat.completion',
