@@ -123,3 +123,41 @@ if (turn === 1) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('gem-app-worker blocks nested write_file through symlinked ancestor', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  const outsideDir = path.join(tmp, 'outside');
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(repoDir, 'link_out'));
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+const prompt = fs.readFileSync(0, 'utf8');
+if (turn === 1) {
+  process.stdout.write('<tool_calls>[{"name":"write_file","arguments":{"path":"link_out/nested/evil.txt","content":"pwn"}}]</tool_calls>' + String.fromCharCode(10));
+} else {
+  if (!prompt.includes('escapes repo root')) process.exit(2);
+  process.stdout.write('Blocked symlink escape. ===END===' + String.fromCharCode(10));
+}
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Try writing via symlink', 'utf8');
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-neon', '--mode', 'edit',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile,
+    ], { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` }, encoding: 'utf8' });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(fs.existsSync(path.join(outsideDir, 'nested')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

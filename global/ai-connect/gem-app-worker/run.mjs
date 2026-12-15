@@ -16,6 +16,7 @@ const MAX_CMD_BYTES = 16000;
 const MAX_GREP_MATCHES = 50;
 const MAX_FIND_MATCHES = 80;
 const CMD_TIMEOUT_MS = 60000;
+const MAX_STDIO_BYTES = 2 * 1024 * 1024;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache']);
 
 function parseArgs(argv) {
@@ -63,12 +64,17 @@ function resolveRepoPath(repoRoot, rawPath = '.') {
     }
     return { abs: real, rel: realRel || '.' };
   }
-  const parent = path.dirname(candidate);
-  if (fs.existsSync(parent)) {
-    const realParent = fs.realpathSync(parent);
-    const parentRel = path.relative(repoRoot, realParent);
-    if (parentRel === '..' || parentRel.startsWith(`..${path.sep}`) || path.isAbsolute(parentRel)) {
-      throw new Error(`Parent escapes repo root: ${rawPath}`);
+  let ancestor = path.dirname(candidate);
+  while (!fs.existsSync(ancestor)) {
+    const up = path.dirname(ancestor);
+    if (up === ancestor) break;
+    ancestor = up;
+  }
+  if (fs.existsSync(ancestor)) {
+    const realAncestor = fs.realpathSync(ancestor);
+    const ancRel = path.relative(repoRoot, realAncestor);
+    if (ancRel === '..' || ancRel.startsWith(`..${path.sep}`) || path.isAbsolute(ancRel)) {
+      throw new Error(`Ancestor symlink escapes repo root: ${rawPath}`);
     }
   }
   return { abs: candidate, rel: rel || '.' };
@@ -365,8 +371,8 @@ function invokeGeminiAsk({ model, prompt, timeoutSecs, stream = false, attachmen
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
-    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.stdout.on('data', (d) => { if (stdout.length < MAX_STDIO_BYTES) stdout += d.toString('utf8').slice(0, MAX_STDIO_BYTES - stdout.length); });
+    child.stderr.on('data', (d) => { if (stderr.length < MAX_STDIO_BYTES) stderr += d.toString('utf8').slice(0, MAX_STDIO_BYTES - stderr.length); });
     child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
     child.on('error', (err) => resolve({ code: 1, stdout, stderr: err.message }));
     child.stdin.end(prompt);
@@ -401,7 +407,7 @@ async function main() {
   const deadline = Date.now() + opts.timeout * 1000;
 
   const sysMsg = [
-    `You are an autonomous ${opts.mode === 'edit' ? 'coding and bug-fixing' : 'codebase research'} worker operating inside ${opts.repo}.`,
+    `You are an autonomous ${opts.mode === 'edit' ? 'coding and bug-fixing' : 'codebase research (read-only: do not modify, create, or delete files)'} worker operating inside ${opts.repo}.`,
     'You have real repository tools (read_file, list_dir, find_files, grep_search, run_command' +
       (opts.mode === 'edit' ? ', write_file, replace_file_content' : '') + ').',
     'Use tools to inspect files, search symbols, and run tests before answering. Batch independent reads into one <tool_calls> array.',
