@@ -23,7 +23,7 @@ from pathlib import Path
 SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
 DECISIONS_MARK = "---DECISIONS---"
 DECISIONS_RE = re.compile(r"(?m)^\s*`?---\s*DECISIONS\s*---`?\s*$")
-CODEX_LUNA = ["gpt-6-luna", "medium"]
+CODEX_LUNA = ["gpt-6-luna", "high"]
 NOTES = []  # one line per dropped/fallback debater step; printed for the bot and kept in state.json
 MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|codex|gpt|luna|terra|hydrogen|neon|muse)\b", re.I)
 ROUND1_LENS = {
@@ -58,7 +58,7 @@ def settings():
         "deep_debaters": {k: deep[f"debater_{k}"] for k in "abc" if deep.get(f"debater_{k}")},
         "synth": first(s["synthesizer"]),
         "deep_synth": deep.get("synthesizer"),
-        "codex_luna": s.get("codex_luna", "gpt-6-luna medium").split(),
+        "codex_luna": s.get("codex_luna", "gpt-6-luna high").split(),
         "max_words": s.get("internal_answer_max_words", "600"),
         "critique_max_words": s.get("internal_critique_max_words", "350"),
         "reply_words": s.get("round_reply_words", "400-600"),
@@ -100,7 +100,7 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
     env = None
     if alias == "codex-luna":
         # War Room-only name: the codex route with the model/effort from settings `codex_luna`.
-        model, effort = (CODEX_LUNA + ["medium"])[:2]
+        model, effort = (CODEX_LUNA + ["high"])[:2]
         env = os.environ.copy()
         env.update(M_CODEX=model, M_CODEX_EFFORT=effort)
         alias = "codex"

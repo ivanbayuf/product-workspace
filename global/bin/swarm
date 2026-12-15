@@ -24,8 +24,8 @@
 # succeed.
 # Prints one ✓/✗ line per worker plus each worker's summary block (see delegate), then the merged path.
 . "$(dirname "$0")/orca-kit-lib.sh"
-# Swarm runs codex on luna, like the step tiers (models.env M_SWARM_CODEX; Ivan 2026-12-13 "luna is cheap").
-[ -z "${M_SWARM_CODEX:-}" ] || export M_CODEX="$M_SWARM_CODEX"
+# Swarm runs codex on luna at high effort, like the step tiers (models.env M_SWARM_CODEX; SKILL.md Lesson 15).
+[ -z "${M_SWARM_CODEX:-}" ] || { export M_CODEX="$M_SWARM_CODEX"; export M_CODEX_EFFORT="${M_SWARM_CODEX_EFFORT:-high}"; }
 sw_t0="$(date +%s)"
 usage_sw='usage: swarm "<instructions>" --out <merged.md> --task <id> [--aliases "a b c" [--replace]] [--workers N] [--role r] [--in file]... [--skill name]... [--timeout secs] [--min N] [--fresh] [--web]'
 instr="${1:-}"; shift || true

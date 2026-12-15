@@ -187,15 +187,15 @@ ck "nothing ran" "" "$(calls_of "$d")"
 ck_has "park message" "parked" "$(cat "$d/stdout")"
 end_case
 
-# 9 no --fallback -> unchanged behavior: fail, no switch, no note.
+# 9 no --fallback -> fail, no switch, but quota block note is recorded.
 d="$(new_case 9)"; plan "$d" "quota:quota exceeded; resets 2027-01-20T09:30:00Z" codex
 run_d "$d" "$NOW" codex "do the step" --out out/c9.md --task C9
 st=$?
-begin_case 9 "no --fallback -> unchanged single-model failure"
+begin_case 9 "no --fallback -> single-model quota failure records block note"
 ck "non-zero exit" "nonzero" "$( [ "$st" -ne 0 ] && echo nonzero || echo zero )"
 ck "one attempt only" "codex" "$(calls_of "$d")"
 ck_has "failure line" "failed after" "$(cat "$d/stdout")"
-ck "no note written" "no" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
+ck "quota block note written" "yes" "$( [ -f "$d/kit/model-blocks.env" ] && block_has "$d" codex && echo yes || echo no )"
 ck "no answer written" "missing" "$( [ -e "$SB/repo/out/c9.md" ] && echo present || echo missing )"
 end_case
 

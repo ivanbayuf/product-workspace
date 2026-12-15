@@ -18,7 +18,7 @@ fail() { say "FAILED: $*"; failed="${failed:+$failed, }$1"; }
 
 # 1) Orca's own copies (Gemini app route refuses a delegate that lives inside the workspace, so these are copies).
 if [ -d "$ORCA_HOME/bin" ]; then
-  for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard codex-relogin github-context github-write; do
+  for f in delegate critique swarm war-room-round muse-app orca-kit-doctor orca-kit-lib.sh orca-kit-clean repo-guard codex-relogin github-context github-write; do
     src="$REPO/global/bin/$f"; dst="$ORCA_HOME/bin/$f"
     [ -f "$src" ] || continue
     cmp -s "$src" "$dst" && continue
