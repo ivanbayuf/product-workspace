@@ -86,8 +86,7 @@ say ""
 say "1. models.env metadata"
 # ---------------------------------------------------------------------------
 meta_env="$(env -u ORCA_KIT_HOME KIT_HOME="$SB/k0" bash -c '. "$1"; printf "%s\n" "$MODEL_META"' _ "$LIB" | awk 'NF >= 8 && $1 !~ /^#/' | tr -s ' ')"
-meta_def="$(env -u ORCA_KIT_HOME KIT_HOME="$SB/k0" bash -c '. "$1"; printf "%s\n" "$MODEL_META_DEFAULT"' _ "$LIB" | awk 'NF >= 8 && $1 !~ /^#/' | tr -s ' ')"
-ck "models.env MODEL_META matches the lib's built-in default" "$meta_def" "$meta_env"
+ck "orca-kit-lib.sh has no duplicate MODEL_META_DEFAULT table" "0" "$(grep -c '^MODEL_META_DEFAULT=' "$LIB" || true)"
 ck "every alias has exactly one metadata row" "$(lib_sh "$SB/k0" 'for a in $ALIASES; do echo $a; done | sort | tr "\n" " "')" \
   "$(printf '%s\n' "$meta_env" | awk '{ print $1 }' | sort | tr '\n' ' ')"
 ck "capability/effort/security read from metadata (agy-neon)" "gemini 3 high full" \
@@ -377,7 +376,7 @@ ck "UX research: hydrogen + luna side by side with --web, no --in files needed" 
 ck "both workers got --web" "codex gem-app-hydrogen" "$(sort "$d7w/calls.web" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 
 d7f="$(new_case 7f)"; mkdir -p "$d7f/kit/locks"; hold_start; ln -s "$HOLD" "$d7f/kit/locks/muse-app.lock"
-sw "$d7f" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+sw "$d7f" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_MAX_CONCURRENT=1 \
   "$SWB/swarm" "extract" --out docs/ux/s7f.md --task S7F --in docs/ux/notes.md; st=$?
 hold_stop
 ck "muse-app busy elsewhere: not started, slot goes to the next candidate" "0|gem-app codex" "$st|$(srcs docs/ux/s7f.md)"
