@@ -60,7 +60,7 @@ class SoulgenTest(unittest.TestCase):
         skill_text = (soulgen.ROOT / "global" / "skills" / "multi-model-pipeline" / "SKILL.md").read_text(
             encoding="utf-8"
         )
-        for phrase in ("only fallback below Opus", "Pick a tier, never a model", "Feedback needs \"go\"", "Size = the highest of the three factors", "Size: <light | normal | heavy>",
+        for phrase in ("only fallback below Opus", "Pick a tier, never a model", "Feedback needs \"go\"", "Plain sizing (3 buckets)", "Size: <light | normal | heavy>",
                        "No model critique on UI", "Open decisions", "agy-opus → claude-opus → agy-neon",
                        '"no critique: <why>"'):
             self.assertIn(phrase, skill_text)
@@ -108,8 +108,8 @@ class SoulgenTest(unittest.TestCase):
             "orchestrators only",
             "never re-delegates",
             'waits for "go"',
-            "Never research, write substance",
-            "verify or review yourself",
+            "effective candidate #1",
+            "never delegate to yourself",
             "Questions, quick lookups (a chat answer producing no file, decision or deliverable; never a review) and chat",
         ):
             self.assertIn(phrase, canon)

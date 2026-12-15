@@ -1804,6 +1804,34 @@ ck_has "prints star tier" "agy-opus claude-opus agy-neon" "$out80"
 ck_has "prints WORKER_SKILLS_DEV" "ponytail graphify-use rtk" "$out80"
 end_case
 
+# 81 native --edit --edit-commit stages only files changed by this run (+ task log/summary),
+#    never sweeping pre-existing unrelated dirty or untracked files in the worktree.
+d81="$(new_case 81)"
+mkdir -p "$d81/work/src" "$d81/work/docs/logs" "$d81/kit"
+cp "$WT/global/config/models.env" "$d81/kit/models.env"
+( cd "$d81/work" && git init -q -b main && git config user.email t@t.test && git config user.name t &&
+  printf 'console.log(1);\n' > src/target.js && printf 'keep me dirty\n' > src/unrelated.js &&
+  git add -A && git commit -qm init && git checkout -q -b feat/c81 &&
+  printf 'dirty before run\n' > src/unrelated.js && printf 'stray\n' > stray.txt )
+plan "$d81" "touch:$d81/work/src/target.js" codex
+( cd "$d81/work" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test KIT_HOME="$d81/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d81/calls" STUB_PLAN="$d81/plan" \
+      "$DELEGATE" codex "edit target.js" --out docs/logs/C81-summary.md --task C81 --edit --edit-commit --no-summary ) >"$d81/stdout" 2>"$d81/stderr"
+st81=$?
+committed81="$(git -C "$d81/work" show --name-only --pretty=format: HEAD 2>/dev/null || true)"
+porcelain81="$(git -C "$d81/work" status --porcelain 2>/dev/null || true)"
+begin_case 81 "native --edit --edit-commit stages only run-changed files, leaving unrelated dirty/untracked files untouched"
+ck "native --edit --edit-commit exits 0" 0 "$st81"
+ck_has "commit includes edited src/target.js" "src/target.js" "$committed81"
+ck_has "commit includes task log" "docs/logs/C81.md" "$committed81"
+ck_no "commit excludes pre-existing dirty src/unrelated.js" "src/unrelated.js" "$committed81"
+ck_no "commit excludes pre-existing untracked stray.txt" "stray.txt" "$committed81"
+ck_has "src/unrelated.js stays modified in worktree" "src/unrelated.js" "$porcelain81"
+ck_has "stray.txt stays untracked in worktree" "stray.txt" "$porcelain81"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi

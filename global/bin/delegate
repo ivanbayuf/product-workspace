@@ -1297,9 +1297,11 @@ EOF_MER_POST
 }
 
 # Commit and optionally push after a native --edit step succeeds.
+# Stages only files changed by this run (vs pre-edit snapshot) plus the task log and summary,
+# never sweeping unrelated dirty/untracked files via git add -A.
 # Native edits have not yet passed independent G6 review, so --edit-pr skips PR creation (controlled edits gate on review first).
 native_edit_git_finish() {
-  neg_alias="$1"; neg_out="$2"
+  neg_alias="$1"; neg_out="$2"; neg_pre="${3:-}"
   neg_branch="$(git -C "$root" branch --show-current 2>/dev/null || true)"
   if [ -z "$neg_branch" ] || [ "$neg_branch" = main ] || [ "$neg_branch" = master ]; then
     echo "refusing to commit/push on protected or detached branch '${neg_branch:-detached}'" >&2
@@ -1307,10 +1309,26 @@ native_edit_git_finish() {
   fi
   neg_msg="${edit_commit_msg:-${id:-edit}: $neg_alias edit}"
   neg_commit=""
-  if [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then
-    git -C "$root" add -A || return 1
-    git -C "$root" commit -m "$neg_msg" >/dev/null || return 1
-    neg_commit="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)"
+  neg_post="$(edit_snapshot)"
+  neg_tab="$(printf '\t')"
+  neg_stage=()
+  while IFS= read -r neg_line; do
+    [ -n "$neg_line" ] || continue
+    neg_p="${neg_line%%"$neg_tab"*}"
+    if ! printf '%s\n' "$neg_pre" | grep -qxF -- "$neg_line"; then
+      neg_stage+=("$neg_p")
+    fi
+  done <<EOF_NEG_POST
+$neg_post
+EOF_NEG_POST
+  case "$log" in "$root"/*) [ -e "$log" ] && neg_stage+=("${log#"$root/"}") ;; esac
+  case "$neg_out" in "$root"/*) [ -e "$neg_out" ] && neg_stage+=("${neg_out#"$root/"}") ;; esac
+  if [ "${#neg_stage[@]}" -gt 0 ]; then
+    git -C "$root" add -- "${neg_stage[@]}" || return 1
+    if ! git -C "$root" diff --cached --quiet 2>/dev/null; then
+      git -C "$root" commit -m "$neg_msg" >/dev/null || return 1
+      neg_commit="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)"
+    fi
   fi
   if [ "$edit_push" -eq 1 ]; then
     git -C "$root" push -u origin "$neg_branch" >/dev/null || return 1
@@ -1389,7 +1407,7 @@ if [ -z "$fbl" ]; then
         "$r owner reviews $rel and continues the pipeline" "done"
       [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && mark_edit_rounds "$log" "$a" "${edit_pre_snap:-}" "$rel"
       if [ "$mode" = edit ] && [ "$edit_commit" -eq 1 ]; then
-        if ! native_edit_git_finish "$a" "$outabs"; then
+        if ! native_edit_git_finish "$a" "$outabs" "${edit_pre_snap:-}"; then
           tel_emit failed
           echo "✗ git-finish failed after $a succeeded" >&2
           append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" "git-finish failed after ${A_SECS}s → $rel" "commit/push/PR failed" \
@@ -1586,7 +1604,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$r owner reviews $rel and continues the pipeline" "done"
       [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && mark_edit_rounds "$log" "$m" "${edit_pre_snap:-}" "$rel"
       if [ "$mode" = edit ] && [ "$edit_commit" -eq 1 ]; then
-        if ! native_edit_git_finish "$m" "$outabs"; then
+        if ! native_edit_git_finish "$m" "$outabs" "${edit_pre_snap:-}"; then
           tel_emit failed
           echo "✗ git-finish failed after $m succeeded" >&2
           append_log "$log" "$r (delegated)" "$m" "$short" "$readlist" "git-finish failed after ${A_SECS}s → $rel" "commit/push/PR failed" \

@@ -88,9 +88,9 @@ Parallel with UI Phase 3 (screens).
 
 1. **Review:** security, quality, patterns, defects; fix findings.
 2. **Architecture review (optional):** structure + testability.
-3. **Build + tests:** if failing, fix with cheapest capable model → escalate to review if security/quality issue → retest; after `ROUND_LIMIT` failed rounds, go up one tier per the SKILL.md Model menu, as in the Bug fixes playbook.
-4. **Final polish:** hard bugs the earlier steps couldn't solve, performance, motion, edge cases.
-5. **Build + tests again** after polish; fail → fix → retest.
+3. **Build + tests:** if failing, fix → retest (stop debugging after 2 failed fix attempts and escalate per `SKILL.md` §3; `ROUND_LIMIT=2` in code tracks failed review rounds per model).
+4. **Final polish (Heavy ★ only):** hard bugs earlier steps couldn't solve, performance, motion, edge cases — stop before `★` (`SKILL.md` G10).
+5. **Build + tests again** after polish (when run); fail → fix → retest.
 6. **User approval:** a plain summary of what changed; his "merge" approves it.
 
 **Rules**
@@ -113,7 +113,7 @@ Parallel with UI Phase 3 (screens).
 
 **Goal:** integrate independent contributor work without losing either side.
 
-1. Review the contributor's PR (`muse/*`, `claude/*`) as it stands; never edit their branch.
+1. Review the contributor's PR (`claude/*`, `hermes/work`) as it stands; never edit their branch.
 2. Run Phase 5 checks on it.
 3. If the change contradicts an approved decision: pause dependent work, ask user; redo affected steps only.
 4. Merged on the user's "merge".
