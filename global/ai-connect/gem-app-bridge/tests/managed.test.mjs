@@ -533,12 +533,13 @@ test('buildChatPrompt extracts OpenAI image_url / input_image parts and forwards
   }
 });
 
-test('only extracts images from the latest user turn and strips stale images on fallback', async () => {
+test('keeps recent turn images on text-only follow-ups, prefers latest turn images, and ages out stale images', async () => {
   const pngA = Buffer.from('89504e470d0a1a0a0000000d49484452aa', 'hex');
   const pngB = Buffer.from('89504e470d0a1a0a0000000d49484452bb', 'hex');
   const urlA = `data:image/png;base64,${pngA.toString('base64')}`;
   const urlB = `data:image/png;base64,${pngB.toString('base64')}`;
 
+  // New image on latest turn replaces earlier turn's image
   const built = buildChatPrompt([
     { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }] },
     { role: 'assistant', content: 'That is screenshot A.' },
@@ -549,14 +550,33 @@ test('only extracts images from the latest user turn and strips stale images on 
   assert.ok(built.prompt.includes('[earlier attached image omitted]'));
   assert.ok(built.prompt.includes('[Attached image: image-1.png]'));
 
+  // Text-only follow-up re-attaches the most recent earlier image so gem-app / muse-app can re-read it
   const followUpTextOnly = buildChatPrompt([
-    { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }, { type: 'text', text: 'first' }] },
-    { role: 'assistant', content: 'ok' },
-    { role: 'user', content: 'thanks, follow up question' },
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }, { type: 'text', text: 'what app is this' }] },
+    { role: 'assistant', content: 'Guessing.' },
+    { role: 'user', content: 'really? look closer' },
+    { role: 'assistant', content: 'Let me check.' },
+    { role: 'user', content: 'no i want to know what app' },
   ]);
-  assert.equal(followUpTextOnly.images.length, 0);
+  assert.equal(followUpTextOnly.images.length, 1);
+  assert.deepEqual(followUpTextOnly.images[0].data, pngA);
+  assert.ok(followUpTextOnly.prompt.includes('[Attached image: image-1.png]'));
 
-  // Fallback also receives stripped older turn images
+  // Images older than the lookback window (default 5 user turns) are omitted
+  const staleChat = buildChatPrompt([
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }] },
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'turn 2' },
+    { role: 'user', content: 'turn 3' },
+    { role: 'user', content: 'turn 4' },
+    { role: 'user', content: 'turn 5' },
+    { role: 'user', content: 'turn 6' },
+    { role: 'user', content: 'turn 7' },
+  ]);
+  assert.equal(staleChat.images.length, 0);
+  assert.ok(staleChat.prompt.includes('[earlier attached image omitted]'));
+
+  // Fallback also receives stripped older turn images when latest turn has a newer image
   const key = 'test-key-12345678';
   let fallbackBodySeen = null;
   const server = createGemBridgeServer({

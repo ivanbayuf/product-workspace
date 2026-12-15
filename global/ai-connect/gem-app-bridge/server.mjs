@@ -88,6 +88,8 @@ const IMAGE_MIME_TO_EXT = {
   'image/gif': 'gif',
 };
 const MAX_BRIDGE_IMAGES = 8;
+const MAX_LOOKBACK_IMAGES = 4;
+const IMAGE_LOOKBACK_USER_TURNS = Math.max(0, Number(process.env.GEM_BRIDGE_IMAGE_LOOKBACK_TURNS ?? 5) || 0);
 const MAX_IMAGE_GEN_REFERENCES = 4;
 const MAX_SINGLE_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -223,16 +225,31 @@ export async function compressImageIfNeeded(img) {
   return img;
 }
 
+export function findActiveImageUserIndex(messages, maxLookbackUserTurns = IMAGE_LOOKBACK_USER_TURNS) {
+  if (!Array.isArray(messages) || messages.length === 0) return -1;
+  let userTurnsSeen = 0;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg || typeof msg !== 'object' || String(msg.role || '').toLowerCase() !== 'user') continue;
+    if (userTurnsSeen > maxLookbackUserTurns) break;
+    if (Array.isArray(msg.content) && extractMessageImages(msg.content, 1, 1).length > 0) {
+      return i;
+    }
+    userTurnsSeen += 1;
+  }
+  return -1;
+}
+
 function buildFallbackBodyWithOptimizedImages(body, optimizedImages) {
   if (!Array.isArray(body?.messages) || body.messages.length === 0) return body;
-  const latestUserIndex = body.messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
+  const activeImageUserIndex = findActiveImageUserIndex(body.messages);
   let changed = false;
   let optIdx = 0;
   const messages = body.messages.map((msg, index) => {
     if (!msg || typeof msg !== 'object' || String(msg.role || '').toLowerCase() !== 'user' || !Array.isArray(msg.content)) {
       return msg;
     }
-    if (index !== latestUserIndex) {
+    if (index !== activeImageUserIndex) {
       let stripped = false;
       const nextContent = msg.content.map((part) => {
         if (part && typeof part === 'object' && (part.type === 'image_url' || part.type === 'input_image' || (part.type === 'image' && part.source?.type === 'base64'))) {
@@ -303,6 +320,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
   if (!Array.isArray(messages) || messages.length === 0) return '';
   const blocks = [];
   const latestUserIndex = messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
+  const activeImageUserIndex = Array.isArray(collectImages) ? findActiveImageUserIndex(messages) : -1;
   const addBlock = (text, kind, index, isLatestUser = false) => {
     if (text) blocks.push({ text, kind, index, isLatestUser, omitted: false });
   };
@@ -335,8 +353,9 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       continue;
     }
     if (role === 'user' && Array.isArray(msg.content) && Array.isArray(collectImages)) {
-      if (index === latestUserIndex) {
-        const remaining = MAX_BRIDGE_IMAGES - collectImages.length;
+      if (index === activeImageUserIndex) {
+        const maxForTurn = index === latestUserIndex ? MAX_BRIDGE_IMAGES : Math.min(MAX_LOOKBACK_IMAGES, MAX_BRIDGE_IMAGES);
+        const remaining = maxForTurn - collectImages.length;
         if (remaining > 0) {
           const extracted = extractMessageImages(msg.content, collectImages.length + 1, remaining);
           if (extracted.length > 0) {
