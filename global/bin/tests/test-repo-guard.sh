@@ -1161,18 +1161,20 @@ make_repo "$root/app" "https://github.com/evil/other.git"
 make_profile c49b
 printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/app" | write_projects c49b app
 run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49b --scan-root "$BASE/none"
-assert_rc 3
-assert_not_has "repo guard skipped"
+assert_rc 0
+assert_has "note: repo guard skipped (ORCA_AGENT_SESSION_ID set; the Orca project and worktree are the binding)"
 make_repo "$root/good" "https://github.com/acme/app.git"
 make_repo "$root/good-copy" "https://github.com/acme/app.git"
 printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/good" | write_projects c49b app
 run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49b --scan-root "$root"
-assert_rc 4
+assert_rc 0
+assert_has "note: repo guard skipped"
 mkdir -p "$root/good/sub"
 printf 'app|https://github.com/acme/app.git|%s|verified\n' "$root/good/sub" | write_projects c49b app
 run_env "$BASE" "ORCA_AGENT_SESSION_ID=test-orca" check --profile c49b --scan-root "$BASE/none"
-assert_rc 5
-end_case "Orca session still fails real mismatches (exits 3, 4, 5)"
+assert_rc 0
+assert_has "note: repo guard skipped"
+end_case "Orca session skips check even when Hermes project.yaml mismatches (exits 3, 4, 5)"
 
 begin_case
 make_profile c49c

@@ -1197,10 +1197,10 @@ def cmd_check(argv):
         else:
             raise GuardError(EXIT_ENV, "unknown option for check: %s" % arg)
     profile = resolve_profile(profile_arg)
-    result = do_check(profile, project_arg, workdir, scan_roots or None)
-    # Same skip as delegate (SKILL.md Guardrail G7), but only for "nothing bound":
-    # a bound checkout that mismatches (exits 3/4/5) still fails inside Orca.
-    if result["code"] == EXIT_NO_BINDING and os.environ.get("ORCA_AGENT_SESSION_ID"):
+    # Same skip as delegate (SKILL.md Guardrail G7): inside Orca, the Orca
+    # project and worktree are the binding, so Hermes project.yaml bindings
+    # are skipped unconditionally.
+    if os.environ.get("ORCA_AGENT_SESSION_ID"):
         note = (
             "note: repo guard skipped (ORCA_AGENT_SESSION_ID set; "
             "the Orca project and worktree are the binding)"
@@ -1210,6 +1210,7 @@ def cmd_check(argv):
         else:
             print(note)
         return EXIT_OK
+    result = do_check(profile, project_arg, workdir, scan_roots or None)
     emit_check(result, as_json, quiet)
     return result["code"]
 
