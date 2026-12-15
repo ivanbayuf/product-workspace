@@ -99,12 +99,33 @@ def render_soul(entry: dict, template_text: str, canon_scope: str | None = None)
     return rendered
 
 
+def expand_entry(entry: dict, presets: dict[str, dict] | None = None) -> dict:
+    """Merge an optional shared preset into a souls.json entry and apply {{vars}}."""
+    preset_name = entry.get("preset")
+    if not preset_name:
+        return entry
+    if not presets or preset_name not in presets:
+        raise ValueError(f"souls.json: unknown preset {preset_name!r} for bot {entry.get('name')!r}")
+    merged = {**presets[preset_name], **{k: v for k, v in entry.items() if k not in ("preset", "vars")}}
+    raw_vars = entry.get("vars") or {}
+    if raw_vars:
+        for field in ("title", "identity", "body", "never_extra", "pipeline_intro", "scope_line", "repo_binding_extra"):
+            val = merged.get(field)
+            if isinstance(val, str):
+                for k, v in raw_vars.items():
+                    val = val.replace(f"{{{{{k}}}}}", str(v))
+                merged[field] = val
+    return merged
+
+
 def resolve_targets(manifest: dict, platform: str, out_dir: Path | None) -> list[tuple[dict, Path]]:
     """Collect (entry, destination_path) pairs for the selected platform(s)."""
+    presets = manifest.get("presets") or {}
     platforms = ["orca", "hermes"] if platform == "all" else [platform]
     pairs = []
     for plat in platforms:
-        for entry in manifest.get(plat, []):
+        for raw_entry in manifest.get(plat, []):
+            entry = expand_entry(raw_entry, presets)
             dest = (
                 out_dir / plat / entry["name"] / "SOUL.md"
                 if out_dir is not None

@@ -225,6 +225,17 @@ class SoulgenTest(unittest.TestCase):
         self.assertNotIn("The User override below supersedes", rendered)
         self.assertEqual(rendered.count(canon), 1)
 
+    def test_presets_expand_vars_and_reject_unknown_preset(self):
+        manifest = json.loads(soulgen.MANIFEST_PATH.read_text(encoding="utf-8"))
+        orca_targets = {e["name"]: e for e, _ in soulgen.resolve_targets(manifest, "orca", None)}
+        hermes_targets = {e["name"]: e for e, _ in soulgen.resolve_targets(manifest, "hermes", None)}
+        self.assertIn("--source orca", orca_targets["to-do"]["body"])
+        self.assertIn("--source hermes", hermes_targets["todo"]["body"])
+        self.assertEqual(orca_targets["war-room"]["body"], hermes_targets["war-room"]["body"])
+        self.assertEqual(orca_targets["war-room"]["never_extra"], hermes_targets["war-room"]["never_extra"])
+        with self.assertRaises(ValueError):
+            soulgen.expand_entry({"name": "bad", "preset": "does-not-exist"}, manifest.get("presets"))
+
 
 if __name__ == "__main__":
     unittest.main()
