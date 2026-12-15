@@ -152,10 +152,12 @@ ce_resolve_reviewers() {
     case "$cer_r" in
       claude|codex) ;;
       agy-sonnet)
-        if [ "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" != claude-sonnet-5-5-medium ]; then
-          [ "$cer_strict" = 1 ] && die "Controlled review requires a verified Claude model for agy-sonnet"
-          continue
-        fi ;;
+        case "$(printf '%s' "${M_AGY_SONNET:-claude-sonnet-5-5-medium}" | tr 'A-Z' 'a-z')" in
+          *claude*) ;;
+          *)
+            [ "$cer_strict" = 1 ] && die "Controlled review requires a verified Claude model for agy-sonnet"
+            continue ;;
+        esac ;;
       gem-app-hydrogen) [ "${GEM_APP_OFF:-0}" != 1 ] || continue ;;
       muse-app) muse_can_run || continue ;;
       *)
@@ -330,8 +332,8 @@ if [ -n "$tier" ]; then
   case " $a $fbl " in *" muse-app "*)
     mt_why=""
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || mt_why="MUSE_SENSITIVE_DATA=1"
-    { { [ "$mode" = read ] || [ "$tier_ce_ok" -eq 1 ]; } && [ "$star$notion$figma$web" = 0000 ]; } || mt_why="${mt_why:-edit, ★, web or MCP step}"
-    [ -n "$ins" ] || mt_why="${mt_why:-no --in files}"
+    { { [ "$mode" = read ] || [ "$tier_ce_ok" -eq 1 ]; } && [ "$star$notion$figma" = 000 ] && { [ "$web" -eq 0 ] || [ "$mode" = read ]; }; } || mt_why="${mt_why:-edit, ★, or MCP step}"
+    [ -n "$ins" ] || [ "$web" -eq 1 ] || mt_why="${mt_why:-no --in files}"
     muse_can_run ||
       mt_why="${mt_why:-this repo is not on the Muse personal list}"
     if [ -n "$mt_why" ]; then
@@ -419,8 +421,10 @@ if [ -n "$review_of" ]; then
   fam="$(family "$review_of")"; fams=" $fam "
   if [ -n "$id" ] && [ "$MODEL_PROFILE" = subscriptions ]; then
     rv_log="$(task_log "$id")"
-    rv_files=""; for rv_f in $ins; do rv_files="$rv_files $(repo_rel "$rv_f")"; done
-    rv_last="$(post_author "$rv_log" $rv_files)"
+    rv_files=(); while IFS= read -r rv_f; do [ -n "$rv_f" ] && rv_files+=("$(repo_rel "$rv_f")"); done <<EOF_RV_IN
+$ins_nl
+EOF_RV_IN
+    rv_last="$(post_author "$rv_log" "${rv_files[@]}")"
     rv_fam=""; [ -n "$rv_last" ] && rv_fam="$(family "$rv_last")"
     if [ "$rv_fam" = unverified ]; then
       # An unresolved author path has no known family, so no reviewer can be shown to be from another family.
@@ -456,7 +460,9 @@ if [ "$figma" -eq 1 ]; then
 fi
 # Big inputs (PIPE-088): one call reading >= BIG_INPUT_KB of --in needs a long limit. Refuse before any model runs.
 in_bytes=0
-for f in $ins; do [ -f "$f" ] && in_bytes=$((in_bytes + $(wc -c < "$f"))); done  # files only: folders are checked by their own guard
+while IFS= read -r f; do [ -n "$f" ] && [ -f "$f" ] && in_bytes=$((in_bytes + $(wc -c < "$f"))); done <<EOF_IN_BYTES
+$ins_nl
+EOF_IN_BYTES
 if [ "$in_bytes" -ge $(( ${BIG_INPUT_KB:-100} * 1024 )) ]; then
   [ "$tmo" -ge 900 ] || die "inputs are $((in_bytes / 1024)) KB (Big): use --timeout 1200 and run it in the background, or split the step into parts under ~100 KB."
 fi
@@ -549,10 +555,13 @@ fi
 mkdir -p "$(dirname "$outabs")"
 
 # --out must never be one of the inputs (with --edit it would be overwritten by the model's chat reply).
-for i in $ins; do
+while IFS= read -r i; do
+  [ -n "$i" ] || continue
   case "$i" in /*) iabs="$i" ;; *) iabs="$(pwd -P)/$i" ;; esac
   [ "$iabs" = "$outabs" ] && die "--out ($out) is also an --in file. With --edit, --out is only a summary: use a different --out (e.g. docs/logs/<name>-summary.md)."
-done
+done <<EOF_OUT_CHK
+$ins_nl
+EOF_OUT_CHK
 if [ -n "$ins_nl" ]; then
   while IFS= read -r i; do
     [ -n "$i" ] || continue
@@ -583,8 +592,10 @@ if [ -e "$outabs" ]; then
 fi
 
 inputs=""
-for i in $ins; do inputs="$inputs
-- $i"; done
+while IFS= read -r i; do [ -n "$i" ] && inputs="$inputs
+- $i"; done <<EOF_IN_LIST
+$ins_nl
+EOF_IN_LIST
 [ -n "$inputs" ] || inputs="
 - (none named: use AGENTS.md and the task log to find what you need)"
 pf_inlined=0      # 1 = every --in file's full text is in the shared prompt ($pf); gem-app then skips attaching them
@@ -984,6 +995,7 @@ attempt_run() {
     ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300
     ar_lim=$(( ar_left - ar_keep ))
     ar_cap="${DELEGATE_FIRST_TRY_MAX:-240}"
+    case "$tier" in cheap*|bug-light) [ "$ar_cap" -gt 120 ] 2>/dev/null && ar_cap=120 ;; esac
     case "$ar_cap" in ''|*[!0-9]*|0) ;; *) [ "$ar_lim" -gt "$ar_cap" ] && ar_lim="$ar_cap" ;; esac
   fi
   export DELEGATE_STEP_TIMEOUT="$ar_lim"
@@ -1290,6 +1302,20 @@ if [ -z "$fbl" ]; then
       [ -n "$bu_s" ] && block_clear "$a"
     fi
   else
+    if { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && [ -n "$A_ERR" ] && is_gem_account_warning "$A_ERR"; then
+      block_set gem-app "$(( $(now_epoch) + 7 * 86400 ))" none
+      echo "⚠ $a got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
+      A_FAIL="$a account warning; blocked 7 days [security/stop-or-skip-no-retry]"
+    elif [ "$a" = muse-app ] && { [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] || printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; } && [ "$A_ST" -ne 78 ] && ! printf '%s' "$A_ERR" | grep -q 'USAGE_POLICY_REJECTED'; then
+      if [ "$A_CLASS" = quota ]; then mb_until="$(quota_block_reset "$A_ERR")"; else mb_until=$(( $(now_epoch) + 7 * 86400 )); echo "⚠ muse-app account problem; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|denied|revok|quota|auth|policy' | cut -c1-200)" >&2; fi
+      block_set muse-app "$mb_until" none
+      A_FAIL="Muse account problem, blocked until $(iso_utc "$mb_until"): $A_FAIL"
+    elif [ "$A_CLASS" = quota ]; then
+      s_reset="$(quota_block_reset "$A_ERR")"
+      { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && s_reset="$(gem_quota_reset)"
+      block_set "$a" "$s_reset" none
+      A_FAIL="$A_FAIL (blocked until $(iso_utc "$s_reset"))"
+    fi
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
     tel_emit failed
@@ -1424,6 +1450,8 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
     park_die "$m" "controlled edit failed (${tce_err:-unknown error}) and no allowed model remains"
   fi
+  # Ensure task log exists before a native worker runs (tier_ce_ok skips pre-creation to keep the worktree clean).
+  [ -f "$log" ] || printf "# Task log: %s\n" "$(basename "$log" .md)" > "$log"
   # Stage beside the destination so a worker running as another account can write it.
   tmp="$(umask 077; mktemp "${outabs}.worker.XXXXXX" 2>/dev/null)"
   delegate_tmp="$tmp"
