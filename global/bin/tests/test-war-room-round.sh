@@ -60,7 +60,7 @@ out1="$("$WR" "$R" 'Personal question: free tier or trial?' 2>&1)"; rc=$?
 check 'standard round exits 0' 0 "$rc"
 contains 'standard reply returned' 'Answer from gem-app.' "$out1"
 check 'round 1 has 3 answers, 3 critiques, 1 synthesis' 7 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
-check 'Codex Luna answers and critiques at high effort' 2 "$(grep -c '^codex:gpt-6-luna:high$' "$STUB_CALLS")"
+check 'Codex Luna answers and critiques at medium effort' 2 "$(grep -c '^codex:gpt-6-luna:medium$' "$STUB_CALLS")"
 check 'synthesizer gets 3 answers and 3 critiques' 6 "$(ls "$R"/round-1/answer-[123].md "$R"/round-1/critique-of-[123].md | wc -l | tr -d ' ')"
 check 'Muse called twice, once as answerer and once as critic' 2 "$(grep -c '^muse-app$' "$STUB_CALLS")"
 check 'hydrogen called twice' 2 "$(grep -c '^gem-app-hydrogen$' "$STUB_CALLS")"
@@ -69,7 +69,7 @@ check 'Muse never overlaps another Muse call' 0 "$(grep -c '^overlap$' "$STUB_CA
 check 'other debaters run while Muse runs' yes "$([ -s "$WITH_MUSE" ] && echo yes || echo no)"
 check 'no plain Codex, Claude, or AGY quota used' 0 "$(grep -Ec '^(codex|claude|claude-opus|agy|agy-neon)$' "$STUB_CALLS" || true)"
 check 'Muse opt-in flags reached both calls' 2 "$(wc -l < "$MUSE_ENV_OK" | tr -d ' ')"
-check 'debaters and critics search the web (Muse too); the synthesizer does not' 'codex codex gem-app-hydrogen gem-app-hydrogen muse-app muse-app' "$(sort "$WEB_CALLS" | tr '\n' ' ' | sed 's/ $//')"
+check 'debaters search the web (Muse too); critics and synthesizer do not' 'codex gem-app-hydrogen muse-app' "$(sort "$WEB_CALLS" | tr '\n' ' ' | sed 's/ $//')"
 
 echo 'case 3: gem-app synthesis fallback is codex-luna'
 : > "$STUB_CALLS"; touch "$SB/fail/gem-app"
@@ -85,7 +85,7 @@ out3="$("$WR" "$RD" 'High-stakes scenario' --deep 2>&1)"; rc=$?
 check 'deep round exits 0' 0 "$rc"
 check 'deep Claude Opus answers and critiques' 2 "$(grep -c '^claude-opus$' "$STUB_CALLS")"
 check 'deep AGY Neon answers and critiques' 2 "$(grep -c '^agy-neon$' "$STUB_CALLS")"
-check 'deep Codex Luna synthesizes' 1 "$(grep -c '^codex:gpt-6-luna:high$' "$STUB_CALLS")"
+check 'deep Codex Luna synthesizes' 1 "$(grep -c '^codex:gpt-6-luna:medium$' "$STUB_CALLS")"
 check 'deep mode does not call Muse, gem-app or Codex Terra' 0 "$(grep -Ec '^(muse-app|gem-app|gem-app-hydrogen|codex)$' "$STUB_CALLS" || true)"
 check 'deep round has 2 answers, 2 critiques, 1 synthesis' 5 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
 touch "$SB/fail/codex"
@@ -107,7 +107,7 @@ rm "$SB/fail/muse-app"
 : > "$STUB_CALLS"; touch "$SB/fail/codex"; CR="$SB/war-room/codex-failure"
 out5="$("$WR" "$CR" 'Personal question' 2>&1)"; rc=$?
 check 'Codex Luna failure: round still exits 0' 0 "$rc"
-check 'failed Codex Luna gets its one retry, then is dropped' 2 "$(grep -c '^codex:gpt-6-luna:high$' "$STUB_CALLS")"
+check 'failed Codex Luna gets its one retry, then is dropped' 2 "$(grep -c '^codex:gpt-6-luna:medium$' "$STUB_CALLS")"
 contains 'bot is told Codex Luna was skipped' 'codex-luna failed on answer-c.md' "$out5"
 touch "$SB/fail/muse-app"; NR="$SB/war-room/two-failures"
 out6="$("$WR" "$NR" 'Personal question' 2>&1)"; rc=$?
