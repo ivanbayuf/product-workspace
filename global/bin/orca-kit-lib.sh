@@ -485,7 +485,7 @@ classify_failure() { # <error-text> [exit-code]
     echo compatibility; return 0
   fi
   case "$cf_lc" in
-    *"unsupported"*|*"unknown option"*|*"unknown flag"*|*"not supported"*|*"incompatible"*|*"same family"*|*"cannot edit"*|*"unavailable in the"*)
+    *"unsupported"*|*"unknown option"*|*"unknown flag"*|*"not supported"*|*"incompatible"*|*"same family"*|*"cannot edit"*|*"unavailable in the"*|*"file_too_large"*|*"exceeds maximum size"*|*"invalid --timeout"*)
       echo compatibility; return 0 ;;
   esac
   if [ "$cf_rc" -eq 127 ] || [ "$cf_rc" -eq 142 ]; then
@@ -897,6 +897,7 @@ EOF_INS
       gmodel="${M_GEM_APP:-gemini-neon}"
       [ "$a" != gem-app-hydrogen ] || gmodel="${M_GEM_APP_HYDROGEN:-gemini-hydrogen}"
       gtmo=600; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) gtmo="$DELEGATE_STEP_TIMEOUT" ;; esac
+      [ "$gtmo" -gt 600 ] && gtmo=600  # gemini-app-cli rejects --timeout > 600
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
@@ -1232,7 +1233,7 @@ $1
 EOF_IF
 }
 
-# Validate gem-app attachment constraints: regular non-symlink files, at most 16.
+# Validate gem-app attachment constraints: regular non-symlink files, <= 512 KB each (524288 bytes), at most 16.
 # Returns 0 on success; prints a concise reason on stdout and returns 1 otherwise.
 gem_validate_inputs() {
   gvi_n=0
@@ -1240,6 +1241,11 @@ gem_validate_inputs() {
     [ -n "$gvi_f" ] || continue
     if [ ! -f "$gvi_f" ] || [ -L "$gvi_f" ]; then
       printf 'input gem-app cannot attach (%s)\n' "$gvi_f"
+      return 1
+    fi
+    gvi_sz="$(wc -c < "$gvi_f" 2>/dev/null || echo 0)"
+    if [ "$gvi_sz" -gt 524288 ] 2>/dev/null; then
+      printf 'file too large for gem-app (> 512 KB: %s)\n' "$gvi_f"
       return 1
     fi
     gvi_n=$((gvi_n + 1))
