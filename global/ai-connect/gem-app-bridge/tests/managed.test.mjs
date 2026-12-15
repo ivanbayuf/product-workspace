@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1167,6 +1167,110 @@ test('Desktop App thread reuse: continuation timeout falls back immediately with
     assert.equal(askCalls.length, 2, 'Should not retry full prompt after continuation timeout');
     assert.equal(askCalls[1].continued, true);
     assert.equal(fallbackCalls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('runGeminiAppAskNative rescues verified output on NATIVE_TURN_TIMEOUT and forwards postOutputIdleMs', async () => {
+  const seenContexts = [];
+  let capturedHandle = null;
+  class FakeProvider {
+    async runTurn(_id, _body, onEvent, context) {
+      seenContexts.push(context);
+      await onEvent({ content: 'verified plain answer[span_1](start_span)[span_1](end_span)' });
+      const err = new Error('Native response failed verification');
+      err.code = 'NATIVE_TURN_TIMEOUT';
+      err.continuationHandle = { conversationId: 'conv-rescued', bytes: Buffer.from('handle-rescued') };
+      throw err;
+    }
+  }
+  const out = await runGeminiAppAskNative({
+    NativeDirectProvider: FakeProvider,
+    openTurn: () => {},
+    authManager: { getValidAccessToken: async () => 'tok' },
+    model: 'gemini-hydrogen',
+    prompt: 'hello',
+    stream: false,
+    postOutputIdleMs: 8000,
+    captureContinuation: true,
+    onContinuationHandle: (h) => { capturedHandle = h; },
+  });
+  assert.equal(out, 'verified plain answer');
+  assert.equal(seenContexts[0].postOutputIdleMs, 8000);
+  assert.equal(capturedHandle?.conversationId, 'conv-rescued');
+});
+
+test('runGeminiAppAskNative rejects NATIVE_TURN_TIMEOUT when output is empty, unverified, or partial streamed', async () => {
+  const makeProvider = ({ emitText = '', errProps = {} }) => class {
+    async runTurn(_id, _body, onEvent) {
+      if (emitText) await onEvent({ content: emitText });
+      const err = new Error('Native response failed verification');
+      err.code = 'NATIVE_TURN_TIMEOUT';
+      Object.assign(err, errProps);
+      throw err;
+    }
+  };
+  const base = {
+    openTurn: () => {},
+    authManager: { getValidAccessToken: async () => 'tok' },
+    model: 'gemini-hydrogen',
+    prompt: 'hello',
+  };
+
+  await assert.rejects(
+    () => runGeminiAppAskNative({ ...base, NativeDirectProvider: makeProvider({ emitText: '' }), stream: false }),
+    /NATIVE_TURN_TIMEOUT/,
+  );
+
+  await assert.rejects(
+    () => runGeminiAppAskNative({ ...base, NativeDirectProvider: makeProvider({ emitText: 'maybe', errProps: { unverifiedOutput: true } }), stream: false }),
+    /NATIVE_TURN_TIMEOUT/,
+  );
+
+  await assert.rejects(
+    () => runGeminiAppAskNative({ ...base, NativeDirectProvider: makeProvider({ emitText: 'partial chunk' }), stream: true }),
+    /NATIVE_TURN_TIMEOUT/,
+  );
+});
+
+test('createGemBridgeServer passes toolPostOutputIdleMs (default 8000) only on tool turns', async () => {
+  const key = 'test-key-12345678';
+  const seen = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ postOutputIdleMs, prompt }) => {
+      seen.push({ postOutputIdleMs, hasTools: prompt.includes('[AVAILABLE TOOLS') });
+      return prompt.includes('[AVAILABLE TOOLS') ? '<tool_calls>[{"name":"one","arguments":{}}]</tool_calls>' : 'ok';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const tools = [{ type: 'function', function: { name: 'one', parameters: { type: 'object', properties: {} } } }];
+    for (const stream of [false, true]) {
+      const rTool = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: 'gemini-hydrogen', stream, tools, messages: [{ role: 'user', content: 'run' }] }),
+      });
+      assert.equal(rTool.status, 200);
+      await rTool.text();
+    }
+    const rPlain = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(rPlain.status, 200);
+    await rPlain.text();
+    assert.deepEqual(seen, [
+      { postOutputIdleMs: 8000, hasTools: true },
+      { postOutputIdleMs: 8000, hasTools: true },
+      { postOutputIdleMs: undefined, hasTools: false },
+    ]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

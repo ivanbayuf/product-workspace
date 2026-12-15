@@ -1086,7 +1086,7 @@ async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
   };
 }
 
-async function runGeminiAppAskNative({
+export async function runGeminiAppAskNative({
   NativeDirectProvider,
   openTurn,
   authManager,
@@ -1095,6 +1095,7 @@ async function runGeminiAppAskNative({
   prompt,
   images = [],
   timeoutSec = 180,
+  postOutputIdleMs,
   stream = false,
   thinking,
   signal = null,
@@ -1145,9 +1146,13 @@ async function runGeminiAppAskNative({
         messages: [{ role: 'user', content }],
         ...(nativeThinkingLevel !== undefined ? { thinking_level: nativeThinkingLevel } : {}),
       };
+      const resolvedPostOutputIdleMs = Number.isFinite(postOutputIdleMs) && postOutputIdleMs > 0
+        ? Math.floor(postOutputIdleMs)
+        : undefined;
       const context = {
         signal: controller.signal,
         timeoutMs,
+        ...(resolvedPostOutputIdleMs !== undefined ? { postOutputIdleMs: resolvedPostOutputIdleMs } : {}),
         incrementalOutput: Boolean(stream),
         captureContinuation: Boolean(captureContinuation || continuation),
         ...(continuation && Buffer.isBuffer(continuation.bytes) && continuation.conversationId
@@ -1205,7 +1210,18 @@ async function runGeminiAppAskNative({
       throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
     }
     const joined = stripGeminiCitations(parts.join('')).trim();
-    if (timedOut && hasRescuableOutput(joined)) {
+    const isNativeIdleRescue = err?.code === 'NATIVE_TURN_TIMEOUT'
+      && !err?.unverifiedOutput
+      && Boolean(joined)
+      && (hasRescuableOutput(joined) || !stream || err?.postOutputIdleStall === true);
+    if ((timedOut && hasRescuableOutput(joined)) || isNativeIdleRescue) {
+      if (err?.continuationHandle?.conversationId && Buffer.isBuffer(err.continuationHandle.bytes)) {
+        onContinuationHandle?.(err.continuationHandle);
+      }
+      if (stream && typeof onDelta === 'function' && stripper) {
+        const tail = stripper.flush();
+        if (tail) onDelta(tail);
+      }
       return joined;
     }
     const code = err?.code ? `[${err.code}] ` : '';
@@ -1224,6 +1240,7 @@ async function runGeminiAppAskInProcess({
   prompt,
   images = [],
   timeoutSec = 180,
+  postOutputIdleMs,
   stream = false,
   thinking,
   signal = null,
@@ -1267,6 +1284,7 @@ async function runGeminiAppAskInProcess({
         prompt,
         images,
         timeoutSec,
+        ...(postOutputIdleMs !== undefined ? { postOutputIdleMs } : {}),
         stream,
         thinking,
         signal,
@@ -1738,6 +1756,7 @@ export function createGemBridgeServer({
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
   toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
+  toolPostOutputIdleMs = process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS !== undefined ? Number(process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS) : 8_000,
   bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM !== '0',
   quotaCooldownMs = Number(process.env.GEM_BRIDGE_QUOTA_COOLDOWN_MS ?? 300_000),
   threadReuse = process.env.GEM_BRIDGE_THREAD_REUSE !== '0',
@@ -1753,6 +1772,9 @@ export function createGemBridgeServer({
   const expectedAuth = `Bearer ${apiKey}`;
   const resolvedToolThinking = normalizeThinking(toolThinking);
   const resolvedDefaultThinking = normalizeThinking(defaultThinking);
+  const resolvedToolPostOutputIdleMs = Number.isFinite(toolPostOutputIdleMs) && toolPostOutputIdleMs > 0
+    ? Math.floor(toolPostOutputIdleMs)
+    : undefined;
   const resolvedQuotaCooldownMs = Number.isFinite(quotaCooldownMs) && quotaCooldownMs > 0 ? quotaCooldownMs : 0;
   const quotaBlockedUntilByModel = new Map();
   const threadStore = threadReuse ? createThreadReuseStore() : null;
@@ -2207,6 +2229,7 @@ export function createGemBridgeServer({
       };
 
       const requestThinking = toolsEnabled ? resolvedToolThinking : resolvedDefaultThinking;
+      const requestPostOutputIdleMs = toolsEnabled ? resolvedToolPostOutputIdleMs : undefined;
       const askWithToolRetry = async (baseOptions) => {
         const firstText = await enqueue(() => {
           if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
@@ -2289,6 +2312,7 @@ export function createGemBridgeServer({
             model,
             prompt,
             timeoutSec,
+            ...(requestPostOutputIdleMs !== undefined ? { postOutputIdleMs: requestPostOutputIdleMs } : {}),
             stream: !toolsEnabled && !bufferStream,
             bufferDeltas: bufferStream,
             signal: requestAbort.signal,
@@ -2404,6 +2428,7 @@ export function createGemBridgeServer({
           model,
           prompt,
           timeoutSec,
+          ...(requestPostOutputIdleMs !== undefined ? { postOutputIdleMs: requestPostOutputIdleMs } : {}),
           stream: false,
           signal: requestAbort.signal,
           ...(requestThinking ? { thinking: requestThinking } : {}),
