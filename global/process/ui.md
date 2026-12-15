@@ -8,6 +8,8 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 
 **Logging:** per `task-logs.md`; a phase isn't done until its log entry is written.
 
+**Small-work fast lane (`SKILL.md` §3 Light / small UI tweak):** in an existing design system, skip Phases 1–3 and edit directly in code using `tokens.json` and existing components, then run lint, contrast, and accessibility checks.
+
 ## Principles
 1. **Code-first, zero Figma:** pilot screens are built directly in code; FigCraft is optional strictly as a visual pinboard for Ivan to curate references before saving the chosen winners to `docs/ui/references/`.
 2. **Design system comes from the approved pilot:** extract `tokens.json` and reusable components from the real screen Ivan chose, not in the abstract.
@@ -63,7 +65,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
   - Use library components and `tokens.json` only; no raw visual values, one-offs need a logged reason.
   - Refine microcopy in place from `ux.md` (plain language, short sentences; error messages state what happened, why, and what to do next; allow ~30% longer text for localization).
   - Each screen supports one clear task from the UX screen list; if two conflict, split or push back to UX.
-  - Automatic cross-family code check runs inside controlled-edit (no duplicate review).
+  - Cross-family code check: runs inside controlled-edit when `--edit-auto` uses controlled-edit, or as a post-edit review for tool-enabled `gem-app-hydrogen` edits (`SKILL.md` §2).
 
 **Output:** all remaining screens coded against the design system.
 

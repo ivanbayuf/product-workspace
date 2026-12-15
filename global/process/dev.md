@@ -2,7 +2,7 @@
 
 Status: [DRAFT / FINAL]
 
-Goal: turn approved PRD, flows, UI handoff into working, tested, releasable product without losing what was designed or breaking what works. In: `prd.md` (scope, Part B), `ux.md` (flows, test needs), `ui.md` (handoff spec, tokens). Out: release (`prd.md` Part C).
+Goal: turn approved PRD, flows, and coded UI into a working, tested, releasable product without losing what was designed or breaking what works. In: `prd.md` (scope, Part B), `ux.md` (flows, test needs), `ui.md` (coded screens, `tokens.json`). Out: release (`prd.md` Part C).
 
 **Overall order:** technical plan → project setup → (UX test builds, as needed) → build core flow → build–test loop with UX/UI → rest of v1 → release.
 
@@ -42,7 +42,7 @@ Defines **what** Dev does and **when it's done**; step models: `global/skills/mu
 
 **Activities**
 - Repo structure per `prd.md` §13 (e.g., `features/`, `components/`, `data/`, `content/`, `tests/`).
-- Export `ui.md` Phase 2 tokens to code before any screen.
+- Wire `ui.md` Phase 3 `tokens.json` and components before building remaining screens.
 - CI: lint, type check, tests, content validation.
 - Environments: development, staging, production; secrets in secret manager, never in repo.
 - Agent read-block list: `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files.
@@ -51,7 +51,7 @@ Defines **what** Dev does and **when it's done**; step models: `global/skills/mu
 
 **Gate:** CI green on empty app.
 
-Parallel with UI Phase 3 (screens).
+Parallel with UI Phase 4 (remaining pages).
 
 ## Phase 3: Test builds (loop with UX)
 
@@ -67,12 +67,12 @@ Parallel with UI Phase 3 (screens).
 
 ## Phase 4: Build
 
-**Goal:** implement approved scope from UI handoff.
+**Goal:** implement approved scope alongside coded UI (`ui.md`).
 
 **Activities**
 - Core flow first, then rest of v1 (`prd.md` §9).
 - Use design-system components/tokens only; one-offs need reason.
-- All handoff states: default, pressed, focused, disabled, loading, empty, error, offline, success.
+- All UI states: default, pressed, focused, disabled, loading, empty, error, offline, success.
 - Content from versioned files, not hard-coded strings.
 - Analytics events per `prd.md` §14 (names + counts only).
 - Parallel branches allowed for independent features (one branch each).
@@ -100,7 +100,7 @@ Parallel with UI Phase 3 (screens).
 
 ## Phase 6: Build–test loop (with UX and UI)
 
-**Goal:** core flow works with real users (`ui.md` Phase 7, `ux.md` Develop usability test).
+**Goal:** core flow works with real users (`ui.md` Phase 6, `ux.md` Develop usability test).
 
 1. Core flow passes Phase 5.
 2. User runs usability testing on build.

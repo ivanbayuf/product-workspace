@@ -79,7 +79,7 @@ Goal: decide what to build and prove core flow works for real users. In: `prd.md
   - **Real copy on every step:** actual words in flow, not placeholders.
 - **Validation:** two kinds, both logged in Validation Findings.
   - **Concept test (before UI):** smallest test build for top-risk assumption on separate branch (core flow only, plain styling); ~5–10 target users, separate script from research interviews; set pass thresholds **before** testing. Throwaway rule: test build is not product; decide keep, rework, or delete, and log it.
-  - **Usability test (on coded build, after UI):** runs in build–test loop (`ui.md` Phase 7). Test plan: tasks, success criteria, target-state participants; moderated, ~5 users/round, on device, think-aloud. Measure task completion, errors, time on task, self-reported ease (e.g., SEQ/SUS). Rate issues critical / major / minor. Route fixes: structure/flow → IA / User Flows; visual/copy → UI; bug → build; retest fixed build.
+  - **Usability test (on coded build, after UI):** runs in build–test loop (`ui.md` Phase 6). Test plan: tasks, success criteria, target-state participants; moderated, ~5 users/round, on device, think-aloud. Measure task completion, errors, time on task, self-reported ease (e.g., SEQ/SUS). Rate issues critical / major / minor. Route fixes: structure/flow → IA / User Flows; visual/copy → UI; bug → build; retest fixed build.
 - **Park list:** failed/unsupported ideas + evidence to unpark.
 - **Stop or pivot:** if core flow fails, decide pivot / narrow / stop from evidence.
 

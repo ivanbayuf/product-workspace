@@ -32,7 +32,7 @@ Facts:
 
 ## Notion structure (every project)
 Every project uses the same Notion tree mirroring `ux.md` / `prd.md`. Reuse existing pages; create a slot's page only when its work exists (until then mark `"not created yet"`).
-- **Project home:** Decision Log (Notion = product thinking + UX logic, Figma = visual design, Code = implementation).
+- **Project home:** Decision Log (Notion = product thinking + UX logic, Code = visual design + implementation).
 - **1. Discover:** one Research Synthesis combining both sources (research only: no HMWs, segments, or ideas); children: Desk Research db (one row per source), User Interviews db (one row per participant, incl. expert interviews; current alternatives come from here).
 - **2. Define:** Users & Journeys, Problem Statements + HMW, Competitive Analysis + Market Gaps, Opportunity Prioritization, Positioning.
 - **3. Develop:** Solution Exploration, Intervention Concepts, Product Logic, Information Architecture, User Flows, Validation Findings.
