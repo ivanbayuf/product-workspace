@@ -13,7 +13,7 @@ ck() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "  ok   $1"; else FAIL=$(
 has() { case "$3" in *"$2"*) PASS=$((PASS+1)); echo "  ok   $1";; *) FAIL=$((FAIL+1)); echo "  FAIL $1: missing [$2]";; esac; }
 
 rm -rf "$SB"; mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/dev" "$SB/plan" "$SB/kit"
-( cd "$SB/repo" && git init -q ) || exit 2
+( cd "$SB/repo" && git init -q -b feat/test-branch ) || exit 2
 echo "diff" > "$SB/repo/change.diff"
 
 # Stub: worker runs write a done answer; critics answer per $SB/plan/<alias> (pass | fail | noverdict).

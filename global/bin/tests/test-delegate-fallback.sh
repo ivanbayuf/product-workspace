@@ -39,7 +39,7 @@ end_case() {
 
 rm -rf "$SB"; mkdir -p "$SB/repo"
 : > "$ROWS"
-( cd "$SB/repo" && git init -q ) || { say "cannot init the scratch git repo"; exit 2; }
+( cd "$SB/repo" && git init -q -b feat/test-branch ) || { say "cannot init the scratch git repo"; exit 2; }
 mkdir -p "$SB/repo/docs/logs"
 
 # --- stub model runner: reads <plan>/<alias>, exits 1 with the fake error on stderr ---
@@ -356,7 +356,7 @@ end_case
 GUARD="$SB/guard"
 rm -rf "$GUARD"
 mkdir -p "$GUARD/hermes/profiles/guardtest" "$GUARD/home"
-git init -q "$GUARD/wd" || { say "cannot init the guard fixture"; exit 2; }
+git init -q -b feat/test-branch "$GUARD/wd" || { say "cannot init the guard fixture"; exit 2; }
 git -C "$GUARD/wd" remote add origin https://github.com/acme/wrong-origin.git
 WD_REAL="$(cd "$GUARD/wd" && pwd -P)"
 cat > "$GUARD/hermes/profiles/guardtest/project.yaml" <<EOF

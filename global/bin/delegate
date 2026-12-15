@@ -615,6 +615,7 @@ wds_budget="${INLINE_MAX:-90000}"
 if [ "$a" = muse-app ] && [ -z "$fbl" ]; then wds_budget="${MUSE_INLINE_MAX:-400000}"; fi
 wds_used="$in_bytes"
 wds_added=""
+if [ "$controlled_edit" -eq 0 ]; then
 for wds_s in $wds_list; do
   [ -n "$wds_s" ] || continue
   [ -n "${DELEGATE_SKILLS_DIR:-}" ] || break
@@ -634,6 +635,7 @@ $wds_sf
 }$wds_sf"
   wds_added="${wds_added:+$wds_added, }$wds_s"
 done
+fi
 if [ -n "$wds_added" ]; then
   instr="$instr
 
@@ -708,21 +710,23 @@ Task log: ${log#"$root/"} (only if context is unclear)."
 fi
 case " $a $fbl " in
   *" muse-app "*)
-    if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
-      if [ "$mode" = read ] && { [ "$inline_explicit" -eq 1 ] || { [ "$no_inline" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] && [ -n "$user_ins_nl" ]; }; }; then
-        if muse_body="$(inline_files "$ins_nl" "${github_inline_limit:-$muse_limit}")"; then
-          muse_inline_ok=1
+    if [ "$controlled_edit" -eq 0 ] && [ "$tier_ce_ok" -eq 0 ] && ! { [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ] && [ "$mode" = edit ]; }; then
+      if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
+        if [ "$mode" = read ] && { [ "$inline_explicit" -eq 1 ] || { [ "$no_inline" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && [ "$web" -eq 0 ] && [ -n "$user_ins_nl" ]; }; }; then
+          if muse_body="$(inline_files "$ins_nl" "${github_inline_limit:-$muse_limit}")"; then
+            muse_inline_ok=1
+          fi
         fi
       fi
-    fi
-    if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
-      if [ -n "$fbl" ]; then
-        mi_keep=""; for mi_m in $a $fbl; do [ "$mi_m" = muse-app ] || mi_keep="$mi_keep $mi_m"; done
-        set -- $mi_keep; [ $# -gt 0 ] || die "Muse needs inline inputs up to ${muse_limit} bytes; no fallback model remains"
-        a="$1"; shift; fbl="$*"; set --
-        echo "note: muse-app left out (fallback inputs exceed Muse's ${muse_limit}-byte inline limit or cannot be inlined)"
-      else
-        die "Muse requires inlined inputs (combined limit ${muse_limit} bytes)"
+      if [ -n "$ins_nl" ] && [ "$muse_inline_ok" -ne 1 ]; then
+        if [ -n "$fbl" ]; then
+          mi_keep=""; for mi_m in $a $fbl; do [ "$mi_m" = muse-app ] || mi_keep="$mi_keep $mi_m"; done
+          set -- $mi_keep; [ $# -gt 0 ] || die "Muse needs inline inputs up to ${muse_limit} bytes; no fallback model remains"
+          a="$1"; shift; fbl="$*"; set --
+          echo "note: muse-app left out (fallback inputs exceed Muse's ${muse_limit}-byte inline limit or cannot be inlined)"
+        else
+          die "Muse requires inlined inputs (combined limit ${muse_limit} bytes)"
+        fi
       fi
     fi
     ;;
@@ -732,6 +736,18 @@ esac
 if [ "$mode" = read ] && [ -z "$user_ins" ] && printf '%s' "$instr" | grep -qi 'review'; then
   echo "warning: review step with no --in: the worker will search for the files (slow). Pass the changed files and a diff (git diff > .pipeline/pending/<task>.diff) with --in." >&2
 fi
+
+# Default-branch helpers (F03): used by pre-edit branch protection and native_edit_git_finish.
+repo_default_branch() {
+  rdb_ref="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  rdb_ref="${rdb_ref#origin/}"
+  printf '%s' "$rdb_ref"
+}
+is_protected_branch() {
+  ipb_br="$1"; ipb_def="$2"
+  [ -n "$ipb_br" ] || return 1
+  [ "$ipb_br" = main ] || [ "$ipb_br" = master ] || { [ -n "$ipb_def" ] && [ "$ipb_br" = "$ipb_def" ]; }
+}
 
 # Never edit the product-workspace main checkout on main: work goes in a worktree (AGENTS.md "Checkout and worktrees").
 pw_main=""
@@ -984,6 +1000,15 @@ if [ "$mode" = edit ]; then
         "fix the repo binding then re-run" "blocked"
       exit "$guard_st"
     fi
+  fi
+fi
+
+# Universal default-branch edit guard (F03): independent of repo-guard, ORCA_AGENT_SESSION_ID, and --no-guard.
+if [ "$mode" = edit ] && git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  edit_br="$(git -C "$root" branch --show-current 2>/dev/null || true)"
+  edit_def="$(repo_default_branch "$root")"
+  if is_protected_branch "$edit_br" "$edit_def"; then
+    die "--edit on protected/default branch '$edit_br' in $root is not allowed. Create a feature branch or worktree first (e.g. git worktree add ../.wt-<topic> -b feat/<topic> $edit_br)."
   fi
 fi
 
@@ -1330,7 +1355,8 @@ EOF_MER_POST
 native_edit_git_finish() {
   neg_alias="$1"; neg_out="$2"; neg_pre="${3:-}"
   neg_branch="$(git -C "$root" branch --show-current 2>/dev/null || true)"
-  if [ -z "$neg_branch" ] || [ "$neg_branch" = main ] || [ "$neg_branch" = master ]; then
+  neg_def="$(repo_default_branch "$root")"
+  if [ -z "$neg_branch" ] || is_protected_branch "$neg_branch" "$neg_def"; then
     echo "refusing to commit/push on protected or detached branch '${neg_branch:-detached}'" >&2
     return 1
   fi
