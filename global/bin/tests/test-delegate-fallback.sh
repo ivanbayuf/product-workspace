@@ -53,6 +53,7 @@ mode="ok"
 case "$mode" in
   ok)      printf '# done\n\nThe step was completed.\n\n===END===\n' > "$out" ;;
   quota:*) printf '%s\n' "${mode#quota:}" >&2; exit 1 ;;
+  outquota:*) printf '%s\n' "${mode#outquota:}" > "$out"; exit 1 ;;
   temp:*)  printf '%s\n' "${mode#temp:}" >&2; exit 1 ;;
   needlog:*) [ -f "${mode#needlog:}" ] || { echo "stub: task log missing at run time" >&2; exit 2; }
            printf "# done\n\nThe step was completed.\n\n===END===\n" > "$out" ;;
@@ -259,7 +260,7 @@ ck_has "read sandbox and output kept" "--sandbox read-only --output-last-message
 ck_no "plain codex exec gone" "codex exec" "$got"
 end_case
 
-# 14b claude -p: exact --allowedTools per mode (edit = narrow Bash checks only, read = no Bash),
+# 14b claude -p: exact --allowedTools per mode (Bash allowed in both modes; Figma read-only in read mode),
 #     and keys.env variables are not inherited by the claude child.
 d="$(new_case 14b)"
 mkdir -p "$d/bin" "$d/kit"; printf 'FAKE_SECRET=s3cr3t\n' > "$d/kit/keys.env"
@@ -270,11 +271,10 @@ h_read="$(env -u DELEGATE_WEB -u DELEGATE_NOTION -u DELEGATE_FIGMA DELEGATE_FORC
 h_hermes="$(env -u DELEGATE_WEB DELEGATE_FORCE_HERMES=1 DELEGATE_NOTION=0 KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 tools_of() { printf '%s' "$1" | sed -nE "s/.*--allowedTools '([^']*)'.*/\1/p"; }
 begin_case 14b "headless_cmd exact --allowedTools per mode; Hermes/DELEGATE_NOTION gating; keys.env not inherited by claude"
-ck "edit allowedTools" "mcp__claude_ai_Notion,mcp__Workers,mcp__figma-console,Bash(git status:*),Bash(rtk git status:*),Bash(git diff:*),Bash(rtk git diff:*),Bash(git branch --show-current),Bash(rtk git branch --show-current),Bash(ls:*),Bash(rtk ls:*),Bash(grep:*),Bash(rtk grep:*),Bash(python3 -m pytest:*),Bash(rtk bypass python3 -m pytest:*),Bash(rtk pytest:*),Bash(pytest:*),Bash(python3 -m unittest:*),Bash(bash global/bin/tests/test-*)" "$(tools_of "$h_edit")"
-ck "read allowedTools (Figma: read tools only, no figma_call)" "mcp__claude_ai_Notion,mcp__Workers,mcp__figma-console__figma_get_status,mcp__figma-console__figma_list_open_files,mcp__figma-console__figma_get_selection,mcp__figma-console__figma_take_screenshot,mcp__figma-console__figma_capture_screenshot,mcp__figma-console__figma_get_component,mcp__figma-console__figma_get_component_details,mcp__figma-console__figma_get_component_image,mcp__figma-console__figma_enable_toolsets,mcp__figma-console__figma_get_variables,mcp__figma-console__figma_get_styles,mcp__figma-console__figma_get_text_styles,mcp__figma-console__figma_get_comments,mcp__figma-console__figma_get_annotations,mcp__figma-console__figma_search_components,mcp__figma-console__figma_get_design_system_summary,mcp__figma-console__figma_get_token_values" "$(tools_of "$h_read")"
+ck "edit allowedTools" "mcp__claude_ai_Notion,mcp__Workers,mcp__figma-console,Bash" "$(tools_of "$h_edit")"
+ck "read allowedTools (Figma: read tools only + Bash)" "mcp__claude_ai_Notion,mcp__Workers,mcp__figma-console__figma_get_status,mcp__figma-console__figma_list_open_files,mcp__figma-console__figma_get_selection,mcp__figma-console__figma_take_screenshot,mcp__figma-console__figma_capture_screenshot,mcp__figma-console__figma_get_component,mcp__figma-console__figma_get_component_details,mcp__figma-console__figma_get_component_image,mcp__figma-console__figma_enable_toolsets,mcp__figma-console__figma_get_variables,mcp__figma-console__figma_get_styles,mcp__figma-console__figma_get_text_styles,mcp__figma-console__figma_get_comments,mcp__figma-console__figma_get_annotations,mcp__figma-console__figma_search_components,mcp__figma-console__figma_get_design_system_summary,mcp__figma-console__figma_get_token_values,Bash" "$(tools_of "$h_read")"
 ck_no "Hermes + DELEGATE_NOTION=0 omits figma and notion allowedTools" "mcp__" "$h_hermes"
-ck_has "edit mode allows rtk bypass python3 -m pytest" "Bash(rtk bypass python3 -m pytest:*)" "$(tools_of "$h_edit")"
-ck_no "read mode omits rtk bypass python3 -m pytest" "Bash(rtk bypass python3 -m pytest:*)" "$(tools_of "$h_read")"
+ck "Hermes + DELEGATE_NOTION=0 still allows Bash" "Bash" "$(tools_of "$h_hermes")"
 KIT_HOME="$d/kit" PATH="$d/bin:$PATH" bash -c '. "'"$LIB"'"; [ "$FAKE_SECRET" = s3cr3t ] || exit 9; eval "$(headless_cmd claude '"$d"'/pf.txt '"$d"'/out.md edit)"'
 ck "parent had the key, claude child did not" "unset" "$(cat "$d/out.md" 2>/dev/null)"
 end_case
@@ -1653,6 +1653,49 @@ ck "cut-off codex -> agy, no codex retry" "0 codex agy" "$st76 $(calls_of "$d76"
 ck_no "no retry line" "retry: codex" "$(cat "$d76/stdout")"
 ck "last model cut off -> one retry, then park" "codex agy agy" "$(calls_of "$d76c")"
 ck "parked (non-zero exit)" 1 "$([ "$st76c" -ne 0 ] && echo 1 || echo 0)"
+end_case
+
+# 77 claude -p reliability: stdout quota errors block pool (delegate + critique), stdin piping avoids E2BIG.
+d77="$(new_case 77)"
+plan "$d77" "outquota:You've hit your limit · resets in 20m" claude
+plan "$d77" "ok" agy
+run_d "$d77" "$NOW" claude "do the step" --out out/c77.md --task C77 --fallback "agy"; st77d=$?
+d77c="$(new_case 77c)"; mkdir -p "$d77c/kit" "$SB/repo/docs/dev"
+cp "$WT/global/config/models.env" "$d77c/kit/models.env"
+printf 'diff under review\n' > "$SB/repo/docs/dev/c77c.diff"
+cat > "$d77c/cstub.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"; printf '%s\n' "$a" >> "$STUB_CALLS"
+m="$(cat "$STUB_PLAN/$a" 2>/dev/null || echo pass)"
+case "$m" in
+  outquota:*) printf '%s\n' "${m#outquota:}" > "$out"; exit 1 ;;
+  *) printf '## Issues\nNone.\n## Confidence\nHigh.\nVERDICT: pass\n===END===\n' > "$out" ;;
+esac
+EOS
+chmod +x "$d77c/cstub.sh"
+plan "$d77c" "outquota:You've hit your limit · resets in 20m" claude
+out77c="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d77c/kit" DELEGATE_TEST_RUN="$d77c/cstub.sh" \
+  MUSE_APP_ENABLED=0 DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d77c/calls" STUB_PLAN="$d77c/plan" \
+  "$WT/global/bin/critique" docs/dev/c77c.diff --role dev --only claude --fallback "codex" --task C77C 2>&1 )"; st77c=$?
+h77_son="$(KIT_HOME="$d77/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
+h77_op="$(KIT_HOME="$d77/kit" bash -c '. "'"$LIB"'"; headless_cmd claude-opus /tmp/pf.txt /tmp/out.md edit')"
+cf77_lim="$(bash -c '. "'"$LIB"'"; classify_failure "You'\''ve hit your limit" 1')"
+cf77_5h="$(bash -c '. "'"$LIB"'"; classify_failure "5-hour limit reached" 1')"
+cf77_log="$(bash -c '. "'"$LIB"'"; classify_failure "Please run /login" 1')"
+begin_case 77 "claude -p stdout quota detection (delegate + critique), classify_failure, and stdin piping"
+ck "delegate stdout quota falls back and exits 0" 0 "$st77d"
+ck "delegate skips retry on stdout quota" "claude agy" "$(calls_of "$d77")"
+ck "delegate blocks claude pool on stdout quota" 0 "$(block_has "$d77" claude; echo $?)"
+ck_has "delegate logs quota fallback" "fallback: claude -> agy (quota, blocked until" "$(cat "$d77/stdout")"
+ck "critique stdout quota falls back and exits 0" 0 "$st77c"
+ck "critique blocks claude pool on stdout quota" 0 "$(block_has "$d77c" claude; echo $?)"
+ck_has "critique logs quota fallback" "fallback: claude -> codex (quota, blocked until" "$out77c"
+ck "classify_failure catches 'hit your limit'" "quota" "$cf77_lim"
+ck "classify_failure catches '5-hour limit'" "quota" "$cf77_5h"
+ck "classify_failure catches 'Please run /login'" "security" "$cf77_log"
+ck_has "claude pipes prompt via stdin" "-p < '/tmp/pf.txt' > '/tmp/out.md'" "$h77_son"
+ck_has "claude-opus pipes prompt via stdin" "-p < '/tmp/pf.txt' > '/tmp/out.md'" "$h77_op"
+ck_no "claude omits positional cat arg" 'cat --' "$h77_son"
 end_case
 
 say ""

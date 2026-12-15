@@ -497,6 +497,10 @@ run_critic_slot() { # <slot_idx> "<chain>"
     [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
     [ -n "$muse_lock" ] && { KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; muse_lock=""; }
     cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
+    if [ "$st" -ne 0 ] && [ -s "${worker_out:-$out}" ]; then
+      cerr="${cerr:+$cerr
+}$(cat "${worker_out:-$out}" 2>/dev/null)"
+    fi
     info=""
     if [ "$c" = codex ]; then
       if [ "$st" -eq 0 ] && [ -s "$worker_out" ]; then
@@ -533,7 +537,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
         "$r owner revises using docs/$r/critiques/$(today)-*" "done"
       return 0
     fi
-    if [ -s "$out" ]; then mv -f "$out" "$out.partial"; else rm -f "$out"; fi
+    if [ "$st" -eq 0 ] && [ -s "$out" ]; then mv -f "$out" "$out.partial"; else rm -f "$out"; fi
     c_class="$(classify_failure "$cerr" "$st")"
     c_action="$(failure_recovery "$c_class")"
     if is_gem "$c" && is_gem_account_warning "$cerr"; then
