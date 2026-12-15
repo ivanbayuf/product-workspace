@@ -13,6 +13,7 @@ open(my $in, '<', $f) or die "cannot read $f\n";
 local $/; my $t = <$in>; close $in;
 $t = '' unless defined $t;
 $t =~ s/\e\[[0-9;]*[A-Za-z]//g;
+$t =~ s/\[span_\d+\]\((?:start|end)_span\)//g;
 my @l = split /\n/, $t, -1;
 my $model = '';
 shift @l while @l && $l[0] =~ /^\s*$/;
@@ -21,23 +22,26 @@ elsif (@l && $l[0] =~ /^>\s+\S+\s+\S\s+(\S+)\s*$/) { $model = $1; shift @l; }
 shift @l while @l && $l[0] =~ /^\s*$/;
 pop @l while @l && $l[-1] =~ /^\s*$/;
 my $marker = 'missing';
-if (@l && $l[-1] =~ /^\s*[`*_]*===END===[`*_]*\s*$/) { pop @l; $marker = 'ok'; pop @l while @l && $l[-1] =~ /^\s*$/; }
+if (@l && $l[-1] =~ /^\s*[`*_]*(?:===END===|GEMINI_ANSWER_END)[`*_]*\s*$/) { pop @l; $marker = 'ok'; pop @l while @l && $l[-1] =~ /^\s*$/; }
 elsif (@l && $l[-1] =~ /^\s*[`*_]*===FAILED===[`*_]*\s*$/) { pop @l; $marker = 'failed'; pop @l while @l && $l[-1] =~ /^\s*$/; }
-# Some models (e.g. Codex Luna) glue the marker onto their last sentence ("...accordingly. ===END==="); a cut-off answer never reaches it.
-elsif (@l && $l[-1] =~ s/\s*[`*_]*===END===[`*_]*\s*$//) { $marker = 'ok'; }
+# Some models (e.g. Codex Luna, gem-app) glue the marker onto their last sentence ("...accordingly. ===END==="); a cut-off answer never reaches it.
+elsif (@l && $l[-1] =~ s/\s*[`*_]*(?:===END===|GEMINI_ANSWER_END)[`*_]*\s*$//) { $marker = 'ok'; }
 elsif (@l && $l[-1] =~ s/\s*[`*_]*===FAILED===[`*_]*\s*$//) { $marker = 'failed'; }
 else {
   # A short note after the marker (e.g. a "Skipped: ..." footer from a plugin or skill) still means the answer
   # finished; a cut-off answer never reaches the marker. Keep the note, drop the marker line (PIPE-063).
   for my $i (reverse 0 .. $#l) {
     last if $#l - $i > 8;
-    if ($l[$i] =~ /^\s*[`*_]*===(END|FAILED)===[`*_]*\s*$/) {
+    if ($l[$i] =~ /^\s*[`*_]*(?:===(END|FAILED)===|(GEMINI_ANSWER_END))[`*_]*\s*$/) {
       my $tail = join("\n", @l[$i + 1 .. $#l]);
-      if (length($tail) <= 600) { $marker = $1 eq 'END' ? 'ok' : 'failed'; splice(@l, $i, 1); }
+      if (length($tail) <= 600) { $marker = (defined $1 && $1 eq 'FAILED') ? 'failed' : 'ok'; splice(@l, $i, 1); }
       last;
     }
   }
 }
+# Drop a redundant secondary marker (e.g. GEMINI_ANSWER_END followed by ===END=== or vice versa).
+pop @l while @l && $l[-1] =~ /^\s*[`*_]*(?:===END===|GEMINI_ANSWER_END)[`*_]*\s*$/;
+pop @l while @l && $l[-1] =~ /^\s*$/;
 if (@l >= 2 && $l[0] =~ /^```[A-Za-z0-9_-]*\s*$/ && $l[-1] =~ /^```\s*$/) { shift @l; pop @l; }
 my $out = join("\n", @l); $out .= "\n" if length $out;
 open(my $o, '>', $f) or die "cannot write $f\n"; print $o $out; close $o;

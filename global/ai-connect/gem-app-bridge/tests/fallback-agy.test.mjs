@@ -74,8 +74,8 @@ test('routes to agy and preserves valid tool calls after Codex fails', async () 
 
   assert.equal(codexCalls, 1, 'Codex must be attempted once');
   assert.equal(agyCalls, 1, 'agy must run after Codex fails');
-  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 550, 'Codex must receive only its bounded timeout share');
-  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 550, 'agy must retain a timeout budget');
+  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 650, 'Codex must receive only its bounded timeout share');
+  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 350, 'agy must retain a timeout budget');
   assert.equal(result.mode, 'fallback_agy');
   const choice = result.completion?.choices?.[0];
   assert.equal(choice?.finish_reason, 'tool_calls');
@@ -140,8 +140,8 @@ test('routes to agnes after Codex and agy fail', async () => {
   assert.equal(codexCalls, 1);
   assert.equal(agyCalls, 1);
   assert.equal(agnesCalls, 1);
-  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 400);
-  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 350);
+  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 600);
+  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 250);
   assert.ok(agnesTimeoutMs > 0);
   assert.equal(result.mode, 'fallback_agnes');
   assert.deepEqual(result.completion, agnesCompletion);

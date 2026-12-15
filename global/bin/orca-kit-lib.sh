@@ -927,12 +927,11 @@ $gi
 $ins_arg
 $gx
 EOF_GEM
-      # </dev/null: gemini-app reads stdin as extra input and would wait forever without it.
+      # Pipe prompt via stdin (< '$q_pf') instead of positional $p to avoid the 128 KB Linux MAX_ARG_STRLEN (E2BIG) cliff.
       # --stream: on long answers Gemini finishes but never sends its done signal, so gemini-app
       # fails with NATIVE_TURN_TIMEOUT and --no-stream throws the answer away (GEM-STREAM-001).
-      # Streaming keeps the text; a failed run counts if the answer ends with GEMINI_ANSWER_END, ===END===, or ===FAILED===.
-      # Strip [span_N](start|end_span) citation markers, and normalize GEMINI_ANSWER_END -> ===END=== if ===END=== is absent.
-      echo "( gemini-app ask -m $gmodel --stream --timeout $gtmo $gsys$gf $p < /dev/null > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { grep -v '^[[:space:]]*\$' '$q_out' | tail -n 3 | grep -qE '^[[:space:]]*(GEMINI_ANSWER_END|===END===|===FAILED===)[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && { if grep -qE '^[[:space:]]*===(END|FAILED)===[[:space:]]*\$' '$q_out'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*GEMINI_ANSWER_END[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      # Streaming keeps the text; strip [span_N](start|end_span) first and accept markdown-wrapped or glued markers.
+      echo "( gemini-app ask -m $gmodel --stream --timeout $gtmo $gsys$gf < '$q_pf' > '$q_out'; g_rc=\$?; [ \$g_rc -eq 0 ] || { sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' | grep -v '^[[:space:]]*\$' | tail -n 3 | grep -qE '([[:space:]]|^)[\`*_]*(GEMINI_ANSWER_END|===END===|===FAILED===)[\`*_]*[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; } ) && { if sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' | grep -qE '^[[:space:]]*[\`*_]*===(END|FAILED)===[\`*_]*[[:space:]]*\$'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*[\`*_]*GEMINI_ANSWER_END[\`*_]*[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*[\`*_]*GEMINI_ANSWER_END[\`*_]*[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     *)           return 1 ;;
   esac
 }

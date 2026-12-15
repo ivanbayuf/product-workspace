@@ -191,7 +191,8 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const marker = '\n[tool output truncated to fit bridge limit]';
     const keep = Math.max(0, block.text.length - (length() - MAX_HISTORY_PROMPT_CHARS) - marker.length);
-    setText(block, `${block.text.slice(0, keep)}${marker}`);
+    if (keep > 0) setText(block, `${block.text.slice(0, keep)}${marker}`);
+    else omitBlock(block);
   }
   const rendered = render();
   if (rendered.length > MAX_HISTORY_PROMPT_CHARS) {
@@ -332,15 +333,15 @@ function removeToolMarkup(text, matchedBlock = '') {
       .replace(/^\s*```(?:json|xml)?\s*/i, '')
       .replace(/\s*```\s*$/, '');
   }
-  return stripGeminiCitations(cleaned.replace(/<\/?tool_calls>/gi, '').trim());
+  return stripGeminiCitations(cleaned.replace(/<\/?tool_calls?>/gi, '').trim());
 }
 
 function parseToolCallsOutput(text, declaredTools, toolChoice) {
   const raw = stripGeminiCitations(text);
   const selectedName = toolChoice?.function?.name ?? (toolChoice?.type === 'function' ? toolChoice.name : undefined);
   const requiredTool = toolChoice === 'required' || Boolean(selectedName);
-  const hasToolMarkup = /<\/?tool_calls>/i.test(raw);
-  const matches = [...raw.matchAll(/<tool_calls>\s*([\s\S]*?)\s*<\/tool_calls>/gi)];
+  const hasToolMarkup = /<\/?tool_calls?>/i.test(raw);
+  const matches = [...raw.matchAll(/<tool_calls?>\s*([\s\S]*?)\s*<\/tool_calls?>/gi)];
   const bareCandidate = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   const hasBareJson = matches.length === 0 && ((bareCandidate.startsWith('[') && bareCandidate.endsWith(']')) || (bareCandidate.startsWith('{') && bareCandidate.endsWith('}')));
   if (matches.length === 0 && !hasBareJson) return { toolCalls: [], text: removeToolMarkup(raw), malformed: hasToolMarkup || requiredTool };
@@ -354,7 +355,9 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
     let parsed;
     const jsonText = candidate.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     try { parsed = JSON.parse(jsonText); } catch { valid = false; break; }
-    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') parsed = [parsed];
+    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+      parsed = Array.isArray(parsed.tool_calls) ? parsed.tool_calls : [parsed];
+    }
     if (matches.length === 0 && !(Array.isArray(parsed) && parsed.some((call) => call && typeof call === 'object' && ('name' in call || 'tool' in call || 'tool_name' in call || 'function' in call)))) {
       return { toolCalls: [], text: raw, malformed: hasToolMarkup || requiredTool };
     }
@@ -409,7 +412,7 @@ function isToolExecutionRefusal(text) {
 }
 
 function hasRescuableOutput(text) {
-  return /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls>)/i.test(String(text ?? ''));
+  return /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls?>)/i.test(String(text ?? ''));
 }
 
 export function stripGeminiCitations(text) {
@@ -663,27 +666,55 @@ async function runGeminiAppAskInProcess({
       controller.signal.addEventListener('abort', fail, { once: true });
     });
     cliPromise.catch(() => {});
-    const code = await Promise.race([cliPromise, abortPromise]);
+    let code;
+    try {
+      code = await Promise.race([cliPromise, abortPromise]);
+    } catch (raceErr) {
+      if (signal?.aborted) {
+        throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+      }
+      const joined = stdoutParts.join('');
+      if (timedOut && hasRescuableOutput(joined)) {
+        if (stream && typeof onDelta === 'function') {
+          const rest = stripper.flush();
+          if (rest) onDelta(rest);
+        }
+        return stripGeminiCitations(joined);
+      }
+      throw raceErr;
+    }
     if (signal?.aborted) {
       throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
     }
     const joined = stdoutParts.join('');
     if (timedOut) {
-      if (hasRescuableOutput(joined)) return stripGeminiCitations(joined);
+      if (hasRescuableOutput(joined)) {
+        if (stream && typeof onDelta === 'function') {
+          const rest = stripper.flush();
+          if (rest) onDelta(rest);
+        }
+        return stripGeminiCitations(joined);
+      }
       throw new Error(`gemini-app timed out after ${timeoutSec}s`);
     }
     if (code !== 0) {
-      if (hasRescuableOutput(joined)) return stripGeminiCitations(joined);
+      if (hasRescuableOutput(joined)) {
+        if (stream && typeof onDelta === 'function') {
+          const rest = stripper.flush();
+          if (rest) onDelta(rest);
+        }
+        return stripGeminiCitations(joined);
+      }
       const detail = stderrParts.join('').trim().split('\n')[0];
       throw new Error(detail ? `gemini-app in-process call failed (exit ${code}): ${detail}` : `gemini-app in-process call failed (exit ${code})`);
     }
-    return stripGeminiCitations(joined);
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
     if (stream && typeof onDelta === 'function') {
       const rest = stripper.flush();
       if (rest) onDelta(rest);
     }
+    return stripGeminiCitations(joined);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
     clearTimeout(timer);
     stdout.destroy();
     stderr.destroy();
@@ -777,12 +808,12 @@ export function createGemBridgeServer({
   askFn = runGeminiAppAskOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
-  maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 3),
+  maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 2),
   serviceName = 'gem-app-openai-bridge',
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
   toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
-  bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM === '1',
+  bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM !== '0',
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -796,8 +827,8 @@ export function createGemBridgeServer({
   const resolvedToolThinking = normalizeThinking(toolThinking);
   const resolvedDefaultThinking = normalizeThinking(defaultThinking);
 
-  // Bounded concurrency semaphore for `gemini-app ask` calls (matches GEM_APP_MAX=3 on Orca; Hermes caps via env).
-  const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 3));
+  // Bounded concurrency semaphore for `gemini-app ask` calls (default 2 to avoid single-account rate limits/aborts).
+  const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
   let activeCalls = 0;
   const waiters = [];
   const enqueue = async (fn, signal = null) => {
@@ -1086,7 +1117,7 @@ export function createGemBridgeServer({
               logCompletionMetadata(413, null, err?.message);
               return;
             }
-            const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE/i.test(String(err?.message ?? ''));
+            const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|failed verification|timed out/i.test(String(err?.message ?? ''));
             if (fallbackOnToolFailure && (toolsEnabled || isQuotaOrTimeout)) {
               const completion = await tryToolFallback();
               if (!completion) return;
@@ -1145,7 +1176,7 @@ export function createGemBridgeServer({
           logCompletionMetadata(413, null, err?.message);
           return;
         }
-        const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE/i.test(String(err?.message ?? ''));
+        const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|failed verification|timed out/i.test(String(err?.message ?? ''));
         if (fallbackOnToolFailure && (toolsEnabled || isQuotaOrTimeout)) {
           const completion = await tryToolFallback();
           if (!completion) return;
