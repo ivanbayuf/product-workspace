@@ -12,7 +12,7 @@
  * - Never logs prompts, responses, tokens, or account identifiers.
  */
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -125,6 +125,109 @@ export function extractMessageImages(content, startIndex = 1, maxCount = MAX_BRI
   return images;
 }
 
+const IMAGE_COMPRESS_THRESHOLD_BYTES = Number(process.env.GEM_BRIDGE_IMAGE_COMPRESS_BYTES ?? 200 * 1024);
+const IMAGE_COMPRESS_MAX_DIM = Number(process.env.GEM_BRIDGE_IMAGE_MAX_DIM ?? 1600);
+const IMAGE_COMPRESS_QUALITY = Number(process.env.GEM_BRIDGE_IMAGE_QUALITY ?? 80);
+
+export async function compressImageIfNeeded(img) {
+  if (
+    process.env.GEM_BRIDGE_COMPRESS_IMAGES === '0'
+    || process.platform !== 'darwin'
+    || !img?.data
+    || img.mimeType === 'image/gif'
+    || img.data.byteLength <= IMAGE_COMPRESS_THRESHOLD_BYTES
+  ) {
+    return img;
+  }
+  let dir;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-bridge-opt-'));
+    try { fs.chmodSync(dir, 0o700); } catch {}
+    const safeName = path.basename(String(img.filename || 'image.png')).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const src = path.join(dir, safeName);
+    const dst = path.join(dir, 'out.jpg');
+    fs.writeFileSync(src, img.data, { mode: 0o600 });
+    await new Promise((resolve, reject) => {
+      execFile(
+        '/usr/bin/sips',
+        ['-Z', String(IMAGE_COMPRESS_MAX_DIM), '-s', 'format', 'jpeg', '-s', 'formatOptions', String(IMAGE_COMPRESS_QUALITY), src, '--out', dst],
+        { timeout: 5000 },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+    const compressed = fs.readFileSync(dst);
+    if (compressed.byteLength > 0 && compressed.byteLength < img.data.byteLength) {
+      return {
+        filename: safeName.replace(/\.[^.]+$/, '.jpg'),
+        mimeType: 'image/jpeg',
+        data: compressed,
+      };
+    }
+  } catch {
+    // Fall back to original image bytes if sips is unavailable or fails.
+  } finally {
+    if (dir) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+  }
+  return img;
+}
+
+function buildFallbackBodyWithOptimizedImages(body, optimizedImages) {
+  if (!Array.isArray(body?.messages) || body.messages.length === 0) return body;
+  const latestUserIndex = body.messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
+  let changed = false;
+  let optIdx = 0;
+  const messages = body.messages.map((msg, index) => {
+    if (!msg || typeof msg !== 'object' || String(msg.role || '').toLowerCase() !== 'user' || !Array.isArray(msg.content)) {
+      return msg;
+    }
+    if (index !== latestUserIndex) {
+      let stripped = false;
+      const nextContent = msg.content.map((part) => {
+        if (part && typeof part === 'object' && (part.type === 'image_url' || part.type === 'input_image' || (part.type === 'image' && part.source?.type === 'base64'))) {
+          stripped = true;
+          return { type: 'text', text: '[earlier attached image omitted]' };
+        }
+        return part;
+      });
+      if (!stripped) return msg;
+      changed = true;
+      return { ...msg, content: nextContent };
+    }
+    if (!Array.isArray(optimizedImages) || optimizedImages.length === 0) return msg;
+    let replaced = false;
+    const nextContent = msg.content.map((part) => {
+      if (!part || typeof part !== 'object') return part;
+      const isDataImage = (part.type === 'image_url' || part.type === 'input_image')
+        ? parseDataUriImage(typeof part.image_url === 'string' ? part.image_url : part.image_url?.url)
+        : (part.type === 'image' && part.source?.type === 'base64' && typeof part.source.data === 'string'
+          ? parseDataUriImage(`data:${String(part.source.media_type || 'image/png').toLowerCase()};base64,${part.source.data}`)
+          : null);
+      if (!isDataImage) return part;
+      const opt = optimizedImages[optIdx++];
+      if (!opt || opt.data.byteLength >= isDataImage.data.byteLength) return part;
+      replaced = true;
+      const nextUrl = `data:${opt.mimeType};base64,${opt.data.toString('base64')}`;
+      if (part.type === 'image_url') {
+        return typeof part.image_url === 'string'
+          ? { ...part, image_url: nextUrl }
+          : { ...part, image_url: { ...part.image_url, url: nextUrl } };
+      }
+      if (part.type === 'input_image') {
+        return typeof part.image_url === 'string'
+          ? { ...part, image_url: nextUrl }
+          : { ...part, image_url: { ...part.image_url, url: nextUrl } };
+      }
+      return { ...part, source: { ...part.source, media_type: opt.mimeType, data: opt.data.toString('base64') } };
+    });
+    if (!replaced) return msg;
+    changed = true;
+    return { ...msg, content: nextContent };
+  });
+  return changed ? { ...body, messages } : body;
+}
+
 export function extractTextContent(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -182,14 +285,18 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       continue;
     }
     if (role === 'user' && Array.isArray(msg.content) && Array.isArray(collectImages)) {
-      const remaining = MAX_BRIDGE_IMAGES - collectImages.length;
-      if (remaining > 0) {
-        const extracted = extractMessageImages(msg.content, collectImages.length + 1, remaining);
-        if (extracted.length > 0) {
-          collectImages.push(...extracted);
-          const markers = extracted.map((img) => `[Attached image: ${img.filename}]`).join('\n');
-          text = text ? `${markers}\n${text}` : markers;
+      if (index === latestUserIndex) {
+        const remaining = MAX_BRIDGE_IMAGES - collectImages.length;
+        if (remaining > 0) {
+          const extracted = extractMessageImages(msg.content, collectImages.length + 1, remaining);
+          if (extracted.length > 0) {
+            collectImages.push(...extracted);
+            const markers = extracted.map((img) => `[Attached image: ${img.filename}]`).join('\n');
+            text = text ? `${markers}\n${text}` : markers;
+          }
         }
+      } else if (extractMessageImages(msg.content, 1, 1).length > 0 && !text) {
+        text = '[earlier attached image omitted]';
       }
     }
     if (!text) continue;
@@ -927,6 +1034,7 @@ export function createGemBridgeServer({
   toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
   bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM !== '0',
+  quotaCooldownMs = Number(process.env.GEM_BRIDGE_QUOTA_COOLDOWN_MS ?? 300_000),
 } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) {
     throw new Error(`Refusing to bind to non-loopback host "${host}". Only 127.0.0.1 / ::1 allowed.`);
@@ -939,6 +1047,8 @@ export function createGemBridgeServer({
   const expectedAuth = `Bearer ${apiKey}`;
   const resolvedToolThinking = normalizeThinking(toolThinking);
   const resolvedDefaultThinking = normalizeThinking(defaultThinking);
+  const resolvedQuotaCooldownMs = Number.isFinite(quotaCooldownMs) && quotaCooldownMs > 0 ? quotaCooldownMs : 0;
+  let quotaBlockedUntil = 0;
 
   // Bounded concurrency semaphore for `gemini-app ask` calls (default 2 to avoid single-account rate limits/aborts).
   const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
@@ -1037,6 +1147,8 @@ export function createGemBridgeServer({
           error: { message: 'messages must contain at least one non-empty text message', type: 'invalid_request_error' },
         });
       }
+      const optimizedImages = images.length > 0 ? await Promise.all(images.map((img) => compressImageIfNeeded(img))) : images;
+      const fallbackBody = buildFallbackBodyWithOptimizedImages(body, optimizedImages);
 
       const stream = Boolean(body.stream);
       const toolsCount = Array.isArray(body.tools) ? body.tools.length : 0;
@@ -1048,11 +1160,22 @@ export function createGemBridgeServer({
       });
       const isAbortedError = (err) => requestAbort.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
       const isContextOverflowError = (err) => err?.code === 'CONTEXT_OVERFLOW' || /(?:context|prompt|input).{0,30}(?:too\s+long|exceed|limit)|context_length_exceeded|status\s*413/i.test(String(err?.message ?? ''));
+      const isQuotaError = (err) => {
+        const code = String(err?.code ?? '');
+        if (code === 'QUOTA_EXCEEDED') return true;
+        return /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|QUOTA_EXCEEDED/i.test(String(err?.message ?? ''));
+      };
       const isQuotaOrTimeoutError = (err) => {
         const code = String(err?.code ?? '');
         if (['TIMEOUT', 'QUOTA_EXCEEDED', 'HOST_BUSY', 'TRANSPORT_ERROR', 'INCOMPLETE_RESPONSE', 'GATEWAY_FAILED', 'GATEWAY_UNAVAILABLE'].includes(code)) return true;
         return /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NON_MONOTONIC_NATIVE_RESPONSE|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|GATEWAY_FAILED|QUOTA_EXCEEDED|HOST_BUSY|TRANSPORT_ERROR|INCOMPLETE_RESPONSE|\[muse-app:TIMEOUT\]|failed verification|timed out|exceeded its deadline|owns this host lock|Muse transport failed|Muse turn failed closed/i.test(String(err?.message ?? ''));
       };
+      const recordQuotaFailure = (err) => {
+        if (resolvedQuotaCooldownMs > 0 && isQuotaError(err)) {
+          quotaBlockedUntil = Date.now() + resolvedQuotaCooldownMs;
+        }
+      };
+      const isQuotaCooldownActive = () => resolvedQuotaCooldownMs > 0 && Date.now() < quotaBlockedUntil;
       const logCompletionMetadata = (status, finishReason, errorMessage = null) => {
         if (metadataLogged) return;
         metadataLogged = true;
@@ -1062,7 +1185,7 @@ export function createGemBridgeServer({
           model,
           stream,
           tools_count: toolsCount,
-          ...(images.length ? { images_count: images.length } : {}),
+          ...(optimizedImages.length ? { images_count: optimizedImages.length } : {}),
           prompt_chars: prompt.length,
           status,
           finish_reason: finishReason,
@@ -1086,7 +1209,7 @@ export function createGemBridgeServer({
           return null;
         }
         try {
-          const result = await fallbackFn(body, { timeoutMs: timeoutSec * 1000, signal: requestAbort.signal });
+          const result = await fallbackFn(fallbackBody, { timeoutMs: timeoutSec * 1000, signal: requestAbort.signal });
           if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
           result.completion.choices = [result.completion.choices[0]];
@@ -1172,11 +1295,30 @@ export function createGemBridgeServer({
         let streamedAny = false;
         const bufferedDeltas = [];
 
+        if (fallbackOnToolFailure && isQuotaCooldownActive()) {
+          const completion = await tryToolFallback();
+          if (!completion) return;
+          const choice = completion.choices[0];
+          if (choice.message?.content) sendChunk({ content: choice.message.content }, null);
+          for (const [index, toolCall] of (choice.message?.tool_calls ?? []).entries()) {
+            sendChunk({ tool_calls: [{ index, ...toolCall }] }, null);
+          }
+          const finishReason = choice.finish_reason ?? 'stop';
+          sendChunk({}, finishReason);
+          if (!res.writableEnded && !res.destroyed) {
+            if (completion.usage) res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: completion.usage })}\n\n`);
+            res.write('data: [DONE]\n\n');
+            res.end();
+          }
+          logCompletionMetadata(200, finishReason, 'quota_cooldown_fastpath');
+          return;
+        }
+
         try {
           const { text: fullText, parsed } = await askWithToolRetry({
             model,
             prompt,
-            ...(images.length ? { images } : {}),
+            ...(optimizedImages.length ? { images: optimizedImages } : {}),
             timeoutSec,
             stream: !toolsEnabled && !bufferStream,
             bufferDeltas: bufferStream,
@@ -1190,6 +1332,7 @@ export function createGemBridgeServer({
               },
             } : {}),
           });
+          quotaBlockedUntil = 0;
           let finishReason = 'stop';
           if (toolsEnabled) {
             if (parsed.toolCalls.length) {
@@ -1226,6 +1369,7 @@ export function createGemBridgeServer({
           }
           logCompletionMetadata(200, finishReason);
         } catch (err) {
+          recordQuotaFailure(err);
           if (isAbortedError(err)) {
             logCompletionMetadata(499, 'aborted', 'Client disconnected');
             if (!res.writableEnded && !res.destroyed) res.end();
@@ -1272,21 +1416,31 @@ export function createGemBridgeServer({
         return;
       }
 
+      if (fallbackOnToolFailure && isQuotaCooldownActive()) {
+        const completion = await tryToolFallback();
+        if (!completion) return;
+        sendJson(res, 200, completion);
+        logCompletionMetadata(200, completion.choices[0].finish_reason ?? 'stop', 'quota_cooldown_fastpath');
+        return;
+      }
+
       let replyText;
       let parsed;
       try {
         const resObj = await askWithToolRetry({
           model,
           prompt,
-          ...(images.length ? { images } : {}),
+          ...(optimizedImages.length ? { images: optimizedImages } : {}),
           timeoutSec,
           stream: false,
           signal: requestAbort.signal,
           ...(requestThinking ? { thinking: requestThinking } : {}),
         });
+        quotaBlockedUntil = 0;
         replyText = resObj.text;
         parsed = resObj.parsed;
       } catch (err) {
+        recordQuotaFailure(err);
         if (isAbortedError(err)) {
           logCompletionMetadata(499, 'aborted', 'Client disconnected');
           if (!res.writableEnded && !res.destroyed) res.end();
