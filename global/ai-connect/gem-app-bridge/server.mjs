@@ -935,6 +935,11 @@ export function createGemBridgeServer({
       });
       const isAbortedError = (err) => requestAbort.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
       const isContextOverflowError = (err) => err?.code === 'CONTEXT_OVERFLOW' || /(?:context|prompt|input).{0,30}(?:too\s+long|exceed|limit)|context_length_exceeded|status\s*413/i.test(String(err?.message ?? ''));
+      const isQuotaOrTimeoutError = (err) => {
+        const code = String(err?.code ?? '');
+        if (['TIMEOUT', 'QUOTA_EXCEEDED', 'HOST_BUSY', 'TRANSPORT_ERROR', 'INCOMPLETE_RESPONSE', 'GATEWAY_FAILED', 'GATEWAY_UNAVAILABLE'].includes(code)) return true;
+        return /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|GATEWAY_FAILED|QUOTA_EXCEEDED|HOST_BUSY|TRANSPORT_ERROR|INCOMPLETE_RESPONSE|\[muse-app:TIMEOUT\]|failed verification|timed out|exceeded its deadline|owns this host lock|Muse transport failed|Muse turn failed closed/i.test(String(err?.message ?? ''));
+      };
       const logCompletionMetadata = (status, finishReason, errorMessage = null) => {
         if (metadataLogged) return;
         metadataLogged = true;
@@ -1117,7 +1122,7 @@ export function createGemBridgeServer({
               logCompletionMetadata(413, null, err?.message);
               return;
             }
-            const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|failed verification|timed out/i.test(String(err?.message ?? ''));
+            const isQuotaOrTimeout = isQuotaOrTimeoutError(err);
             if (fallbackOnToolFailure && (toolsEnabled || isQuotaOrTimeout)) {
               const completion = await tryToolFallback();
               if (!completion) return;
@@ -1176,7 +1181,7 @@ export function createGemBridgeServer({
           logCompletionMetadata(413, null, err?.message);
           return;
         }
-        const isQuotaOrTimeout = /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|failed verification|timed out/i.test(String(err?.message ?? ''));
+        const isQuotaOrTimeout = isQuotaOrTimeoutError(err);
         if (fallbackOnToolFailure && (toolsEnabled || isQuotaOrTimeout)) {
           const completion = await tryToolFallback();
           if (!completion) return;

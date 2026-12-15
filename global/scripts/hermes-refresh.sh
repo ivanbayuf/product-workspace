@@ -187,7 +187,7 @@ if [ "${#broken[@]}" -gt 0 ]; then
   exit 1
 fi
 
-# --- 5) gem-app OpenAI tool bridge ---
+# --- 5) gem-app & muse-app OpenAI tool bridges ---
 if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "${HOME}/.hermes" ]; then
   mkdir -p "${HOME}/.hermes/gem-app-bridge"
   gem_bridge_changed=0
@@ -201,9 +201,16 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "${HOME}/.
       gem_bridge_changed=1
     }
   done
-  if [ "$gem_bridge_changed" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
-    if systemctl --user is-active --quiet gem-app-bridge.service 2>/dev/null; then
+  muse_bridge_changed=0
+  if [ "$gem_bridge_changed" -eq 1 ] || { [ -n "$changed_files" ] && printf '%s\n' "$changed_files" | grep -qE '^global/ai-connect/muse/'; }; then
+    muse_bridge_changed=1
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    if [ "$gem_bridge_changed" -eq 1 ] && systemctl --user is-active --quiet gem-app-bridge.service 2>/dev/null; then
       systemctl --user restart gem-app-bridge.service 2>/dev/null && log "restarted gem-app-bridge.service"
+    fi
+    if [ "$muse_bridge_changed" -eq 1 ] && systemctl --user is-active --quiet muse-app-bridge.service 2>/dev/null; then
+      systemctl --user restart muse-app-bridge.service 2>/dev/null && log "restarted muse-app-bridge.service"
     fi
   fi
 fi

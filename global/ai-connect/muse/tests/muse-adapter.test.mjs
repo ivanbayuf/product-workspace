@@ -281,6 +281,18 @@ test('muse-app [BLOCKER: response completion]: requires bound=true AND done=true
   assert.equal(ok.text, 'MUSE_PHASE1_OK');
   assert.equal(ok.modelIdentity, 'unverified');
   assert.equal(ok.quotaAttribution, 'unverified');
+
+  // Rescues done=true without task-finished when an explicit completion marker is present
+  const rescued = await runMusePrompt({
+    prompt: 'Ping',
+    env: { MUSE_APP_ENABLED: '1' },
+    usageScope: 'personal',
+    lockDir,
+    initDelayMs: 0,
+    deps: makeDeps([{ type: 'reply', messageId: 'm1', text: 'Complete answer\n===END===', streamed: 'Complete answer\n===END===', done: true, bound: true }]),
+  });
+  assert.equal(rescued.ok, true);
+  assert.equal(rescued.text, 'Complete answer\n===END===');
 });
 
 test('muse-app [BLOCKER: reproducible pinned install]: verifies vendor/muse-client SHA-256 manifest and zero /tmp path', async () => {
@@ -575,7 +587,7 @@ test('muse-app [up to three at once]: the limit comes from MUSE_MAX_CONCURRENT o
   await fs.writeFile(envFile, 'MUSE_MAX_CONCURRENT="${MUSE_MAX_CONCURRENT:-3}"  # jobs at once\n');
   assert.equal(resolveMaxConcurrent({}, { modelsEnvPath: envFile }), 3);
   // The repo's own setting
-  assert.equal(resolveMaxConcurrent({}), 3);
+  assert.equal(resolveMaxConcurrent({}), 2);
 });
 
 test('muse-app [two at once]: two slots, a third job is refused, sign-ins never overlap, slot 2 uses its own per-slot thread', async () => {
