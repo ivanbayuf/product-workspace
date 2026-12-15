@@ -21,6 +21,7 @@ The digest ends with a Sync section for this machine's product-workspace checkou
 main vs GitHub, today's pulls and today's pushes, read from git's own records (reflogs).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import json
 import os
@@ -68,7 +69,7 @@ GITHUB_GRAPHQL_QUERY = """
 query {
   viewer {
     repositories(
-      first: 100
+      first: 30
       isArchived: false
       ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
       orderBy: {field: PUSHED_AT, direction: DESC}
@@ -84,14 +85,6 @@ query {
         }
         tasks: object(expression: "HEAD:indexes/tasks.json") { ... on Blob { text } }
         backlog: object(expression: "HEAD:.pipeline/plans/backlog.md") { ... on Blob { text } }
-        logs: object(expression: "HEAD:docs/logs") {
-          ... on Tree {
-            entries {
-              name
-              object { ... on Blob { text } }
-            }
-          }
-        }
       }
     }
   }
@@ -599,9 +592,13 @@ def discover_local_repos(root, include_orca=True, include_siblings=True):
     return repos
 
 
-def fetch_github_state(local_repos):
+def _fetch_github_raw():
+    return _run_json_cmd(["gh", "api", "graphql", "-f", f"query={GITHUB_GRAPHQL_QUERY}"], timeout=8)
+
+
+def fetch_github_state(local_repos, github_data=None):
     """Fetch remote-only GitHub repo states and open PRs/issues across all GitHub repos."""
-    data = _run_json_cmd(["gh", "api", "graphql", "-f", f"query={GITHUB_GRAPHQL_QUERY}"], timeout=8)
+    data = github_data if github_data is not None else _fetch_github_raw()
     if not isinstance(data, dict):
         return [], []
     nodes = (((data.get("data") or {}).get("viewer") or {}).get("repositories") or {}).get("nodes") or []
@@ -687,21 +684,30 @@ def _extract_bot_detail(item, status):
 
 
 def load_orca_bot_items():
-    """Fetch open/needs-you/waiting items across all Orca bots, or [] if Orca is unavailable."""
+    """Fetch open/needs-you/waiting items across all Orca bots in parallel, or [] if unavailable."""
     bots_data = _run_json_cmd(["orca", "bot", "list", "--json"], timeout=5)
     if not isinstance(bots_data, dict) or not bots_data.get("ok"):
         return []
-    bots = (bots_data.get("result") or {}).get("bots") or []
-    items = []
-    for bot in bots:
-        bot_id = bot.get("id") or bot.get("name")
-        bot_name = bot.get("name") or str(bot_id)
-        if not bot_id:
-            continue
+    bots = [
+        (bot.get("id") or bot.get("name"), bot.get("name") or str(bot.get("id") or bot.get("name")))
+        for bot in (bots_data.get("result") or {}).get("bots") or []
+        if bot.get("id") or bot.get("name")
+    ]
+    if not bots:
+        return []
+
+    def _fetch_bot(pair):
+        bot_id, bot_name = pair
         item_data = _run_json_cmd(
             ["orca", "bot", "item", "list", "--bot", str(bot_id), "--limit", "100", "--json"],
             timeout=5,
         )
+        return bot_name, item_data
+
+    items = []
+    with ThreadPoolExecutor(max_workers=min(8, len(bots))) as pool:
+        results = list(pool.map(_fetch_bot, bots))
+    for bot_name, item_data in results:
         if not isinstance(item_data, dict) or not item_data.get("ok"):
             continue
         res = item_data.get("result") or {}
@@ -976,8 +982,22 @@ def sync_status(root, now=None, tz=None):
     return lines
 
 
-def cmd_digest(root, mode="morning", today=None, include_external=True):
+def cmd_digest(root, mode="morning", today=None, include_external=True, do_pull=False):
     today_iso = today_str(today)
+    github_raw = None
+    bot_items = []
+    if do_pull or include_external:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_pull = pool.submit(pull_if_clean, root) if do_pull else None
+            f_gh = pool.submit(_fetch_github_raw) if include_external else None
+            f_bots = pool.submit(load_orca_bot_items) if include_external else None
+            if f_pull is not None:
+                f_pull.result()
+            if f_gh is not None:
+                github_raw = f_gh.result()
+            if f_bots is not None:
+                bot_items = f_bots.result()
+
     local_repos = discover_local_repos(
         root,
         include_orca=include_external,
@@ -986,10 +1006,8 @@ def cmd_digest(root, mode="morning", today=None, include_external=True):
 
     remote_states = []
     github_items = []
-    bot_items = []
     if include_external:
-        remote_states, github_items = fetch_github_state(local_repos)
-        bot_items = load_orca_bot_items()
+        remote_states, github_items = fetch_github_state(local_repos, github_data=github_raw)
 
     open_prs_by_proj = {}
     for g in github_items:
@@ -1258,9 +1276,8 @@ def main(argv=None):
     elif args.cmd == "list":
         cmd_list(root)
     elif args.cmd == "digest":
-        if not args.no_pull or args.sync:
-            pull_if_clean(root)
-        text, changed = cmd_digest(root, mode=args.mode)
+        do_pull = (not args.no_pull) or args.sync
+        text, changed = cmd_digest(root, mode=args.mode, do_pull=do_pull)
         print(text)
         if args.sync and changed:
             sync_todos(root)
