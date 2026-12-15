@@ -238,7 +238,7 @@ fi
 if [ -n "$tier" ] && [ "$mode" = edit ] && [ "$controlled_edit" -eq 0 ]; then
   tce_has_consumer=0
   for tce_m in $a $fbl; do
-    case "$tce_m" in gem-app|gem-app-hydrogen|muse-app) tce_has_consumer=1; break ;; esac
+    case "$tce_m" in muse-app) tce_has_consumer=1; break ;; gem-app|gem-app-hydrogen) [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && { tce_has_consumer=1; break; } ;; esac
   done
   if [ "$tce_has_consumer" -eq 1 ]; then
     tce_why=""
@@ -315,7 +315,8 @@ EOF_TCE_IN
       tce_keep=""; tce_dropped=""
       for tce_m in $a $fbl; do
         case "$tce_m" in
-          gem-app|gem-app-hydrogen|muse-app) tce_dropped="${tce_dropped:+$tce_dropped, }$tce_m" ;;
+          muse-app) tce_dropped="${tce_dropped:+$tce_dropped, }$tce_m" ;;
+          gem-app|gem-app-hydrogen) if [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ]; then tce_dropped="${tce_dropped:+$tce_dropped, }$tce_m"; else tce_keep="$tce_keep $tce_m"; fi ;;
           *) tce_keep="$tce_keep $tce_m" ;;
         esac
       done
@@ -504,7 +505,8 @@ fi
 gem_ok=1; gem_why=""
 command -v gemini-app >/dev/null 2>&1 || { gem_ok=0; gem_why="gemini-app not installed"; }
 [ "${GEM_APP_OFF:-0}" = 1 ] && { gem_ok=0; gem_why="GEM_APP_OFF=1"; }  # kill switch
-{ [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ] || [ "$tier_ce_ok" -eq 1 ]; } || { gem_ok=0; gem_why="edit step"; }
+gem_tools=0; [ "${DELEGATE_GEM_TOOLS:-1}" != 0 ] && gem_tools=1
+{ [ "$mode" = read ] || [ "$gem_tools" -eq 1 ] || [ "$controlled_edit" -eq 1 ] || [ "$tier_ce_ok" -eq 1 ]; } || { gem_ok=0; gem_why="edit step"; }
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
 [ "$notion" -eq 1 ] && { gem_ok=0; gem_why="--notion step (gem-app cannot read Notion)"; }
 [ "$figma" -eq 1 ] && { gem_ok=0; gem_why="--figma step (gem-app cannot read Figma)"; }
@@ -519,7 +521,7 @@ gem_web=0
 if [ "$web" -eq 1 ] || printf '%s' "$instr" | grep -qiE 'search (the )?(web|internet|online)|web search|browse (the )?(web|internet)'; then
   gem_web=1
 else
-  { [ "$gem_in" -eq 1 ] || [ "$controlled_edit" -eq 1 ] || [ "$tier_ce_ok" -eq 1 ] || [ "$github_write" -eq 1 ]; } || { gem_ok=0; gem_why="no --in files"; }
+  { [ "$gem_tools" -eq 1 ] || [ "$gem_in" -eq 1 ] || [ "$controlled_edit" -eq 1 ] || [ "$tier_ce_ok" -eq 1 ] || [ "$github_write" -eq 1 ]; } || { gem_ok=0; gem_why="no --in files"; }
 fi
 [ -z "$gem_in_err" ] || { gem_ok=0; gem_why="$gem_in_err"; }
 if [ "$gem_ok" -eq 1 ]; then
@@ -528,7 +530,7 @@ if [ "$gem_ok" -eq 1 ]; then
     *)
       # Only chains with a Gemini agy model get gem-app (also Gemini): a Claude-only chain may be a cross-family review (G6).
       gem_last=""; gem_gem=0; for x in $a $fbl; do case "$x" in agy|agy-med|agy-neon) gem_gem=1 ;; esac; case "$x" in agy*) gem_last="$x" ;; esac; done
-      if [ -n "$gem_last" ] && [ "$gem_gem" -eq 1 ]; then
+      if [ "$mode" = read ] && { [ "$gem_in" -eq 1 ] || [ "$gem_web" -eq 1 ]; } && [ -n "$gem_last" ] && [ "$gem_gem" -eq 1 ]; then
         gem_nf=""; [ "$a" = "$gem_last" ] && gem_nf="gem-app"
         for x in $fbl; do gem_nf="$gem_nf $x"; [ "$x" = "$gem_last" ] && [ "$a" != "$gem_last" ] && gem_nf="$gem_nf gem-app"; done
         fbl="$(echo $gem_nf)"
@@ -1388,7 +1390,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
   fi
   # Tier controlled-edit execution: when --tier <step> --edit runs in a clean linked worktree with --in target files,
   # route gem-app / gem-app-hydrogen / muse-app through controlled-edit (run.mjs) and fall back to codex/agy on failure.
-  if [ "$tier_ce_ok" -eq 1 ] && { [ "$m" = gem-app ] || [ "$m" = gem-app-hydrogen ] || [ "$m" = muse-app ]; }; then
+  if [ "$tier_ce_ok" -eq 1 ] && { [ "$m" = muse-app ] || { [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && { [ "$m" = gem-app ] || [ "$m" = gem-app-hydrogen ]; }; }; }; then
     next="${models[$((i + 1))]:-}"
     tel_try "$m"
     if ! ce_resolve_reviewers "$m" 0; then

@@ -224,11 +224,11 @@ d5d="$(new_case 5d)"
 run_d "$d5d" agy-opus "edit" --edit --out out/c5d.md --task C5D --no-guard; st=$?
 ck_has "edit=star metadata: agy-opus --edit needs --star" "agy-opus may --edit only on ★ steps" "$(cat "$d5d/stderr")"
 d5e="$(new_case 5e)"; : > "$SB/repo/docs/ux/in5e.md"
-run_d "$d5e" gem-app "edit" --edit --out out/c5e.md --task C5E --no-guard --in docs/ux/in5e.md
-ck_has "edit=0 metadata: gem-app refused on --edit" "gem-app can only run read-only steps" "$(cat "$d5e/stderr")"
-d5f="$(new_case 5f)"; sed 's/^gem-app      gemini     2   high   bot      0  0 /gem-app      gemini     2   high   bot      0  1 /' "$d5b/kit/models.env" > "$d5f/kit/models.env"
-run_d "$d5f" gem-app "edit" --edit --out out/c5f.md --task C5F --no-guard --in docs/ux/in5e.md
-ck_has "a custom MODEL_META cannot give gem-app edit rights" "gem-app can only run read-only steps" "$(cat "$d5f/stderr")"
+DELEGATE_GEM_TOOLS=0 run_d "$d5e" gem-app "edit" --edit --out out/c5e.md --task C5E --no-guard --in docs/ux/in5e.md
+ck_has "DELEGATE_GEM_TOOLS=0: gem-app refused on --edit" "gem-app can only run read-only steps" "$(cat "$d5e/stderr")"
+d5f="$(new_case 5f)"; sed 's/^gem-app      gemini     2   high   bot      0  1 /gem-app      gemini     2   high   bot      0  1 /' "$d5b/kit/models.env" > "$d5f/kit/models.env"
+DELEGATE_GEM_TOOLS=0 run_d "$d5f" gem-app "edit" --edit --out out/c5f.md --task C5F --no-guard --in docs/ux/in5e.md
+ck_has "DELEGATE_GEM_TOOLS=0 keeps gem-app read-only even with edit=1" "gem-app can only run read-only steps" "$(cat "$d5f/stderr")"
 # Controlled edits: on by default for gem-app (Ivan, 2026-12-12), still off by default for muse-app.
 d5h="$(new_case 5h)"; ( unset CONSUMER_EDIT_ENABLED; run_d "$d5h" gem-app "fix" --edit --edit-files docs/ux/in5e.md --edit-test t.test.mjs --task C5H --out out/c5h.json )
 ck "gem-app controlled edit passes the opt-in gate by default" "no" "$(grep -q 'Controlled consumer editing is disabled' "$d5h/stderr" && echo yes || echo no)"
@@ -591,7 +591,7 @@ ck "edit_rights: an invalid edit value refuses even inside a controlled edit" \
   "1|claude has no valid edit rights in MODEL_META (edit column: 1, 0 or star), so it may not --edit" \
   "$(lib_sh "$d5g/kit" 'm="$(edit_rights claude 0 1)"; echo "$?|$m"')"
 ck "edit_rights: a missing metadata row refuses even inside a controlled edit" "1" "$(lib_sh "$d5h/kit" 'edit_rights codex 0 1 >/dev/null; echo $?')"
-ck "edit_rights: edit=0 is allowed only inside a controlled edit (gem-app)" "1 0" "$(lib_sh "$d5i/kit" 'edit_rights gem-app 0 0 >/dev/null; a=$?; edit_rights gem-app 0 1; echo "$a $?"')"
+ck "edit_rights: edit=0 is allowed only inside a controlled edit (muse-app)" "1 0" "$(lib_sh "$d5i/kit" 'edit_rights muse-app 0 0 >/dev/null; a=$?; edit_rights muse-app 0 1; echo "$a $?"')"
 ck "edit_rights: star needs a star step; edit=1 always edits" "1 0 0" "$(lib_sh "$d5i/kit" 'edit_rights agy-opus 0 0 >/dev/null; a=$?; edit_rights agy-opus 1 0; b=$?; edit_rights claude 0 0; echo "$a $b $?"')"
 
 # Lock cleanup: a guard left by a dead caller is cleared, and the guard is removed only by its owner.
@@ -738,8 +738,11 @@ ck "with no files, luna (codex) reads the repo, with no gather step" "codex" "$(
 ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
 d14b="$(new_case 14b)"
 ( export GEM_APP_OFF=0; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
-ck "product with no files drops gem-app instead of failing" "0" "$st"
-ck "product falls to luna (codex) when gem-app has nothing to read" "codex" "$(calls_of "$d14b")"
+ck "product with no files runs gem-app with tools" "0" "$st"
+ck "product uses gem-app with tools when no --in files given" "gem-app" "$(calls_of "$d14b")"
+d14b0="$(new_case 14b0)"
+( export GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0; run_d "$d14b0" --tier product "frame it" --out out/c14b0.md --task S14B0 ); st=$?
+ck "product with no files drops gem-app when DELEGATE_GEM_TOOLS=0" "codex" "$(calls_of "$d14b0")"
 d14c="$(new_case 14c)"
 ( export GEM_APP_OFF=1
   run_d "$d14c" --tier review "review the change" --in docs/st/ctx.md --out out/c14c.md --task S14C ); st=$?
@@ -758,8 +761,17 @@ d14g="$(new_case 14g)"
   run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G ); st=$?
 ck "dev planning starts with Muse" "muse-app" "$(calls_of "$d14g")"
 d14h="$(new_case 14h)"
-run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H; st=$?
-ck "dev edit runs on luna (codex)" "codex" "$(calls_of "$d14h")"
+( export GEM_APP_OFF=0; run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H ); st=$?
+ck "dev edit runs gem-app with tools" "gem-app" "$(calls_of "$d14h")"
+d14bl="$(new_case 14bl)"
+( export GEM_APP_OFF=0; run_d "$d14bl" --tier bug-light "fix easy bug" --edit --no-guard --out out/c14bl.md --task S14BL ); st=$?
+ck "bug-light edit runs gem-app-hydrogen first" "gem-app-hydrogen" "$(calls_of "$d14bl")"
+d14bn="$(new_case 14bn)"
+( export GEM_APP_OFF=0; run_d "$d14bn" --tier bug-normal "fix normal bug" --edit --no-guard --out out/c14bn.md --task S14BN ); st=$?
+ck "bug-normal edit runs gem-app (neon) first" "gem-app" "$(calls_of "$d14bn")"
+d14bh="$(new_case 14bh)"
+( export GEM_APP_OFF=0; run_d "$d14bh" --tier bug-heavy "fix hard bug" --edit --no-guard --out out/c14bh.md --task S14BH ); st=$?
+ck "bug-heavy edit runs agy first" "agy" "$(calls_of "$d14bh")"
 rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------

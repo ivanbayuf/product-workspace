@@ -559,7 +559,7 @@ function removeToolMarkup(text, matchedBlock = '') {
   return stripGeminiCitations(cleaned.replace(/<\/?tool_calls?>/gi, '').trim());
 }
 
-function parseToolCallsOutput(text, declaredTools, toolChoice) {
+export function parseToolCallsOutput(text, declaredTools, toolChoice) {
   const raw = stripGeminiCitations(text);
   const selectedName = toolChoice?.function?.name ?? (toolChoice?.type === 'function' ? toolChoice.name : undefined);
   const requiredTool = toolChoice === 'required' || Boolean(selectedName);
@@ -617,7 +617,7 @@ function parseToolCallsOutput(text, declaredTools, toolChoice) {
   });
   return { toolCalls, text: '', malformed: false };
 }
-function isToolExecutionRefusal(text) {
+export function isToolExecutionRefusal(text) {
   return /(?:cannot|can't|could not|couldn't|unable to|do not have|don't have|lack)\b.{0,60}\b(?:shell|terminal|bash|command|file\s*system|local\s+files?|tool\s+calls?|execute)/i.test(text)
     || /\btool\s+(?:calls?|execution|use)\b.{0,40}\b(?:disabled|prohibited|unavailable|(?:not|aren['’]t|isn['’]t|are\s+not|is\s+not)\s+(?:available|enabled|permitted))\b/i.test(text)
     || /\b(?:didn['’]t|did\s+not)\s+enable\s+tool\s+(?:calls?|execution|use)\b/i.test(text)

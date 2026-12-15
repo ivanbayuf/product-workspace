@@ -312,19 +312,23 @@ ck_has "agy edit passes accept-edits + skip-perms" "--mode accept-edits --danger
 end_case
 
 # 17 PIPE-091: agy-neon allowed on --edit (primary and fallback), gem-app still rejected.
-d="$(new_case 17)"; plan "$d" "temp:503" codex; plan "$d" ok agy-neon; plan "$d" ok agy
+d="$(new_case 17)"; plan "$d" "temp:503" codex; plan "$d" ok agy-neon; plan "$d" ok agy; plan "$d" ok gem-app
+mkdir -p "$d/bin"; printf '#!/bin/sh\nexit 0\n' > "$d/bin/gemini-app"; chmod +x "$d/bin/gemini-app"
 run_d "$d" "$NOW" agy-neon "edit code" --out out/c17a.md --task C17 --edit --no-guard
 st_pri=$?
 run_d "$d" "$NOW" codex "edit code" --out out/c17b.md --task C17 --edit --no-guard --fallback "agy-neon"
 st_fb=$?
-run_d "$d" "$NOW" gem-app "edit code" --out out/c17c.md --task C17 --edit --no-guard
+GEM_APP_OFF=0 PATH="$d/bin:$PATH" run_d "$d" "$NOW" gem-app "edit code" --out out/c17c.md --task C17 --edit --no-guard
 st_gem=$?
+DELEGATE_GEM_TOOLS=0 GEM_APP_OFF=0 PATH="$d/bin:$PATH" run_d "$d" "$NOW" gem-app "edit code" --out out/c17d.md --task C17 --edit --no-guard
+st_gem_off=$?
 cmd_neon_ed="$(KIT_HOME="$d/kit" bash -c '. "'"$LIB"'"; headless_cmd agy-neon /tmp/pf.txt /tmp/out.md edit /dev/null')"
-begin_case 17 "PIPE-091: --edit allows agy-neon (primary and fallback) and rejects gem-app"
+begin_case 17 "PIPE-091: --edit allows agy-neon (primary and fallback) and tool-enabled gem-app (unless DELEGATE_GEM_TOOLS=0)"
 ck "agy-neon primary --edit succeeds" 0 "$st_pri"
 ck "agy-neon fallback --edit succeeds" 0 "$st_fb"
 ck_has "agy-neon edit passes accept-edits" "agy --model gemini-4-neon-high --mode accept-edits --dangerously-skip-permissions --print" "$cmd_neon_ed"
-ck "gem-app --edit rejected" "nonzero" "$( [ "$st_gem" -ne 0 ] && echo nonzero || echo zero )"
+ck "gem-app --edit succeeds with tools" 0 "$st_gem"
+ck "gem-app --edit rejected when DELEGATE_GEM_TOOLS=0" "nonzero" "$( [ "$st_gem_off" -ne 0 ] && echo nonzero || echo zero )"
 end_case
 
 # 18 agy fallback runs on product without --redacted.
@@ -1302,7 +1306,7 @@ gem_run "$d69f" "$NOW" agy-neon "review it" --out out/c69f.md --task C69F --in i
 b69f="$(block_epoch "$d69f" gem-app)"
 cmd69="$(KIT_HOME="$SB/k69" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md read /dev/null "'"$SB/repo/in69.md"'
 '"$SB/repo/in69.png"'"')"
-d69i="$(new_case 69i)"; gem_run "$d69i" "$NOW" claude "fix" --out out/c69i.md --task C69I --in in69.md --edit --no-guard --fallback "gem-app"; st69i=$?
+d69i="$(new_case 69i)"; DELEGATE_GEM_TOOLS=0 gem_run "$d69i" "$NOW" claude "fix" --out out/c69i.md --task C69I --in in69.md --edit --no-guard --fallback "gem-app"; st69i=$?
 begin_case 69 "PIPE-074/079: gem-app after last agy; read+inputs only; no gap or cap; quota blocks to reset; warning blocks 7 days"
 ck "read step: agy-neon x2 then gem-app" "agy-neon agy-neon gem-app" "$calls69a"
 ck "gem-app answered" 0 "$st69a"
@@ -1328,7 +1332,7 @@ ck_has "warning is reported" "account warning" "$(cat "$d69f/stderr")"
 ck_has "png attached as image" "-i '$SB/repo/in69.png'" "$cmd69"
 ck_has "md attached as file" "-f '$SB/repo/in69.md'" "$cmd69"
 ck "no tool loop or web flags" 0 "$(printf '%s' "$cmd69" | grep -c -E -- '--tools|search')"
-ck "explicit gem-app on --edit refused" 1 "$([ "$st69i" -ne 0 ] && echo 1 || echo 0)"
+ck "explicit gem-app on --edit refused when DELEGATE_GEM_TOOLS=0" 1 "$([ "$st69i" -ne 0 ] && echo 1 || echo 0)"
 end_case
 
 # 70 PIPE-075: --skill adds the skill's SKILL.md as an input and names it in the instructions; unknown skill refused.

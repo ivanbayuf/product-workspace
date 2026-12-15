@@ -42,7 +42,8 @@ if [ "${1:-}" = "--preflight" ]; then
   fi
   if [ "$pf_edit" -eq 1 ]; then
     case "$pf_alias" in
-      gem-app|gem-app-hydrogen|muse-app) bad "$pf_alias cannot run --edit steps (read-only attached-input worker; use controlled-edit or codex/claude/agy)" ;;
+      muse-app) bad "$pf_alias cannot run --edit steps (read-only attached-input worker; use controlled-edit or codex/claude/agy)" ;;
+      gem-app|gem-app-hydrogen) [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && bad "$pf_alias cannot run --edit steps (read-only attached-input worker; use controlled-edit or codex/claude/agy)" ;;
     esac
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       pf_br="$(git branch --show-current 2>/dev/null || true)"

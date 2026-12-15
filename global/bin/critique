@@ -443,7 +443,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       # Direct eligible Gem app dispatch (no recursive delegate wrapper): skip -f when inline_files already included everything.
       c_gem_ins="$gem_ins"
       [ "$c_pf_inlined" -eq 1 ] && c_gem_ins=""
-      cmd="$(headless_cmd "$c" "$pf" "$out" read "$runlog" "$c_gem_ins")" || {
+      cmd="$(DELEGATE_GEM_TOOLS=0 headless_cmd "$c" "$pf" "$out" read "$runlog" "$c_gem_ins")" || {
         rm -f "$out"; echo "skip: no headless mode for '$c'" >>"$s_log_out"
         s_i=$((s_i + 1)); continue
       }
@@ -456,7 +456,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
         s_i=$((s_i + 1)); continue
       }
     else
-      cmd="$(headless_cmd "$c" "$pf" "${worker_out:-$out}" read "$runlog" "$c_ins_nl")" || {
+      cmd="$(DELEGATE_GEM_TOOLS=0 headless_cmd "$c" "$pf" "${worker_out:-$out}" read "$runlog" "$c_ins_nl")" || {
         rm -f "$out"; echo "skip: no headless mode for '$c'" >>"$s_log_out"
         s_i=$((s_i + 1)); continue
       }

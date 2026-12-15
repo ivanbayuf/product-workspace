@@ -883,6 +883,41 @@ EOF_MUSE_IMG
       [ "$a" != gem-app-hydrogen ] || gmodel="${M_GEM_APP_HYDROGEN:-gemini-hydrogen}"
       gtmo=600; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) gtmo="$DELEGATE_STEP_TIMEOUT" ;; esac
       [ "$gtmo" -gt 600 ] && gtmo=600  # gemini-app-cli rejects --timeout > 600
+      # Use tool-loop worker (gem-app-worker/run.mjs) for --edit or repo-read without --in files (unless --web or DELEGATE_GEM_TOOLS=0).
+      g_has_in=0
+      while IFS= read -r gi_chk; do
+        [ -f "$gi_chk" ] && [ ! -L "$gi_chk" ] && { g_has_in=1; break; }
+      done <<EOF_GEM_CHK
+$ins_arg
+EOF_GEM_CHK
+      g_use_tools=0
+      if [ "${DELEGATE_GEM_TOOLS:-1}" != 0 ]; then
+        if [ "$mode" = edit ] || { [ "$g_has_in" -eq 0 ] && [ "${DELEGATE_WEB:-0}" != 1 ]; }; then
+          g_use_tools=1
+        fi
+      fi
+      if [ "$g_use_tools" -eq 1 ]; then
+        gw_runner="$KIT_LIB_DIR/../ai-connect/gem-app-worker/run.mjs"
+        [ -f "$gw_runner" ] || [ -z "${KIT_REPO_GLOBAL:-}" ] || gw_runner="$KIT_REPO_GLOBAL/ai-connect/gem-app-worker/run.mjs"
+        gw_node="$(command -v node 2>/dev/null || echo node)"
+        gw_ins=""
+        gseen_w="
+"; gcount_w=0
+        while IFS= read -r gi; do
+          [ -f "$gi" ] && [ ! -L "$gi" ] || continue
+          case "$gseen_w" in *"
+$gi
+"*) continue ;; esac
+          gseen_w="$gseen_w$gi
+"
+          gcount_w=$(( ${gcount_w:-0} + 1 )); [ "$gcount_w" -le 16 ] || continue
+          gw_ins="$gw_ins --in '$(sq "$gi")'"
+        done <<EOF_GEM_W
+$ins_arg
+EOF_GEM_W
+        echo "'$(sq "$gw_node")' '$(sq "$gw_runner")' --model $gmodel --mode $mode --repo '$(sq "$(repo_root)")' --prompt-file '$q_pf' --out '$q_out' --timeout $gtmo$gw_ins"
+        return 0
+      fi
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
       # Web steps too: `ask` searches the web by itself when the step asks (PIPE-081).
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
@@ -1146,9 +1181,9 @@ repo_rel() { # <path>: the path relative to the repo root, as the round marks re
 edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may --edit; else prints why, returns 1
   # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names. Fails closed: only
   # edit=1, star on a ★ step, or 0 inside a controlled edit allows it; a missing or unknown value always refuses.
-  # gem-app and muse-app stay read-only whatever the metadata says (a custom MODEL_META can't widen them).
+  # muse-app stays read-only whatever the metadata says; gem-app* falls back to read-only only if DELEGATE_GEM_TOOLS=0.
   er_e="$(model_meta "$1" edit 2>/dev/null)"
-  case "$1" in gem-app|gem-app-hydrogen|muse-app) er_e=0 ;; esac
+  case "$1" in muse-app) er_e=0 ;; gem-app|gem-app-hydrogen) [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && er_e=0 ;; esac
   case "$er_e" in
     1) return 0 ;;
     star) [ "$2" = 1 ] && return 0; echo "$1 may --edit only on ★ steps (pass --star)" ;;

@@ -256,11 +256,14 @@ pf_main="$(cd "$SB/main-repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscript
 ck "preflight refuses --edit on main branch" 1 "$st_pf_main"
 ck_has "preflight explains default branch refusal" "refusing --edit on default branch 'main'" "$pf_main"
 
-# Preflight refuses --edit with gem-app
+# Preflight allows --edit with gem-app when DELEGATE_GEM_TOOLS=1, refuses when DELEGATE_GEM_TOOLS=0
 pf_ged="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k5-clean" PATH="$SB/bin:$PATH" \
   "$DOCTOR" --preflight --alias gem-app --edit 2>&1)"; st_pf_ged=$?
-ck "preflight refuses --edit with gem-app" 1 "$st_pf_ged"
-ck_has "preflight explains gem-app read-only limit" "gem-app cannot run --edit" "$pf_ged"
+ck "preflight allows --edit with gem-app (tool-enabled)" 0 "$st_pf_ged"
+pf_ged_off="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0 KIT_HOME="$SB/k5-clean" PATH="$SB/bin:$PATH" \
+  "$DOCTOR" --preflight --alias gem-app --edit 2>&1)"; st_pf_ged_off=$?
+ck "preflight refuses --edit with gem-app when DELEGATE_GEM_TOOLS=0" 1 "$st_pf_ged_off"
+ck_has "preflight explains gem-app read-only limit when DELEGATE_GEM_TOOLS=0" "gem-app cannot run --edit" "$pf_ged_off"
 
 # Preflight refuses --figma on Hermes, accepts on Orca
 pf_fh="$(cd "$SB/repo" && env -u ORCA_KIT_HOME DELEGATE_FORCE_HERMES=1 KIT_HOME="$SB/k5-clean" "$DOCTOR" --preflight --figma 2>&1)"; st_pf_fh=$?
