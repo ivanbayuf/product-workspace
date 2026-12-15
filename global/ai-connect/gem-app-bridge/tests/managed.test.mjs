@@ -40,7 +40,7 @@ test('tool turns compact system messages and tool descriptions', () => {
   const tools = Array.from({length:22}, (_,i) => ({type:'function', function:{name:`tool_${i}`,description:'d'.repeat(3000),parameters:{type:'object',properties:{}}}}));
   const systemPrompt = `HEAD_RULES\n${'s'.repeat(32000)}\nTAIL_SOUL_RULES: run war-room-round`;
   const built = buildChatPrompt([{role:'system',content:systemPrompt},{role:'user',content:'latest'}], {tools});
-  assert.ok(built.prompt.length < 16000);
+  assert.ok(built.prompt.length < 28000);
   assert.ok(built.prompt.includes('[system/developer prompt truncated to fit bridge limit]'));
   assert.ok(built.prompt.includes('HEAD_RULES'));
   assert.ok(built.prompt.includes('TAIL_SOUL_RULES: run war-room-round'));

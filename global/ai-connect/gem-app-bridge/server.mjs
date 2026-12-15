@@ -95,7 +95,7 @@ export function extractTextContent(content) {
   return '';
 }
 
-const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 8000);
+const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 20_000);
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
 const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 48_000);
 const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
