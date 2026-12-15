@@ -213,83 +213,88 @@ collect_slot() { # <slot>
   fi
 }
 
-replaced=0; round=0
+# Rolling worker pool: launch up to sw_par concurrent workers (0 = unlimited) and immediately collect & replace
+# any fast-failing slot instead of blocking on a full-wave wait barrier. Bash 3.2 compatible (no wait -n).
+sw_par="${SWARM_MAX_PARALLEL:-$(kit_max_parallel)}"
+case "$sw_par" in ''|*[!0-9]*|0) sw_par=0 ;; esac
+replaced=0
+slot_tries=()
+j=0; while [ "$j" -lt "$workers" ]; do slot_tries[$j]=0; j=$((j + 1)); done
+
+assign_slot() { # <slot>: assigns next alias (sets slot_state[$1]=run or gave_up); returns 0 if ready to launch
+  as_j="$1"; as_st="${slot_state[$as_j]}"; as_sa=""
+  if [ "$mode_sw" = explicit ] && [ "$as_st" = todo ]; then
+    set -- $aliases; shift "$as_j"; as_sa="$1"
+    as_dup=""; as_k=0
+    while [ "$as_k" -lt "$workers" ]; do
+      [ "$as_k" -ne "$as_j" ] && [ "${slot_alias[$as_k]}" = "$as_sa" ] && [ "${slot_state[$as_k]}" != todo ] && as_dup="$((as_k + 1))"
+      as_k=$((as_k + 1))
+    done
+    if [ -n "$as_dup" ]; then
+      printf '✗ %s skipped: already runs in slot %s (one answer per model)\n' "$as_sa" "$as_dup"
+      slot_alias[$as_j]="$as_sa"; slot_state[$as_j]=failed; as_sa=""
+    elif ! sw_eligible "$as_sa"; then
+      printf '✗ %s skipped: %s\n' "$as_sa" "$SW_WHY"
+      tried="$tried $as_sa"; slot_alias[$as_j]="$as_sa"; slot_state[$as_j]=failed; as_sa=""
+    fi
+  fi
+  if [ -z "$as_sa" ] && [ "$replace" -eq 1 ] && [ "${slot_tries[$as_j]}" -lt 6 ]; then
+    as_old="${slot_alias[$as_j]}"
+    if pick_alias; then
+      as_sa="$PICKED"
+      [ -n "$as_old" ] && { echo "replace: $as_old -> $as_sa (slot $((as_j + 1)))"; replaced=$((replaced + 1)); }
+    fi
+  fi
+  if [ -n "$as_sa" ]; then
+    slot_alias[$as_j]="$as_sa"; slot_state[$as_j]=run; used="$used $as_sa"; tried="$tried $as_sa"
+    slot_tries[$as_j]=$((slot_tries[$as_j] + 1))
+    return 0
+  fi
+  slot_state[$as_j]=gave_up
+  return 1
+}
+
+sw_active=""; sw_pids=""
 while :; do
-  round=$((round + 1)); pending=""
+  # 1) Reap any finished active slots immediately and collect their results.
+  sw_alive=""; sw_cnt=0; sw_pids=""; sw_reaped=0
+  for sw_item in $sw_active; do
+    sw_j="${sw_item%%:*}"; sw_p="${sw_item#*:}"
+    if [ -f "$tmpd/$sw_j.rc" ] || ! kill -0 "$sw_p" 2>/dev/null; then
+      wait "$sw_p" 2>/dev/null || true
+      collect_slot "$sw_j"
+      save_manifest
+      sw_reaped=1
+    else
+      sw_alive="$sw_alive $sw_item"; sw_pids="$sw_pids $sw_p"; sw_cnt=$((sw_cnt + 1))
+    fi
+  done
+  sw_active="$sw_alive"
+
+  # 2) Fill any free capacity with todo slots, or failed slots eligible for immediate replacement.
+  sw_launched=0; sw_pending=0
   j=0
   while [ "$j" -lt "$workers" ]; do
     st="${slot_state[$j]}"
-    if [ "$st" = todo ] || [ "$st" = failed ]; then
-      sa=""
-      if [ "$mode_sw" = explicit ] && [ "$st" = todo ]; then
-        set -- $aliases; shift "$j"; sa="$1"
-        dup=""; k=0
-        while [ "$k" -lt "$workers" ]; do
-          [ "$k" -ne "$j" ] && [ "${slot_alias[$k]}" = "$sa" ] && [ "${slot_state[$k]}" != todo ] && dup="$((k + 1))"
-          k=$((k + 1))
-        done
-        if [ -n "$dup" ]; then
-          printf '✗ %s skipped: already runs in slot %s (one answer per model)\n' "$sa" "$dup"
-          slot_alias[$j]="$sa"; slot_state[$j]=failed; sa=""
-        elif ! sw_eligible "$sa"; then
-          printf '✗ %s skipped: %s\n' "$sa" "$SW_WHY"
-          tried="$tried $sa"; slot_alias[$j]="$sa"; slot_state[$j]=failed; sa=""
-        fi
+    if [ "$st" = todo ] || { [ "$st" = failed ] && [ "$replace" -eq 1 ] && [ "${slot_tries[$j]}" -lt 6 ]; }; then
+      if [ "$sw_par" -gt 0 ] && [ "$sw_cnt" -ge "$sw_par" ]; then
+        sw_pending=1; j=$((j + 1)); continue
       fi
-      if [ -z "$sa" ] && [ "$replace" -eq 1 ]; then
-        old_a="${slot_alias[$j]}"
-        if pick_alias; then
-          sa="$PICKED"
-          [ -n "$old_a" ] && { echo "replace: $old_a -> $sa (slot $((j + 1)))"; replaced=$((replaced + 1)); }
-        fi
-      fi
-      if [ -n "$sa" ]; then
-        slot_alias[$j]="$sa"; slot_state[$j]=run; used="$used $sa"; tried="$tried $sa"
-        pending="$pending $j"
-      else
-        slot_state[$j]=gave_up
+      if assign_slot "$j"; then
+        rm -f "$tmpd/$j.rc"
+        run_slot "$j" "${slot_alias[$j]}" &
+        sw_active="$sw_active $j:$!"; sw_pids="$sw_pids $!"; sw_cnt=$((sw_cnt + 1)); sw_launched=1
       fi
     fi
     j=$((j + 1))
   done
-  [ -n "$pending" ] || break
-  # Cap active concurrent workers on Hermes Linux (default 2 via kit_max_parallel / HERMES_MAX_PARALLEL; override with SWARM_MAX_PARALLEL).
-  sw_par="${SWARM_MAX_PARALLEL:-$(kit_max_parallel)}"
-  case "$sw_par" in ''|*[!0-9]*|0) sw_par=0 ;; esac
-  if [ "$sw_par" -gt 0 ]; then
-    sw_active=""; sw_pids=""
-    for j in $pending; do
-      rm -f "$tmpd/$j.rc"
-      while :; do
-        sw_alive=""; sw_cnt=0; sw_pids=""
-        for sw_item in $sw_active; do
-          sw_j="${sw_item%%:*}"; sw_p="${sw_item#*:}"
-          if [ -f "$tmpd/$sw_j.rc" ] || ! kill -0 "$sw_p" 2>/dev/null; then
-            wait "$sw_p" 2>/dev/null || true
-          else
-            sw_alive="$sw_alive $sw_item"; sw_pids="$sw_pids $sw_p"; sw_cnt=$((sw_cnt + 1))
-          fi
-        done
-        sw_active="$sw_alive"
-        [ "$sw_cnt" -lt "$sw_par" ] && break
-        sleep 0.2
-      done
-      run_slot "$j" "${slot_alias[$j]}" &
-      sw_active="$sw_active $j:$!"; sw_pids="$sw_pids $!"
-    done
-    wait
-    sw_pids=""
-  else
-    sw_pids=""
-    for j in $pending; do run_slot "$j" "${slot_alias[$j]}" & sw_pids="$sw_pids $!"; done
-    wait
-    sw_pids=""
+
+  [ "$sw_cnt" -gt 0 ] || [ "$sw_pending" -gt 0 ] || break
+  if [ "$sw_reaped" -eq 0 ] && [ "$sw_launched" -eq 0 ]; then
+    sleep 0.1
   fi
-  for j in $pending; do collect_slot "$j"; done
-  save_manifest
-  [ "$replace" -eq 1 ] || break
-  [ "$round" -lt 6 ] || break
 done
+sw_pids=""
 j=0; while [ "$j" -lt "$workers" ]; do [ "${slot_state[$j]}" = gave_up ] && slot_state[$j]=failed; j=$((j + 1)); done
 
 # Rebuild the merged file from every successful slot (kept ones included), in slot order. It replaces nothing

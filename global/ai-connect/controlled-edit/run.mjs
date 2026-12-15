@@ -126,7 +126,18 @@ async function run() {
     await fs.mkdir(messages, { mode: 0o700 });
     if (test) {
       const archive = path.join(scratch, 'base.tar');
-      await git(['archive', '--format=tar', '--output', archive, base]);
+      const heavyDirs = ['global/skills-vendor', 'docs/logs', 'docs/dev'];
+      const excludes = heavyDirs
+        .filter((prefix) => {
+          const needed = test.startsWith(`${prefix}/`) || files.some((f) => f.startsWith(`${prefix}/`));
+          if (needed) return false;
+          for (const entry of tracked) { if (entry.startsWith(`${prefix}/`)) return true; }
+          return false;
+        })
+        .map((prefix) => `:!${prefix}`);
+      const archiveArgs = ['archive', '--format=tar', '--output', archive, base];
+      if (excludes.length) archiveArgs.push('--', '.', ...excludes);
+      await git(archiveArgs);
       await exec('/usr/bin/tar', ['-xf', archive, '-C', snapshot], options);
       const readTest = async (dir) => readText((await resolveContainedFilePath(dir, test)).absPath);
       if (await readTest(snapshot) !== await readTest(root)) throw new Error('Test file differs from the base snapshot.');
@@ -228,22 +239,28 @@ async function run() {
       throw new Error('Proposal does not match the current base and exact patch.');
     }
     policy(encode(preview.diff));
-    if (test) {
-      await runIsolatedTest(snapshot, test, share(true));
-    }
     const checkers = reviewers.filter((alias) => family(alias) !== family(author));
     if (!checkers.length) throw new Error('No independent reviewer is available for this author.');
-    let review;
-    for (const [index, alias] of checkers.entries()) {
-      try {
-        review = { alias, ...(await ask(alias, 'Review the attached patch for correctness, security and whether it does what the task asks (its acceptance criteria). End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
-          encode({ task: prompt, diff: preview.diff }), ['--review-of', author], index < checkers.length - 1)) };
-        break;
-      } catch (error) {
-        if (index === checkers.length - 1) throw error;
-        console.log(`${alias} did not finish; ${checkers[index + 1]} checks instead.`);
+    let testFailed = false;
+    const runReview = async () => {
+      for (const [index, alias] of checkers.entries()) {
+        if (testFailed) throw new Error('Skipped further review fallbacks because isolated tests failed.');
+        try {
+          return { alias, ...(await ask(alias, 'Review the attached patch for correctness, security and whether it does what the task asks (its acceptance criteria). End with exactly one VERDICT: pass or VERDICT: fail line, then the completion marker.',
+            encode({ task: prompt, diff: preview.diff }), ['--review-of', author], index < checkers.length - 1)) };
+        } catch (error) {
+          if (testFailed || index === checkers.length - 1) throw error;
+          console.log(`${alias} did not finish; ${checkers[index + 1]} checks instead.`);
+        }
       }
-    }
+    };
+    const [testOutcome, reviewOutcome] = await Promise.allSettled([
+      test ? runIsolatedTest(snapshot, test, share(true)).catch((err) => { testFailed = true; throw err; }) : Promise.resolve(),
+      runReview(),
+    ]);
+    if (testOutcome.status === 'rejected') throw testOutcome.reason;
+    if (reviewOutcome.status === 'rejected') throw reviewOutcome.reason;
+    const review = reviewOutcome.value;
     const { text: verdict, model: reviewModel, alias: reviewedBy } = review;
     if (verdict.match(/^VERDICT: .*$/gm)?.length !== 1 || !/^VERDICT: pass$/m.test(verdict) ||
         verdict.includes('[BLOCKING]')) throw new Error('Independent native review did not pass.');

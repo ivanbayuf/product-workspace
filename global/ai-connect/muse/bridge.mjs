@@ -192,7 +192,7 @@ export function createMuseBridgeServer({
   askFn = runMuseAppAskOptimized,
   fallbackFn,
   timeoutSec = 180,
-  maxConcurrent = Number(process.env.MUSE_BRIDGE_MAX_CONCURRENT || 2),
+  maxConcurrent = Number(process.env.MUSE_BRIDGE_MAX_CONCURRENT || 3),
   fallbackOnToolFailure = process.env.MUSE_BRIDGE_TOOL_FALLBACK !== '0',
 } = {}) {
   return createGemBridgeServer({

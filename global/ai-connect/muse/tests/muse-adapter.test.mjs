@@ -578,7 +578,7 @@ test('muse-app [up to three at once]: the limit comes from MUSE_MAX_CONCURRENT o
   assert.equal(resolveMaxConcurrent({}), 3);
 });
 
-test('muse-app [two at once]: two slots, a third job is refused, sign-ins never overlap, slot 2 never uses the shared thread', async () => {
+test('muse-app [two at once]: two slots, a third job is refused, sign-ins never overlap, slot 2 uses its own per-slot thread', async () => {
   const lockDir = await mkTempDir('muse-two-');
   const sessionDir = await mkTempDir('muse-two-sess-');
   const sessionFile = path.join(sessionDir, 'worker-session.id');
@@ -632,7 +632,7 @@ test('muse-app [two at once]: two slots, a third job is refused, sign-ins never 
   assert.equal(maxConnecting, 1, 'two jobs signed in at the same time');
   assert.equal(creds.refreshToken, 'r-3', 'each sign-in started from the other job\'s refreshed token');
   const slot2 = ra.slot === 2 ? ra : rb;
-  assert.equal(slot2.sharedSession, false);
+  assert.equal(slot2.sharedSession, true);
   assert.notEqual(sentSessions[0], sentSessions[1]);
 });
 

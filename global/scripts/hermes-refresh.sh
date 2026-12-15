@@ -26,7 +26,13 @@ ALERTED="$STATE/alerted"
 FAILS=${FAILS:-$HOME/.hermes/cron/pw-refresh.fails}
 ALERT_AFTER=${ALERT_AFTER:-3}
 
-log() { printf '[%s] %s\n' "$(date '+%F %T %Z')" "$*" >> "$LOG"; }
+log() {
+  printf '[%s] %s\n' "$(date '+%F %T %Z')" "$*" >> "$LOG"
+  # Keep refresh.log bounded (~200 KB max) so cron never fills disk.
+  if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 204800 ]; then
+    tail -n 500 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv -f "$LOG.tmp.$$" "$LOG" 2>/dev/null || rm -f "$LOG.tmp.$$"
+  fi
+}
 # single shared stdout shape: 🔄 product-workspace · <what> · <detail> · <tail>
 emit() { printf '🔄 product-workspace · %s · %s · %s\n' "$1" "$2" "$3"; }
 fail_alert() {
@@ -100,12 +106,11 @@ if [ "$branch" != 'main' ]; then
   exit 0
 fi
 
-# cheap gate: skip whole cycle when origin/main tip is unchanged
+# cheap gate: skip whole cycle when origin/main tip is unchanged (silent on no-op to avoid 1,440 log lines/day)
 old_tip=$(cat "$TIP" 2>/dev/null || true)
 remote_tip=$(timeout 20 git -C "$REPO" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1{print $1}')
 if [ -n "$remote_tip" ] && [ -n "$old_tip" ] && [ "$old_tip" = "$remote_tip" ]; then
   clear_skip
-  log "no remote change (${remote_tip:0:12}); nothing to do"
   report_recovered
   exit 0
 fi
@@ -118,35 +123,49 @@ fi
 clear_skip
 log "pull ok: $(printf '%s' "$pull_out" | tr '\n' ' ' | cut -c1-200)"
 
-# --- 2) SOUL files ---
-gen_out=$(python3 "$REPO/global/scripts/soulgen.py" --platform hermes 2>&1)
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  fail_alert "soulgen" "$rc" "$gen_out" "generate failed" "" "souls"
+post_head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)
+changed_files=""
+if [ -n "$old_tip" ] && [ -n "$post_head" ] && [ "$old_tip" != "$post_head" ]; then
+  changed_files=$(git -C "$REPO" diff --name-only "$old_tip..$post_head" 2>/dev/null || true)
 fi
-chk_out=$(python3 "$REPO/global/scripts/soulgen.py" --platform hermes --check 2>&1)
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  fail_alert "soulgen --check" "$rc" "$chk_out" "check failed" "" "souls"
-fi
-log "souls ok"
 
-# --- 3) second clone of the same repo ---
+# --- 2) SOUL files (skip when no bot/soulgen files changed) ---
+if [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/bots/|global/scripts/soulgen\.py$)'; then
+  gen_out=$(python3 "$REPO/global/scripts/soulgen.py" --platform hermes 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail_alert "soulgen" "$rc" "$gen_out" "generate failed" "" "souls"
+  fi
+  chk_out=$(python3 "$REPO/global/scripts/soulgen.py" --platform hermes --check 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail_alert "soulgen --check" "$rc" "$chk_out" "check failed" "" "souls"
+  fi
+  log "souls ok"
+else
+  log "souls unchanged; skipped"
+fi
+
+# --- 3) second clone of the same repo (fetch locally from $REPO to avoid a second remote network hit) ---
 b2=$(git -C "$CLONE" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')
 if [ "$b2" != 'main' ]; then
   log "FAIL clone branch: $b2"
   emit "clone skipped" "branch $b2" "clone ❌ Failed"
   exit 1
 fi
-clone_out=$(git -C "$CLONE" fetch origin main 2>&1 && git -C "$CLONE" merge --ff-only origin/main 2>&1)
+clone_out=$(git -C "$CLONE" fetch "$REPO" main:refs/remotes/origin/main 2>&1 && git -C "$CLONE" merge --ff-only origin/main 2>&1)
 rc=$?
+if [ "$rc" -ne 0 ]; then
+  clone_out=$(git -C "$CLONE" fetch origin main 2>&1 && git -C "$CLONE" merge --ff-only origin/main 2>&1)
+  rc=$?
+fi
 if [ "$rc" -ne 0 ]; then
   pull_fail "clone pull" "$rc" "$clone_out" "clone pull failed" "" "clone"
 fi
 log "clone ok: $(printf '%s' "$clone_out" | tr '\n' ' ' | cut -c1-200)"
 
-# --- 4) unified skills sync + symlink integrity (these follow the checkout, nothing to copy) ---
-if [ -x "$REPO/global/bin/skills-link" ]; then
+# --- 4) unified skills sync + symlink integrity (skip skills-link when no skill files changed) ---
+if [ -x "$REPO/global/bin/skills-link" ] && { [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/skills|global/bin/skills-link$)'; }; then
   sl_out=$("$REPO/global/bin/skills-link" 2>&1)
   sl_rc=$?
   if [ "$sl_rc" -eq 0 ] || { [ "$sl_rc" -eq 1 ] && printf '%s\n' "$sl_out" | grep -q 'skipped; source'; }; then

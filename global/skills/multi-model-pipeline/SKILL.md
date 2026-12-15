@@ -161,6 +161,7 @@ Worker order per step (Ivan's map, 2026-12-13, `x > y` = y is the fallback). "Ch
 12. Claude runs at normal effort, never max.
 13. Figma reads need Figma desktop open with the Desktop Bridge plugin, so Figma steps run on Orca only (`--figma`; unavailable and refused on Hermes). Never read whole files over the Figma API: the Starter plan allowance runs out after a few reads (429 for about a day).
 14. Before you delegate, read the files Ivan names and put the exact facts in the instructions (the exact typo, the next unchecked item, the lines to change): the worker can't see the chat. When Ivan names where a new document goes, use that path as `--out`; for an edit, `--out` is the report, never the file being edited (LUNAXGEM-007 benchmark).
+15. `gpt-6-luna` at `high` effort performs worse than `gem-app` at `low` thinking by a wide margin (Ivan, 2026-12-14): keep `gem-app` primary wherever attached inputs are available, never downgrade `gpt-6-luna` effort below `high`, and treat `codex` Luna strictly as a repo-read or last-resort fallback.
 
 ## 8. References and maintenance
 
