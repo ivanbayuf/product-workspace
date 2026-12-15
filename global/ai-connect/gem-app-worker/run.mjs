@@ -427,7 +427,31 @@ export function pruneOldToolMessages(messages, keepRecentAssistantTurns = 2) {
   });
 }
 
+const BLOCKED_CMD_PATTERNS = [
+  { label: 'git push', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?git(?:\s+(?:-[A-Za-z](?:\s+\S+)?|--[a-z-]+(?:=\S+)?))*\s+push(?=$|[\s;&|)`])/i },
+  { label: 'gh', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?gh(?=$|[\s;&|)`])/i },
+  { label: 'curl', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?curl(?=$|[\s;&|)`])/i },
+  { label: 'wget', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?wget(?=$|[\s;&|)`])/i },
+  { label: 'ssh', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?ssh(?=$|[\s;&|)`])/i },
+  { label: 'scp', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?scp(?=$|[\s;&|)`])/i },
+];
+
+export function checkBlockedCommand(command) {
+  const cmd = String(command || '');
+  for (const { label, re } of BLOCKED_CMD_PATTERNS) {
+    if (re.test(cmd)) return `refusing blocked command '${label}' in gem-app-worker`;
+  }
+  return '';
+}
+
+export function isGitInternalPath(rel) {
+  const norm = String(rel || '').replace(/\\/g, '/');
+  return norm === '.git' || norm.startsWith('.git/');
+}
+
 function runShellCommand(command, cwdAbs, timeoutMs, { useRtk = false } = {}) {
+  const blocked = checkBlockedCommand(command);
+  if (blocked) return Promise.resolve(`error: ${blocked}`);
   const effectiveCmd = maybeWrapWithRtk(command, { useRtk });
   return new Promise((resolve) => {
     const env = { ...process.env };
@@ -531,6 +555,7 @@ async function executeTool(repoRoot, mode, name, args, toolOpts = {}) {
     }
     if (mode === 'edit' && name === 'write_file') {
       const { abs, rel } = resolveRepoPath(repoRoot, args.path);
+      if (isGitInternalPath(rel)) return `error: refusing write under .git/: ${rel}`;
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, String(args.content ?? ''), 'utf8');
       let result = `wrote ${rel} (${Buffer.byteLength(String(args.content ?? ''), 'utf8')} bytes)`;
@@ -542,6 +567,7 @@ async function executeTool(repoRoot, mode, name, args, toolOpts = {}) {
     }
     if (mode === 'edit' && name === 'replace_file_content') {
       const { abs, rel } = resolveRepoPath(repoRoot, args.path);
+      if (isGitInternalPath(rel)) return `error: refusing write under .git/: ${rel}`;
       const orig = fs.readFileSync(abs, 'utf8');
       const target = String(args.target ?? '');
       const replacement = String(args.replacement ?? '');

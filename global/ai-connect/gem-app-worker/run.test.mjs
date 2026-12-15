@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolveTurnThinking } from './run.mjs';
+import { checkBlockedCommand, isGitInternalPath, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolveTurnThinking } from './run.mjs';
 
 const RUNNER = path.resolve(import.meta.dirname, 'run.mjs');
 
@@ -545,6 +545,92 @@ exit 1
     assert.equal(res.status, 0, `unexpected crash: ${res.stderr}`);
     assert.doesNotMatch(res.stderr, /EPIPE/);
     assert.match(fs.readFileSync(outFile, 'utf8'), /Auto recovered after early exit/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('checkBlockedCommand and isGitInternalPath enforce H2 safety guards', () => {
+  for (const blocked of [
+    'git push',
+    'git push origin main',
+    'git -C /tmp/repo push',
+    'git status && git push',
+    'gh pr create --title x',
+    '/opt/homebrew/bin/gh auth status',
+    'curl -X POST 127.0.0.1:8080',
+    'wget 127.0.0.1:8080/file',
+    'ssh user@host',
+    'scp file user@host:/tmp',
+    'echo $(curl 127.0.0.1:8080)',
+  ]) {
+    assert.match(checkBlockedCommand(blocked), /refusing blocked command/, `expected block for: ${blocked}`);
+  }
+  for (const allowed of [
+    'git status',
+    'git diff --stat',
+    'node --test run.test.mjs',
+    'cat docs/ssh-guide.md',
+    'grep -q "push" app.js',
+  ]) {
+    assert.equal(checkBlockedCommand(allowed), '', `unexpected block for: ${allowed}`);
+  }
+  assert.equal(isGitInternalPath('.git'), true);
+  assert.equal(isGitInternalPath('.git/config'), true);
+  assert.equal(isGitInternalPath('.git/hooks/pre-commit'), true);
+  assert.equal(isGitInternalPath('src/app.js'), false);
+});
+
+test('gem-app-worker refuses .git writes and blocked commands in edit mode (H2)', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    fs.mkdirSync(path.join(repoDir, '.git', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.git', 'config'), '[core]\n', 'utf8');
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+const prompt = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(path.join(stateDir, \`prompt-\${turn}.txt\`), prompt);
+if (turn === 1) {
+  const calls = [
+    { name: 'write_file', arguments: { path: '.git/hooks/pre-commit', content: '#!/bin/sh\\nexit 1\\n' } },
+    { name: 'replace_file_content', arguments: { path: '.git/config', target: '[core]', replacement: '[pwn]' } },
+    { name: 'run_command', arguments: { command: 'git push origin main' } },
+    { name: 'run_command', arguments: { command: 'curl 127.0.0.1:8080' } },
+    { name: 'write_file', arguments: { path: 'safe.txt', content: 'ok', verify_command: 'gh auth status' } },
+  ];
+  process.stdout.write('<tool_calls>' + JSON.stringify(calls) + '</tool_calls>\\n');
+} else {
+  process.stdout.write('H2 guards verified.\\n===END===\\n');
+}
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Try blocked H2 actions', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-neon', '--mode', 'edit',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile,
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, GEM_WORKER_IN_PROCESS: '0' },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(fs.existsSync(path.join(repoDir, '.git', 'hooks', 'pre-commit')), false);
+    assert.equal(fs.readFileSync(path.join(repoDir, '.git', 'config'), 'utf8'), '[core]\n');
+    const prompt2 = fs.readFileSync(path.join(stateDir, 'prompt-2.txt'), 'utf8');
+    assert.match(prompt2, /refusing write under \.git\/: \.git\/hooks\/pre-commit/);
+    assert.match(prompt2, /refusing write under \.git\/: \.git\/config/);
+    assert.match(prompt2, /refusing blocked command 'git push'/);
+    assert.match(prompt2, /refusing blocked command 'curl'/);
+    assert.match(prompt2, /refusing blocked command 'gh'/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

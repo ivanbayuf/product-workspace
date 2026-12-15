@@ -819,7 +819,9 @@ d14a="$(new_case 14a)"
 ( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
 ck "ux with no files reads the repo itself" "0" "$st"
 ck "with no files, agy (hydrogen) reads the repo before codex, with no gather step" "agy" "$(calls_of "$d14a")"
-ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
+d14a_dev="$(new_case 14a_dev)"
+( export GEM_APP_OFF=1; run_d "$d14a_dev" --tier dev "plan it" --out out/c14a_dev.md --task S14AD ); st=$?
+ck_has "Muse is left out with a reason on dev with no files" "muse-app left out" "$(cat "$d14a_dev/stderr" "$d14a_dev/stdout")"
 d14b="$(new_case 14b)"
 ( export GEM_APP_OFF=0; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
 ck "product with no files runs gem-app with tools" "0" "$st"
@@ -885,16 +887,16 @@ ck_has "over-limit error names the combined cap" "combined limit 400000 bytes" "
 
 d15c="$(new_case 15c)"; plan "$d15c" ok codex; plan "$d15c" ok muse-app
 MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1 \
-  run_d "$d15c" --tier ux "Read the synthetic test input." --out docs/ux/muse-limit-mid.md --task MUSEINLINE \
+  run_d "$d15c" --tier dev "Read the synthetic test input." --out docs/ux/muse-limit-mid.md --task MUSEINLINE \
   --in docs/ux/muse-inline-mid.txt --timeout 1200; st=$?
-ck "tier ux runs Muse up to 400 KB even when followed by fallback models" "0|muse-app" "$st|$(calls_of "$d15c")"
+ck "tier dev runs Muse up to 400 KB even when followed by fallback models" "0|muse-app" "$st|$(calls_of "$d15c")"
 ck_has "Muse prompt receives the inlined text in a tier chain" "Synthetic safe Muse input" "$(cat "$d15c"/kit/prompts/*muse-app*.muse 2>/dev/null)"
 
 d15c2="$(new_case 15c2)"; plan "$d15c2" ok codex; plan "$d15c2" ok muse-app
 MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1 \
-  run_d "$d15c2" --tier ux "Read the synthetic test input." --out docs/ux/muse-limit-over-tier.md --task MUSEINLINE \
+  run_d "$d15c2" --tier dev "Read the synthetic test input." --out docs/ux/muse-limit-over-tier.md --task MUSEINLINE \
   --in docs/ux/muse-inline-over-limit.txt --timeout 1200; st=$?
-ck "tier ux skips Muse over 400 KB and falls back to agy" "0|agy" "$st|$(calls_of "$d15c2")"
+ck "tier dev skips Muse over 400 KB and falls back to agy-neon" "0|agy-neon" "$st|$(calls_of "$d15c2")"
 ck_has "Muse skip over 400 KB is reported" "muse-app left out" "$(cat "$d15c2/stderr" "$d15c2/stdout")"
 
 d15e="$(new_case 15e)"; plan "$d15e" ok codex; plan "$d15e" ok muse-app
