@@ -224,6 +224,59 @@ OUT3G="$(cd "$D3/wt" && \
 chk "delegate --github-write --github-dry-run exits 0" "$RC3G" "0"
 has "delegate prints github-write applied" "$OUT3G" "github-write applied"
 
+# 3f. M12: Repo ownership guard applies to all models (not just muse-app) when not dry-run
+MOCK_GH_BIN="$TMP/mock-gh-bin"
+mkdir -p "$MOCK_GH_BIN"
+cat > "$MOCK_GH_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+path="${4:-}"
+case "$path" in
+  user)
+    printf '{"login":"ivanbayuf"}\n'
+    ;;
+  repos/otheruser/their-repo)
+    printf '{"full_name":"otheruser/their-repo","default_branch":"main","fork":false,"owner":{"type":"User","login":"otheruser"}}\n'
+    ;;
+  repos/myorg/org-repo)
+    printf '{"full_name":"myorg/org-repo","default_branch":"main","fork":false,"owner":{"type":"Organization","login":"myorg"}}\n'
+    ;;
+  repos/ivanbayuf/forked-repo)
+    printf '{"full_name":"ivanbayuf/forked-repo","default_branch":"main","fork":true,"owner":{"type":"User","login":"ivanbayuf"}}\n'
+    ;;
+  repos/ivanbayuf/own-repo)
+    printf '{"full_name":"ivanbayuf/own-repo","default_branch":"main","fork":false,"owner":{"type":"User","login":"ivanbayuf"}}\n'
+    ;;
+  repos/ivanbayuf/own-repo/issues/1/comments)
+    printf '{"id":99,"html_url":"mock-comment-url"}\n'
+    ;;
+  *)
+    echo "unexpected gh api path: $path" >&2
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$MOCK_GH_BIN/gh"
+
+for bad_repo in otheruser/their-repo myorg/org-repo ivanbayuf/forked-repo; do
+  cat > "$TMP/m12-bad.txt" <<EOF
+<<<GITHUB_WRITE>>>
+{"action":"comment","repo":"$bad_repo","number":1,"body":"hi"}
+<<<END_GITHUB_WRITE>>>
+EOF
+  OUT_M12="$(PATH="$MOCK_GH_BIN:$PATH" "$GH_WRITE" --model gem-app --from-file "$TMP/m12-bad.txt" 2>&1)"; RC_M12=$?
+  chk "M12: gem-app rejects non-owned/org/fork repo ($bad_repo)" "$RC_M12" "1"
+  has "M12: error cites own non-fork user repositories" "$OUT_M12" "own non-fork user repositories"
+done
+
+cat > "$TMP/m12-good.txt" <<'EOF'
+<<<GITHUB_WRITE>>>
+{"action":"comment","repo":"ivanbayuf/own-repo","number":1,"body":"LGTM"}
+<<<END_GITHUB_WRITE>>>
+EOF
+OUT_M12_OK="$(PATH="$MOCK_GH_BIN:$PATH" "$GH_WRITE" --model gem-app --from-file "$TMP/m12-good.txt" 2>&1)"; RC_M12_OK=$?
+chk "M12: gem-app allows own non-fork user repo" "$RC_M12_OK" "0"
+has "M12: own repo write returns ok: true" "$OUT_M12_OK" '"ok": true'
+
 echo ""
 echo "4. --tier <step> --edit routing to gem-app / muse-app + fallback to codex"
 D4="$(setup_wt tier-edit)"

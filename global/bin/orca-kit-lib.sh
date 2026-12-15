@@ -199,8 +199,7 @@ pool_key() {
     codex|codex-med)          echo "codex" ;;
     agy|agy-med|agy-neon)     echo "agy-gemini" ;;
     agy-sonnet|agy-opus)      echo "agy-claude" ;;
-    gem-app)                  echo "gem-app" ;;
-    gem-app-hydrogen)         echo "gem-app-hydrogen" ;;
+    gem-app|gem-app-hydrogen) echo "gem-app" ;;
     muse-app)                 echo "muse-app" ;;
     *)                        echo "$1" ;;
   esac

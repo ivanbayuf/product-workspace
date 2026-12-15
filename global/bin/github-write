@@ -10,8 +10,8 @@ Safety invariants:
   - Never writes files directly to `main`, `master`, or the repository's default branch.
   - Never merges pull requests (G1: human approval required for merges).
   - Blocks sensitive file paths and raw secret patterns before calling GitHub.
-  - For `muse-app`: enforces `--muse-safe`, rejects `MUSE_SENSITIVE_DATA=1`, and restricts writes to
-    the authenticated user's own non-fork user repositories.
+  - Restricts writes to the authenticated user's own non-fork user repositories (for all models).
+  - For `muse-app`: enforces `--muse-safe` and rejects `MUSE_SENSITIVE_DATA=1`.
 """
 
 import argparse
@@ -177,7 +177,7 @@ class GitHubWriter:
             user = gh_api("user")
             login = user.get("login") if isinstance(user, dict) else None
             if not login:
-                raise WriteError("Could not confirm authenticated GitHub account for Muse ownership guard.")
+                raise WriteError("Could not confirm authenticated GitHub account for ownership guard.")
             self.viewer = login
         return self.viewer
 
@@ -195,11 +195,11 @@ class GitHubWriter:
             else:
                 self.repo_cache[repo] = gh_api(f"repos/{repo}")
         data = self.repo_cache[repo]
-        if self.model == "muse-app" and not self.dry_run:
+        if not self.dry_run:
             viewer = self.get_viewer()
             owner = data.get("owner") or {}
             if data.get("fork") is True or owner.get("type") != "User" or owner.get("login", "").lower() != viewer.lower():
-                raise WriteError("Muse GitHub writes are limited to your own non-fork user repositories.")
+                raise WriteError("GitHub writes are limited to your own non-fork user repositories.")
         return data
 
     def ensure_branch(self, repo, branch, base_branch):
