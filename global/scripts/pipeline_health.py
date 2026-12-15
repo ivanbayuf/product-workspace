@@ -13,10 +13,17 @@ import todo
 
 DEFAULT_LAST = Path.home() / ".config" / "orca-kit" / "health-last.json"
 
-_TIERS = [
+_SIZE_RE = re.compile(r"\bsize\s*:\s*(light|normal|heavy)\b", re.I)
+_LEGACY_TIERS = [
     ("Minor", re.compile(r"\bMinor\b", re.I)),
     ("Medium", re.compile(r"\bMedium\b", re.I)),
     ("High", re.compile(r"\bHigh\b", re.I)),
+]
+_TIERS = [
+    ("Light", re.compile(r"\blight\b", re.I)),
+    ("Normal", re.compile(r"\bnormal\b", re.I)),
+    ("Heavy", re.compile(r"\bheavy\b", re.I)),
+    *_LEGACY_TIERS,
 ]
 
 
@@ -149,8 +156,11 @@ def _short_model(model):
 def _tier(entries):
     for entry in entries:
         for line in entry["lines"]:
+            match = _SIZE_RE.search(line)
+            if match:
+                return match.group(1).capitalize()
             if "triage" in line.lower():
-                for name, pattern in _TIERS:
+                for name, pattern in _LEGACY_TIERS:
                     if pattern.search(line):
                         return name
     return "unknown"

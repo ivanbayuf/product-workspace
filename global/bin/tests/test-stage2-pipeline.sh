@@ -334,6 +334,7 @@ EOS
 chmod +x "$SWB/delegate"
 sw() { # <case dir> <swarm args...>
   d="$1"; shift
+  [ -f "$d/kit/models.env" ] || printf 'SWARM_WORKERS=2\nSWARM_PREFERENCE="gem-app muse-app codex"\nSWARM_MAX_WORKERS="${SWARM_MAX_WORKERS:-2}"\n' > "$d/kit/models.env"
   ( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA \
       ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d/kit" DELEGATE_TEST_RUN=1 DELEGATE_NOW_EPOCH="$NOW" \
       FD_CALLS="$d/calls" FD_PLAN="$d/plan" FD_RUN="$d/running" "$@" ) > "$d/out" 2>&1
