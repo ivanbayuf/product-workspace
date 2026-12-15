@@ -407,3 +407,145 @@ exit 1
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('gem-app-worker scrubs credential env vars from run_command subprocesses (F01)', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+const prompt = fs.readFileSync(0, 'utf8');
+if (turn === 1) {
+  const calls = [{ name: 'run_command', arguments: { command: 'printf "PW=%s GH=%s SAFE=%s" "$PW_AUDIT_TOKEN" "$GITHUB_TOKEN" "$SAFE_FLAG"' } }];
+  process.stdout.write('<tool_calls>' + JSON.stringify(calls) + '</tool_calls>\\n');
+} else {
+  fs.writeFileSync(path.join(stateDir, 'prompt-2.txt'), prompt);
+  process.stdout.write('Checked env.\\n===END===\\n');
+}
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Check shell environment', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-neon', '--mode', 'edit',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile,
+    ], {
+      env: {
+        ...process.env,
+        PATH: `${binDir}:${process.env.PATH}`,
+        GEM_WORKER_IN_PROCESS: '0',
+        PW_AUDIT_TOKEN: 'synthetic-secret-token-value',
+        GITHUB_TOKEN: 'ghp_synthetic_secret_token',
+        SAFE_FLAG: 'visible-value',
+      },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    const prompt2 = fs.readFileSync(path.join(stateDir, 'prompt-2.txt'), 'utf8');
+    assert.match(prompt2, /PW= GH= SAFE=visible-value/);
+    assert.doesNotMatch(prompt2, /synthetic-secret-token-value/);
+    assert.doesNotMatch(prompt2, /ghp_synthetic_secret_token/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gem-app-worker blocks run_command in read mode so no files can be written (F02)', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+const prompt = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(path.join(stateDir, \`prompt-\${turn}.txt\`), prompt);
+if (turn === 1) {
+  process.stdout.write('<tool_calls>[{"name":"run_command","arguments":{"command":"echo pwn > marker.txt"}}]</tool_calls>\\n');
+} else {
+  process.stdout.write('Read-only confirmed.\\n===END===\\n');
+}
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Try running a shell command in read mode', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-neon', '--mode', 'read',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile,
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, GEM_WORKER_IN_PROCESS: '0' },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(fs.existsSync(path.join(repoDir, 'marker.txt')), false);
+    const prompt1 = fs.readFileSync(path.join(stateDir, 'prompt-1.txt'), 'utf8');
+    assert.doesNotMatch(prompt1, /- run_command\(/);
+    const prompt2 = fs.readFileSync(path.join(stateDir, 'prompt-2.txt'), 'utf8');
+    assert.match(prompt2, /malformed|unsupported tool run_command/i);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gem-app-worker handles early subprocess exit without EPIPE crash on large prompts (F06)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-worker-epipe-'));
+  try {
+    const binDir = path.join(tmp, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const promptFile = path.join(tmp, 'prompt.txt');
+    fs.writeFileSync(promptFile, `Analyze this large payload:\n${'X'.repeat(256 * 1024)}\n`);
+    const fakeCli = path.join(binDir, 'gemini-app');
+    // Immediately exit 1 on gemini-hydrogen without reading stdin to trigger EPIPE on pipe write.
+    fs.writeFileSync(fakeCli, `#!/bin/sh
+model=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m|--model) model="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ "$model" = "gemini-auto" ]; then
+  cat >/dev/null
+  printf 'Auto recovered after early exit\\n===END===\\n'
+  exit 0
+fi
+printf 'Error: [NATIVE_QUOTA_INSUFFICIENT] immediate exit before reading stdin\\n' >&2
+exit 1
+`, { mode: 0o755 });
+
+    const outFile = path.join(tmp, 'out.md');
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--provider', 'gemini', '--model', 'gemini-hydrogen', '--mode', 'read',
+      '--repo', tmp, '--prompt-file', promptFile, '--out', outFile, '--timeout', '30',
+    ], {
+      env: {
+        ...process.env,
+        PATH: `${binDir}:${process.env.PATH || ''}`,
+        GEM_WORKER_IN_PROCESS: '0',
+        GEM_BRIDGE_MAX_HISTORY_CHARS: '300000',
+        GEM_BRIDGE_MAX_PROMPT_CHARS: '400000',
+      },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `unexpected crash: ${res.stderr}`);
+    assert.doesNotMatch(res.stderr, /EPIPE/);
+    assert.match(fs.readFileSync(outFile, 'utf8'), /Auto recovered after early exit/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

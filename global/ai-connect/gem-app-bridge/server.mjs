@@ -2486,6 +2486,7 @@ export function clearCredentialEnvironment(env) {
     if (PRESERVED_ENV_PATHS.has(key)) continue;
     if (/(?:^|_)(?:API_)?(?:KEY|KEYS|TOKEN|TOKENS|SECRET|SECRETS|COOKIE|COOKIES|PASSWORD|CREDENTIAL|CREDENTIALS|AUTH)(?:_|$)/i.test(key)) delete env[key];
   }
+  return env;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

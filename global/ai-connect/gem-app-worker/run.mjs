@@ -222,24 +222,24 @@ function buildToolSchemas(mode) {
         },
       },
     },
-    {
-      type: 'function',
-      function: {
-        name: 'run_command',
-        description: 'Run a shell command in the repo (e.g., tests, git diff, typecheck, graphify query). Timeout 60s.',
-        parameters: {
-          type: 'object',
-          properties: {
-            command: { type: 'string', description: 'Shell command to execute' },
-            cwd: { type: 'string', description: 'Optional relative working directory (default ".")' },
-          },
-          required: ['command'],
-        },
-      },
-    },
   ];
   if (mode === 'edit') {
     tools.push(
+      {
+        type: 'function',
+        function: {
+          name: 'run_command',
+          description: 'Run a shell command in the repo (e.g., tests, git diff, typecheck, graphify query). Timeout 60s.',
+          parameters: {
+            type: 'object',
+            properties: {
+              command: { type: 'string', description: 'Shell command to execute' },
+              cwd: { type: 'string', description: 'Optional relative working directory (default ".")' },
+            },
+            required: ['command'],
+          },
+        },
+      },
       {
         type: 'function',
         function: {
@@ -430,7 +430,8 @@ export function pruneOldToolMessages(messages, keepRecentAssistantTurns = 2) {
 function runShellCommand(command, cwdAbs, timeoutMs, { useRtk = false } = {}) {
   const effectiveCmd = maybeWrapWithRtk(command, { useRtk });
   return new Promise((resolve) => {
-    const env = clearCredentialEnvironment({ ...process.env });
+    const env = { ...process.env };
+    clearCredentialEnvironment(env);
     const child = spawn('/bin/sh', ['-c', effectiveCmd], {
       cwd: cwdAbs,
       env,
@@ -522,7 +523,7 @@ async function executeTool(repoRoot, mode, name, args, toolOpts = {}) {
       }
       return hits.join('\n') || '(no matches)';
     }
-    if (name === 'run_command') {
+    if (mode === 'edit' && name === 'run_command') {
       const cmd = String(args.command || '').trim();
       if (!cmd) return 'error: command is required';
       const { abs } = resolveRepoPath(repoRoot, args.cwd || '.');
@@ -655,10 +656,17 @@ function invokeGeminiAskSpawn({ model, prompt, timeoutSecs, stream = false, thin
     });
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
     child.stdout.on('data', (d) => { if (stdout.length < MAX_STDIO_BYTES) stdout += d.toString('utf8').slice(0, MAX_STDIO_BYTES - stdout.length); });
     child.stderr.on('data', (d) => { if (stderr.length < MAX_STDIO_BYTES) stderr += d.toString('utf8').slice(0, MAX_STDIO_BYTES - stderr.length); });
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
-    child.on('error', (err) => resolve({ code: 1, stdout, stderr: err.message }));
+    child.stdin.on('error', () => {});
+    child.on('close', (code) => done({ code: code ?? 1, stdout, stderr }));
+    child.on('error', (err) => done({ code: 1, stdout, stderr: err.message }));
     child.stdin.end(prompt);
   });
 }
@@ -786,10 +794,10 @@ async function main() {
   const toolOpts = { useRtk: opts.skills.has('rtk') };
   const sysMsg = [
     `You are an autonomous ${opts.mode === 'edit' ? 'coding and bug-fixing' : 'codebase research (read-only: do not modify, create, or delete files)'} worker operating inside ${opts.repo}.`,
-    'You have real repository tools (read_file, list_dir, find_files, grep_search, run_command' +
-      (opts.mode === 'edit' ? ', write_file, replace_file_content' : '') + ').',
+    'You have real repository tools (read_file, list_dir, find_files, grep_search' +
+      (opts.mode === 'edit' ? ', run_command, write_file, replace_file_content' : '') + ').',
     'Start from the pre-loaded repo context below instead of rediscovering the project layout. Batch independent reads into one <tool_calls> array.',
-    pack.hasGraphJson ? 'A Graphify knowledge graph is present (graphify-out/graph.json): use run_command with `graphify query "<question>"` to trace callers/importers before grepping blindly.' : '',
+    (pack.hasGraphJson && opts.mode === 'edit') ? 'A Graphify knowledge graph is present (graphify-out/graph.json): use run_command with `graphify query "<question>"` to trace callers/importers before grepping blindly.' : '',
     opts.mode === 'edit' ? 'When editing files, pass verify_command on your last write_file/replace_file_content call to apply the fix and run tests in the same turn.' : '',
     'When your final task is complete, output your final response (and ===END=== or ===FAILED===) with NO <tool_calls>.',
   ].filter(Boolean).join(' ');

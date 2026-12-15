@@ -20,7 +20,7 @@ case "$mode" in
 esac
 EOS
 chmod +x "$SB/stub.sh"
-mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/ux" "$SB/plan" && (cd "$SB/repo" && git init -q)
+mkdir -p "$SB/repo/docs/logs" "$SB/repo/docs/ux" "$SB/plan" && (cd "$SB/repo" && git init -q -b feat/test-branch)
 export DELEGATE_TEST_RUN="$SB/stub.sh" STUB_CALLS="$SB/calls" STUB_PLAN="$SB/plan" KIT_HOME="$SB/kit" DELEGATE_TIMEOUT=20 ORCA_AGENT_SESSION_ID=test
 unset ORCA_KIT_HOME
 mkdir -p "$SB/kit" && cp "$WT/global/config/models.env" "$SB/kit/models.env"

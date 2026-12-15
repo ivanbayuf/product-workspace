@@ -229,7 +229,7 @@ echo "4. --tier <step> --edit routing to gem-app / muse-app + fallback to codex"
 D4="$(setup_wt tier-edit)"
 OUT4A="$(cd "$D4/wt" && \
   KIT_HOME="$D4/kit" ORCA_AGENT_SESSION_ID=test DELEGATE_TEST_RUN="$WORKER" \
-  CONSUMER_EDIT_REVIEWER=claude CONSUMER_EDIT_BACKUP="" \
+  DELEGATE_GEM_TOOLS=0 CONSUMER_EDIT_REVIEWER=claude CONSUMER_EDIT_BACKUP="" \
   "$DELEGATE" --tier product "Update note via tier edit" --edit --in docs/note.md \
   --edit-commit --edit-commit-msg "GW-4: tier product edit" \
   --task GW-4 --out "$D4/out/r4.txt" 2>&1)"; RC4A=$?
@@ -240,12 +240,66 @@ chk "tier edit committed with --edit-commit" "$(git -C "$D4/wt" log -1 --pretty=
 D4F="$(setup_wt tier-fallback)"
 OUT4B="$(cd "$D4F/wt" && \
   KIT_HOME="$D4F/kit" ORCA_AGENT_SESSION_ID=test DELEGATE_TEST_RUN="$WORKER" TEST_WORKER_MODE=fail-consumer \
-  CONSUMER_EDIT_REVIEWER=claude CONSUMER_EDIT_BACKUP="" \
+  DELEGATE_GEM_TOOLS=0 CONSUMER_EDIT_REVIEWER=claude CONSUMER_EDIT_BACKUP="" \
   "$DELEGATE" --tier product "Fallback to codex when gem-app fails" --edit --in docs/note.md \
   --task GW-4F --out "$D4F/out/r4f.txt" 2>&1)"; RC4B=$?
 chk "--tier product --edit falls back to agy-neon when gem-app fails" "$RC4B" "0"
 has "fallback message logged" "$OUT4B" "fallback: gem-app -> agy-neon"
 has "agy-neon produced the output" "$(cat "$D4F/out/r4f.txt")" "Edited by agy-neon fallback"
+
+echo ""
+echo "5. F03: --edit is universally blocked on default branches (even in Orca sessions)"
+F03_MARKER="$TMP/f03-worker-ran"
+F03_WORKER="$TMP/f03-worker.sh"
+cat > "$F03_WORKER" <<EOF
+#!/usr/bin/env bash
+touch "$F03_MARKER"
+printf 'Edited on feature branch.\n===SUMMARY===\nSTATUS: done\nGIST: stub edit.\nNEEDS IVAN: no\nOPEN: none\n===END===\n' > "\$2"
+EOF
+chmod +x "$F03_WORKER"
+
+# 5a. Any repo on main is blocked even with ORCA_AGENT_SESSION_ID and --no-guard
+D5="$(setup_wt f03-main)"
+rm -f "$F03_MARKER"
+OUT5A="$(cd "$D5/main" && \
+  KIT_HOME="$D5/kit" ORCA_AGENT_SESSION_ID=test DELEGATE_TEST_RUN="$F03_WORKER" \
+  "$DELEGATE" codex "Edit on main" --edit --no-guard \
+  --task GW-5A --out "$D5/out/r5a.txt" 2>&1)"; RC5A=$?
+chk "delegate codex --edit refused on main in Orca session" "$RC5A" "1"
+has "F03 error mentions protected/default branch" "$OUT5A" "protected/default branch"
+chk "worker was NOT invoked on main" "$([ -e "$F03_MARKER" ] && echo ran || echo blocked)" "blocked"
+
+# 5b. Custom default branch via origin/HEAD (develop) is also blocked
+D5B="$TMP/f03-develop"
+mkdir -p "$D5B/remote.git" "$D5B/repo" "$D5B/out" "$D5B/kit"
+git init --bare -q "$D5B/remote.git"
+git -C "$D5B/repo" init -q -b develop
+git -C "$D5B/repo" config user.email "test@example.com"
+git -C "$D5B/repo" config user.name "Test User"
+git -C "$D5B/repo" remote add origin "$D5B/remote.git"
+printf 'hello\n' > "$D5B/repo/README.md"
+git -C "$D5B/repo" add README.md
+git -C "$D5B/repo" commit -q -m "initial"
+git -C "$D5B/repo" push -q -u origin develop
+git -C "$D5B/repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/develop
+rm -f "$F03_MARKER"
+OUT5B="$(cd "$D5B/repo" && \
+  KIT_HOME="$D5B/kit" ORCA_AGENT_SESSION_ID=test DELEGATE_TEST_RUN="$F03_WORKER" \
+  "$DELEGATE" codex "Edit on develop" --edit \
+  --task GW-5B --out "$D5B/out/r5b.txt" 2>&1)"; RC5B=$?
+chk "delegate codex --edit refused on custom origin/HEAD (develop)" "$RC5B" "1"
+has "F03 develop error names develop" "$OUT5B" "develop"
+chk "worker was NOT invoked on develop" "$([ -e "$F03_MARKER" ] && echo ran || echo blocked)" "blocked"
+
+# 5c. Non-default branch in the same repo is allowed
+git -C "$D5B/repo" checkout -q -b feat/allowed
+rm -f "$F03_MARKER"
+OUT5C="$(cd "$D5B/repo" && \
+  KIT_HOME="$D5B/kit" ORCA_AGENT_SESSION_ID=test DELEGATE_TEST_RUN="$F03_WORKER" \
+  "$DELEGATE" codex "Edit on feature branch" --edit \
+  --task GW-5C --out "$D5B/out/r5c.txt" 2>&1)"; RC5C=$?
+chk "delegate codex --edit allowed on feat/allowed" "$RC5C" "0"
+chk "worker ran on feature branch" "$([ -e "$F03_MARKER" ] && echo ran || echo blocked)" "ran"
 
 echo ""
 echo "=== Git Write tests: passed=$PASS, failed=$FAIL ==="
