@@ -107,6 +107,7 @@ pin_check() { # <name> <pinned> <version command...>
 }
 pin_check rtk "${PIN_RTK:-}" rtk --version
 pin_check graphify "${PIN_GRAPHIFY:-}" graphify --version
+pin_check gemini-app-cli "${PIN_GEMINI_APP_CLI:-}" gemini-app --version
 dself="$0"; while [ -L "$dself" ]; do dl="$(readlink "$dself")"; case "$dl" in /*) dself="$dl" ;; *) dself="$(dirname "$dself")/$dl" ;; esac; done  # called via ~/.local/bin
 sl="$("$(dirname "$dself")/skills-link" --check 2>&1)"; sl_rc=$?
 if [ "$sl_rc" -eq 0 ] || { [ "$sl_rc" -eq 1 ] && printf '%s\n' "$sl" | grep -q '0 change(s) needed.*skipped; source'; }; then ok "worker skills linked (global/skills + global/skills-vendor)"; else warn "worker skills out of date: run $(dirname "$dself")/skills-link"; printf '%s\n' "$sl" | sed -nE '/^(would|skip) /s/^/    /p' | head -5; fi
@@ -246,7 +247,8 @@ fi
 if [ "$live" -eq 1 ]; then
   echo "Live checks (a few tokens each)"
   try() { name="$1"; shift; out="$("$@" 2>&1 | tail -n 5)"; echo "$out" | grep -qi "OK" && ok "$name" || bad "$name: $(echo "$out" | tail -n 1)"; }
-  try "codex" codex exec --sandbox read-only "Reply with exactly: OK"
+  codex_sb=read-only; is_hermes_runtime && codex_sb=danger-full-access
+  try "codex" codex exec --sandbox "$codex_sb" "Reply with exactly: OK"
   try "agy" agy --print "Reply with exactly: OK"
   try "claude" claude --model "$CLAUDE_MODEL" -p "Reply with exactly: OK"
 fi

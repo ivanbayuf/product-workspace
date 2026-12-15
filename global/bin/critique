@@ -260,6 +260,7 @@ gem_in_why="$(gem_validate_inputs "$gem_ins")" || gem_in_ok=0
 is_gem() { case "$1" in gem-app|gem-app-hydrogen) return 0 ;; esac; return 1; }
 # Muse has no tools or file access, so it critiques only when every file is in the prompt, and only where it may run
 # (personal repo, no sensitive or third-party data). Muse is its own family (Ivan, 2026-12-13: "Muse is not gemini model").
+muse_personal_optin
 muse_why=""
 muse_can_run || muse_why="Muse is not allowed here (not a personal repo, or sensitive data)"
 [ -n "$muse_why" ] || [ "$muse_full" -eq 1 ] || muse_why="Muse needs every file in the prompt and they don't fit"

@@ -2,7 +2,7 @@
 # product-workspace refresh watchdog (Hermes cron, no_agent, every 1m).
 # Skips the whole cycle when origin/main tip is unchanged (cheap ls-remote gate).
 # 1) ff-pull ${HOME}/product-workspace (skip if not on main or pull blocked)
-# 2) regenerate + verify the 8 Hermes SOUL.md files with soulgen.py
+# 2) regenerate + verify the 9 Hermes SOUL.md files with soulgen.py
 # 3) ff-pull ${HOME}/pipeline-skill-master (separate clone of the same repo)
 # 4) confirm the symlinked skills/plugins still resolve into product-workspace
 # Pull failure: silent exit 0 until the 3rd straight failure, then ONE alert.
@@ -129,8 +129,8 @@ if [ -n "$old_tip" ] && [ -n "$post_head" ] && [ "$old_tip" != "$post_head" ]; t
   changed_files=$(git -C "$REPO" diff --name-only "$old_tip..$post_head" 2>/dev/null || true)
 fi
 
-# --- 2) SOUL files (skip when no bot/soulgen files changed) ---
-if [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/bots/|global/scripts/soulgen\.py$)'; then
+# --- 2) SOUL files (skip when no bot/soulgen/app-AGENTS files changed) ---
+if [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/bots/|global/scripts/soulgen\.py$|global/standards/app-AGENTS\.md$)'; then
   gen_out=$(python3 "$REPO/global/scripts/soulgen.py" --platform hermes 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then

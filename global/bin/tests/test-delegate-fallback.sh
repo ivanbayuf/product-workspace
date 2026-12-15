@@ -1479,7 +1479,7 @@ EOS
 chmod +x "$d73c/cstub.sh"
 plan "$d73c" "quota:429 Too Many Requests; resets in 20m" agy-sonnet
 out73c="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73c/kit" DELEGATE_TEST_RUN="$d73c/cstub.sh" \
-  DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d73c/calls" STUB_PLAN="$d73c/plan" \
+  MUSE_APP_ENABLED=0 DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d73c/calls" STUB_PLAN="$d73c/plan" \
   "$WT/global/bin/critique" docs/ux/c73c.md --role ux --task C73C --review-of codex 2>&1 )"; st73c=$?
 
 begin_case 73 "PIPE-091: clean suspect fix, perm skip, protected home dirs, --figma Hermes gate, block_get, CHEAP_TIMEOUT, critique fallbacks"

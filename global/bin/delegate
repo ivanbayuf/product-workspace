@@ -44,7 +44,7 @@ aliases: $ALIASES
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
 --project / --profile select the repo-guard binding for --edit; --no-guard skips the pre-edit guard; an Orca session (ORCA_AGENT_SESSION_ID set) skips it too and prints a one-line note.
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
---inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; auto-inline uses ${INLINE_MAX}B generally or ${MUSE_INLINE_MAX}B for Muse (including in --tier/--fallback chains), unless --no-inline, --notion, --figma, or --web is passed; gem-app attaches files with no byte cap above ${INLINE_MAX}B.
+--inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; auto-inline uses ${INLINE_MAX}B generally or ${MUSE_INLINE_MAX}B for Muse (including in --tier/--fallback chains), unless --no-inline, --notion, --figma, or --web is passed; gem-app attaches up to 16 files (<= 512 KB each) above ${INLINE_MAX}B.
 --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. --github-write executes validated <<<GITHUB_WRITE>>> actions (file on non-default branch, pr, comment, issue; never merges) via gh; add --github-dry-run to validate only. Add --github-muse-safe for Muse; it may read/write only owned non-fork repos (and only selected files or own issues in private repos) under its personal/non-commercial and no-third-party-data rules.
 --edit-commit / --edit-push / --edit-pr (controlled and native --edit) commit the changes + task log on the worktree branch, push it, and optionally open a PR via gh (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
@@ -129,7 +129,8 @@ if [ -n "$tier" ]; then
   # takes steps with files attached, and resolve_chain keeps that order first while adding uncovered cross-provider backups.
   # Bug-fix tiers (Ivan 2026-12-13) are step tiers too, so codex is luna and terra stays out of bug fixes.
   case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy)
-    export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}" ;;
+    export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}"
+    export M_CODEX_EFFORT="${M_STEP_CODEX_EFFORT:-high}" ;;
   esac
   # Stage 2: one availability-aware resolver (orca-kit-lib.sh resolve_chain): the tier's preference order plus
   # one qualified model per uncovered shared quota pool (cross-provider failover), from models.env metadata.
@@ -375,7 +376,7 @@ if [ "$github_on" -eq 1 ]; then
   fi
   github_context_bytes="$(wc -c < "$github_context_file")"
   if [ "$a" != muse-app ] && [ "$github_context_bytes" -gt "${INLINE_MAX:-90000}" ]; then
-    echo "note: GitHub snapshot is ${github_context_bytes} bytes with no host-imposed size cap; the model provider may reject inputs beyond its context limit." >&2
+    echo "note: GitHub snapshot is ${github_context_bytes} bytes (gem-app attachments are capped at 512 KB per file)." >&2
   fi
   ins="$ins $github_context_file"
   ins_nl="$(printf '%s\n%s\n' "$ins_nl" "$github_context_file" | sed '/^$/d')"
@@ -1204,7 +1205,8 @@ native_edit_git_finish() {
       neg_pr="$(printf '%s\n' "$neg_pr" | tail -n 1)"
     fi
   fi
-  echo "✓ git-finish: branch=$neg_branch${neg_commit:+ commit=$neg_commit}${edit_push:+ pushed=yes}${neg_pr:+ pr=$neg_pr}"
+  neg_pushed=""; [ "$edit_push" -eq 1 ] && neg_pushed=" pushed=yes"
+  echo "✓ git-finish: branch=$neg_branch${neg_commit:+ commit=$neg_commit}${neg_pushed}${neg_pr:+ pr=$neg_pr}"
   {
     printf '\nGit:\n'
     [ -n "$neg_commit" ] && printf '  Commit: %s (%s)\n' "$neg_commit" "$neg_msg" || printf '  Commit: (working tree clean)\n'

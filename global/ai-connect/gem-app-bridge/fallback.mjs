@@ -277,12 +277,12 @@ async function callCodex(body, timeoutMs, signal = null) {
   if (signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   const { accessToken, accountId } = readCodexCredentials();
   const { instructions, input } = messagesToResponses(body.messages);
+  const hasTools = toolEnabled(body);
   const requestBody = {
     model: CODEX_MODEL,
     instructions,
     input,
-    tools: responsesTools(body.tools),
-    tool_choice: responsesToolChoice(body.tool_choice),
+    ...(hasTools ? { tools: responsesTools(body.tools), tool_choice: responsesToolChoice(body.tool_choice) } : {}),
     reasoning: { effort: CODEX_EFFORT },
     store: false,
     stream: true,
@@ -336,7 +336,7 @@ function agyPrompt(body) {
     }
     return `${role}:\n${textOf(message?.content)}`;
   }).join('\n\n');
-  return `${transcript}\n\n${toolInstructions(body)}`;
+  return toolEnabled(body) ? `${transcript}\n\n${toolInstructions(body)}` : transcript;
 }
 
 function agyBinary() {
@@ -531,19 +531,19 @@ function readAgnesKey() {
 async function callAgnes(body, timeoutMs, signal = null) {
   if (signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   const key = readAgnesKey();
-  const normalizedTools = (body.tools ?? []).map(extractToolFn).filter(Boolean).map((fn) => ({
+  const hasTools = toolEnabled(body);
+  const normalizedTools = hasTools ? (body.tools ?? []).map(extractToolFn).filter(Boolean).map((fn) => ({
     type: 'function',
     function: {
       name: String(fn.name),
       description: String(fn.description ?? ''),
       parameters: fn.parameters ?? { type: 'object', properties: {} },
     },
-  }));
+  })) : [];
   const requestBody = {
     model: AGNES_MODEL,
     messages: body.messages,
-    tools: normalizedTools,
-    tool_choice: body.tool_choice ?? 'auto',
+    ...(hasTools ? { tools: normalizedTools, tool_choice: body.tool_choice ?? 'auto' } : {}),
     stream: false,
   };
   const controller = new AbortController();
@@ -604,7 +604,7 @@ async function callAgnes(body, timeoutMs, signal = null) {
   if (namedTool && toolCalls.some((call) => call.function.name !== namedTool)) {
     throw new Error('Agnes returned a different function than requested');
   }
-  if (toolCalls.length === 0 && isToolRefusal(textOf(message.content))) {
+  if (hasTools && toolCalls.length === 0 && isToolRefusal(textOf(message.content))) {
     throw new Error('Agnes refused tool execution');
   }
   if (body.model) completion.model = body.model;
