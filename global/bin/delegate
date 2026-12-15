@@ -333,8 +333,8 @@ if [ -n "$tier" ]; then
   case " $a $fbl " in *" muse-app "*)
     mt_why=""
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || mt_why="MUSE_SENSITIVE_DATA=1"
-    { { [ "$mode" = read ] || [ "$tier_ce_ok" -eq 1 ]; } && [ "$star$notion$figma" = 000 ] && { [ "$web" -eq 0 ] || [ "$mode" = read ]; }; } || mt_why="${mt_why:-edit, ★, or MCP step}"
-    [ -n "$ins" ] || [ "$web" -eq 1 ] || mt_why="${mt_why:-no --in files}"
+    { { [ "$mode" = read ] || [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ] || [ "$tier_ce_ok" -eq 1 ]; } && [ "$star$notion$figma" = 000 ] && { [ "$web" -eq 0 ] || [ "$mode" = read ]; }; } || mt_why="${mt_why:-edit, ★, or MCP step}"
+    [ -n "$ins" ] || [ "$web" -eq 1 ] || [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ] || mt_why="${mt_why:-no --in files}"
     muse_can_run ||
       mt_why="${mt_why:-this repo is not on the Muse personal list}"
     if [ -n "$mt_why" ]; then
@@ -348,7 +348,7 @@ fi
 case " $a $fbl " in
   *" muse-app "*)
     [ "${MUSE_SENSITIVE_DATA:-0}" != 1 ] || die "Muse is prohibited when MUSE_SENSITIVE_DATA=1"
-    { [ "$mode" = read ] || [ "$controlled_edit" -eq 1 ] || [ "$tier_ce_ok" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && { [ "$web" -eq 0 ] || { [ "$mode" = read ] && [ "$advisory_review" -eq 0 ]; }; } ||
+    { [ "$mode" = read ] || [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ] || [ "$controlled_edit" -eq 1 ] || [ "$tier_ce_ok" -eq 1 ]; } && [ "$star" -eq 0 ] && [ "$notion" -eq 0 ] && [ "$figma" -eq 0 ] && { [ "$web" -eq 0 ] || { [ "$mode" = read ] && [ "$advisory_review" -eq 0 ]; }; } ||
       die "Muse supports only non-critical read-only (web allowed), advisory review, or controlled-edit requests without MCP tools"
     muse_can_run ||
       die "Muse requires MUSE_APP_ENABLED=1, explicit MUSE_USAGE_SCOPE=personal, and MUSE_NO_THIRD_PARTY_DATA=1 for non-commercial inputs"
@@ -579,6 +579,49 @@ rel="${outabs#"$root/"}"
 if [ -z "$r" ]; then
   r="$(infer_role "$rel")"
 fi
+# Product/UX steps are writing, not coding: no ponytail plugin or skill for the worker (PIPE-063).
+case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1 ;; esac
+
+# Default worker skills by role (Worker = skill A, B, C from models.env).
+# Caller --skill adds on top; default skills never push caller inputs past inline limits.
+skill_role="$r"
+if [ -n "$review_of" ] || [ "$tier" = review ]; then skill_role="review"; fi
+wds_list="$(worker_default_skills "$skill_role" "$root")"
+wds_all=""
+for wds_s in $wds_list ${skl//,/ }; do
+  [ -n "$wds_s" ] || continue
+  case ",$wds_all," in *",$wds_s,"*) continue ;; esac
+  wds_all="${wds_all:+$wds_all,}$wds_s"
+done
+export DELEGATE_WORKER_SKILLS="$wds_all"
+wds_budget="${INLINE_MAX:-90000}"
+if [ "$a" = muse-app ] && [ -z "$fbl" ]; then wds_budget="${MUSE_INLINE_MAX:-400000}"; fi
+wds_used="$in_bytes"
+wds_added=""
+for wds_s in $wds_list; do
+  [ -n "$wds_s" ] || continue
+  [ -n "${DELEGATE_SKILLS_DIR:-}" ] || break
+  wds_sf="$DELEGATE_SKILLS_DIR/$wds_s/SKILL.md"
+  [ -f "$wds_sf" ] && [ ! -L "$wds_sf" ] || continue
+  case "
+$ins_nl
+" in *"
+$wds_sf
+"*) continue ;; esac
+  wds_sz="$(wc -c < "$wds_sf" 2>/dev/null || echo 0)"
+  if [ -n "$user_ins_nl" ] && [ "$wds_used" -le "$wds_budget" ] && [ $(( wds_used + wds_sz )) -gt "$wds_budget" ]; then
+    continue
+  fi
+  wds_used=$(( wds_used + wds_sz ))
+  ins="$ins $wds_sf"; ins_nl="${ins_nl:+$ins_nl
+}$wds_sf"
+  wds_added="${wds_added:+$wds_added, }$wds_s"
+done
+if [ -n "$wds_added" ]; then
+  instr="$instr
+
+Default worker skills ($skill_role): $wds_added. Each skill's SKILL.md is among your inputs; follow it where it applies."
+fi
 
 
 log="$(task_log "$id")"
@@ -734,17 +777,31 @@ muse_pf=""
 case " $a $fbl " in
   *" muse-app "*)
     muse_pf="$pf.muse"
-    muse_hdr="Answer this personal, non-commercial request using only the text below. You have no tools or file access. Never invent facts. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
-    # Muse searches the web itself; the adapter lists its source links (MUSE-LINKS-001).
-    [ "$web" -eq 1 ] && muse_hdr="Answer this personal, non-commercial request using the text below and web search. You have no file access. Never invent facts or sources. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
-    if [ "$advisory_review" -eq 1 ]; then
-      muse_hdr="Perform a read-only, non-blocking advisory code review for this personal, non-commercial request using only the text below. This is advisory feedback only (not a formal G6 cross-family review). Do not invent facts or claim tool/file access. Structure findings clearly with severity (note/suggestion/risk) and end with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+    if [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ] && { [ "$mode" = edit ] || { [ -z "$ins_nl" ] && [ "$web" -eq 0 ]; }; }; then
+      muse_pf="$pf"
+    else
+      muse_hdr="Answer this personal, non-commercial request using only the text below. You have no tools or file access. Never invent facts. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+      # Muse searches the web itself; the adapter lists its source links (MUSE-LINKS-001).
+      [ "$web" -eq 1 ] && muse_hdr="Answer this personal, non-commercial request using the text below and web search. You have no file access. Never invent facts or sources. End with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+      if [ "$advisory_review" -eq 1 ]; then
+        muse_hdr="Perform a read-only, non-blocking advisory code review for this personal, non-commercial request using only the text below. This is advisory feedback only (not a formal G6 cross-family review). Do not invent facts or claim tool/file access. Structure findings clearly with severity (note/suggestion/risk) and end with ===END=== on success or ===FAILED=== if the evidence is insufficient."
+      fi
+      muse_hdr="$muse_hdr The marker goes alone on the last line, even when the request asks for an exact answer."
+      muse_graph=""
+      if [ "$r" != product ] && [ "$r" != ux ] && [ -f "$root/graphify-out/GRAPH_REPORT.md" ] && [ ! -L "$root/graphify-out/GRAPH_REPORT.md" ]; then
+        mg_body_bytes="$(printf '%s' "${muse_body:-}" | wc -c | tr -d ' ')"
+        if [ $(( mg_body_bytes + 24576 )) -le "$muse_limit" ]; then
+          muse_graph="===== FILE: graphify-out/GRAPH_REPORT.md =====
+$(head -c 24000 "$root/graphify-out/GRAPH_REPORT.md")
+===== END FILE: graphify-out/GRAPH_REPORT.md ====="
+        fi
+      fi
+      ( umask 077; printf '%s\n\n%s\n\n%s%s\n' "$muse_hdr" "$instr" "${muse_body:-}" "${muse_graph:+\n\n$muse_graph}" > "$muse_pf" ) || die "cannot prepare Muse input"
     fi
-    muse_hdr="$muse_hdr The marker goes alone on the last line, even when the request asks for an exact answer."
-    ( umask 077; printf '%s\n\n%s\n\n%s\n' "$muse_hdr" "$instr" "${muse_body:-}" > "$muse_pf" ) || die "cannot prepare Muse input"
     ;;
 esac
 
+export DELEGATE_TIER="$tier"
 export DELEGATE_WEB="$web"
 export DELEGATE_NOTION="$notion"
 if { [ "$figma" -eq 1 ] || [ "$r" = ui ]; } && ! is_hermes_runtime; then

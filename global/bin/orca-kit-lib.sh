@@ -864,6 +864,44 @@ EOF_INS
     agy-sonnet)  echo "agy --model ${M_AGY_SONNET:-claude-sonnet-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     agy-opus)    echo "agy --model ${M_AGY_OPUS:-claude-opus-5-5-medium} $ag$add_dirs --print $p > '$q_out'" ;;
     muse-app)
+      mtmo=600; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) mtmo="$DELEGATE_STEP_TIMEOUT" ;; esac
+      [ "$mtmo" -gt 600 ] && mtmo=600
+      m_has_in=0
+      while IFS= read -r mi_chk; do
+        [ -f "$mi_chk" ] && [ ! -L "$mi_chk" ] && { m_has_in=1; break; }
+      done <<EOF_MUSE_CHK
+$ins_arg
+EOF_MUSE_CHK
+      m_use_tools=0
+      if [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ]; then
+        if [ "$mode" = edit ] || { [ "$m_has_in" -eq 0 ] && [ "${DELEGATE_WEB:-0}" != 1 ]; }; then
+          m_use_tools=1
+        fi
+      fi
+      if [ "$m_use_tools" -eq 1 ]; then
+        mw_runner="$KIT_LIB_DIR/../ai-connect/gem-app-worker/run.mjs"
+        [ -f "$mw_runner" ] || [ -z "${KIT_REPO_GLOBAL:-}" ] || mw_runner="$KIT_REPO_GLOBAL/ai-connect/gem-app-worker/run.mjs"
+        mw_node="$(command -v node 2>/dev/null || echo node)"
+        mw_tier=""; [ -n "${DELEGATE_TIER:-}" ] && mw_tier=" --tier '$(sq "$DELEGATE_TIER")'"
+        mw_skills=""; [ -n "${DELEGATE_WORKER_SKILLS:-}" ] && mw_skills=" --skills '$(sq "$DELEGATE_WORKER_SKILLS")'"
+        mw_ins=""
+        mseen_w="
+"; mcount_w=0
+        while IFS= read -r mi; do
+          [ -f "$mi" ] && [ ! -L "$mi" ] || continue
+          case "$mseen_w" in *"
+$mi
+"*) continue ;; esac
+          mseen_w="$mseen_w$mi
+"
+          mcount_w=$(( ${mcount_w:-0} + 1 )); [ "$mcount_w" -le 16 ] || continue
+          mw_ins="$mw_ins --in '$(sq "$mi")'"
+        done <<EOF_MUSE_W
+$ins_arg
+EOF_MUSE_W
+        echo "'$(sq "$mw_node")' '$(sq "$mw_runner")' --provider muse --model muse-app --mode $mode --repo '$(sq "$(repo_root)")' --prompt-file '$q_pf' --out '$q_out' --timeout $mtmo$mw_tier$mw_skills$mw_ins"
+        return 0
+      fi
       ma_bin="$(alias_cli_bin muse-app)"
       ma_reuse=""; [ "${MUSE_EPHEMERAL_NEW_SESSION:-0}" = 1 ] || ma_reuse=" --reuse-session"
       ma_tmo=""; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) ma_tmo=" --timeout $DELEGATE_STEP_TIMEOUT" ;; esac
@@ -900,6 +938,8 @@ EOF_GEM_CHK
         gw_runner="$KIT_LIB_DIR/../ai-connect/gem-app-worker/run.mjs"
         [ -f "$gw_runner" ] || [ -z "${KIT_REPO_GLOBAL:-}" ] || gw_runner="$KIT_REPO_GLOBAL/ai-connect/gem-app-worker/run.mjs"
         gw_node="$(command -v node 2>/dev/null || echo node)"
+        gw_tier=""; [ -n "${DELEGATE_TIER:-}" ] && gw_tier=" --tier '$(sq "$DELEGATE_TIER")'"
+        gw_skills=""; [ -n "${DELEGATE_WORKER_SKILLS:-}" ] && gw_skills=" --skills '$(sq "$DELEGATE_WORKER_SKILLS")'"
         gw_ins=""
         gseen_w="
 "; gcount_w=0
@@ -915,7 +955,7 @@ $gi
         done <<EOF_GEM_W
 $ins_arg
 EOF_GEM_W
-        echo "'$(sq "$gw_node")' '$(sq "$gw_runner")' --model $gmodel --mode $mode --repo '$(sq "$(repo_root)")' --prompt-file '$q_pf' --out '$q_out' --timeout $gtmo$gw_ins"
+        echo "'$(sq "$gw_node")' '$(sq "$gw_runner")' --provider gemini --model $gmodel --mode $mode --repo '$(sq "$(repo_root)")' --prompt-file '$q_pf' --out '$q_out' --timeout $gtmo$gw_tier$gw_skills$gw_ins"
         return 0
       fi
       # One plain question with the inputs attached: no tool loop (fewer, human-like requests; PIPE-074).
@@ -1181,9 +1221,9 @@ repo_rel() { # <path>: the path relative to the repo root, as the round marks re
 edit_rights() { # <alias> <star 0|1> <controlled-edit 0|1>: 0 when the alias may --edit; else prints why, returns 1
   # Stage 2: who may --edit comes from the models.env metadata (edit column), not model names. Fails closed: only
   # edit=1, star on a ★ step, or 0 inside a controlled edit allows it; a missing or unknown value always refuses.
-  # muse-app stays read-only whatever the metadata says; gem-app* falls back to read-only only if DELEGATE_GEM_TOOLS=0.
+  # muse-app stays read-only unless DELEGATE_MUSE_TOOLS=1; gem-app* falls back to read-only only if DELEGATE_GEM_TOOLS=0.
   er_e="$(model_meta "$1" edit 2>/dev/null)"
-  case "$1" in muse-app) er_e=0 ;; gem-app|gem-app-hydrogen) [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && er_e=0 ;; esac
+  case "$1" in muse-app) [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ] && er_e=1 || er_e=0 ;; gem-app|gem-app-hydrogen) [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && er_e=0 ;; esac
   case "$er_e" in
     1) return 0 ;;
     star) [ "$2" = 1 ] && return 0; echo "$1 may --edit only on ★ steps (pass --star)" ;;
@@ -1227,6 +1267,28 @@ infer_role() {
     projects/*/engineering/*)            echo dev ;;
     *)                                   echo dev ;;
   esac
+}
+
+# Default worker skills for a role (Worker = skill A, B, C from models.env).
+# Strips ponytail when DELEGATE_NO_PONYTAIL=1; skips graphify-use when repo has no graphify-out/.
+worker_default_skills() { # <role> [repo_root]
+  wds_role="$1"; wds_root="${2:-$(repo_root)}"
+  case "$wds_role" in
+    product) wds_raw="${WORKER_SKILLS_PRODUCT:-}" ;;
+    ux)      wds_raw="${WORKER_SKILLS_UX:-}" ;;
+    ui)      wds_raw="${WORKER_SKILLS_UI:-}" ;;
+    dev)     wds_raw="${WORKER_SKILLS_DEV:-}" ;;
+    review)  wds_raw="${WORKER_SKILLS_REVIEW:-}" ;;
+    *)       wds_raw="" ;;
+  esac
+  wds_out=""
+  for wds_s in $wds_raw; do
+    [ "$wds_s" = ponytail ] && [ "${DELEGATE_NO_PONYTAIL:-0}" = 1 ] && continue
+    [ "$wds_s" = graphify-use ] && [ ! -d "$wds_root/graphify-out" ] && continue
+    case " $wds_out " in *" $wds_s "*) continue ;; esac
+    wds_out="${wds_out:+$wds_out }$wds_s"
+  done
+  printf '%s' "$wds_out"
 }
 
 # inline_files "<newline list>": print each file's full text for a prompt (PIPE-068).

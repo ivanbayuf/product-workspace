@@ -1702,6 +1702,28 @@ ck_has "claude-opus pipes prompt via stdin" "-p < '/tmp/pf.txt' > '/tmp/out.md'"
 ck_no "claude omits positional cat arg" 'cat --' "$h77_son"
 end_case
 
+# 78 WORKER_SKILLS_<ROLE>: role-default skills (ponytail, graphify-use, rtk) resolve cleanly and forward to gem-app-worker.
+d78="$(new_case 78)"; mkdir -p "$d78/repo-with-graph/graphify-out" "$d78/repo-no-graph" "$d78/kit"
+cp "$WT/global/config/models.env" "$d78/kit/models.env"
+ws78_dev_g="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills dev "'"$d78/repo-with-graph"'"')"
+ws78_ui_g="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills ui "'"$d78/repo-with-graph"'"')"
+ws78_dev_nog="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills dev "'"$d78/repo-no-graph"'"')"
+ws78_dev_nopony="$(KIT_HOME="$d78/kit" DELEGATE_NO_PONYTAIL=1 bash -c '. "'"$LIB"'"; worker_default_skills dev "'"$d78/repo-with-graph"'"')"
+ws78_prod="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills product "'"$d78/repo-with-graph"'"')"
+ws78_ux="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills ux "'"$d78/repo-with-graph"'"')"
+ws78_rev_g="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills review "'"$d78/repo-with-graph"'"')"
+h78_gem="$(KIT_HOME="$d78/kit" DELEGATE_WORKER_SKILLS="ponytail,graphify-use,rtk" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md edit')"
+begin_case 78 "WORKER_SKILLS_<ROLE>: role-default skills resolution and gem-app --skills forwarding"
+ck "dev with graphify-out gets ponytail graphify-use rtk" "ponytail graphify-use rtk" "$ws78_dev_g"
+ck "ui with graphify-out gets graphify-use rtk impeccable antislop-ui" "graphify-use rtk impeccable antislop-ui" "$ws78_ui_g"
+ck "dev without graphify-out skips graphify-use" "ponytail rtk" "$ws78_dev_nog"
+ck "DELEGATE_NO_PONYTAIL=1 strips ponytail" "graphify-use rtk" "$ws78_dev_nopony"
+ck "product role gets research-synthesis" "research-synthesis" "$ws78_prod"
+ck "ux role gets user-research accessibility-review" "user-research accessibility-review" "$ws78_ux"
+ck "review role with graphify-out gets graphify-use antislop-code" "graphify-use antislop-code" "$ws78_rev_g"
+ck_has "gem-app headless_cmd forwards --skills" "--skills 'ponytail,graphify-use,rtk'" "$h78_gem"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolveTurnThinking } from './run.mjs';
 
 const RUNNER = path.resolve(import.meta.dirname, 'run.mjs');
 
@@ -32,17 +33,25 @@ const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8'
 fs.writeFileSync(countFile, String(turn));
 const prompt = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(path.join(stateDir, \`prompt-\${turn}.txt\`), prompt);
+fs.writeFileSync(path.join(stateDir, \`argv-\${turn}.json\`), JSON.stringify(process.argv.slice(2)));
 
 if (turn === 1) {
   process.stdout.write('<tool_calls>[{"name":"read_file","arguments":{"path":"app.js"}},{"name":"read_file","arguments":{"path":"../etc/passwd"}}]</tool_calls>\\n');
 } else if (turn === 2) {
   if (!prompt.includes('Path escapes repo root')) process.exit(2);
   if (!prompt.includes('a - b')) process.exit(3);
-  process.stdout.write('<tool_calls>[{"name":"replace_file_content","arguments":{"path":"app.js","target":"a - b","replacement":"a + b"}}]</tool_calls>\\n');
-} else if (turn === 3) {
-  process.stdout.write('<tool_calls>[{"name":"run_command","arguments":{"command":"grep -c a+b app.js && echo 12345"}}]</tool_calls>\\n');
+  const calls = [{
+    name: 'replace_file_content',
+    arguments: {
+      path: 'app.js',
+      target: 'a - b',
+      replacement: 'a + b',
+      verify_command: 'grep -q "a + b" app.js && echo VERIFY_PASSED',
+    },
+  }];
+  process.stdout.write('<tool_calls>' + JSON.stringify(calls) + '</tool_calls>\\n');
 } else {
-  if (!prompt.includes('12345')) process.exit(4);
+  if (!prompt.includes('--- verify_command ---') || !prompt.includes('exit_code: 0') || !prompt.includes('VERIFY_PASSED')) process.exit(4);
   process.stdout.write('Fixed subtraction bug in app.js.\\n\\n===END===\\n');
 }
 `, { mode: 0o755 });
@@ -54,6 +63,7 @@ if (turn === 1) {
     const res = spawnSync(process.execPath, [
       RUNNER,
       '--model', 'gemini-hydrogen',
+      '--tier', 'bug-normal',
       '--mode', 'edit',
       '--repo', repoDir,
       '--prompt-file', promptFile,
@@ -68,6 +78,128 @@ if (turn === 1) {
     assert.equal(fs.readFileSync(path.join(repoDir, 'app.js'), 'utf8'), 'export const add = (a, b) => a + b;\n');
     const out = fs.readFileSync(outFile, 'utf8');
     assert.match(out, /Fixed subtraction bug/);
+    assert.match(out, /===END===\s*$/);
+
+    // Turn 1 (discovery, no --in) used --thinking low; Turn 2 (diagnosis/edit) used --thinking high
+    const argv1 = JSON.parse(fs.readFileSync(path.join(stateDir, 'argv-1.json'), 'utf8'));
+    const argv2 = JSON.parse(fs.readFileSync(path.join(stateDir, 'argv-2.json'), 'utf8'));
+    assert.equal(argv1[argv1.indexOf('--thinking') + 1], 'low');
+    assert.equal(argv2[argv2.indexOf('--thinking') + 1], 'high');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gem-app-worker injects Turn-0 Graphify report, file tree, and pre-inlined --in files', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    fs.mkdirSync(path.join(repoDir, 'graphify-out'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'graphify-out', 'GRAPH_REPORT.md'), '# Graphify Report\nGod node: app.js\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'graphify-out', 'graph.json'), '{"nodes":[]}', 'utf8');
+    const noteFile = path.join(repoDir, 'bug-note.md');
+    fs.writeFileSync(noteFile, 'Bug note: add subtracts instead of adding.\n', 'utf8');
+
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const prompt = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(path.join(stateDir, 'prompt-1.txt'), prompt);
+fs.writeFileSync(path.join(stateDir, 'argv-1.json'), JSON.stringify(process.argv.slice(2)));
+process.stdout.write('Done with context pack.\\n===END===\\n');
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Inspect the bug', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER,
+      '--model', 'gemini-neon',
+      '--tier', 'bug-heavy',
+      '--mode', 'edit',
+      '--repo', repoDir,
+      '--prompt-file', promptFile,
+      '--out', outFile,
+      '--in', noteFile,
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    const prompt1 = fs.readFileSync(path.join(stateDir, 'prompt-1.txt'), 'utf8');
+    assert.match(prompt1, /GRAPHIFY REPORT: graphify-out\/GRAPH_REPORT\.md/);
+    assert.match(prompt1, /God node: app\.js/);
+    assert.match(prompt1, /graphify query/);
+    assert.match(prompt1, /\[REPO FILES\]/);
+    assert.match(prompt1, /PRE-INLINED INPUT FILES/);
+    assert.match(prompt1, /Bug note: add subtracts instead of adding/);
+    // With pre-inlined --in files on bug-heavy, Turn 0 goes straight to high thinking
+    const argv1 = JSON.parse(fs.readFileSync(path.join(stateDir, 'argv-1.json'), 'utf8'));
+    assert.equal(argv1[argv1.indexOf('--thinking') + 1], 'high');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gem-app-worker supports --provider muse with Graphify context pack and compound edit+verify', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    fs.mkdirSync(path.join(repoDir, 'graphify-out'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'graphify-out', 'GRAPH_REPORT.md'), '# Muse Graphify\nEntry: app.js\n', 'utf8');
+
+    const fakeMuse = path.join(binDir, 'muse-app');
+    fs.writeFileSync(fakeMuse, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+const prompt = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(path.join(stateDir, \`prompt-\${turn}.txt\`), prompt);
+
+if (turn === 1) {
+  if (!prompt.includes('Muse Graphify')) process.exit(2);
+  const calls = [{
+    name: 'replace_file_content',
+    arguments: {
+      path: 'app.js',
+      target: 'a - b',
+      replacement: 'a + b',
+      verify_command: 'grep -q "a + b" app.js && echo MUSE_OK',
+    },
+  }];
+  process.stdout.write('<tool_calls>' + JSON.stringify(calls) + '</tool_calls>\\n');
+} else {
+  if (!prompt.includes('--- verify_command ---') || !prompt.includes('exit_code: 0') || !prompt.includes('MUSE_OK')) process.exit(3);
+  process.stdout.write('Muse fixed and verified app.js.\\n===END===\\n');
+}
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Fix add in app.js', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER,
+      '--provider', 'muse',
+      '--mode', 'edit',
+      '--repo', repoDir,
+      '--prompt-file', promptFile,
+      '--out', outFile,
+      '--timeout', '60',
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, MUSE_BRIDGE_CLI_PATH: fakeMuse },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(fs.readFileSync(path.join(repoDir, 'app.js'), 'utf8'), 'export const add = (a, b) => a + b;\n');
+    const out = fs.readFileSync(outFile, 'utf8');
+    assert.match(out, /Muse fixed and verified app\.js/);
     assert.match(out, /===END===\s*$/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -157,6 +289,63 @@ if (turn === 1) {
 
     assert.equal(res.status, 0, `stderr: ${res.stderr}`);
     assert.equal(fs.existsSync(path.join(outsideDir, 'nested')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('resolveTurnThinking automates thinking by tier and turn phase', () => {
+  assert.equal(resolveTurnThinking({ provider: 'muse', tier: 'bug-heavy', mode: 'edit', turn: 1 }), undefined);
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-light', mode: 'edit', turn: 1 }), 'low');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'cheap', mode: 'read', turn: 0 }), 'low');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-normal', mode: 'edit', turn: 0, hasInlinedInputs: false }), 'low');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-normal', mode: 'edit', turn: 0, hasInlinedInputs: true }), 'high');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-normal', mode: 'edit', turn: 1 }), 'high');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-heavy', mode: 'edit', turn: 2 }), 'high');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-heavy', mode: 'edit', turn: 3, forceFinal: true }), 'low');
+  assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-light', mode: 'edit', turn: 1, explicitThinking: 'high' }), 'high');
+});
+
+test('pruneOldToolMessages compacts old large tool results while preserving recent turns', () => {
+  const big = 'A'.repeat(2500);
+  const msgs = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'task' },
+    { role: 'assistant', tool_calls: [{ id: '1' }] },
+    { role: 'tool', tool_call_id: '1', name: 'read_file', content: big },
+    { role: 'assistant', tool_calls: [{ id: '2' }] },
+    { role: 'tool', tool_call_id: '2', name: 'read_file', content: big },
+    { role: 'assistant', tool_calls: [{ id: '3' }] },
+    { role: 'tool', tool_call_id: '3', name: 'read_file', content: big },
+  ];
+  const pruned = pruneOldToolMessages(msgs, 2);
+  assert.match(pruned[3].content, /older tool output compacted/);
+  assert.ok(pruned[3].content.length < 1300);
+  assert.equal(pruned[5].content, big);
+  assert.equal(pruned[7].content, big);
+});
+
+test('maybeWrapWithRtk rewrites supported commands, skips git diff, and falls back cleanly', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rtk-wrap-test-'));
+  try {
+    const stubRtk = path.join(tmp, 'rtk');
+    fs.writeFileSync(stubRtk, `#!/bin/sh
+if [ "$1" = "rewrite" ]; then
+  printf 'rtk %s\n' "$2"
+  exit 3
+fi
+exit 1
+`, { mode: 0o755 });
+
+    assert.equal(maybeWrapWithRtk('npm test', { useRtk: true, rtkBin: stubRtk }), 'rtk npm test');
+    assert.equal(maybeWrapWithRtk('npm test', { useRtk: false, rtkBin: stubRtk }), 'npm test');
+    assert.equal(maybeWrapWithRtk('git diff HEAD~1', { useRtk: true, rtkBin: stubRtk }), 'git diff HEAD~1');
+    assert.equal(maybeWrapWithRtk('rtk git status', { useRtk: true, rtkBin: stubRtk }), 'rtk git status');
+    assert.equal(maybeWrapWithRtk('npm test', { useRtk: true, rtkBin: path.join(tmp, 'missing-rtk') }), 'npm test');
+    const skills = parseSkillsCsv('ponytail, graphify-use, rtk');
+    assert.equal(skills.has('rtk'), true);
+    assert.equal(skills.has('ponytail'), true);
+    assert.equal(skills.has('graphify-use'), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
