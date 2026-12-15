@@ -1742,6 +1742,53 @@ ck_has "delegate --role dev leaves DELEGATE_NO_PONYTAIL unset" "NO_PONYTAIL=unse
 ck_has "delegate --role ui --skill ponytail re-enables ponytail" "NO_PONYTAIL=unset" "$(cat "$SB/repo/out/c78-uip.md" 2>/dev/null)"
 end_case
 
+# 79 Workflow audit correctness: native --edit --edit-pr skips gh pr create until reviewed,
+#    and native --edit records actual changed repo files (not --out summary) for post_author.
+d79="$(new_case 79)"
+mkdir -p "$d79/remote.git" "$d79/work/src" "$d79/work/docs/logs" "$d79/bin" "$d79/kit"
+cp "$WT/global/config/models.env" "$d79/kit/models.env"
+git init -q --bare "$d79/remote.git"
+( cd "$d79/work" && git init -q -b main && git config user.email t@t.test && git config user.name t &&
+  git remote add origin "$d79/remote.git" &&
+  printf 'console.log(1);\n' > src/app.js && printf 'console.log(2);\n' > src/other.js &&
+  git add -A && git commit -qm init && git push -q -u origin main &&
+  git checkout -q -b feat/c79 )
+cat > "$d79/bin/gh" <<EOS
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "$d79/gh-called"
+exit 99
+EOS
+chmod +x "$d79/bin/gh"
+plan "$d79" "touch:$d79/work/src/app.js" codex
+plan "$d79" "touch:$d79/work/src/other.js" claude
+( cd "$d79/work" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test PATH="$d79/bin:$PATH" KIT_HOME="$d79/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d79/calls" STUB_PLAN="$d79/plan" \
+      "$DELEGATE" codex "edit app.js" --out docs/logs/C79-summary.md --task C79 --edit --edit-pr --no-summary ) >"$d79/stdout1" 2>"$d79/stderr1"
+st79_1=$?
+( cd "$d79/work" &&
+  env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
+      ORCA_AGENT_SESSION_ID=test PATH="$d79/bin:$PATH" KIT_HOME="$d79/kit" DELEGATE_TEST_RUN="$STUB" \
+      DELEGATE_TIMEOUT=10 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d79/calls" STUB_PLAN="$d79/plan" \
+      "$DELEGATE" claude "edit other.js" --out docs/logs/C79-summary2.md --task C79 --edit --no-summary ) >"$d79/stdout2" 2>"$d79/stderr2"
+st79_2=$?
+pa79_app="$(KIT_HOME="$d79/kit" bash -c '. "'"$LIB"'"; post_author "'"$d79/work/docs/logs/C79.md"'" "src/app.js"')"
+pa79_other="$(KIT_HOME="$d79/kit" bash -c '. "'"$LIB"'"; post_author "'"$d79/work/docs/logs/C79.md"'" "src/other.js"')"
+remote_ref79="$(git -C "$d79/remote.git" rev-parse --verify refs/heads/feat/c79 2>/dev/null || true)"
+begin_case 79 "workflow audit: native --edit --edit-pr skips gh pr create; Round: edit tracks actual changed files"
+ck "native --edit --edit-pr exits 0" 0 "$st79_1"
+ck "native --edit --edit-pr pushed branch to origin" "yes" "$([ -n "$remote_ref79" ] && echo yes || echo no)"
+ck "native --edit --edit-pr never called gh" "no" "$([ -e "$d79/gh-called" ] && echo yes || echo no)"
+ck_has "native --edit --edit-pr prints pending-review note" "note: --edit-pr skipped on native edit (codex)" "$(cat "$d79/stdout1")"
+ck_has "summary file records PR skipped pending review" "PR: skipped (pending independent review)" "$(cat "$d79/work/docs/logs/C79-summary.md" 2>/dev/null)"
+ck "second native --edit exits 0" 0 "$st79_2"
+ck_has "task log records actual edited file src/app.js" "- Round: edit codex -> src/app.js" "$(cat "$d79/work/docs/logs/C79.md" 2>/dev/null)"
+ck_no "task log omits summary file as edited path" "- Round: edit codex -> docs/logs/C79-summary.md" "$(cat "$d79/work/docs/logs/C79.md" 2>/dev/null)"
+ck "post_author resolves codex for src/app.js even after claude edited src/other.js" "codex" "$pa79_app"
+ck "post_author resolves claude for src/other.js" "claude" "$pa79_other"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi

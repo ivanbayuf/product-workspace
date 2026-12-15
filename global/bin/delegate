@@ -46,7 +46,7 @@ Without it, a failure still stops the step. --star marks a ★ step (runs Opus f
 --force-round runs a step past the review round limit (only when Ivan says so; it is logged).
 --inline (read steps) puts the --in files' full text in the prompt and forbids tool calls; auto-inline uses ${INLINE_MAX}B generally or ${MUSE_INLINE_MAX}B for Muse (including in --tier/--fallback chains), unless --no-inline, --notion, --figma, or --web is passed; gem-app attaches up to 16 files (<= 512 KB each) above ${INLINE_MAX}B.
 --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. --github-write executes validated <<<GITHUB_WRITE>>> actions (file on non-default branch, pr, comment, issue; never merges) via gh; add --github-dry-run to validate only. Add --github-muse-safe for Muse; it may read/write only owned non-fork repos (and only selected files or own issues in private repos) under its personal/non-commercial and no-third-party-data rules.
---edit-commit / --edit-push / --edit-pr (controlled and native --edit) commit the changes + task log on the worktree branch, push it, and optionally open a PR via gh (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
+--edit-commit / --edit-push / --edit-pr commit the changes + task log on the worktree branch and push it; --edit-pr opens a PR via gh only on controlled edits (which gate on independent review), while native --edit pushes and skips PR creation until independent review passes (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
 --timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s) capped at DELEGATE_FIRST_TRY_MAX (default 240s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
@@ -1251,7 +1251,53 @@ summary_report() {
   ' "$1" && mv -f "$sr_tmp" "$1"
 }
 
-# Commit, push, and optionally open a PR after a native --edit step succeeds (mirrors controlled-edit/run.mjs).
+# Snapshot dirty/untracked repo paths (excluding docs/logs/*) with checksums so native --edit
+# records the actual repo files it modified for G6 post_author lookup.
+edit_snapshot() {
+  git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  {
+    git -C "$root" -c core.quotepath=false diff --name-only 2>/dev/null || true
+    git -C "$root" -c core.quotepath=false diff --cached --name-only 2>/dev/null || true
+    git -C "$root" -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null || true
+  } | awk 'NF && $0 !~ /^docs\/logs\// { if (!seen[$0]++) print }' | LC_ALL=C sort | while IFS= read -r es_p; do
+    if [ -f "$root/$es_p" ] && [ ! -L "$root/$es_p" ]; then
+      es_ck="$(cksum "$root/$es_p" 2>/dev/null | awk '{print $1":"$2}')"
+    elif [ -L "$root/$es_p" ]; then
+      es_ck="link:$(readlink "$root/$es_p" 2>/dev/null || true)"
+    else
+      es_ck="deleted"
+    fi
+    printf '%s\t%s\n' "$es_p" "$es_ck"
+  done
+}
+
+# Record Round: edit marks for actual changed repo files on --edit (falling back to --out rel if none changed).
+mark_edit_rounds() {
+  mer_log="$1"; mer_alias="$2"; mer_pre="$3"; mer_rel="$4"
+  if [ "$mode" != edit ]; then
+    round_mark "$mer_log" "$mer_alias" "$mer_rel"
+    return 0
+  fi
+  mer_post="$(edit_snapshot)"
+  mer_tab="$(printf '\t')"
+  mer_marked=0
+  while IFS= read -r mer_line; do
+    [ -n "$mer_line" ] || continue
+    mer_p="${mer_line%%"$mer_tab"*}"
+    [ "$mer_p" = "$mer_rel" ] && continue
+    case "$mer_p" in docs/logs/*) continue ;; esac
+    if ! printf '%s\n' "$mer_pre" | grep -qxF -- "$mer_line"; then
+      round_mark "$mer_log" "$mer_alias" "$mer_p"
+      mer_marked=1
+    fi
+  done <<EOF_MER_POST
+$mer_post
+EOF_MER_POST
+  [ "$mer_marked" -eq 1 ] || round_mark "$mer_log" "$mer_alias" "$mer_rel"
+}
+
+# Commit and optionally push after a native --edit step succeeds.
+# Native edits have not yet passed independent G6 review, so --edit-pr skips PR creation (controlled edits gate on review first).
 native_edit_git_finish() {
   neg_alias="$1"; neg_out="$2"
   neg_branch="$(git -C "$root" branch --show-current 2>/dev/null || true)"
@@ -1269,25 +1315,18 @@ native_edit_git_finish() {
   if [ "$edit_push" -eq 1 ]; then
     git -C "$root" push -u origin "$neg_branch" >/dev/null || return 1
   fi
-  neg_pr=""
+  neg_pr_tag=""
   if [ "$edit_pr" -eq 1 ]; then
-    neg_pr="$( (cd "$root" && gh pr view "$neg_branch" --json url --jq .url) 2>/dev/null || true )"
-    if [ -z "$neg_pr" ]; then
-      neg_title="$(printf '%s' "$neg_msg" | head -n 1 | cut -c1-120)"
-      neg_body="Automated edit by $neg_alias via delegate${id:+ ($id)}."
-      neg_pr="$( (cd "$root" && gh pr create --head "$neg_branch" --title "$neg_title" --body "$neg_body") 2>&1 )" || {
-        echo "$neg_pr" >&2; return 1;
-      }
-      neg_pr="$(printf '%s\n' "$neg_pr" | tail -n 1)"
-    fi
+    echo "note: --edit-pr skipped on native edit ($neg_alias) — run independent review before opening the PR"
+    neg_pr_tag=" pr=skipped-pending-review"
   fi
   neg_pushed=""; [ "$edit_push" -eq 1 ] && neg_pushed=" pushed=yes"
-  echo "✓ git-finish: branch=$neg_branch${neg_commit:+ commit=$neg_commit}${neg_pushed}${neg_pr:+ pr=$neg_pr}"
+  echo "✓ git-finish: branch=$neg_branch${neg_commit:+ commit=$neg_commit}${neg_pushed}${neg_pr_tag}"
   {
     printf '\nGit:\n'
     [ -n "$neg_commit" ] && printf '  Commit: %s (%s)\n' "$neg_commit" "$neg_msg" || printf '  Commit: (working tree clean)\n'
     [ "$edit_push" -eq 1 ] && printf '  Pushed: origin/%s\n' "$neg_branch"
-    [ -n "$neg_pr" ] && printf '  PR: %s\n' "$neg_pr"
+    [ "$edit_pr" -eq 1 ] && printf '  PR: skipped (pending independent review)\n'
   } >> "$neg_out"
   return 0
 }
@@ -1306,6 +1345,7 @@ if [ -z "$fbl" ]; then
       "retry with --tier or another alias (see the tier chains in SKILL.md Model menu)" "failed"
     exit 1
   fi
+  edit_pre_snap=""; [ "$mode" = edit ] && edit_pre_snap="$(edit_snapshot)"
   attempt_run "$a" "$outabs"
   if [ -n "$A_FAIL" ] && { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && [ "$A_ST" -ne 142 ] && [ "$A_FCLASS" = environment ] && printf '%s' "$A_ERR" | grep -qiE 'NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NON_MONOTONIC_NATIVE_RESPONSE'; then
     if [ $(( deadline - $(date +%s) )) -ge 15 ]; then
@@ -1347,7 +1387,7 @@ if [ -z "$fbl" ]; then
         "$( [ "$mode" = edit ] && echo "edited files; summary" || { [ "$advisory_review" -eq 1 ] && echo "wrote advisory review (non-G6)" || echo "wrote"; } ) → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$a" "$rel"
+      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && mark_edit_rounds "$log" "$a" "${edit_pre_snap:-}" "$rel"
       if [ "$mode" = edit ] && [ "$edit_commit" -eq 1 ]; then
         if ! native_edit_git_finish "$a" "$outabs"; then
           tel_emit failed
@@ -1435,6 +1475,7 @@ done
 
 models=($allowed)
 tel_req="${models[0]}"
+edit_pre_snap=""; [ "$mode" = edit ] && edit_pre_snap="$(edit_snapshot)"
 i=0
 while [ "$i" -lt "${#models[@]}" ]; do
   m="${models[$i]}"
@@ -1495,7 +1536,16 @@ while [ "$i" -lt "${#models[@]}" ]; do
       export LOG_MODEL="$(alias_model "$m")"
       echo "✓ $m done in ${tce_secs}s (controlled edit) → $rel   [model: $LOG_MODEL]"
       printf '%s\n' "$tce_aout"
-      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$m" "$rel"
+      if [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ]; then
+        tce_marked=0; tce_ifs="$IFS"; IFS=','
+        for tce_mf in $tier_edit_files; do
+          [ -n "$tce_mf" ] || continue
+          round_mark "$log" "$m" "$tce_mf"
+          tce_marked=1
+        done
+        IFS="$tce_ifs"
+        [ "$tce_marked" -eq 1 ] || round_mark "$log" "$m" "$rel"
+      fi
       exit 0
     fi
     rm -rf "$tce_dir"
@@ -1534,7 +1584,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
         "$( [ "$mode" = edit ] && echo "edited files; summary" || echo "wrote") → $rel (${A_BYTES:-?} bytes, ${A_SECS}s)" \
         "${A_HEADING:-no heading}" \
         "$r owner reviews $rel and continues the pipeline" "done"
-      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && round_mark "$log" "$m" "$rel"
+      [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ] && mark_edit_rounds "$log" "$m" "${edit_pre_snap:-}" "$rel"
       if [ "$mode" = edit ] && [ "$edit_commit" -eq 1 ]; then
         if ! native_edit_git_finish "$m" "$outabs"; then
           tel_emit failed
