@@ -30,7 +30,7 @@ Moved from SKILL.md (PIPE-040).
 
 ## Rules
 
-1. Git is the source for every documentation, decision, and change history. For app Product/UX docs, Notion mirrors new documents and repos per `global/standards/app-AGENTS.md`.
+1. Notion is the canonical source for app Product and UX documentation (mirrored to Git under `<app>/docs/` per `global/standards/app-AGENTS.md`). Git holds all documentation and is the canonical source for code, workspace/process docs, task logs, and decision history.
 2. Workers own execution/quality; user alone approves stages, `main` merges, and public releases (app-repo Product/UX Notion updates follow `global/standards/app-AGENTS.md`). No agent approves anything.
 3. No agent may fabricate outcomes/evidence, discard another contributor's work, or silently overwrite approved content.
 4. Log each finished step with one short entry in `docs/logs/<task-id>.md` per `global/process/task-logs.md`.

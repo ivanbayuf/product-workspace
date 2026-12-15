@@ -217,7 +217,7 @@ test('an unavailable in-process entry can still use the executable', () => {
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
 
-test('bounds concurrent requests to maxConcurrent (default 3)', async () => {
+test('bounds concurrent requests to maxConcurrent (default 2)', async () => {
   const key = 'test-key-12345678';
   let active = 0;
   let maxSeen = 0;

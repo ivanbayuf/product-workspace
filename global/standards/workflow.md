@@ -26,7 +26,7 @@ One page for who approves what, branches, commits, parallel work and where docs 
 - Hermes pulls `main` itself before new work and never pushes stale work over it.
 
 ## Where docs live
-- Git is the source for every documentation, code, and decision across this workspace and app repos. Notion mirrors app Product/UX documents for new documents and repos (`app-AGENTS.md`). Figma holds design-system docs and key screens.
+- Notion is the canonical source for app Product and UX documentation (mirrored into Git under `<app>/docs/` per `app-AGENTS.md`). Git holds all documentation and is the canonical source for code, workspace/process docs, task logs, and decisions. Figma holds design-system docs and key screens.
 - Each app keeps docs in its own repo under `<app>/docs/` (`app-AGENTS.md`).
 - Every material claim links to its evidence. No invented metrics. Label unfinished work `draft`. Lowercase-kebab file names; one file per artifact, history in Git.
 - Never commit credentials, private user data or unapproved sensitive evidence.

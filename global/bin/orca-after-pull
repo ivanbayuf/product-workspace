@@ -60,8 +60,8 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOM
   fi
 fi
 
-# 2) Bot files (skip when git pull didn't touch global/bots/ or soulgen.py).
-if [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/bots/|global/scripts/soulgen\.py$)'; then
+# 2) Bot files (skip when git pull didn't touch global/bots/, soulgen.py, or app-AGENTS.md).
+if [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/bots/|global/scripts/soulgen\.py$|global/standards/app-AGENTS\.md$)'; then
   if out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca 2>&1)" && \
      out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca --check 2>&1)"; then
     say "bot files ok"

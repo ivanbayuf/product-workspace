@@ -18,12 +18,12 @@ Write only in your area: Product → `docs/product/` · `prd.md` (Parts A, C, D)
 
 ## Product/UX: Notion and git
 Principles:
-1. **Git is the source for every documentation** (process docs, `docs/`, logs, decisions, and code). For app Product/UX docs, Notion mirrors new documents and repos as the reading surface. Workers that need a live Notion page fetch it read-only (`delegate --notion`); if none can, attach a fresh export with `--in`.
+1. **Notion is the canonical source for app Product and UX documentation.** Workers that need a live Notion page fetch it read-only (`delegate --notion`); if none can, attach a fresh export with `--in`. Git holds all documentation (including the synced Product/UX mirror under `docs/`) and is the canonical source for code, process docs, task logs, and decision logs.
 2. **Nothing reaches Notion before "push".** Discuss in chat until agreed; "push" is the approval and writes straight away, with no pre-flight or extra checks (the critique status was already shown with the draft, `SKILL.md` G9).
 3. **Push changes only what was agreed.** Update the existing pages in place and keep their format (sections, toggles, callouts, tables, icons; *Project Template* is the example). Never create, delete or archive pages unless asked; delete or archive needs a "go". Flag linked pages the change affects.
 4. **A push only applies.** Before "push", a worker turns the drafts into one clean edit list per page from a fresh fetch of the page: every OLD text appears exactly once, and no two edits touch the same text (merge overlaps). On "push", apply the list as small edits, batched per page.
 5. **Workers never write Notion directly.** Their output goes to its own `--out` file (drafts, critiques). When agreed text must go into a file, the worker gets that exact text and inserts it as-is.
-6. **Notion mirror covers new documents and repos.** Git holds the documentation under `docs/`; Notion mirrors are synced on `"push"` or `"sync git"` (and before a UI/Dev handoff when needed).
+6. **Git is a read-only copy of Notion for Product/UX docs.** Exported under `docs/` on `"sync git"` or the daily mirror (and before a UI/Dev handoff when needed); edit Product/UX docs in Notion via `"push"`, never by hand in Git.
 7. **Git never blocks or touches Notion.** "push" touches no git. A failed git step reports in one line and retries at the next sync.
 8. **Git beats bot memory.** Process docs, `docs/`, `docs/logs/`, and `docs/decisions/log.md` live in git and always beat bot memory.
 
