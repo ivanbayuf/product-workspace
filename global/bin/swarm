@@ -149,9 +149,9 @@ sw_cleanup() {
 trap 'sw_cleanup' EXIT
 trap 'sw_cleanup; echo "✗ swarm was killed; stopped its workers too" >&2; exit 143' TERM INT HUP
 
-# Slot manifest (resume). Fingerprint: instructions, worker spec, role, task, and each --in file's path + checksum.
+# Slot manifest (resume). Fingerprint: instructions, worker spec, routing config, role, task, and each --in file's path + checksum.
 sw_fp="$( {
-  printf '%s\n%s\n%s\n%s\n' "$instr" "$mode_sw:${aliases:-$workers}" "$role" "$id"
+  printf '%s\n%s\n%s\n%s\n%s\n' "$instr" "$mode_sw:${aliases:-$workers}" "$sw_pref|$sw_role_exclude|$sw_max" "$role" "$id"
   while IFS= read -r f; do [ -n "$f" ] || continue; printf '%s ' "$f"; cksum < "$f" 2>/dev/null || echo missing; done <<EOF_FP
 $in_files
 EOF_FP
@@ -160,18 +160,24 @@ EOF_FP
 sw_key="$(printf '%s|%s|%s' "$(pwd -P)" "$out" "$id" | cksum | awk '{ print $1 }')"
 man_dir="$KIT_HOME/swarm"; man="$man_dir/$sw_key.slots"; mkdir -p "$man_dir"
 # Slot states: todo (never run), run, ok, failed (may be replaced), gave_up.
-slot_alias=(); slot_state=(); slot_file=()
-j=0; while [ "$j" -lt "$workers" ]; do slot_alias[$j]=""; slot_state[$j]=todo; slot_file[$j]=""; j=$((j + 1)); done
+slot_alias=(); slot_state=(); slot_sum=(); slot_file=()
+j=0; while [ "$j" -lt "$workers" ]; do slot_alias[$j]=""; slot_state[$j]=todo; slot_sum[$j]=""; slot_file[$j]=""; j=$((j + 1)); done
 kept=0
 # merged_rec: "<cksum> <repo path>" of the merged file this swarm last wrote (kept across inputs and --fresh).
 merged_rec="$(sed -n 's/^merged //p' "$man" 2>/dev/null | head -n1)"
 if [ "$fresh" -eq 0 ] && [ -f "$man" ] && [ "$(sed -n 's/^fp //p' "$man" | head -n1)" = "$sw_fp" ]; then
-  while read -r k si sa ss sf; do
+  while read -r k si sa ss ssum sf; do
     [ "$k" = slot ] || continue
     case "$si" in ''|*[!0-9]*) continue ;; esac
     [ "$si" -lt "$workers" ] || continue
-    if [ "$ss" = ok ] && [ -f "$sf" ]; then
-      slot_alias[$si]="$sa"; slot_state[$si]=ok; slot_file[$si]="$sf"; kept=$((kept + 1))
+    if [ "$ss" = ok ] && [ -n "$sf" ] && [ -f "$sf" ] && [ ! -L "$sf" ]; then
+      [ -n "$ssum" ] && [ "$ssum" != - ] || continue
+      [ "$(cksum < "$sf" 2>/dev/null | awk '{ print $1 }')" = "$ssum" ] || continue
+      if [ "$mode_sw" = default ] && [ -n "$sw_role_exclude" ]; then
+        case " $sw_role_exclude " in *" $sa "*) continue ;; esac
+      fi
+      sw_eligible "$sa" || continue
+      slot_alias[$si]="$sa"; slot_state[$si]=ok; slot_sum[$si]="$ssum"; slot_file[$si]="$sf"; kept=$((kept + 1))
     fi
   done < "$man"
   [ "$kept" -gt 0 ] && echo "note: resuming: kept $kept finished slot(s); running only the missing ones (--fresh starts over)"
@@ -180,7 +186,7 @@ save_manifest() {
   { printf 'fp %s\n' "$sw_fp"
     [ -n "$merged_rec" ] && printf 'merged %s\n' "$merged_rec"
     sm=0; while [ "$sm" -lt "$workers" ]; do
-      printf 'slot %s %s %s %s\n' "$sm" "${slot_alias[$sm]:--}" "${slot_state[$sm]}" "${slot_file[$sm]:--}"; sm=$((sm + 1)); done
+      printf 'slot %s %s %s %s %s\n' "$sm" "${slot_alias[$sm]:--}" "${slot_state[$sm]}" "${slot_sum[$sm]:--}" "${slot_file[$sm]:--}"; sm=$((sm + 1)); done
   } > "$man.tmp.$$" && mv "$man.tmp.$$" "$man"
 }
 
@@ -207,8 +213,21 @@ pick_alias() {
   return 1
 }
 
+# Append a compact structured response contract (SKILL.md §3) unless already present in the caller's instructions.
+sw_contract='
+Structure your response with these sections:
+- Recommendation
+- Evidence
+- Assumptions
+- Confidence
+- Strongest counterargument'
+case "$instr" in
+  *"Strongest counterargument"*) sw_prompt="$instr" ;;
+  *) sw_prompt="${instr}${sw_contract}" ;;
+esac
+
 run_slot() { # <slot> <alias>
-  "$dl" "$2" "$instr" --out "$stem-$2.md" --task "$id" ${role:+--role "$role"} "${tmo_arg[@]}" "${ins[@]}" >"$tmpd/$1.log" 2>&1
+  "$dl" "$2" "$sw_prompt" --out "$stem-$2.md" --task "$id" ${role:+--role "$role"} "${tmo_arg[@]}" "${ins[@]}" >"$tmpd/$1.log" 2>&1
   echo $? >"$tmpd/$1.rc"
 }
 collect_slot() { # <slot>
@@ -217,10 +236,10 @@ collect_slot() { # <slot>
   cs_f="$(sed -n 's/^✓ .* → \(.*\)   \[model:.*/\1/p' "$tmpd/$1.log" 2>/dev/null | tail -1)"
   if [ "$cs_rc" -eq 0 ] && [ -n "$cs_f" ]; then
     case "$cs_f" in /*) ;; *) cs_f="$(repo_root)/$cs_f" ;; esac
-    slot_state[$1]=ok; slot_file[$1]="$cs_f"
+    slot_state[$1]=ok; slot_file[$1]="$cs_f"; slot_sum[$1]="$(cksum < "$cs_f" 2>/dev/null | awk '{ print $1 }')"
     grep '^✓' "$tmpd/$1.log"; sed -n '/^SUMMARY:/,/^READ FULL:/p' "$tmpd/$1.log" | grep -v '^READ FULL:'
   else
-    slot_state[$1]=failed
+    slot_state[$1]=failed; slot_sum[$1]=""
     echo "✗ $cs_a: $(grep -E '^✗|error' "$tmpd/$1.log" 2>/dev/null | tail -1)"
   fi
 }

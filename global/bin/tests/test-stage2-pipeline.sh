@@ -499,6 +499,38 @@ d7ur="$(new_case 7ur)"; plan "$d7ur" "$Q429" codex
     "$SWARM" "ui fallback" --role ui --out docs/ux/s7ur.md --task S7UR --in docs/ux/notes.md ) > "$d7ur/out" 2>&1; st=$?
 ck "role ui replacement respects exclusions (never reintroduces Muse)" "0|gem-app-hydrogen claude" "$st|$(srcs docs/ux/s7ur.md)"
 
+# Audit regression checks: structured contract, hardened resume, and privacy vs. explicit suitability overrides.
+ck_has "swarm appends structured response contract to worker prompts" "Strongest counterargument" "$(cat "$d7z"/kit/prompts/* 2>/dev/null)"
+
+d7rc="$(new_case 7rc)"
+sw "$d7rc" "$SWB/swarm" "ui explore" --role ui --out docs/ux/s7rc.md --task S7RC --in docs/ux/notes.md; : > "$d7rc/calls"
+printf 'SWARM_PREFERENCE_UI="codex claude"\n' >> "$d7rc/kit/models.env"
+sw "$d7rc" "$SWB/swarm" "ui explore" --role ui --out docs/ux/s7rc.md --task S7RC --in docs/ux/notes.md; st=$?
+ck "changed routing config invalidates resume and runs the new pair" "0|claude codex" "$st|$(sort "$d7rc/calls" | tr '\n' ' ' | sed 's/ $//')"
+
+d7rm="$(new_case 7rm)"
+sw "$d7rm" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s7rm.md --task S7RM; : > "$d7rm/calls"
+printf 'tampered\n' >> "$SB/repo/docs/ux/s7rm-codex.md"
+sw "$d7rm" "$SWB/swarm" "extract" --aliases "codex claude" --out docs/ux/s7rm.md --task S7RM; st=$?
+ck "modified slot output file invalidates only that slot on resume" "0|codex" "$st|$(calls_of "$d7rm")"
+ck_has "unchanged slot is still kept on resume" "kept 1 finished slot" "$(cat "$d7rm/out")"
+
+d7re="$(new_case 7re)"
+sw "$d7re" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+  "$SWB/swarm" "extract" --aliases "muse-app codex" --out docs/ux/s7re.md --task S7RE --in docs/ux/notes.md; : > "$d7re/calls"
+sw "$d7re" env MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 \
+  "$SWB/swarm" "extract" --aliases "muse-app codex" --out docs/ux/s7re.md --task S7RE --in docs/ux/notes.md; st=$?
+ck "resume rechecks eligibility: MUSE_SENSITIVE_DATA=1 invalidates cached muse-app slot" "1|" "$st|$(calls_of "$d7re")"
+ck_has "ineligible cached slot is skipped with privacy reason" "Muse is prohibited when MUSE_SENSITIVE_DATA=1" "$(cat "$d7re/out")"
+
+d7pv="$(new_case 7pv)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7pv/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7pv/calls" STUB_PLAN="$d7pv/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 \
+    "$SWARM" "explicit privacy" --role ui --aliases "muse-app gem-app" --out docs/ux/s7pv.md --task S7PV --in docs/ux/notes.md ) > "$d7pv/out" 2>&1; st=$?
+ck "explicit --aliases overrides role suitability but never privacy (MUSE_SENSITIVE_DATA=1 blocks Muse)" "1|gem-app" "$st|$(calls_of "$d7pv")"
+ck_has "privacy block is reported on explicit --aliases" "Muse is prohibited when MUSE_SENSITIVE_DATA=1" "$(cat "$d7pv/out")"
+
 # ---------------------------------------------------------------------------
 say ""
 say "9. Muse lock (one call at a time, every caller) and swarm output safety"
