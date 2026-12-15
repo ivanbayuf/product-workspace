@@ -7,10 +7,11 @@
 # <merged.md> gets all successful answers under "## Source: <alias>" headings for the next step.
 #
 # Default profile (no --aliases; Stage 2, spec v1.1 §5): SWARM_WORKERS workers (default 2, at most
-# SWARM_MAX_WORKERS) taken from SWARM_PREFERENCE (default "gem-app muse-app codex"), then from the resolver's
-# cheap read chain. A worker that is unusable before the call (blocked pool, missing CLI, gem-app without --in
-# files, muse-app not opted in or busy) or that fails is replaced by the next candidate, preferring a model family
-# the swarm does not have yet. With --aliases the list is caller-exact: the listed aliases run and a failed one is
+# SWARM_MAX_WORKERS) taken from the role's preference (ui -> SWARM_PREFERENCE_UI, product -> SWARM_PREFERENCE_PRODUCT,
+# other roles -> SWARM_PREFERENCE, default "gem-app muse-app codex"), then from the resolver's cheap read chain
+# (respecting role exclusions). A worker that is unusable before the call (blocked pool, missing CLI, gem-app without
+# --in files, muse-app not opted in or busy) or that fails is replaced by the next candidate, preferring a model family
+# the swarm does not have yet. With --aliases the list is caller-exact (overrides role defaults): the listed aliases run and a failed one is
 # reported and skipped, unless --replace asks for replacements from the same candidates (gem-app and muse-app,
 # marked use=named, join an explicit swarm only when listed; one alias never fills two slots).
 #
@@ -69,10 +70,21 @@ fi
 [ -n "$min" ] || min=2
 [ "$min" -gt "$workers" ] && min="$workers"
 
-# Candidates for default slots and replacements: SWARM_PREFERENCE, then the resolver's cheap read chain.
+# Role-based default preference and exclusions (explicit --aliases always overrides role defaults).
+sw_role_lc="$(printf '%s' "$role" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+sw_pref="${SWARM_PREFERENCE:-gem-app muse-app codex}"
+sw_role_exclude=""
+case "$sw_role_lc" in
+  ui)      sw_pref="${SWARM_PREFERENCE_UI:-gem-app-hydrogen codex}"; sw_role_exclude="muse-app" ;;
+  product) sw_pref="${SWARM_PREFERENCE_PRODUCT:-gem-app codex}"; sw_role_exclude="muse-app" ;;
+esac
+
+# Candidates for default slots and replacements: role preference (or SWARM_PREFERENCE), then the resolver's cheap read chain.
 cands=""
-for a in ${SWARM_PREFERENCE:-gem-app muse-app codex} $(resolve_chain cheap read 2>/dev/null); do
+for a in $sw_pref $(resolve_chain cheap read 2>/dev/null); do
   is_alias "$a" || continue
+  # Respect role exclusions on default slots and replacements (explicit --aliases still runs caller-specified models).
+  if [ -n "$sw_role_exclude" ]; then case " $sw_role_exclude " in *" $a "*) continue ;; esac; fi
   # With an explicit --aliases list, models marked use=named (gem-app, muse-app) join only when the caller named them.
   if [ -n "$aliases" ] && [ "$(model_meta "$a" use 2>/dev/null)" = named ]; then continue; fi
   case " $cands " in *" $a "*) ;; *) cands="$cands $a" ;; esac

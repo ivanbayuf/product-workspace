@@ -14,7 +14,9 @@ issues=0
 if [ "${1:-}" = "--routes" ]; then
   echo "Effective routes (profile=$MODEL_PROFILE, gem_tools=${DELEGATE_GEM_TOOLS:-1})"
   printf '  %-14s %s\n' "CHECK_ORDER" "${CHECK_ORDER:-}"
-  printf '  %-14s %s\n' "SWARM_PREF" "${SWARM_PREFERENCE:-}"
+  printf '  %-14s %s\n' "SWARM_PREF" "${SWARM_PREFERENCE:-} (default ${SWARM_WORKERS:-2}, max ${SWARM_MAX_WORKERS:-2})"
+  printf '  %-14s %s\n' "SWARM_PREF_UI" "${SWARM_PREFERENCE_UI:-}"
+  printf '  %-14s %s\n' "SWARM_PREF_PRD" "${SWARM_PREFERENCE_PRODUCT:-}"
   echo ""
   echo "Step & bug tiers (read / edit)"
   for rt_t in product ux ui dev review bug-light bug-normal bug-heavy star; do

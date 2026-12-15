@@ -436,16 +436,68 @@ ck "swarm state stays out of the repo" "" "$(cd "$SB/repo" && git status --porce
 tlsw="$(tail -n1 "$d7c/kit/telemetry.jsonl" 2>/dev/null)"
 ck "swarm records telemetry (workers, ok, replaced)" "2 2 1" "$(tj "$tlsw" workers) $(tj "$tlsw" ok) $(tj "$tlsw" replaced)"
 
-# Real delegate behind swarm (integration, stub model): default profile in a subscriptions run (3 workers: muse-app, gem-app, codex luna when opted in).
-ck "shipped SWARM_WORKERS is 3" "3" "$(sed -n 's/^SWARM_WORKERS="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
+# Real delegate behind swarm (integration, stub model): default 2 workers + --workers 3 override + role-based defaults.
+ck "shipped SWARM_WORKERS is 2" "2" "$(sed -n 's/^SWARM_WORKERS="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
+ck "shipped SWARM_MAX_WORKERS is 3" "3" "$(sed -n 's/^SWARM_MAX_WORKERS="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
 ck "shipped SWARM_PREFERENCE is muse-app gem-app codex" "muse-app gem-app codex" "$(sed -n 's/^SWARM_PREFERENCE="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
+ck "shipped SWARM_PREFERENCE_UI is gem-app-hydrogen codex" "gem-app-hydrogen codex" "$(sed -n 's/^SWARM_PREFERENCE_UI="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
+ck "shipped SWARM_PREFERENCE_PRODUCT is gem-app codex" "gem-app codex" "$(sed -n 's/^SWARM_PREFERENCE_PRODUCT="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
 ck "shipped M_SWARM_CODEX is gpt-6-luna" "gpt-6-luna" "$(sed -n 's/^M_SWARM_CODEX="\([^"]*\)".*/\1/p' "$WT/global/config/models.env")"
 d7z="$(new_case 7z)"
 ( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7z/kit" \
     DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7z/calls" STUB_PLAN="$d7z/plan" PATH="$SB/bin:$PATH" \
     MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
     "$SWARM" "extract" --out docs/ux/s7z.md --task S7Z --in docs/ux/notes.md ) > "$d7z/out" 2>&1; st=$?
-ck "real delegate: default swarm (muse-app + gem-app + codex) merges 3 answers" "0|muse-app gem-app codex" "$st|$(srcs docs/ux/s7z.md)"
+ck "real delegate: default swarm merges 2 answers (muse-app + gem-app)" "0|muse-app gem-app" "$st|$(srcs docs/ux/s7z.md)"
+
+d7z3="$(new_case 7z3)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7z3/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7z3/calls" STUB_PLAN="$d7z3/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "extract" --workers 3 --out docs/ux/s7z3.md --task S7Z3 --in docs/ux/notes.md ) > "$d7z3/out" 2>&1; st=$?
+ck "real delegate: --workers 3 merges 3 answers (muse-app + gem-app + codex)" "0|muse-app gem-app codex" "$st|$(srcs docs/ux/s7z3.md)"
+
+d7ui="$(new_case 7ui)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7ui/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7ui/calls" STUB_PLAN="$d7ui/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "ui explore" --role ui --out docs/ux/s7ui.md --task S7UI --in docs/ux/notes.md ) > "$d7ui/out" 2>&1; st=$?
+ck "role ui default uses gem-app-hydrogen + codex (Muse excluded even when opted in)" "0|gem-app-hydrogen codex" "$st|$(srcs docs/ux/s7ui.md)"
+
+d7ui3="$(new_case 7ui3)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7ui3/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7ui3/calls" STUB_PLAN="$d7ui3/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "ui explore" --role ui --workers 3 --out docs/ux/s7ui3.md --task S7UI3 --in docs/ux/notes.md ) > "$d7ui3/out" 2>&1; st=$?
+ck "role ui --workers 3 adds distinct eligible perspective via resolver without Muse" "0|gem-app-hydrogen codex claude" "$st|$(srcs docs/ux/s7ui3.md)"
+
+d7pr="$(new_case 7pr)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7pr/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7pr/calls" STUB_PLAN="$d7pr/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "product brainstorm" --role product --out docs/ux/s7pr.md --task S7PR --in docs/ux/notes.md ) > "$d7pr/out" 2>&1; st=$?
+ck "role product default uses gem-app + codex (Muse excluded even when opted in)" "0|gem-app codex" "$st|$(srcs docs/ux/s7pr.md)"
+
+d7pr3="$(new_case 7pr3)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7pr3/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7pr3/calls" STUB_PLAN="$d7pr3/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "product brainstorm" --role product --workers 3 --out docs/ux/s7pr3.md --task S7PR3 --in docs/ux/notes.md ) > "$d7pr3/out" 2>&1; st=$?
+ck "role product --workers 3 adds distinct eligible perspective via resolver without Muse" "0|gem-app codex claude" "$st|$(srcs docs/ux/s7pr3.md)"
+
+d7ov="$(new_case 7ov)"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7ov/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7ov/calls" STUB_PLAN="$d7ov/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "explicit override" --role ui --aliases "muse-app gem-app" --out docs/ux/s7ov.md --task S7OV --in docs/ux/notes.md ) > "$d7ov/out" 2>&1; st=$?
+ck "explicit --aliases overrides --role ui defaults" "0|muse-app gem-app" "$st|$(srcs docs/ux/s7ov.md)"
+
+d7ur="$(new_case 7ur)"; plan "$d7ur" "$Q429" codex
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u MODEL_PROFILE -u ORCA_AGENT_SESSION_ID ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d7ur/kit" \
+    DELEGATE_TEST_RUN="$STUB" DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d7ur/calls" STUB_PLAN="$d7ur/plan" PATH="$SB/bin:$PATH" \
+    MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 \
+    "$SWARM" "ui fallback" --role ui --out docs/ux/s7ur.md --task S7UR --in docs/ux/notes.md ) > "$d7ur/out" 2>&1; st=$?
+ck "role ui replacement respects exclusions (never reintroduces Muse)" "0|gem-app-hydrogen claude" "$st|$(srcs docs/ux/s7ur.md)"
 
 # ---------------------------------------------------------------------------
 say ""
