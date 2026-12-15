@@ -1756,7 +1756,7 @@ export function createGemBridgeServer({
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
   toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? '',
-  toolPostOutputIdleMs = process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS !== undefined ? Number(process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS) : 8_000,
+  toolPostOutputIdleMs = process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS !== undefined ? Number(process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS) : 2_500,
   bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM !== '0',
   quotaCooldownMs = Number(process.env.GEM_BRIDGE_QUOTA_COOLDOWN_MS ?? 300_000),
   threadReuse = process.env.GEM_BRIDGE_THREAD_REUSE !== '0',
