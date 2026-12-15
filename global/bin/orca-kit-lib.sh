@@ -7,13 +7,24 @@ KIT_ENV_MODEL_PROFILE="${MODEL_PROFILE:-}"
 # Repo defaults bootstrap older local configs; local values still override ordinary settings.
 KIT_LIB_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIT_REPO_GLOBAL=""
-for _krg in "$KIT_LIB_DIR/.." "$HOME/code/product-workspace/global" "$HOME/product-workspace/global"; do
+_krg_git="$(git -C "$KIT_LIB_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+for _krg in "$KIT_LIB_DIR/.." "${_krg_git:+$_krg_git/global}" "$HOME/code/product-workspace/global" "$HOME/product-workspace/global"; do
+  [ -n "$_krg" ] || continue
   if [ -d "$_krg/config" ] && [ -d "$_krg/bin" ]; then
     KIT_REPO_GLOBAL="$(cd -P "$_krg" 2>/dev/null && pwd)"
     break
   fi
 done
 [ -n "$KIT_REPO_GLOBAL" ] && [ -f "$KIT_REPO_GLOBAL/config/models.env" ] && . "$KIT_REPO_GLOBAL/config/models.env"
+# Derive known aliases from shipped MODEL_META before local $KIT_HOME/models.env overrides it.
+ALIASES=""
+while read -r _al_a _al_2 _al_3 _al_4 _al_5 _al_6 _al_7 _al_use _al_rest; do
+  [ -n "$_al_use" ] || continue
+  case "$_al_a" in ''|'#'*) continue ;; esac
+  ALIASES="${ALIASES:+$ALIASES }$_al_a"
+done <<EOF_SHIPPED_ALIASES
+${MODEL_META:-}
+EOF_SHIPPED_ALIASES
 # shellcheck source=/dev/null
 [ -f "$KIT_HOME/models.env" ] && . "$KIT_HOME/models.env"
 MODEL_PROFILE="${ORCA_KIT_PROFILE:-${KIT_ENV_MODEL_PROFILE:-${MODEL_PROFILE:-subscriptions}}}"
@@ -37,34 +48,9 @@ CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
 DELEGATE_FIRST_TRY_MAX="${DELEGATE_FIRST_TRY_MAX:-240}"
 INLINE_MAX="${INLINE_MAX:-90000}"
 MUSE_INLINE_MAX="${MUSE_INLINE_MAX:-400000}"
-# Model metadata (Stage 2): the same table as MODEL_META in global/config/models.env, used when that file is
-# not beside the scripts (a copied kit). Columns: alias family cap effort sec g3 edit use (see models.env).
-MODEL_META_DEFAULT="
-agy-med      gemini     1   medium full     0  1    any
-agy          gemini     2   high   full     0  1    any
-codex        gpt        3   medium full     0  1    any
-claude       claude     3   medium full     0  1    any
-agy-sonnet   claude     3   medium full     0  1    any
-agy-neon     gemini     3   high   full     1  1    any
-agy-opus     claude     3   medium full     1  star star
-claude-opus  claude     3   high   full     1  1    star
-gem-app      gemini     2   high   bot      0  0    named
-gem-app-hydrogen gemini  2   high   bot      0  0    named
-muse-app     muse       2   medium personal 0  0    named
-"
-: "${MODEL_META:=$MODEL_META_DEFAULT}"
-# Tier chains and role defaults (PIPE-088, PIPE-091): fallbacks when models.env doesn't set them; models.env is where Ivan changes them.
-: "${ROLE_PRODUCT:=claude}" "${ROLE_UX:=agy-sonnet}" "${ROLE_UI:=claude}" "${ROLE_DEV:=codex}"
-: "${CODEX_FALLBACK:=agy-neon}"
-: "${TIER_CHEAP_READ:=codex agy claude}" "${TIER_CHEAP_EDIT:=codex claude agy}"
-: "${TIER_CHEAP_EXTRACT_READ:=codex agy claude}" "${TIER_CHEAP_EXTRACT_EDIT:=codex claude agy}"
-: "${TIER_CHEAP_NEWCODE_READ:=codex agy claude}" "${TIER_CHEAP_NEWCODE_EDIT:=codex claude agy}"
-: "${TIER_MEDIUM_READ:=claude agy-sonnet codex}" "${TIER_MEDIUM_EDIT:=claude agy-sonnet codex}"
-: "${TIER_HIGH_READ:=claude agy-neon codex}" "${TIER_HIGH_EDIT:=claude agy-neon codex}"
-: "${TIER_STAR_READ:=agy-opus claude-opus agy-neon}" "${TIER_STAR_EDIT:=agy-opus claude-opus agy-neon}"
+# MODEL_META, tier chains, role owners, and critics live in global/config/models.env (single source of truth).
+[ -n "${MODEL_META:-}" ] || die "models.env not found or MODEL_META unset"
 : "${BIG_INPUT_KB:=100}"
-: "${CRITICS_PRODUCT:=gem-app-hydrogen agy-sonnet}" "${CRITICS_UX:=gem-app-hydrogen agy-sonnet}" "${CRITICS_DEV:=gem-app-hydrogen agy-sonnet}"
-: "${CRITIC_FALLBACK_PRODUCT:=muse-app agy-sonnet claude}" "${CRITIC_FALLBACK_UX:=muse-app agy-sonnet claude}" "${CRITIC_FALLBACK_DEV:=muse-app agy-sonnet claude}"
 
 # run_limited <seconds> "<command string>" [watch-file]
 # Runs the command in its own process group and kills the whole group on timeout (exit 142).
@@ -250,14 +236,9 @@ block_clear() {
   bft="$bf.tmp.$$"; sed "/^$k=/d" "$bf" > "$bft" && mv "$bft" "$bf"
 }
 
-# Known aliases, for menus and validation.
-ALIASES="claude-opus claude codex agy agy-med agy-neon agy-sonnet agy-opus gem-app gem-app-hydrogen muse-app"
-
+# Known aliases are derived from MODEL_META in global/config/models.env above.
 is_alias() { case " $ALIASES " in *" $1 "*) return 0;; esac; return 1; }
-profile_allows_alias() {
-  case "$1" in codex|claude|claude-opus|agy|agy-med|agy-neon|agy-sonnet|agy-opus|gem-app|gem-app-hydrogen|muse-app) return 0 ;; esac
-  return 1
-}
+profile_allows_alias() { is_alias "$1"; }
 
 # CLI binary required to run an alias headlessly.
 alias_cli_bin() {
