@@ -302,13 +302,14 @@ function appendToolInstructions(prompt, tools, toolChoice) {
     ] : []),
     `Requested tool_choice: ${choice}.`,
     'When tool_choice is required, you MUST return at least one declared tool call and no prose.',
+    'Follow all [SYSTEM]/[DEVELOPER] rules above (including any SOUL.md or AGENTS.md workflow rules). If those rules require running a shell command, script, or tool for this user request instead of answering directly, you MUST emit <tool_calls> now rather than answering in plain text.',
     'Arguments must be a JSON object matching that function’s parameters schema.',
     'When multiple independent reads or checks are needed, batch them into one <tool_calls> array in a single turn instead of calling one tool per turn.',
     'To call one or more tools, respond ONLY with:',
     '<tool_calls>',
     '[{"name":"<tool_name>","arguments":{...}}]',
     '</tool_calls>',
-    'Otherwise reply normally in plain text without <tool_calls>.',
+    'Only reply in plain text without <tool_calls> when no tool call is required by the user request or [SYSTEM]/[DEVELOPER] instructions.',
   ].filter(Boolean).join('\n');
   if (result.length > MAX_PROMPT_CHARS) {
     throw Object.assign(new Error('Tool catalog and history exceed the bridge prompt limit'), { statusCode: 413 });
