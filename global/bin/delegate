@@ -820,6 +820,7 @@ esac
 
 export DELEGATE_TIER="$tier"
 export DELEGATE_WEB="$web"
+export DELEGATE_INLINED="$pf_inlined"
 export DELEGATE_NOTION="$notion"
 if { [ "$figma" -eq 1 ] || [ "$r" = ui ]; } && ! is_hermes_runtime; then
   export DELEGATE_FIGMA=1

@@ -893,7 +893,7 @@ $ins_arg
 EOF_MUSE_CHK
       m_use_tools=0
       if [ "${DELEGATE_MUSE_TOOLS:-0}" = 1 ]; then
-        if [ "$mode" = edit ] || { [ "$m_has_in" -eq 0 ] && [ "${DELEGATE_WEB:-0}" != 1 ]; }; then
+        if [ "$mode" = edit ] || { [ "$m_has_in" -eq 0 ] && [ "${DELEGATE_INLINED:-0}" != 1 ] && [ "${DELEGATE_WEB:-0}" != 1 ]; }; then
           m_use_tools=1
         fi
       fi
@@ -940,7 +940,7 @@ EOF_MUSE_IMG
       [ "$a" != gem-app-hydrogen ] || gmodel="${M_GEM_APP_HYDROGEN:-gemini-hydrogen}"
       gtmo=600; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) gtmo="$DELEGATE_STEP_TIMEOUT" ;; esac
       [ "$gtmo" -gt 600 ] && gtmo=600  # gemini-app-cli rejects --timeout > 600
-      # Use tool-loop worker (gem-app-worker/run.mjs) for --edit or repo-read without --in files (unless --web or DELEGATE_GEM_TOOLS=0).
+      # Use tool-loop worker (gem-app-worker/run.mjs) for --edit or repo-read without --in files (unless --inline, --web, or DELEGATE_GEM_TOOLS=0).
       g_has_in=0
       while IFS= read -r gi_chk; do
         [ -f "$gi_chk" ] && [ ! -L "$gi_chk" ] && { g_has_in=1; break; }
@@ -949,7 +949,7 @@ $ins_arg
 EOF_GEM_CHK
       g_use_tools=0
       if [ "${DELEGATE_GEM_TOOLS:-1}" != 0 ]; then
-        if [ "$mode" = edit ] || { [ "$g_has_in" -eq 0 ] && [ "${DELEGATE_WEB:-0}" != 1 ]; }; then
+        if [ "$mode" = edit ] || { [ "$g_has_in" -eq 0 ] && [ "${DELEGATE_INLINED:-0}" != 1 ] && [ "${DELEGATE_WEB:-0}" != 1 ]; }; then
           g_use_tools=1
         fi
       fi

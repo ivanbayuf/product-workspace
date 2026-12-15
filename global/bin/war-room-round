@@ -119,6 +119,7 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
         cmd.append("--web")
     env = env or os.environ.copy()
     env["DELEGATE_NO_PONYTAIL"] = "1"  # a debate is writing, not coding: no ponytail skill or plugin for any worker
+    env["DELEGATE_GEM_TOOLS"] = "0"    # debates pass --inline text and never use repo/coding tools (1-shot ask only)
     if alias == "muse-app":
         env.update(MUSE_APP_ENABLED="1", MUSE_USAGE_SCOPE="personal", MUSE_NO_THIRD_PARTY_DATA="1")
     r = subprocess.run(cmd, cwd=run_dir, capture_output=True, text=True, encoding="utf-8", errors="replace",

@@ -216,5 +216,12 @@ check 'locked run_dir exits 2' 2 "$rc"
 check 'locked run_dir mentions already running' 1 "$(printf '%s' "$out14" | grep -c 'already running')"
 check 'locked run_dir preserves existing answer-1.md' 'existing answer' "$(cat "$LK/round-1/answer-1.md")"
 
+echo 'case 15: DELEGATE_INLINED=1 keeps gem-app on 1-shot ask instead of gem-app-worker'
+hc_inlined="$(bash -c '. "'"$WT/global/bin/orca-kit-lib.sh"'"; DELEGATE_GEM_TOOLS=1 DELEGATE_WEB=0 DELEGATE_INLINED=1 headless_cmd gem-app /tmp/p.txt /tmp/o.txt read /dev/null ""')"
+hc_repo_read="$(bash -c '. "'"$WT/global/bin/orca-kit-lib.sh"'"; DELEGATE_GEM_TOOLS=1 DELEGATE_WEB=0 DELEGATE_INLINED=0 headless_cmd gem-app /tmp/p.txt /tmp/o.txt read /dev/null ""')"
+check 'inlined gem-app uses 1-shot gemini-app ask' 1 "$(printf '%s' "$hc_inlined" | grep -c 'gemini-app ask')"
+check 'inlined gem-app does not launch gem-app-worker' 0 "$(printf '%s' "$hc_inlined" | grep -c 'gem-app-worker/run.mjs')"
+check 'non-inlined repo-read gem-app still uses gem-app-worker' 1 "$(printf '%s' "$hc_repo_read" | grep -c 'gem-app-worker/run.mjs')"
+
 echo "checks passed: $PASS, failed: $FAIL"
 [ "$FAIL" -eq 0 ] && echo 'ALL CASES PASS' || { echo 'FAILURES PRESENT'; exit 1; }
