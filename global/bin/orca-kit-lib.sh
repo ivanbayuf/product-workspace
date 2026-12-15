@@ -1349,6 +1349,59 @@ EOF_GVI
   return 0
 }
 
+# Bundle >16 text inputs into <=450 KB .txt packs (with FILE headers) so gem-app stays under its 16-file cap.
+# Keeps non-text/image files as separate attachments. Prints the resulting file list to stdout; returns 1 if
+# any file is unattachable, >512 KB, or the packed result still exceeds 16 attachments.
+gem_bundle_inputs() { # <ins_nl> <outdir>
+  gbi_ins="$1"; gbi_dir="$2"
+  mkdir -p "$gbi_dir" 2>/dev/null || return 1
+  gbi_max="${GEM_BUNDLE_MAX_BYTES:-460800}"  # 450 KB per bundle (safely below 512 KB per-file limit)
+  gbi_out=""; gbi_nontxt=0; gbi_bidx=0; gbi_bfile=""; gbi_bsz=0
+  while IFS= read -r gbi_f; do
+    [ -n "$gbi_f" ] || continue
+    if [ ! -f "$gbi_f" ] || [ -L "$gbi_f" ]; then return 1; fi
+    gbi_sz="$(wc -c < "$gbi_f" 2>/dev/null || echo 0)"
+    if [ "$gbi_sz" -gt 524288 ] 2>/dev/null; then return 1; fi
+    gbi_is_txt=0
+    if [ ! -s "$gbi_f" ] || grep -Iq . "$gbi_f" 2>/dev/null; then
+      case "$(printf '%s' "$gbi_f" | tr 'A-Z' 'a-z')" in
+        *.png|*.jpg|*.jpeg|*.webp|*.gif) gbi_is_txt=0 ;;
+        *) gbi_is_txt=1 ;;
+      esac
+    fi
+    if [ "$gbi_is_txt" -eq 0 ]; then
+      gbi_out="${gbi_out:+$gbi_out
+}$gbi_f"
+      gbi_nontxt=$((gbi_nontxt + 1))
+      continue
+    fi
+    gbi_hdr_len=$(( ${#gbi_f} + 48 ))
+    gbi_add=$(( gbi_sz + gbi_hdr_len ))
+    if [ -z "$gbi_bfile" ] || [ $(( gbi_bsz + gbi_add )) -gt "$gbi_max" ]; then
+      gbi_bidx=$((gbi_bidx + 1))
+      gbi_bfile="$(printf '%s/gem-bundle-%02d.txt' "$gbi_dir" "$gbi_bidx")"
+      : > "$gbi_bfile" || return 1
+      gbi_bsz=0
+      gbi_out="${gbi_out:+$gbi_out
+}$gbi_bfile"
+    fi
+    {
+      printf '===== FILE: %s =====\n' "$gbi_f"
+      cat "$gbi_f"
+      printf '\n===== END FILE: %s =====\n\n' "$gbi_f"
+    } >> "$gbi_bfile" || return 1
+    gbi_bsz=$((gbi_bsz + gbi_add))
+  done <<EOF_GBI
+$gbi_ins
+EOF_GBI
+  gbi_total=$((gbi_nontxt + gbi_bidx))
+  if [ "$gbi_total" -lt 1 ] || [ "$gbi_total" -gt 16 ]; then
+    return 1
+  fi
+  printf '%s\n' "$gbi_out"
+  return 0
+}
+
 # Clean worker output via a caller-owned sibling copy and publish atomically to <dst>.
 # Prints orca-kit-clean output on stdout; prints diagnostic on stderr and returns 1 on error.
 clean_worker_output() {

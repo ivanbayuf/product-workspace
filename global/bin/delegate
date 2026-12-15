@@ -510,11 +510,26 @@ gem_tools=0; [ "${DELEGATE_GEM_TOOLS:-1}" != 0 ] && gem_tools=1
 [ "$star" -eq 1 ] && { gem_ok=0; gem_why="★ step"; }
 [ "$notion" -eq 1 ] && { gem_ok=0; gem_why="--notion step (gem-app cannot read Notion)"; }
 [ "$figma" -eq 1 ] && { gem_ok=0; gem_why="--figma step (gem-app cannot read Figma)"; }
-gem_in=0; gem_in_err=""
+gem_in=0; gem_in_err=""; gem_bundled_ins=""; gem_bundle_dir=""
+cleanup_gem_bundle() { [ -n "$gem_bundle_dir" ] && rm -rf -- "$gem_bundle_dir"; cleanup_github_context; }
 case "
 $user_ins_nl
 " in *[![:space:]]*) gem_in=1 ;; esac  # skills alone are not material to work on
 gem_in_err="$(gem_validate_inputs "$ins_nl")" || :
+# Auto-bundle >16 text inputs into <=450 KB .txt packs so gem-app stays eligible instead of falling back to codex.
+if [ "$gem_ok" -eq 1 ] && [ "$mode" = read ] && [ "$gem_in_err" = "more than 16 files (gemini-app limit)" ]; then
+  gem_bundle_dir="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/delegate-gembundle.XXXXXX" 2>/dev/null)" || gem_bundle_dir=""
+  if [ -n "$gem_bundle_dir" ] && gem_bundled_ins="$(gem_bundle_inputs "$ins_nl" "$gem_bundle_dir")" && [ -n "$gem_bundled_ins" ]; then
+    trap cleanup_gem_bundle EXIT
+    gem_in_err=""
+    gem_b_cnt="$(printf '%s
+' "$gem_bundled_ins" | grep -c .)"
+    echo "note: auto-bundled >16 inputs into ${gem_b_cnt} attachment(s) for gem-app"
+  else
+    [ -n "$gem_bundle_dir" ] && rm -rf -- "$gem_bundle_dir"
+    gem_bundle_dir=""; gem_bundled_ins=""
+  fi
+fi
 # gem-app always runs `gemini-app ask`, which searches the web by itself when the step asks (PIPE-081).
 # Web steps need no input files; other steps do, since gem-app cannot read the repo itself.
 gem_web=0
@@ -1062,8 +1077,14 @@ attempt_run() {
     ar_cmd="bash '$DELEGATE_TEST_RUN' '$ar_alias' '$ar_out'"
   else
     ar_pf="$pf"; [ "$ar_alias" != muse-app ] || ar_pf="$muse_pf"
-    # gem-app attaches each --in file; skip that when their full text is already inlined in the prompt (sent twice otherwise).
-    ar_ins="$ins_nl"; case "$ar_alias" in gem-app|gem-app-hydrogen) [ "$pf_inlined" -eq 1 ] && ar_ins="" ;; esac
+    # gem-app attaches each --in file (or auto-bundled packs when >16); skip when already inlined in the prompt.
+    ar_ins="$ins_nl"
+    case "$ar_alias" in
+      gem-app|gem-app-hydrogen)
+        if [ "$pf_inlined" -eq 1 ]; then ar_ins=""
+        elif [ -n "$gem_bundled_ins" ]; then ar_ins="$gem_bundled_ins"
+        fi ;;
+    esac
     ar_cmd="$(headless_cmd "$ar_alias" "$ar_pf" "$ar_out" "$mode" "$ar_runlog" "$ar_ins")" || {
       A_ST=127; A_SECS=0; A_ACTUAL="$(alias_model "$ar_alias")"; A_ERR=""
       A_FAIL="no background mode for '$ar_alias'"; A_CLASS=temporary; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return; }

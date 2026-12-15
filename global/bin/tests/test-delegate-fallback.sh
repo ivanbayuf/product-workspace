@@ -1832,6 +1832,45 @@ ck_has "src/unrelated.js stays modified in worktree" "src/unrelated.js" "$porcel
 ck_has "stray.txt stays untracked in worktree" "stray.txt" "$porcelain81"
 end_case
 
+# 82 >16 text --in files on a read step auto-bundle into <=450 KB .txt packs so gem-app runs instead of skipping.
+d82="$(new_case 82)"
+mkdir -p "$d82/work/docs/logs" "$d82/kit" "$d82/bin"
+cp "$WT/global/config/models.env" "$d82/kit/models.env"
+( cd "$d82/work" && git init -q -b feat/c82 && git config user.email t@t.test && git config user.name t && echo init > README.md && git add -A && git commit -qm init )
+in82=()
+for n82 in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18; do
+  python3 -c 'import sys; open(sys.argv[1], "w").write("file " + sys.argv[2] + "\n" + ("x" * 6000) + "\n")' "$d82/work/docs/f${n82}.md" "$n82"
+  in82+=(--in "docs/f${n82}.md")
+done
+cat > "$d82/bin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$GEM82_ARGS"
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-f" ] && [ -f "$arg" ]; then
+    cat "$arg" >> "$GEM82_BUNDLE"
+  fi
+  prev="$arg"
+done
+printf 'Audited all 18 files.\n===END===\n'
+EOS
+chmod +x "$d82/bin/gemini-app"
+( cd "$d82/work" &&
+  env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 \
+      KIT_HOME="$d82/kit" PATH="$d82/bin:$PATH" GEM82_ARGS="$d82/args.txt" GEM82_BUNDLE="$d82/bundle.txt" \
+      "$DELEGATE" gem-app "audit 18 files" "${in82[@]}" --out docs/logs/C82-out.md --task C82 --timeout 1200 --no-summary ) >"$d82/stdout" 2>"$d82/stderr"
+st82=$?
+out82="$(cat "$d82/stdout" "$d82/stderr")"
+args82="$(cat "$d82/args.txt" 2>/dev/null || true)"
+bundle82="$(cat "$d82/bundle.txt" 2>/dev/null || true)"
+begin_case 82 ">16 text --in files auto-bundle for gem-app instead of skipping to codex"
+ck "delegate gem-app with 18 text files exits 0" 0 "$st82"
+ck_has "prints auto-bundle note" "note: auto-bundled >16 inputs into 1 attachment(s) for gem-app" "$out82"
+ck_has "gemini-app received bundled .txt via -f" "gem-bundle-01.txt" "$args82"
+ck_has "bundle contains first file f01.md" "===== FILE: docs/f01.md =====" "$bundle82"
+ck_has "bundle contains 18th file f18.md" "===== FILE: docs/f18.md =====" "$bundle82"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi
