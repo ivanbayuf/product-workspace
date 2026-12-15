@@ -83,6 +83,32 @@ else
   say "skills unchanged; skipped"
 fi
 
+# 4) Prune dead worktrees and local branches that are merged into main or whose remote is gone.
+if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  [ "$(git -C "$REPO" config --bool --get fetch.prune 2>/dev/null || true)" = "true" ] || \
+    git -C "$REPO" config fetch.prune true >/dev/null 2>&1 || true
+  git -C "$REPO" worktree prune >/dev/null 2>&1 || true
+  pruned=0
+  gone_branches="$(git -C "$REPO" for-each-ref --format='%(refname:short)|%(upstream:track)' refs/heads/ 2>/dev/null || true)"
+  while IFS='|' read -r b track; do
+    [ -n "$b" ] && [ "$b" != "main" ] || continue
+    case "$track" in
+      *gone*) git -C "$REPO" branch -D "$b" >/dev/null 2>&1 && pruned=$((pruned + 1)) ;;
+    esac
+  done <<EOF_GONE
+$gone_branches
+EOF_GONE
+  merged_branches="$(git -C "$REPO" branch --merged main 2>/dev/null || true)"
+  while IFS= read -r b; do
+    b="${b#\* }"; b="${b#+ }"; b="$(printf '%s' "$b" | sed 's/^[[:space:]]*//')"
+    [ -n "$b" ] && [ "$b" != "main" ] || continue
+    git -C "$REPO" branch -d "$b" >/dev/null 2>&1 && pruned=$((pruned + 1))
+  done <<EOF_MERGED
+$merged_branches
+EOF_MERGED
+  [ "$pruned" -gt 0 ] && say "pruned $pruned merged/gone branch(es)"
+fi
+
 if [ -n "$failed" ]; then
   command -v osascript >/dev/null 2>&1 && \
     osascript -e "display notification \"$failed failed. See ~/Library/Logs/pw-autopull.log\" with title \"Orca after-pull\"" 2>/dev/null
