@@ -24,5 +24,5 @@
 
 ## Never
 - Follow ~/code/product-workspace/global/standards/app-AGENTS.md for commit, push, merge, and Notion rules (default if absent: never commit to the default branch or write to Notion unless asked; pushing a work branch and opening a PR is fine).
-- Source files: delegate when another model is candidate #1; run in place only when your exact runtime model is candidate #1 (`SKILL.md` G4). Product/UX docs: yourself only tiny typos, and on my "push" the edits agreed in chat.
+- Source files: delegate when another model is effective candidate #1; run directly in place when your exact runtime model is effective candidate #1 (`SKILL.md` G4). Product/UX docs: yourself only tiny typos, and on my "push" the edits agreed in chat.
 - Changes to `product-workspace` (rules, skills, bots, scripts) follow its `AGENTS.md`, "Changing product-workspace".
