@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# orca-kit-doctor [--live | --preflight [--alias a] [--role r] [--edit] [--figma] [--notion]]
+# orca-kit-doctor [--live | --routes | --preflight [--alias a] [--role r] [--edit] [--figma] [--notion]]
 # Checks tools, logins, keys (names only), model IDs, and config. --live also sends
 # one tiny prompt to each model (uses a few tokens).
+# --routes prints the live effective tier chains, checker order, swarm lineup, and role skills from models.env.
 # --preflight runs fast (<1s), deterministic, task-scoped prerequisite checks with zero network/live calls.
 . "$(dirname "$0")/orca-kit-lib.sh"
 
@@ -9,6 +10,33 @@ ok()   { printf "  ✓ %s\n" "$*"; }
 bad()  { printf "  ✗ %s\n" "$*"; issues=$((issues+1)); }
 warn() { printf "  ! %s\n" "$*"; }
 issues=0
+
+if [ "${1:-}" = "--routes" ]; then
+  echo "Effective routes (profile=$MODEL_PROFILE, gem_tools=${DELEGATE_GEM_TOOLS:-1})"
+  printf '  %-14s %s\n' "CHECK_ORDER" "${CHECK_ORDER:-}"
+  printf '  %-14s %s\n' "SWARM_PREF" "${SWARM_PREFERENCE:-}"
+  echo ""
+  echo "Step & bug tiers (read / edit)"
+  for rt_t in product ux ui dev review bug-light bug-normal bug-heavy star; do
+    rt_r="$(resolve_chain "$rt_t" read 2>/dev/null || true)"
+    rt_e="$(resolve_chain "$rt_t" edit 2>/dev/null || true)"
+    printf '  %-12s read: %-44s edit: %s\n' "$rt_t" "$rt_r" "$rt_e"
+  done
+  echo ""
+  echo "Size tiers (read / edit)"
+  for rt_t in cheap medium high; do
+    rt_r="$(resolve_chain "$rt_t" read 2>/dev/null || true)"
+    rt_e="$(resolve_chain "$rt_t" edit 2>/dev/null || true)"
+    printf '  %-12s read: %-44s edit: %s\n' "$rt_t" "$rt_r" "$rt_e"
+  done
+  echo ""
+  echo "Default worker skills (WORKER_SKILLS_<ROLE>)"
+  for rt_r in PRODUCT UX UI DEV REVIEW; do
+    eval "rt_sk=\${WORKER_SKILLS_${rt_r}:-}"
+    printf '  %-12s %s\n' "$rt_r" "${rt_sk:-(none)}"
+  done
+  exit 0
+fi
 
 if [ "${1:-}" = "--preflight" ]; then
   shift

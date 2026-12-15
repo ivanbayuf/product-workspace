@@ -1789,6 +1789,21 @@ ck "post_author resolves codex for src/app.js even after claude edited src/other
 ck "post_author resolves claude for src/other.js" "claude" "$pa79_other"
 end_case
 
+# 80 orca-kit-doctor --routes prints live effective chains from models.env + resolve_chain.
+d80="$(new_case 80)"; mkdir -p "$d80/kit"
+cp "$WT/global/config/models.env" "$d80/kit/models.env"
+out80="$(env -u ORCA_KIT_HOME KIT_HOME="$d80/kit" "$WT/global/bin/orca-kit-doctor" --routes 2>&1)"
+st80=$?
+begin_case 80 "orca-kit-doctor --routes prints live effective routes, CHECK_ORDER, and WORKER_SKILLS"
+ck "orca-kit-doctor --routes exits 0" 0 "$st80"
+ck_has "prints CHECK_ORDER" "CHECK_ORDER" "$out80"
+ck_has "CHECK_ORDER starts with gem-app-hydrogen muse-app" "gem-app-hydrogen muse-app agy-sonnet claude" "$out80"
+ck_has "prints bug-light with gem-app-hydrogen" "bug-light" "$out80"
+ck_has "prints bug-heavy with gem-app" "bug-heavy" "$out80"
+ck_has "prints star tier" "agy-opus claude-opus agy-neon" "$out80"
+ck_has "prints WORKER_SKILLS_DEV" "ponytail graphify-use rtk" "$out80"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi
