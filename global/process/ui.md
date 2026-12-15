@@ -1,165 +1,111 @@
-# UI Process (general)
+# UI Process (zero-Figma, code-first)
 
-Status: [DRAFT / FINAL]
+Status: FINAL
 
-Goal: turn complete flows into consistent, accessible visual product, build, test, and hand to release without loss. In: `ux.md` (complete flows with copy, screen list). No wireframes: screens build from design system.
+Goal: turn complete UX flows and visual references into a consistent, accessible coded UI without Figma handoff overhead. In: `ux.md` (complete flows with copy, screen list) + visual references in `docs/ui/references/`.
 
-**Overall order:** UX flows → UI screens (from system) → coded build → usability test → fix → repeat until pass → design QA → release.
+**Overall order:** References → Ivan picks → Pilot screen in code (Opus) → Ivan chooses → Design system & lint scripts (Opus) → Remaining pages (Hydrogen) → Final polish & QA → Usability test loop → Release.
 
 **Logging:** per `task-logs.md`; a phase isn't done until its log entry is written.
 
-**Precondition:** design system (Phase 2) exists before screens start; if none and no time to build one, add low-fidelity layout step before Phase 3.
+## Principles
+1. **Code-first, zero Figma:** pilot screens are built directly in code; FigCraft is optional strictly as a visual pinboard for Ivan to curate references before saving the chosen winners to `docs/ui/references/`.
+2. **Design system comes from the approved pilot:** extract `tokens.json` and reusable components from the real screen Ivan chose, not in the abstract.
+3. **Lock quality on the pilot:** copy tone, contrast-ratio script, and accessibility pass on the pilot screen before batching remaining pages.
+4. **Ivan owns visual taste:** no AI model critiques visual aesthetics; models check code quality, tokens, contrast, and edge cases only.
+5. **Design every state:** default, pressed, focused, disabled, loading, empty, error, offline, and success.
 
-## 1. Principles
-1. Build from system: screens from components, components from tokens.
-2. Every visual choice serves emotional goal + user state.
-3. Accessibility is required, not polish.
-4. Design every state, not just happy path.
-5. Design what engineering can build; check after built.
+## Phase 1: Gather references & pick direction
 
-## Phase 1: Visual direction
+**Goal:** collect real visual inspiration and choose the exact references to follow.
 
-**Goal:** set look/feel from positioning.
+- **Who:** Hydrogen / Muse (`swarm --web`) gather reference links and real app inspirations, or Ivan curates on FigCraft / pastes screenshots and saves the chosen winners into `docs/ui/references/` (2–4 focused screenshots/links).
+- **Emotional check:** verify references fit the product's emotional goal (e.g., calm, playful, trustworthy) and likely user state.
+- **Decision:** Ivan picks the references to keep in `docs/ui/references/` and records a short rationale.
 
-**Activities**
-- **Brand inputs:** name, values, tone of voice, existing assets.
-- **Mood boards:** 2–3 directions (color, type, imagery, illustration, motion feel).
-- **Emotional test:** check each against emotional goal (e.g., calm, playful, trustworthy) + likely user state.
-- **Mascot / illustration (if any):** character rules, states, do/don't.
-- **Pick one direction** with recorded reason.
+**Output:** chosen references in `docs/ui/references/` + brief direction note.
 
-**Output:** chosen direction, mood board, rationale.
+## Phase 2: Pilot screen in code
 
-## Phase 2: Design system
+**Goal:** prove the look, hierarchy, and interaction feel on one real coded core-flow screen before building anything else.
 
-**Goal:** single source of truth for every visual decision.
+- **Who:** **Opus** (`agy-opus` → `claude-opus`) reads `docs/ui/references/` directly via `--in`, defines the visual options, and builds the live coded pilot screen (use `--skill prototype` when exploring 2–3 live coded options to flip between).
+- **Skills:** default `--skill impeccable,antislop-ui` (+ `prototype` for multi-option exploration; `mobile-native` / `animate-expo` / `gestures` / `apple-design` when relevant).
+- **Code check:** **Hydrogen** checks the pilot's code (cross-family, never aesthetics).
+- **Quick tweaks:** minor layout/spacing tweaks to a chosen pilot run on **Gemini Hydrogen** (`--tier ui --edit`).
+- **Pilot gate:** check microcopy tone, grayscale hierarchy (what to look at first, what to tap), and WCAG contrast before moving on.
+- **Decision:** Ivan reviews the live pilot in the app/browser and approves the winner.
 
-**Tokens**
-- Color: primitives → semantic (background, surface, text, primary, success, warning, danger); light/dark mode if supported; contrast checked.
-- Typography: families, type scale, line heights, weights.
-- Spacing scale (e.g., 4 or 8 base).
-- Radius, elevation/shadow, borders.
-- Motion: durations, easing curves.
-- Iconography: style, sizes, stroke.
+**Output:** approved live pilot screen in code.
 
-**Components** (each with variants + states)
-- Actions: buttons, icon buttons, links
-- Inputs: text field, slider, chips, toggles, checkbox, radio, picker
-- Display: cards, lists, avatars, badges, tags, charts
-- Navigation: tab bar, header, back, modal, sheet
-- Feedback: toast, alert, dialog, empty state, loading/skeleton, error
+## Phase 3: Design system & lint scripts
 
-**Per-component docs:** purpose, anatomy, variants, states, tokens used, accessibility notes, do/don't.
+**Goal:** lock the approved pilot into a single source of truth for every remaining page.
 
-**Naming:** consistent so tokens map directly to code (e.g., `color.text.primary`, `space.4`).
+- **Who:** **Opus** (`agy-opus` → `claude-opus`) extracts the design system directly from the approved pilot screen.
+- **Tokens (`tokens.json`):**
+  - Color: primitives → semantic (`background`, `surface`, `text`, `primary`, `success`, `warning`, `danger`); light/dark mode if supported.
+  - Typography: families, **recorded font source**, type scale, line heights, weights.
+  - Spacing scale (4 or 8 base), radius, elevation/shadow, borders, iconography (sizes, stroke), motion (durations, easing curves).
+- **Core components** (variants + all states): actions (buttons, links), inputs (fields, toggles, chips, pickers), display (cards, lists, badges), navigation (tabs, headers, modals, sheets), feedback (toast, alert, empty, loading/skeleton, error).
+- **Automated scripts:**
+  - Deterministic **contrast-ratio check script** (computed, never estimated).
+  - **UI lint script** (flags raw hex/spacing values outside `tokens.json`, missing states, and token drift).
 
-**Output:** component library + token file ready for code export.
+**Output:** `tokens.json`, reusable component library, contrast script, UI lint script.
 
-## Phase 3: Screens
+## Phase 4: Remaining pages
 
-**Goal:** apply system to complete flows.
+**Goal:** build all remaining screens from `ux.md` flows using the locked design system.
 
-**Activities**
-- Core flow screens first, then onboarding, main, secondary screens.
-- Use library components only; one-offs need reason (may become new component).
-- Layout grid + breakpoints for every supported screen size.
-- **Grayscale check:** view core screens in grayscale; if hierarchy reads (what to look at first, what to tap), structure is sound; else fix layout before color.
-- **Structure check:** each screen supports one task from UX screen list; if two needed, split or push back to UX.
+- **Who:** **Gemini Hydrogen** (`--tier ui --edit`, backup `agy` → `codex`), 2 screens at a time when they share no files, otherwise 1 at a time.
+- **Rules:**
+  - Use library components and `tokens.json` only; no raw visual values, one-offs need a logged reason.
+  - Refine microcopy in place from `ux.md` (plain language, short sentences; error messages state what happened, why, and what to do next; allow ~30% longer text for localization).
+  - Each screen supports one clear task from the UX screen list; if two conflict, split or push back to UX.
+  - Automatic cross-family code check runs inside controlled-edit (no duplicate review).
 
-**Output:** core-flow screens, ready to code.
+**Output:** all remaining screens coded against the design system.
 
-## Phase 4: Content and microcopy
+## Phase 5: Final polish, accessibility & edge cases
 
-**Goal:** words that help users act.
+**Goal:** catch visual/token drift, accessibility gaps, and worst-case UI breakage before user testing.
 
-- Start from UX flow copy; refine in place on screens.
-- Voice/tone guide: normal, error, sensitive moments.
-- Plain language, short sentences; use user's own words from research.
-- Error messages: what happened, why, what to do next.
-- Localization: allow ~30% longer strings; test longest; avoid text in images; check right-to-left if needed.
+- **Automated & skill checks:**
+  - Run UI lint script + contrast-ratio script across all screens.
+  - Run `--skill accessibility-review` against WCAG 2.2 AA:
+    - [ ] Text contrast ≥ 4.5:1 (≥ 3:1 large text, key UI) — verified by script
+    - [ ] Tap targets ≥ 44 × 44 pt (iOS) / 48 × 48 dp (Android)
+    - [ ] Supports system text size up to largest setting
+    - [ ] Screen reader labels on every control; logical reading order
+    - [ ] Color never the only signal for state
+    - [ ] Motion respects "reduce motion"
+    - [ ] Focus states visible; form labels + clear error association
+  - Run `--skill break-ui` to stress-test worst-case data (long names, missing fields, zero items, extreme numbers, smallest/largest screens).
+- **Fixes:** **Opus** (`agy-opus` → `claude-opus`) fixes only the flagged screens; **Hydrogen** checks those fixes.
 
-**Output:** copy deck or strings file, voice/tone guide.
+**Output:** lint-passing, accessible, edge-case-hardened UI.
 
-## Phase 5: Accessibility
+## Phase 6: Build–test loop (usability)
 
-Standard: [e.g., WCAG 2.2 AA]
+**Goal:** real coded core flow passes usability with target users.
 
-- [ ] Text contrast ≥ 4.5:1 (≥ 3:1 large text, key UI)
-- [ ] Tap targets ≥ 44 × 44 pt (iOS) / 48 × 48 dp (Android)
-- [ ] Supports system text size up to largest setting
-- [ ] Screen reader labels on every control; logical reading order
-- [ ] Color never only signal for state
-- [ ] Motion respects "reduce motion"
-- [ ] Focus states visible
-- [ ] Forms have labels + clear error association
+1. Run usability testing on the real build (`ux.md` Develop, usability test).
+2. Route issues: flow → UX Develop; visual/copy → UI Phase 4/5; bug → Dev.
+3. Fix, rebuild, retest (timebox to ~3 rounds; if the core flow still fails, return to UX Develop rather than polishing).
 
-**Output:** checklist passed per screen.
+**Output:** core flow passing usability with no open critical issues.
 
-## Phase 6: Handoff to build
+## Phase 7: Design QA & maintain system
 
-**Goal:** nothing lost between design and code.
+**Goal:** final visual sign-off before release and ongoing system hygiene.
 
-**Per screen**
-- All states: default, pressed, focused, disabled, loading, empty, error, offline, success.
-- Tokens named, not raw values.
-- Spacing/layout annotated (or inspectable in design tool).
-- Motion spec: trigger, duration, easing.
-- Edge cases: long text, missing data, slow network, smallest/largest screens.
-- Assets exported (icons, illustrations) in required formats/sizes.
-
-**Process**
-- Map design components to code components.
-- Walk-through (or written brief for coding agent) before build.
-- Decisions logged.
-
-**Output:** handoff spec, exported tokens + assets.
-
-## Phase 7: Build–test loop
-
-**Goal:** core flow works + passes usability on real code.
-
-1. Code core flow from handoff.
-2. Run usability testing on build (`ux.md` Develop, usability test).
-3. Route issues: flow → UX Develop (IA / User Flows); visual/copy → UI Phase 3/4; bug → build.
-4. Fix, rebuild, retest.
-5. Repeat until core flow passes with no open critical issues.
-
-**Timebox:** set a maximum number of rounds (e.g., 3); if core flow still fails, return to UX Develop (stop or pivot), not more polish.
-
-## Phase 8: Design QA
-
-**Goal:** built product matches design.
-
-- At each build milestone: compare screens against design.
-- Before release: check every platform, light/dark mode, largest text size, smallest screen.
-- Log each mismatch: screenshot, design reference, severity.
-- Re-check after fixes.
-
-**Gate (before release):** no open critical mismatches; accessibility checklist passes on build.
-
-## Phase 9: Maintain the system
-- Version design system; keep changelog.
-- New patterns reviewed before entering library.
-- Periodic audit: unused components, inconsistencies, design–code drift.
+- **Ivan's Design QA:** check every platform, light/dark mode, smallest screen, and largest text size on the real build; log any mismatches below.
+- **Release gate:** no open critical mismatches; lint + contrast + accessibility checks pass on the build.
+- **Maintain:** version `tokens.json`, review new patterns before adding them to the library, and audit periodically for unused components or token drift.
 
 ## Templates
 
-**Component spec**
-| Name | Purpose | Variants | States | Tokens | Accessibility notes |
-|---|---|---|---|---|---|
-
-**Handoff checklist**
-- [ ] All states designed
-- [ ] Tokens used, no raw values
-- [ ] Motion specified
-- [ ] Edge cases covered
-- [ ] Copy final
-- [ ] Assets exported
-- [ ] Accessibility checked
-- [ ] Grayscale check passed
-- [ ] Build brief written
-- [ ] Log entry written (`task-logs.md`)
-
 **Design QA log**
-| ID | Screen | Platform | Issue | Severity | Screenshot | Design ref | Status |
-|---|---|---|---|---|---|---|---|
+| ID | Screen | Platform | Issue | Severity | Screenshot | Status |
+|---|---|---|---|---|---|---|

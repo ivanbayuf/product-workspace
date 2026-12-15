@@ -36,7 +36,7 @@
       "repo_binding_extra": "",
       "role_bullets": [
         "- Use my design skills in `~/code/product-workspace/global/skills-vendor/` (linked into every model's skill folder via `skills-link`) when relevant.",
-        "- Calls: `delegate --tier ui \"<step>\" --in <file> (one per file) --out <file> --task <task-id>`; `--tier dev --edit` when it builds code, `--tier star` on ★ steps."
+        "- Calls: `delegate --tier ui \"<step>\" --in <file> (one per file) --out <file> --task <task-id>`; `--tier ui --edit` when it builds UI code (or quick pilot tweaks), `--tier star --edit` on Opus pilot/design-system/polish steps."
       ]
     },
     {
