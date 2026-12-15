@@ -742,3 +742,102 @@ def test_digest_shows_sync_section_last(tmp_path):
     assert "🔄 *Sync*" in out
     assert out.index("🔄 *Sync*") < out.index("Reply naturally")
     assert "• Main: up to date with GitHub" in out
+
+
+def test_merged_logs_on_origin_main_are_automatically_closed(tmp_path):
+    mac, _server = _sync_clones(tmp_path)
+    today = dt.date(2026, 12, 15)
+    logs = mac / "docs" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "MERGED-001.md").write_text(
+        "## 2026-12-13 · dev · step\n- Next: Ivan reviews and merges PR 117.\n- Status: in review\n",
+        encoding="utf-8",
+    )
+    (logs / "MERGED-002.md").write_text(
+        "## 2026-12-13 · dev · step\n- Next: Ivan says merge.\n- Status: review\n",
+        encoding="utf-8",
+    )
+    (logs / "MERGED-003.md").write_text(
+        "## 2026-12-13 · dev · step\n- Next: Ivan says merge; refresh bots.\n- Status: in progress\n",
+        encoding="utf-8",
+    )
+    (logs / "MERGED-004.md").write_text(
+        "## 2026-12-13 · dev · step\n- Next: retry with another alias\n- Status: failed\n",
+        encoding="utf-8",
+    )
+    (logs / "MERGED-005.md").write_text(
+        "## 2026-12-13 · dev · step\n- Status: read-only cleanup check complete.\n",
+        encoding="utf-8",
+    )
+    (logs / "ACTIVE-001.md").write_text(
+        "## 2026-12-14 · dev · step\n- Next: Finish wireframes\n- Status: in progress\n",
+        encoding="utf-8",
+    )
+    _git(mac, "add", "docs/logs")
+    _git(mac, "commit", "-q", "-m", "merge task logs")
+    _git(mac, "push", "-q", "origin", "main")
+
+    todo.cmd_add(mac, "Follow MERGED-001", source="orca", today=today)
+    out, changed = todo.cmd_digest(mac, mode="morning", today=today)
+    assert changed is True
+    assert "_Auto-completed: #1_" in out
+    for tid in ("MERGED-001", "MERGED-002", "MERGED-003", "MERGED-004", "MERGED-005"):
+        assert tid not in out
+    assert "ACTIVE-001 — Finish wireframes" in out
+
+
+def test_merged_log_stays_visible_with_local_edits_or_open_pr(tmp_path, monkeypatch):
+    mac, _server = _sync_clones(tmp_path)
+    _git(mac, "remote", "set-url", "origin", "git@github.com:ivanbayuf/product-workspace.git")
+    today = dt.date(2026, 12, 15)
+    logs = mac / "docs" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "OPENPR-001.md").write_text(
+        "## 2026-12-14 · dev · step\n- Next: Ivan reviews PR\n- Status: in review\n",
+        encoding="utf-8",
+    )
+    (logs / "DIRTY-001.md").write_text(
+        "## 2026-12-14 · dev · step\n- Next: Ivan reviews PR\n- Status: in review\n",
+        encoding="utf-8",
+    )
+    _git(mac, "add", "docs/logs")
+    _git(mac, "commit", "-q", "-m", "add logs")
+    _git(mac, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    (logs / "DIRTY-001.md").write_text(
+        "## 2026-12-15 · dev · step\n- Next: Updated PR ready\n- Status: in review\n",
+        encoding="utf-8",
+    )
+
+    def fake_json_cmd(cmd, timeout=5):
+        if cmd[:3] == ["gh", "api", "graphql"]:
+            return {
+                "data": {
+                    "viewer": {
+                        "repositories": {
+                            "nodes": [
+                                {
+                                    "name": "product-workspace",
+                                    "nameWithOwner": "ivanbayuf/product-workspace",
+                                    "pullRequests": {
+                                        "nodes": [
+                                            {"number": 99, "title": "Fix OPENPR-001", "isDraft": False}
+                                        ]
+                                    },
+                                    "issues": {"nodes": []},
+                                    "tasks": None,
+                                    "backlog": None,
+                                    "logs": None,
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        return None
+
+    monkeypatch.setattr(todo, "_run_json_cmd", fake_json_cmd)
+
+    out, _ = todo.cmd_digest(mac, mode="morning", today=today)
+    assert "OPENPR-001 — Ivan reviews PR" in out
+    assert "DIRTY-001 — Updated PR ready" in out
