@@ -194,3 +194,61 @@ test('muse bridge falls back on non-tool Muse transient errors (TIMEOUT/HOST_BUS
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('runMuseAppAsk sends --stdin-json envelope when images are attached and createMuseBridgeServer forwards OpenAI image_url', async () => {
+  const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const dataUrl = `data:image/png;base64,${pngBytes.toString('base64')}`;
+  const dir = mkdtempSync(path.join(tmpdir(), 'muse-img-'));
+  try {
+    const bin = path.join(dir, 'muse-app');
+    writeFileSync(
+      bin,
+      '#!/bin/sh\nprintf "%s|" "$*"\ncat\n',
+      { mode: 0o755 },
+    );
+    const out = await runMuseAppAsk({
+      museBin: bin,
+      prompt: 'what is this',
+      images: [{ filename: 'image-1.png', mimeType: 'image/png', data: pngBytes }],
+      env: { PATH: process.env.PATH, HOME: '/tmp' },
+    });
+    const sep = out.indexOf('|');
+    const cliArgs = out.slice(0, sep);
+    const payload = JSON.parse(out.slice(sep + 1));
+    assert.match(cliArgs, /--stdin-json/);
+    assert.equal(payload.prompt, 'what is this');
+    assert.equal(payload.images.length, 1);
+    assert.equal(payload.images[0].mimeType, 'image/png');
+    assert.equal(payload.images[0].dataBase64, pngBytes.toString('base64'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const key = 'muse-test-key-123456';
+  let captured = null;
+  const server = createMuseBridgeServer({
+    apiKey: key,
+    askFn: async ({ prompt, images }) => {
+      captured = { prompt, images };
+      return 'muse sees the screenshot';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'muse-app',
+        messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }, { type: 'text', text: 'what is this' }] }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.choices[0].message.content, 'muse sees the screenshot');
+    assert.equal(captured.images.length, 1);
+    assert.deepEqual(captured.images[0].data, pngBytes);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

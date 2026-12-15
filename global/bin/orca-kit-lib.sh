@@ -872,7 +872,16 @@ EOF_INS
       ma_bin="$(alias_cli_bin muse-app)"
       ma_reuse=""; [ "${MUSE_EPHEMERAL_NEW_SESSION:-0}" = 1 ] || ma_reuse=" --reuse-session"
       ma_tmo=""; case "${DELEGATE_STEP_TIMEOUT:-}" in ''|*[!0-9]*|0) ;; *) ma_tmo=" --timeout $DELEGATE_STEP_TIMEOUT" ;; esac
-      echo "'$(sq "$ma_bin")' --pipeline-output$ma_reuse$ma_tmo < '$q_pf' > '$q_out'"
+      ma_imgs=""
+      while IFS= read -r mi; do
+        [ -f "$mi" ] && [ ! -L "$mi" ] || continue
+        case "$(printf '%s' "$mi" | tr 'A-Z' 'a-z')" in
+          *.png|*.jpg|*.jpeg|*.webp|*.gif) ma_imgs="$ma_imgs --image '$(sq "$mi")'" ;;
+        esac
+      done <<EOF_MUSE_IMG
+$ins_arg
+EOF_MUSE_IMG
+      echo "'$(sq "$ma_bin")' --pipeline-output$ma_reuse$ma_tmo$ma_imgs < '$q_pf' > '$q_out'"
       ;;
     gem-app|gem-app-hydrogen)
       gmodel="${M_GEM_APP:-gemini-neon}"

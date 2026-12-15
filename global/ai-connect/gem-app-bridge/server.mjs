@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { runFallback } from './fallback.mjs';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
-const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8 MB
+const MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB (allows base64 screenshots)
 export function resolveGeminiCliEntry({ env = process.env, home = env.HOME || os.homedir() } = {}) {
   const candidates = [];
   if (env.GEMINI_APP_CLI_MODULE) candidates.push(env.GEMINI_APP_CLI_MODULE);
@@ -80,6 +80,51 @@ export function parseModels(raw = 'gemini-neon,gemini-hydrogen') {
   return list.length > 0 ? list : ['gemini-neon', 'gemini-hydrogen'];
 }
 
+const IMAGE_MIME_TO_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+const MAX_BRIDGE_IMAGES = 8;
+const MAX_SINGLE_IMAGE_BYTES = 10 * 1024 * 1024;
+
+export function parseDataUriImage(rawUrl, index = 1) {
+  if (typeof rawUrl !== 'string') return null;
+  const match = rawUrl.trim().match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  const rawMime = match[1].toLowerCase();
+  const ext = IMAGE_MIME_TO_EXT[rawMime];
+  if (!ext) return null;
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const data = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (!data.byteLength || data.byteLength > MAX_SINGLE_IMAGE_BYTES) return null;
+  return { filename: `image-${index}.${ext}`, mimeType, data };
+}
+
+export function extractMessageImages(content, startIndex = 1, maxCount = MAX_BRIDGE_IMAGES) {
+  if (!Array.isArray(content) || maxCount <= 0) return [];
+  const images = [];
+  for (const part of content) {
+    if (images.length >= maxCount) break;
+    if (!part || typeof part !== 'object') continue;
+    let parsed = null;
+    if (part.type === 'image_url') {
+      const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+      parsed = parseDataUriImage(url, startIndex + images.length);
+    } else if (part.type === 'input_image') {
+      const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+      parsed = parseDataUriImage(url, startIndex + images.length);
+    } else if (part.type === 'image' && part.source?.type === 'base64' && typeof part.source.data === 'string') {
+      const rawMime = String(part.source.media_type || 'image/png').toLowerCase();
+      parsed = parseDataUriImage(`data:${rawMime};base64,${part.source.data}`, startIndex + images.length);
+    }
+    if (parsed) images.push(parsed);
+  }
+  return images;
+}
+
 export function extractTextContent(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -101,7 +146,7 @@ const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS
 const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
 const MAX_TOOL_CATALOG_CHARS = 24_000;
 
-export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false } = {}) {
+export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false, collectImages = null } = {}) {
   if (!Array.isArray(messages) || messages.length === 0) return '';
   const blocks = [];
   const latestUserIndex = messages.findLastIndex((msg) => String(msg?.role || '').toLowerCase() === 'user');
@@ -135,6 +180,17 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       const metadata = JSON.stringify({ tool_call_id: String(msg.tool_call_id ?? ''), name: String(msg.name ?? '') });
       addBlock(`[TOOL RESULT ${metadata}]\n${text}`, 'tool', index);
       continue;
+    }
+    if (role === 'user' && Array.isArray(msg.content) && Array.isArray(collectImages)) {
+      const remaining = MAX_BRIDGE_IMAGES - collectImages.length;
+      if (remaining > 0) {
+        const extracted = extractMessageImages(msg.content, collectImages.length + 1, remaining);
+        if (extracted.length > 0) {
+          collectImages.push(...extracted);
+          const markers = extracted.map((img) => `[Attached image: ${img.filename}]`).join('\n');
+          text = text ? `${markers}\n${text}` : markers;
+        }
+      }
     }
     if (!text) continue;
     if (role === 'system' || role === 'developer') {
@@ -323,15 +379,17 @@ export function buildChatPrompt(messages, body = {}) {
   if (toolsEnabled && tools.length === 0) {
     throw Object.assign(new Error('tools must contain at least one named function tool'), { statusCode: 400 });
   }
+  const images = [];
   const messagePrompt = formatMessagesToPrompt(messages, {
     trimOversizedSystem: true,
     toolsNeeded: toolsEnabled,
+    collectImages: images,
   });
   const prompt = toolsEnabled ? appendToolInstructions(messagePrompt, tools, body.tool_choice) : messagePrompt;
   if (prompt.length > MAX_PROMPT_CHARS) {
     throw Object.assign(new Error('Prompt exceeds bridge limit'), { statusCode: 413 });
   }
-  return { prompt, toolsEnabled, tools };
+  return { prompt, toolsEnabled, tools, images };
 }
 
 function removeToolMarkup(text, matchedBlock = '') {
@@ -471,10 +529,42 @@ function geminiEnvironment(env) {
   return Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
 }
 
+function writeTempImages(images) {
+  if (!Array.isArray(images) || images.length === 0) {
+    return { paths: [], cleanup: () => {} };
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-bridge-img-'));
+  try { fs.chmodSync(dir, 0o700); } catch {}
+  const paths = [];
+  try {
+    for (let i = 0; i < images.length; i += 1) {
+      const img = images[i];
+      if (!img?.data || !(img.data instanceof Uint8Array)) continue;
+      const safeName = path.basename(String(img.filename || `image-${i + 1}.png`)).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const filePath = path.join(dir, `${i + 1}-${safeName}`);
+      fs.writeFileSync(filePath, img.data, { mode: 0o600 });
+      paths.push(filePath);
+    }
+  } catch (err) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    throw err;
+  }
+  let cleaned = false;
+  return {
+    paths,
+    cleanup: () => {
+      if (cleaned) return;
+      cleaned = true;
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    },
+  };
+}
+
 export function runGeminiAppAsk({
   geminiAppBin,
   model = 'gemini-neon',
   prompt,
+  images = [],
   timeoutSec = 180,
   stream = false,
   thinking,
@@ -494,17 +584,26 @@ export function runGeminiAppAsk({
       try { fs.accessSync(homeBin, fs.constants.X_OK); bin = homeBin; } catch { bin = 'gemini-app'; }
     }
 
+    const tempImages = writeTempImages(images);
     const args = [
       'ask',
       '-m', model,
       stream ? '--stream' : '--no-stream',
       '--timeout', String(timeoutSec),
       ...(thinking ? ['--thinking', String(thinking)] : []),
+      ...tempImages.paths.flatMap((p) => ['-i', p]),
     ];
-    const child = spawn(bin, args, {
-      env: childEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    let child;
+    try {
+      child = spawn(bin, args, {
+        env: childEnv,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      tempImages.cleanup();
+      reject(new Error(`Failed to launch gemini-app: ${err.message}`));
+      return;
+    }
 
     child.stdin.on('error', () => {});
     child.stdin.end(prompt, 'utf8');
@@ -544,6 +643,7 @@ export function runGeminiAppAsk({
     child.on('error', (err) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+      tempImages.cleanup();
       if (aborted) {
         reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
         return;
@@ -553,6 +653,7 @@ export function runGeminiAppAsk({
     child.on('close', (code) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+      tempImages.cleanup();
       if (aborted) {
         reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
         return;
@@ -581,6 +682,7 @@ async function runGeminiAppAskInProcess({
   geminiAppBin,
   model = 'gemini-neon',
   prompt,
+  images = [],
   timeoutSec = 180,
   stream = false,
   thinking,
@@ -647,6 +749,7 @@ async function runGeminiAppAskInProcess({
     },
   });
 
+  const tempImages = writeTempImages(images);
   try {
     const args = [
       'ask',
@@ -654,6 +757,7 @@ async function runGeminiAppAskInProcess({
       '--timeout', String(timeoutSec),
       stream ? '--stream' : '--no-stream',
       ...(thinking ? ['--thinking', String(thinking)] : []),
+      ...tempImages.paths.flatMap((p) => ['-i', p]),
     ];
     const cliPromise = Promise.resolve().then(() => cliModule.runGeminiCli(args, {
       env: childEnv,
@@ -726,6 +830,7 @@ async function runGeminiAppAskInProcess({
     clearTimeout(timer);
     stdout.destroy();
     stderr.destroy();
+    tempImages.cleanup();
   }
 }
 
@@ -926,8 +1031,8 @@ export function createGemBridgeServer({
           error: { message: err.message, type: 'invalid_request_error' },
         });
       }
-      const { prompt, toolsEnabled, tools } = builtPrompt;
-      if (!prompt) {
+      const { prompt, toolsEnabled, tools, images } = builtPrompt;
+      if (!prompt && images.length === 0) {
         return sendJson(res, 400, {
           error: { message: 'messages must contain at least one non-empty text message', type: 'invalid_request_error' },
         });
@@ -957,6 +1062,7 @@ export function createGemBridgeServer({
           model,
           stream,
           tools_count: toolsCount,
+          ...(images.length ? { images_count: images.length } : {}),
           prompt_chars: prompt.length,
           status,
           finish_reason: finishReason,
@@ -1070,6 +1176,7 @@ export function createGemBridgeServer({
           const { text: fullText, parsed } = await askWithToolRetry({
             model,
             prompt,
+            ...(images.length ? { images } : {}),
             timeoutSec,
             stream: !toolsEnabled && !bufferStream,
             bufferDeltas: bufferStream,
@@ -1171,6 +1278,7 @@ export function createGemBridgeServer({
         const resObj = await askWithToolRetry({
           model,
           prompt,
+          ...(images.length ? { images } : {}),
           timeoutSec,
           stream: false,
           signal: requestAbort.signal,

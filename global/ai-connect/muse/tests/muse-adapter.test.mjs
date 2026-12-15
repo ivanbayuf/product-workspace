@@ -663,3 +663,56 @@ test('appendMuseSources lists Muse web links above the finish marker', () => {
     'Answer.\n\nSources:\n- Science Daily: https://www.sciencedaily.com/a.htm');
   assert.equal(appendMuseSources('Answer.\n===END===', []), 'Answer.\n===END===');
 });
+
+test('runMusePrompt validates and forwards images to client.chat()', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'muse-img-adapter-'));
+  const credDir = path.join(dir, 'creds');
+  await fs.mkdir(credDir, { recursive: true, mode: 0o700 });
+  const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  let chatOpts = null;
+  try {
+    const res = await runMusePrompt({
+      prompt: 'describe screenshot',
+      images: [{ filename: 'shot.png', mimeType: 'image/png', data: pngBytes }],
+      env: { MUSE_APP_ENABLED: '1' },
+      usageScope: 'personal',
+      credDir,
+      lockDir: path.join(dir, 'lock'),
+      initDelayMs: 0,
+      deps: {
+        skipPermCheck: true,
+        loadCredentials: async () => ({}),
+        saveCredentials: async () => {},
+        connectClient: async () => ({
+          sendMessage: async () => {},
+          async *chat(_p, opts) {
+            chatOpts = opts;
+            yield { type: 'reply', bound: true, done: true, text: 'A dark chat UI' };
+            yield { type: 'task-finished' };
+          },
+          close: () => {},
+        }),
+      },
+    });
+    assert.equal(res.text, 'A dark chat UI');
+    assert.equal(chatOpts.images.length, 1);
+    assert.equal(chatOpts.images[0].filename, 'shot.png');
+    assert.deepEqual(chatOpts.images[0].data, pngBytes);
+
+    await assert.rejects(
+      () => runMusePrompt({
+        prompt: 'bad mime',
+        images: [{ filename: 'bad.svg', mimeType: 'image/svg+xml', data: pngBytes }],
+        env: { MUSE_APP_ENABLED: '1' },
+        usageScope: 'personal',
+        credDir,
+        lockDir: path.join(dir, 'lock'),
+        initDelayMs: 0,
+        deps: { skipPermCheck: true },
+      }),
+      (err) => err?.code === 'INVALID_INPUT',
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
