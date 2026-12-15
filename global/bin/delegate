@@ -1231,7 +1231,7 @@ if [ -z "$fbl" ]; then
     exit 1
   fi
   attempt_run "$a" "$outabs"
-  if [ -n "$A_FAIL" ] && { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && [ "$A_ST" -ne 142 ] && [ "$A_FCLASS" = environment ] && printf '%s' "$A_ERR" | grep -qiE 'NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED'; then
+  if [ -n "$A_FAIL" ] && { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && [ "$A_ST" -ne 142 ] && [ "$A_FCLASS" = environment ] && printf '%s' "$A_ERR" | grep -qiE 'NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NON_MONOTONIC_NATIVE_RESPONSE'; then
     if [ $(( deadline - $(date +%s) )) -ge 15 ]; then
       echo "retry: $a (transient native turn error: $A_FAIL)"
       rm -f "$outabs"
