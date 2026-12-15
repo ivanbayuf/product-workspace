@@ -43,7 +43,7 @@ Every project uses the same Notion tree mirroring `ux.md` / `prd.md`. Reuse exis
 
 Phase pages state what they own, hold detail in child pages, and start with a worker-written ~5–10 line summary of outputs/status (Discover's is Research Synthesis), updated when outputs change.
 Traceability: PRD Features link directly (Notion page link) to HMW → Problem → Research insight; features without that chain stay Parked.
-New projects: duplicate *Project Template* (under Projects & Work), rename and fill in; existing projects move to it only when the user asks.
+New projects: duplicate *Project Template* (under Projects & Work), rename and fill in; existing projects move to it only when the user asks. On every new GitHub repo, enable auto-delete head branches on merge (`gh repo edit --delete-branch-on-merge`) and `git config fetch.prune true` at setup.
 
 ## Every session and step
 - **Session start (once per chat):**
@@ -55,7 +55,7 @@ New projects: duplicate *Project Template* (under Projects & Work), rename and f
 
 ## Never
 - **Default branch (`main`, or the repo default like `heartbreak-recovery`):** never commit to it, merge to it, delete branches or release publicly without Ivan's OK (the docs-only mirror PR above is the exception).
-- **"merge" / "merge #N" is that OK:** add the closing log entry (`Status: done`) to the PR branch, merge the PR and pull the local default branch in one step, no extra questions.
+- **"merge" / "merge #N" is that OK:** add the closing log entry (`Status: done`) to the PR branch, merge the PR with `--delete-branch`, pull the local default branch, and prune dead worktrees plus the deleted local branch in one step, no extra questions.
 - **Dev/UI:** delegate when another model is candidate #1; run in place only when your exact runtime model is candidate #1 (`SKILL.md` G4). When the work is checked, commit to a work branch, push it and open the PR without asking; only "merge" puts it on the default branch. "push" always means Notion, never git. Releases and deploys need Ivan's separate OK.
 - Read `node_modules`, `ios/Pods`, `.expo`, `build`, `dist`, `android/.gradle`, lock files, or `graphify-out/` (except `GRAPH_REPORT.md`).
 - Put secrets, tokens, or personal data in files, logs, or prompts.
