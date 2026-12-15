@@ -45,6 +45,7 @@ die() { echo "error: $*" >&2; exit 1; }
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
 CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
+DELEGATE_FIRST_TRY_MAX_EXPLICIT="${DELEGATE_FIRST_TRY_MAX:+1}"
 DELEGATE_FIRST_TRY_MAX="${DELEGATE_FIRST_TRY_MAX:-240}"
 INLINE_MAX="${INLINE_MAX:-90000}"
 MUSE_INLINE_MAX="${MUSE_INLINE_MAX:-400000}"

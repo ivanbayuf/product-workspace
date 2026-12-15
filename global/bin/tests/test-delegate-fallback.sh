@@ -1871,6 +1871,26 @@ ck_has "bundle contains first file f01.md" "===== FILE: docs/f01.md =====" "$bun
 ck_has "bundle contains 18th file f18.md" "===== FILE: docs/f18.md =====" "$bundle82"
 end_case
 
+# 83 Heavy --timeout > 600s scales first-attempt cap up to 480s (instead of hard-capping at 240s),
+#    while default --timeout 600 stays 240s and explicit DELEGATE_FIRST_TRY_MAX is honored verbatim.
+d83a="$(new_case 83a)"; plan "$d83a" ok codex
+run_d "$d83a" "$NOW" codex "heavy audit" --out out/c83a.md --task C83A --timeout 1200 --fallback "agy"
+st83a=$?
+d83b="$(new_case 83b)"; plan "$d83b" ok codex
+run_d "$d83b" "$NOW" codex "normal run" --out out/c83b.md --task C83B --timeout 600 --fallback "agy"
+st83b=$?
+d83c="$(new_case 83c)"; plan "$d83c" ok codex
+DELEGATE_FIRST_TRY_MAX=100 run_d "$d83c" "$NOW" codex "explicit cap" --out out/c83c.md --task C83C --timeout 1200 --fallback "agy"
+st83c=$?
+begin_case 83 "heavy --timeout 1200 scales first-attempt cap to 480s; default 600 stays 240s; explicit env wins"
+ck "heavy --timeout 1200 exits 0" 0 "$st83a"
+ck_has "heavy --timeout 1200 gives first model limit 480s" "limit 480s; 1200s left of 1200s" "$(cat "$d83a/stdout")"
+ck "default --timeout 600 exits 0" 0 "$st83b"
+ck_has "default --timeout 600 keeps first model limit 240s" "limit 240s; 600s left of 600s" "$(cat "$d83b/stdout")"
+ck "explicit DELEGATE_FIRST_TRY_MAX=100 exits 0" 0 "$st83c"
+ck_has "explicit DELEGATE_FIRST_TRY_MAX=100 honored" "limit 100s; 1200s left of 1200s" "$(cat "$d83c/stdout")"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi

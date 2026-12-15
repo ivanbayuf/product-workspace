@@ -45,12 +45,20 @@ echo "init" >"$grepo/README.md"
 git -C "$grepo" add README.md && git -C "$grepo" commit -q -m "init"
 git -C "$grepo" remote add origin "$bare"
 git -C "$grepo" push -q -u origin main
-# 1) Squash-merged branch whose remote is deleted ([gone])
+# 1) Squash-merged branch whose remote is deleted ([gone]) — should be pruned
 git -C "$grepo" checkout -q -b feat/gone-branch
 echo "gone" >"$grepo/gone.txt" && git -C "$grepo" add gone.txt && git -C "$grepo" commit -q -m "gone"
 git -C "$grepo" push -q -u origin feat/gone-branch
 git -C "$grepo" checkout -q main
+git -C "$grepo" merge -q --squash feat/gone-branch && git -C "$grepo" commit -q -m "squash gone (#1)"
+git -C "$grepo" push -q origin main
 git -C "$bare" branch -D feat/gone-branch >/dev/null 2>&1
+# 1b) Unmerged branch whose remote is deleted ([gone]) — must be kept!
+git -C "$grepo" checkout -q -b feat/gone-unmerged
+echo "unmerged" >"$grepo/unmerged.txt" && git -C "$grepo" add unmerged.txt && git -C "$grepo" commit -q -m "unmerged"
+git -C "$grepo" push -q -u origin feat/gone-unmerged
+git -C "$grepo" checkout -q main
+git -C "$bare" branch -D feat/gone-unmerged >/dev/null 2>&1
 git -C "$grepo" fetch -q --prune origin
 # 2) Merged local branch
 git -C "$grepo" checkout -q -b feat/merged-branch
@@ -63,7 +71,9 @@ git -C "$grepo" checkout -q main
 REPO="$grepo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" PATH="/usr/bin:/bin" "$here/orca-after-pull" >"$t/out3" 2>&1; rc=$?
 [ "$rc" -eq 0 ] && ok "git repo run succeeds" || { bad "git repo run succeeds (rc $rc)"; cat "$t/out3"; }
 [ "$(git -C "$grepo" config --bool --get fetch.prune)" = "true" ] && ok "enables fetch.prune" || bad "enables fetch.prune"
-! git -C "$grepo" show-ref --verify --quiet refs/heads/feat/gone-branch && ok "prunes gone branch" || bad "prunes gone branch"
+! git -C "$grepo" show-ref --verify --quiet refs/heads/feat/gone-branch && ok "prunes squash-merged gone branch" || bad "prunes squash-merged gone branch"
+git -C "$grepo" show-ref --verify --quiet refs/heads/feat/gone-unmerged && ok "keeps unmerged gone branch" || bad "keeps unmerged gone branch"
+grep -q "kept gone branch feat/gone-unmerged" "$t/out3" && ok "warns about kept unmerged gone branch" || bad "warns about kept unmerged gone branch"
 ! git -C "$grepo" show-ref --verify --quiet refs/heads/feat/merged-branch && ok "prunes merged branch" || bad "prunes merged branch"
 git -C "$grepo" show-ref --verify --quiet refs/heads/feat/keep-me && ok "keeps active unmerged branch" || bad "keeps active unmerged branch"
 

@@ -1194,11 +1194,32 @@ def _rebase_in_progress(root):
     return False
 
 
+def _unpushed_non_todo_files(root):
+    """Return sorted list of non-todo file paths touched by commits in origin/main..HEAD."""
+    if _run_git(root, ["rev-parse", "-q", "--verify", "refs/remotes/origin/main"], check=False).returncode != 0:
+        return []
+    res = _run_git(root, ["log", "--name-only", "--pretty=format:", "origin/main..HEAD"], check=False)
+    if res.returncode != 0:
+        return []
+    return sorted({
+        line.strip()
+        for line in res.stdout.splitlines()
+        if line.strip() and line.strip() != "indexes/todos.md"
+    })
+
+
 def sync_todos(root):
     """Commit and push indexes/todos.md to origin/main (rebase-retry once on race)."""
     branch = _run_git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
     if branch != "main":
         sys.exit(f"error: sync only runs on branch 'main' (currently '{branch}')")
+    non_todo = _unpushed_non_todo_files(root)
+    if non_todo:
+        sample = ", ".join(non_todo[:3]) + (f" (+{len(non_todo) - 3} more)" if len(non_todo) > 3 else "")
+        sys.exit(
+            f"error: refusing to push main because local main has unpushed non-todo changes ({sample}); "
+            "push or move those commits first"
+        )
     _run_git(root, ["add", "indexes/todos.md"])
     diff = _run_git(root, ["diff", "--cached", "--quiet", "--", "indexes/todos.md"], check=False)
     if diff.returncode != 0:

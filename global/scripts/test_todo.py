@@ -203,6 +203,40 @@ def test_sync_noop_when_clean_and_up_to_date(tmp_path, capsys):
     assert "Synced indexes/todos.md to origin/main." not in out
 
 
+def test_sync_refuses_to_push_unrelated_local_main_commits(tmp_path):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+
+    c1 = tmp_path / "orca"
+    subprocess.run(["git", "clone", "-q", str(bare), str(c1)], check=True)
+    for cfg in [("user.email", "test@example.com"), ("user.name", "Test")]:
+        subprocess.run(["git", "-C", str(c1), "config", *cfg], check=True)
+    subprocess.run(["git", "-C", str(c1), "checkout", "-q", "-b", "main"], check=True)
+    (c1 / "indexes").mkdir()
+    (c1 / "indexes" / "todos.md").write_text("# Shared To-Do List\n\n## Open\n\n## Done\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(c1), "add", "indexes/todos.md"], check=True)
+    subprocess.run(["git", "-C", str(c1), "commit", "-q", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(c1), "push", "-q", "-u", "origin", "main"], check=True)
+    remote_before = subprocess.run(
+        ["git", "-C", str(bare), "rev-parse", "refs/heads/main"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    # Add an unrelated local commit on main and also edit todos.md.
+    (c1 / "README.md").write_text("unapproved local change\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(c1), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(c1), "commit", "-q", "-m", "local work"], check=True)
+    todo.cmd_add(c1, "Should not push README", source="orca")
+
+    with pytest.raises(SystemExit) as exc:
+        todo.sync_todos(c1)
+    assert "unpushed non-todo changes" in str(exc.value)
+    assert "README.md" in str(exc.value)
+    remote_after = subprocess.run(
+        ["git", "-C", str(bare), "rev-parse", "refs/heads/main"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert remote_after == remote_before
+
+
 def test_repo_root_resolves_from_script_location_when_cwd_outside_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     resolved = todo.repo_root()

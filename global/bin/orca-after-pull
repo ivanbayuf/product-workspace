@@ -93,7 +93,27 @@ if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
   while IFS='|' read -r b track; do
     [ -n "$b" ] && [ "$b" != "main" ] || continue
     case "$track" in
-      *gone*) git -C "$REPO" branch -D "$b" >/dev/null 2>&1 && pruned=$((pruned + 1)) ;;
+      *gone*)
+        if git -C "$REPO" merge-base --is-ancestor "$b" main >/dev/null 2>&1; then
+          git -C "$REPO" branch -d "$b" >/dev/null 2>&1 && pruned=$((pruned + 1))
+        else
+          # Detect squash-merged branches by comparing the branch's net tree diff against main.
+          squash_ok=0
+          mb="$(git -C "$REPO" merge-base main "$b" 2>/dev/null || true)"
+          if [ -n "$mb" ]; then
+            bt="$(git -C "$REPO" rev-parse "${b}^{tree}" 2>/dev/null || true)"
+            sc="$( [ -n "$bt" ] && git -C "$REPO" commit-tree "$bt" -p "$mb" -m "_" 2>/dev/null || true )"
+            case "$( [ -n "$sc" ] && git -C "$REPO" cherry main "$sc" 2>/dev/null || true )" in
+              -*) squash_ok=1 ;;
+            esac
+          fi
+          if [ "$squash_ok" -eq 1 ]; then
+            git -C "$REPO" branch -D "$b" >/dev/null 2>&1 && pruned=$((pruned + 1))
+          else
+            say "kept gone branch $b (has unmerged commits)"
+          fi
+        fi
+        ;;
     esac
   done <<EOF_GONE
 $gone_branches

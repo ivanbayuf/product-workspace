@@ -416,6 +416,11 @@ run_critic_slot() { # <slot_idx> "<chain>"
       c_keep=$(( c_left / 2 )); [ "$c_keep" -gt 300 ] && c_keep=300
       c_lim=$(( c_left - c_keep )); [ "$c_lim" -lt 1 ] && c_lim=1
       c_cap="${DELEGATE_FIRST_TRY_MAX:-240}"
+      if [ -z "${DELEGATE_FIRST_TRY_MAX_EXPLICIT:-}" ] && [ "$c_tmo" -gt 600 ]; then
+        c_scaled=$(( c_tmo * 2 / 5 ))
+        [ "$c_scaled" -gt 480 ] && c_scaled=480
+        [ "$c_scaled" -gt "$c_cap" ] && c_cap="$c_scaled"
+      fi
       case "$c_cap" in ''|*[!0-9]*|0) ;; *) [ "$c_lim" -gt "$c_cap" ] && c_lim="$c_cap" ;; esac
     fi
     export DELEGATE_STEP_TIMEOUT="$c_lim"

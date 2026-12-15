@@ -1063,12 +1063,17 @@ attempt_run() {
     A_FAIL="time limit used up (--timeout ${tmo}s covers all models)"; A_CLASS=budget; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; return
   fi
   # Leave time for the next model (PIPE-072): while one can follow, this run keeps back half of what is left, at most 300s,
-  # and caps the first attempt at DELEGATE_FIRST_TRY_MAX (default 240s) so a hung primary leaves plenty of budget for fallbacks.
+  # and caps the first attempt at DELEGATE_FIRST_TRY_MAX (default 240s; scales up to 480s on heavy --timeout > 600s).
   ar_lim=$ar_left
   if [ "${AR_NEXT:-0}" -eq 1 ]; then
     ar_keep=$(( ar_left / 2 )); [ "$ar_keep" -gt 300 ] && ar_keep=300
     ar_lim=$(( ar_left - ar_keep ))
     ar_cap="${DELEGATE_FIRST_TRY_MAX:-240}"
+    if [ -z "${DELEGATE_FIRST_TRY_MAX_EXPLICIT:-}" ] && [ "$tmo" -gt 600 ]; then
+      ar_scaled=$(( tmo * 2 / 5 ))
+      [ "$ar_scaled" -gt 480 ] && ar_scaled=480
+      [ "$ar_scaled" -gt "$ar_cap" ] && ar_cap="$ar_scaled"
+    fi
     case "$tier" in cheap*|bug-light) [ "$ar_cap" -gt 120 ] 2>/dev/null && ar_cap=120 ;; esac
     case "$ar_cap" in ''|*[!0-9]*|0) ;; *) [ "$ar_lim" -gt "$ar_cap" ] && ar_lim="$ar_cap" ;; esac
   fi
