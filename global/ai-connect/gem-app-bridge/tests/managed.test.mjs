@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskOptimized, formatMessagesToPrompt, buildChatPrompt, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskOptimized, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -531,4 +531,129 @@ test('buildChatPrompt extracts OpenAI image_url / input_image parts and forwards
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('only extracts images from the latest user turn and strips stale images on fallback', async () => {
+  const pngA = Buffer.from('89504e470d0a1a0a0000000d49484452aa', 'hex');
+  const pngB = Buffer.from('89504e470d0a1a0a0000000d49484452bb', 'hex');
+  const urlA = `data:image/png;base64,${pngA.toString('base64')}`;
+  const urlB = `data:image/png;base64,${pngB.toString('base64')}`;
+
+  const built = buildChatPrompt([
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }] },
+    { role: 'assistant', content: 'That is screenshot A.' },
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: urlB } }, { type: 'text', text: 'now read B' }] },
+  ]);
+  assert.equal(built.images.length, 1);
+  assert.deepEqual(built.images[0].data, pngB);
+  assert.ok(built.prompt.includes('[earlier attached image omitted]'));
+  assert.ok(built.prompt.includes('[Attached image: image-1.png]'));
+
+  const followUpTextOnly = buildChatPrompt([
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }, { type: 'text', text: 'first' }] },
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'thanks, follow up question' },
+  ]);
+  assert.equal(followUpTextOnly.images.length, 0);
+
+  // Fallback also receives stripped older turn images
+  const key = 'test-key-12345678';
+  let fallbackBodySeen = null;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => { throw new Error('Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification'); },
+    fallbackFn: async (body) => {
+      fallbackBodySeen = body;
+      return {
+        mode: 'fallback_codex',
+        completion: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        messages: [
+          { role: 'user', content: [{ type: 'image_url', image_url: { url: urlA } }, { type: 'text', text: 'turn 1' }] },
+          { role: 'assistant', content: 'reply 1' },
+          { role: 'user', content: [{ type: 'image_url', image_url: { url: urlB } }, { type: 'text', text: 'turn 2' }] },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(fallbackBodySeen.messages[0].content[0].type, 'text');
+    assert.equal(fallbackBodySeen.messages[0].content[0].text, '[earlier attached image omitted]');
+    assert.equal(fallbackBodySeen.messages[2].content[0].type, 'image_url');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('quota cooldown circuit breaker short-circuits straight to fallback after NATIVE_QUOTA_INSUFFICIENT', async () => {
+  const key = 'test-key-12345678';
+  let askCalls = 0;
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    quotaCooldownMs: 60_000,
+    askFn: async () => {
+      askCalls += 1;
+      throw new Error('gemini-app in-process call failed (exit 1): Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification');
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: { choices: [{ message: { role: 'assistant', content: `fallback-${fallbackCalls}` }, finish_reason: 'stop' }] },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: true, messages: [{ role: 'user', content: 'first' }] }),
+    });
+    assert.equal(r1.status, 200);
+    assert.match(await r1.text(), /fallback-1/);
+
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: true, messages: [{ role: 'user', content: 'second' }] }),
+    });
+    assert.equal(r2.status, 200);
+    assert.match(await r2.text(), /fallback-2/);
+
+    const r3 = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, messages: [{ role: 'user', content: 'third' }] }),
+    });
+    assert.equal(r3.status, 200);
+    const j3 = await r3.json();
+    assert.equal(j3.choices[0].message.content, 'fallback-3');
+
+    assert.equal(askCalls, 1);
+    assert.equal(fallbackCalls, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('compressImageIfNeeded leaves small images, GIFs, and uncompressible bytes untouched', async () => {
+  const small = { filename: 'image-1.png', mimeType: 'image/png', data: Buffer.alloc(1024, 1) };
+  assert.equal(await compressImageIfNeeded(small), small);
+  const gif = { filename: 'image-2.gif', mimeType: 'image/gif', data: Buffer.alloc(300 * 1024, 1) };
+  assert.equal(await compressImageIfNeeded(gif), gif);
+  const invalidLarge = { filename: 'image-3.png', mimeType: 'image/png', data: Buffer.alloc(250 * 1024, 0) };
+  assert.equal(await compressImageIfNeeded(invalidLarge), invalidLarge);
 });
