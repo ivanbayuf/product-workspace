@@ -1,6 +1,6 @@
 # Invoking worker models headless
 
-Practical patterns for calling worker models during a pipeline step. Use `delegate --tier <tier>` so `models.env` picks the models (native Codex, Claude and agy). Running tests, writing scratch tests, verifying and diffing are WORKER jobs (except running an existing test or pre-flight repro check once on an in-place G4 edit): an orchestrator puts these requirements in the worker's note and only relays the pasted results (SKILL.md G4, G5).
+Practical patterns for calling worker models during a pipeline step. Use `delegate --tier <tier>` so `models.env` picks the models (native Codex, Claude and agy). Follow `SKILL.md` G4 and G5 for direct vs. delegated execution: when handing a step to a worker, put test/verification requirements in the worker's note; when running directly in place under G4, read, edit, and verify normally (handing off cleanly to the next model in the chain if blocked or failing verification after one informed retry).
 
 ## Calling pipeline workers
 
@@ -28,9 +28,9 @@ Practical patterns for calling worker models during a pipeline step. Use `delega
 
 ## Fix loop protocol (test failures)
 
-- Pass failing test output to a worker step to triage each failure as TEST BUG or CODE GAP before fixing anything (wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap). If an orchestrator's single-attempt in-place G4 check fails, undo or keep known-good state and `delegate` to the next model — diagnosis of failing tests is worker work, never the orchestrator's.
+- Pass failing test output to a worker step to triage each failure as TEST BUG or CODE GAP before fixing anything (wrong CLI flag shapes, missing required args, or keys that violate the documented format are test bugs; behavior the code genuinely lacks is a code gap). For in-place G4 work, follow `SKILL.md` G4: verify normally, allow one informed retry if verification fails, and if still blocked or failing, stop cleanly (keeping known-good state) and `delegate` to the next model in the chain (never back to the orchestrator's own runtime model).
 - The worker fixes code gaps in scope or returns test-bug findings in NEW tests so they can be sent back to the SAME worker that wrote them with the exact failure text and documented interface shapes. Changing existing tests needs reviewer approval (SKILL.md Lesson 7). Keep the round budget; do not widen scope.
-- If a check fails on an orchestrator's in-place G4 edit, undo it and hand off to the next model in the chain (never back to the orchestrator's own runtime model). Whoever fixes reruns the full suite and pastes the output before the round is closed.
+- Whoever fixes the failure reruns the full suite and pastes the output before the round is closed.
 
 ## Passing JSON arguments to pipeline-log.py
 

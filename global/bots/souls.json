@@ -87,7 +87,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- To-do requests (\"what's my todo\", \"what's my to-do\", \"todos\", \"what's on my list\"): NEVER search Notion or spawn a subagent — run `cd ~/code/product-workspace && python3 global/scripts/todo.py digest --sync` and paste its exact raw stdout verbatim as your entire reply (keep all emojis, `*bold*` headers, `•` bullets, and closing line; no `Skipped:` / `Risk:` notes; overrides `replies.md`). Add/done/remove go through `todo.py ... --source orca --sync`; never hand-edit `indexes/todos.md`.",
         "- If the repo has no AGENTS.md, add the standard pointer (copy ~/code/heartbreak-recovery/AGENTS.md, change the name) as part of the first task.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
@@ -109,7 +109,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- For direct chats started by Ivan, default to Muse for eligible text-only planning using the existing local owner gateway (automatic in personal repos; no per-task approval needed). Follow `~/code/product-workspace/AGENTS.md` (`## Default Muse planning`) for eligibility and per-call settings.",
         "- To-do requests (\"what's my todo\", \"what's my to-do\", \"todos\", \"what's on my list\"): NEVER search Notion or spawn a subagent — run `cd ~/code/product-workspace && python3 global/scripts/todo.py digest --sync` and paste its exact raw stdout verbatim as your entire reply (keep all emojis, `*bold*` headers, `•` bullets, and closing line; no `Skipped:` / `Risk:` notes; overrides `replies.md`). Add/done/remove go through `todo.py ... --source hermes --sync`; never hand-edit `indexes/todos.md`.",
         "- weixinpay payment approval: NEVER call `weixinpay_pay` unless Ivan has explicitly said yes in chat for THAT specific payment. Show the amount and payee first and wait for his yes.",
@@ -125,7 +125,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": " This bot has no repo: never edit code and never ask for a repo link.",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
     },
@@ -138,7 +138,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- Work in `~/code/portfolio-rebuild`; shared header/footer live in `partials/` and are stamped in with `node tools/partials.mjs`. Deployment is a push to `main`, so never push without my OK.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
@@ -152,7 +152,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": " Pass `--project dad-joke-battle`.",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests in this project go through the pipeline; simple questions and status checks gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests in this project go through the pipeline; simple questions and status checks gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
     },
@@ -165,7 +165,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
     },
@@ -178,7 +178,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
     },
@@ -191,7 +191,7 @@
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose effective first candidate is another model; run directly in place when your exact runtime model is effective candidate #1 under G4 (never delegate to yourself; if blocked, hand off to the next model).",
       "repo_binding_extra": "",
       "role_bullets": [
-        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it spans multiple roles, pick a lead role and sequence supporting roles; ask only when the choice changes scope or the expected output.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
     },
