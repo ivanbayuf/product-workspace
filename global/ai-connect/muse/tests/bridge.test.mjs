@@ -252,3 +252,24 @@ test('runMuseAppAsk sends --stdin-json envelope when images are attached and cre
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('muse bridge returns 501 image_generation_unsupported on POST /v1/images/generations', async () => {
+  const key = 'muse-test-key-123456';
+  const server = createMuseBridgeServer({
+    apiKey: key,
+    askFn: async () => 'ok',
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/images/generations`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'draw a cat' }),
+    });
+    assert.equal(res.status, 501);
+    const data = await res.json();
+    assert.equal(data.error.code, 'image_generation_unsupported');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

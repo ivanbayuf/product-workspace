@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskOptimized, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -656,4 +656,126 @@ test('compressImageIfNeeded leaves small images, GIFs, and uncompressible bytes 
   assert.equal(await compressImageIfNeeded(gif), gif);
   const invalidLarge = { filename: 'image-3.png', mimeType: 'image/png', data: Buffer.alloc(250 * 1024, 0) };
   assert.equal(await compressImageIfNeeded(invalidLarge), invalidLarge);
+});
+
+test('mapSizeToAspectRatio maps OpenAI sizes and validates explicit aspect_ratio', () => {
+  assert.equal(mapSizeToAspectRatio('1024x1024'), '1:1');
+  assert.equal(mapSizeToAspectRatio('1792x1024'), '16:9');
+  assert.equal(mapSizeToAspectRatio('1024x1792'), '9:16');
+  assert.equal(mapSizeToAspectRatio('1536x1024'), '3:2');
+  assert.equal(mapSizeToAspectRatio('auto'), undefined);
+  assert.equal(mapSizeToAspectRatio('1024x1024', '21:9'), '21:9');
+  assert.throws(() => mapSizeToAspectRatio(undefined, '7:5'), /Unsupported aspect_ratio/);
+  assert.throws(() => mapSizeToAspectRatio('wide'), /Unsupported size/);
+});
+
+test('runGeminiAppImageOptimized runs in-process CLI and falls back to spawn with temp cleanup', async () => {
+  const jpgBytes = Buffer.from('ffd8ffe000104a4649460001', 'hex');
+  const pngRef = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-imggen-'));
+  const previous = process.env.GEMINI_APP_CLI_MODULE;
+  try {
+    const mod = path.join(dir, 'cli.mjs');
+    writeFileSync(
+      mod,
+      `import fs from 'node:fs';
+export async function runGeminiCli(args, { stdin, stdout }) {
+  let outPath = '';
+  let refPath = '';
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--output') outPath = args[i + 1];
+    if (args[i] === '-r') refPath = args[i + 1];
+  }
+  let prompt = '';
+  for await (const c of stdin) prompt += c.toString();
+  if (!prompt.includes('red panda') || !refPath || !fs.existsSync(refPath)) return 1;
+  fs.writeFileSync(outPath, Buffer.from('${jpgBytes.toString('hex')}', 'hex'));
+  stdout.write(JSON.stringify({ ok: true, path: outPath, mimeType: 'image/jpeg', width: 1344, height: 768, bytes: ${jpgBytes.length}, model: 'nano-banana' }));
+  return 0;
+}
+`,
+    );
+    process.env.GEMINI_APP_CLI_MODULE = mod;
+    let mode = '';
+    const res = await runGeminiAppImageOptimized({
+      prompt: 'red panda coding',
+      aspectRatio: '16:9',
+      referenceImages: [{ filename: 'ref.png', mimeType: 'image/png', data: pngRef }],
+      env: { HOME: '/tmp', GEMINI_APP_CLI_MODULE: mod },
+      onExecutionMode: (m) => { mode = m; },
+    });
+    assert.equal(mode, 'in_process');
+    assert.deepEqual(res.data, jpgBytes);
+    assert.equal(res.mimeType, 'image/jpeg');
+    assert.equal(res.width, 1344);
+    assert.equal(res.height, 768);
+
+    // Spawn fallback check
+    const bin = path.join(dir, 'gemini');
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then shift; out="$1"; fi; shift; done
+printf '\\377\\330\\377\\340' > "$out"
+printf '{"ok":true,"path":"%s","mimeType":"image/jpeg","width":1024,"height":1024,"model":"nano-banana"}\n' "$out"
+`,
+      { mode: 0o755 },
+    );
+    const spawned = await runGeminiAppImage({ geminiAppBin: bin, prompt: 'compass icon' });
+    assert.equal(spawned.mimeType, 'image/jpeg');
+    assert.equal(spawned.width, 1024);
+    assert.ok(spawned.data.byteLength > 0);
+  } finally {
+    if (previous === undefined) delete process.env.GEMINI_APP_CLI_MODULE; else process.env.GEMINI_APP_CLI_MODULE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /v1/images/generations returns b64_json and validates inputs', async () => {
+  const key = 'test-key-12345678';
+  const fakeOut = Buffer.from('ffd8ffe000104a4649460001', 'hex');
+  const refPng = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const refDataUrl = `data:image/png;base64,${refPng.toString('base64')}`;
+  let captured = null;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    imageGenFn: async (opts) => {
+      captured = opts;
+      return { data: fakeOut, mimeType: 'image/jpeg', width: 1344, height: 768, model: 'nano-banana' };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/v1/images/generations`;
+  const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+  try {
+    const okRes = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        prompt: 'minimalist compass app icon',
+        size: '1792x1024',
+        reference_images: [refDataUrl],
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const body = await okRes.json();
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].b64_json, fakeOut.toString('base64'));
+    assert.equal(body.data[0].mime_type, 'image/jpeg');
+    assert.equal(body.data[0].width, 1344);
+    assert.equal(captured.model, 'nano-banana');
+    assert.equal(captured.aspectRatio, '16:9');
+    assert.equal(captured.referenceImages.length, 1);
+
+    // Validation rejections
+    assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: '' }) })).status, 400);
+    assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', n: 2 }) })).status, 400);
+    assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', response_format: 'url' }) })).status, 400);
+    assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', model: 'dall-e-3' }) })).status, 400);
+    assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', aspect_ratio: '99:1' }) })).status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

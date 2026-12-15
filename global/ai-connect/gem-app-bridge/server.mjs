@@ -88,7 +88,57 @@ const IMAGE_MIME_TO_EXT = {
   'image/gif': 'gif',
 };
 const MAX_BRIDGE_IMAGES = 8;
+const MAX_IMAGE_GEN_REFERENCES = 4;
 const MAX_SINGLE_IMAGE_BYTES = 10 * 1024 * 1024;
+
+export const SUPPORTED_IMAGE_MODELS = new Set(['nano-banana', 'gemini-hydrogen', 'gemini-neon', 'gemini-auto']);
+export const SUPPORTED_IMAGE_ASPECT_RATIOS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '4:5', '5:4', '21:9']);
+
+const ASPECT_RATIO_NUMERIC = [
+  ['1:1', 1],
+  ['16:9', 16 / 9],
+  ['9:16', 9 / 16],
+  ['4:3', 4 / 3],
+  ['3:4', 3 / 4],
+  ['3:2', 3 / 2],
+  ['2:3', 2 / 3],
+  ['4:5', 4 / 5],
+  ['5:4', 5 / 4],
+  ['21:9', 21 / 9],
+];
+
+export function mapSizeToAspectRatio(size, aspectRatio) {
+  if (aspectRatio !== undefined && aspectRatio !== null && String(aspectRatio).trim() !== '') {
+    const norm = String(aspectRatio).trim();
+    if (!SUPPORTED_IMAGE_ASPECT_RATIOS.has(norm)) {
+      throw Object.assign(new Error(`Unsupported aspect_ratio "${norm}". Supported: ${[...SUPPORTED_IMAGE_ASPECT_RATIOS].join(', ')}`), { statusCode: 400 });
+    }
+    return norm;
+  }
+  if (size === undefined || size === null || String(size).trim() === '') return undefined;
+  const raw = String(size).trim().toLowerCase();
+  if (raw === 'auto') return undefined;
+  const match = raw.match(/^(\d+)x(\d+)$/);
+  if (!match) {
+    throw Object.assign(new Error(`Unsupported size "${size}". Expected WxH (e.g. 1024x1024, 1792x1024) or use aspect_ratio.`), { statusCode: 400 });
+  }
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    throw Object.assign(new Error(`Invalid size "${size}".`), { statusCode: 400 });
+  }
+  const target = w / h;
+  let best = '1:1';
+  let bestDiff = Infinity;
+  for (const [label, ratio] of ASPECT_RATIO_NUMERIC) {
+    const diff = Math.abs(Math.log(target / ratio));
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = label;
+    }
+  }
+  return best;
+}
 
 export function parseDataUriImage(rawUrl, index = 1) {
   if (typeof rawUrl !== 'string') return null;
@@ -975,6 +1025,285 @@ export async function runGeminiAppAskOptimized(options = {}) {
   return result;
 }
 
+function parseImageCliJson(stdoutText, fallbackPath) {
+  let meta = null;
+  const trimmed = String(stdoutText ?? '').trim();
+  if (trimmed) {
+    try {
+      meta = JSON.parse(trimmed);
+    } catch {
+      const lastBrace = trimmed.lastIndexOf('{');
+      if (lastBrace >= 0) {
+        try { meta = JSON.parse(trimmed.slice(lastBrace)); } catch {}
+      }
+    }
+  }
+  const filePath = typeof meta?.path === 'string' && meta.path.trim() ? meta.path.trim() : fallbackPath;
+  if (!filePath || !fs.existsSync(filePath)) {
+    throw new Error('gemini-app image did not produce an output file');
+  }
+  const data = fs.readFileSync(filePath);
+  if (!data.byteLength) {
+    throw new Error('gemini-app image produced an empty output file');
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  const fallbackMime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+  return {
+    data,
+    mimeType: typeof meta?.mimeType === 'string' && meta.mimeType ? meta.mimeType : fallbackMime,
+    width: Number.isFinite(meta?.width) ? meta.width : undefined,
+    height: Number.isFinite(meta?.height) ? meta.height : undefined,
+    model: typeof meta?.model === 'string' && meta.model ? meta.model : undefined,
+  };
+}
+
+export function runGeminiAppImage({
+  geminiAppBin,
+  prompt,
+  model = 'nano-banana',
+  aspectRatio,
+  referenceImages = [],
+  timeoutSec = 180,
+  signal = null,
+  env = process.env,
+}) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      return;
+    }
+    const childEnv = geminiEnvironment(env);
+    const homeBin = path.join(env.HOME || os.homedir(), '.npm-global/bin/gemini-app');
+    let bin = geminiAppBin || env.GEM_BRIDGE_CLI_PATH || env.GEMINI_APP_BIN;
+    if (!bin) {
+      try { fs.accessSync(homeBin, fs.constants.X_OK); bin = homeBin; } catch { bin = 'gemini-app'; }
+    }
+
+    const tempRefs = writeTempImages(referenceImages);
+    let outDir;
+    let outPath;
+    try {
+      outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-bridge-imgout-'));
+      try { fs.chmodSync(outDir, 0o700); } catch {}
+      outPath = path.join(outDir, 'generated.jpg');
+    } catch (err) {
+      tempRefs.cleanup();
+      reject(err);
+      return;
+    }
+    const cleanupAll = () => {
+      tempRefs.cleanup();
+      try { fs.rmSync(outDir, { recursive: true, force: true }); } catch {}
+    };
+
+    const args = [
+      'image',
+      '-m', model,
+      ...(aspectRatio ? ['-a', aspectRatio] : []),
+      ...tempRefs.paths.flatMap((p) => ['-r', p]),
+      '-o', outPath,
+      '--json',
+      '--timeout', String(timeoutSec),
+    ];
+    let child;
+    try {
+      child = spawn(bin, args, {
+        env: childEnv,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      cleanupAll();
+      reject(new Error(`Failed to launch gemini-app image: ${err.message}`));
+      return;
+    }
+
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt, 'utf8');
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let aborted = false;
+
+    const killChild = () => {
+      try { child.kill('SIGTERM'); } catch {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
+    };
+    const onAbort = () => {
+      aborted = true;
+      killChild();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killChild();
+    }, (timeoutSec + 10) * 1000);
+
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      cleanupAll();
+      if (aborted) {
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
+      }
+      reject(new Error(`Failed to launch gemini-app image: ${err.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      try {
+        if (aborted) {
+          reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+          return;
+        }
+        if (timedOut) {
+          reject(new Error(`gemini-app image timed out after ${timeoutSec}s`));
+          return;
+        }
+        if (code !== 0) {
+          const detail = stderr.trim().split('\n')[0];
+          reject(new Error(detail ? `gemini-app image exited ${code}: ${detail}` : `gemini-app image exited ${code}`));
+          return;
+        }
+        resolve(parseImageCliJson(stdout, outPath));
+      } catch (err) {
+        reject(err);
+      } finally {
+        cleanupAll();
+      }
+    });
+  });
+}
+
+async function runGeminiAppImageInProcess({
+  geminiAppBin,
+  prompt,
+  model = 'nano-banana',
+  aspectRatio,
+  referenceImages = [],
+  timeoutSec = 180,
+  signal = null,
+  env = process.env,
+}) {
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+  }
+  let cliModule;
+  try {
+    const cliEnv = geminiAppBin ? { ...env, GEM_BRIDGE_CLI_PATH: geminiAppBin } : env;
+    const cliPath = resolveGeminiCliEntry({ env: cliEnv });
+    if (!geminiCliModulePromise || geminiCliModulePath !== cliPath) {
+      geminiCliModulePath = cliPath;
+      geminiCliModulePromise = import(pathToFileURL(cliPath).href).catch((err) => { geminiCliModulePromise = undefined; geminiCliModulePath = undefined; throw err; });
+    }
+    cliModule = await geminiCliModulePromise;
+  } catch {
+    throw Object.assign(new Error('gemini-app CLI module unavailable'), { code: 'GEM_CLI_MODULE_UNAVAILABLE' });
+  }
+  if (typeof cliModule.runGeminiCli !== 'function') {
+    geminiCliModulePromise = undefined;
+    geminiCliModulePath = undefined;
+    throw Object.assign(new Error('gemini-app CLI entry does not export runGeminiCli'), { code: 'GEM_CLI_MODULE_UNAVAILABLE' });
+  }
+
+  const childEnv = geminiEnvironment(env);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
+  signal?.addEventListener('abort', onAbort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`gemini-app image timed out after ${timeoutSec}s`));
+  }, (timeoutSec + 10) * 1000);
+  const stdoutParts = [];
+  const stderrParts = [];
+  const stdout = new Writable({
+    write(chunk, _encoding, callback) {
+      stdoutParts.push(chunk.toString('utf8'));
+      callback();
+    },
+  });
+  const stderr = new Writable({
+    write(chunk, _encoding, callback) {
+      stderrParts.push(chunk.toString('utf8'));
+      callback();
+    },
+  });
+
+  const tempRefs = writeTempImages(referenceImages);
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-bridge-imgout-'));
+  try { fs.chmodSync(outDir, 0o700); } catch {}
+  const outPath = path.join(outDir, 'generated.jpg');
+  try {
+    const args = [
+      'image',
+      '--model', model,
+      ...(aspectRatio ? ['--aspect-ratio', aspectRatio] : []),
+      ...tempRefs.paths.flatMap((p) => ['-r', p]),
+      '--output', outPath,
+      '--json',
+      '--timeout', String(timeoutSec),
+    ];
+    const cliPromise = Promise.resolve().then(() => cliModule.runGeminiCli(args, {
+      env: childEnv,
+      stdin: Readable.from([prompt]),
+      stdout,
+      stderr,
+      signal: controller.signal,
+    }));
+    const abortPromise = new Promise((_, reject) => {
+      const fail = () => {
+        if (timedOut) {
+          reject(new Error(`gemini-app image timed out after ${timeoutSec}s`));
+          return;
+        }
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+      };
+      if (controller.signal.aborted) { fail(); return; }
+      controller.signal.addEventListener('abort', fail, { once: true });
+    });
+    cliPromise.catch(() => {});
+    const code = await Promise.race([cliPromise, abortPromise]);
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+    }
+    if (timedOut) {
+      throw new Error(`gemini-app image timed out after ${timeoutSec}s`);
+    }
+    if (code !== 0) {
+      const detail = stderrParts.join('').trim().split('\n')[0];
+      throw new Error(detail ? `gemini-app image in-process call failed (exit ${code}): ${detail}` : `gemini-app image in-process call failed (exit ${code})`);
+    }
+    return parseImageCliJson(stdoutParts.join(''), outPath);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    clearTimeout(timer);
+    stdout.destroy();
+    stderr.destroy();
+    tempRefs.cleanup();
+    try { fs.rmSync(outDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+export async function runGeminiAppImageOptimized(options = {}) {
+  const startedAt = Date.now();
+  const { onExecutionMode, ...imageOptions } = options;
+  try {
+    onExecutionMode?.('in_process');
+    return await runGeminiAppImageInProcess(imageOptions);
+  } catch (err) {
+    if (err?.code !== 'GEM_CLI_MODULE_UNAVAILABLE') throw err;
+    const remainingSec = Math.floor((imageOptions.timeoutSec ?? 180) - (Date.now() - startedAt) / 1000);
+    if (remainingSec < 1) throw err;
+    onExecutionMode?.('spawn');
+    return runGeminiAppImage({ ...imageOptions, timeoutSec: remainingSec });
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -1026,6 +1355,7 @@ export function createGemBridgeServer({
   apiKey,
   models = ['gemini-neon', 'gemini-hydrogen'],
   askFn = runGeminiAppAskOptimized,
+  imageGenFn = runGeminiAppImageOptimized,
   fallbackFn = runFallback,
   timeoutSec = 180,
   maxConcurrent = Number(process.env.GEM_BRIDGE_MAX_CONCURRENT || 2),
@@ -1117,6 +1447,145 @@ export function createGemBridgeServer({
           owned_by: 'gem-app-local',
         })),
       });
+    }
+
+    if (req.method === 'POST' && urlPath === '/v1/images/generations') {
+      const requestStartedAt = Date.now();
+      if (typeof imageGenFn !== 'function') {
+        return sendJson(res, 501, {
+          error: {
+            message: 'Image generation is not supported by this bridge.',
+            type: 'invalid_request_error',
+            code: 'image_generation_unsupported',
+          },
+        });
+      }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, {
+          error: { message: err.message, type: 'invalid_request_error' },
+        });
+      }
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      if (!prompt) {
+        return sendJson(res, 400, {
+          error: { message: 'prompt must be a non-empty string', type: 'invalid_request_error' },
+        });
+      }
+      if (body.n !== undefined && body.n !== null && body.n !== 1) {
+        return sendJson(res, 400, {
+          error: { message: 'Only n=1 is supported per image generation request.', type: 'invalid_request_error' },
+        });
+      }
+      const responseFormat = body.response_format === undefined || body.response_format === null
+        ? 'b64_json'
+        : String(body.response_format).trim().toLowerCase();
+      if (responseFormat !== 'b64_json') {
+        return sendJson(res, 400, {
+          error: { message: 'Only response_format="b64_json" is supported on the local bridge.', type: 'invalid_request_error' },
+        });
+      }
+      const rawModel = body.model === undefined || body.model === null || String(body.model).trim() === ''
+        ? 'nano-banana'
+        : String(body.model).trim().replace(/^gem-app\//, '');
+      if (!SUPPORTED_IMAGE_MODELS.has(rawModel)) {
+        return sendJson(res, 400, {
+          error: { message: `Unsupported image model "${rawModel}". Supported: ${[...SUPPORTED_IMAGE_MODELS].join(', ')}`, type: 'invalid_request_error' },
+        });
+      }
+      let aspectRatio;
+      try {
+        aspectRatio = mapSizeToAspectRatio(body.size, body.aspect_ratio);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, {
+          error: { message: err.message, type: 'invalid_request_error' },
+        });
+      }
+      const referenceImages = [];
+      if (body.reference_images !== undefined && body.reference_images !== null) {
+        if (!Array.isArray(body.reference_images) || body.reference_images.length > MAX_IMAGE_GEN_REFERENCES) {
+          return sendJson(res, 400, {
+            error: { message: `reference_images must be an array of at most ${MAX_IMAGE_GEN_REFERENCES} data:image/... URIs.`, type: 'invalid_request_error' },
+          });
+        }
+        for (let i = 0; i < body.reference_images.length; i += 1) {
+          const parsedRef = parseDataUriImage(body.reference_images[i], i + 1);
+          if (!parsedRef) {
+            return sendJson(res, 400, {
+              error: { message: `Invalid reference_images[${i}]; expected a base64 data:image/(png|jpeg|webp|gif) URI.`, type: 'invalid_request_error' },
+            });
+          }
+          referenceImages.push(parsedRef);
+        }
+      }
+      const optimizedRefs = referenceImages.length > 0
+        ? await Promise.all(referenceImages.map((img) => compressImageIfNeeded(img)))
+        : referenceImages;
+
+      const requestAbort = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) requestAbort.abort(new Error('Client disconnected'));
+      });
+      let executionMode = 'in_process';
+      try {
+        const result = await enqueue(() => {
+          if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
+          return imageGenFn({
+            prompt,
+            model: rawModel,
+            ...(aspectRatio ? { aspectRatio } : {}),
+            ...(optimizedRefs.length ? { referenceImages: optimizedRefs } : {}),
+            timeoutSec,
+            signal: requestAbort.signal,
+            onExecutionMode: (mode) => {
+              if (mode === 'in_process' || mode === 'spawn') executionMode = mode;
+            },
+          });
+        }, requestAbort.signal);
+        const b64 = Buffer.from(result.data).toString('base64');
+        const created = Math.floor(Date.now() / 1000);
+        console.log(JSON.stringify({
+          event: 'image_generation',
+          mode: executionMode,
+          model: result.model || rawModel,
+          ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
+          ...(optimizedRefs.length ? { reference_images_count: optimizedRefs.length } : {}),
+          status: 200,
+          bytes: result.data.byteLength,
+          duration_ms: Date.now() - requestStartedAt,
+        }));
+        return sendJson(res, 200, {
+          created,
+          data: [
+            {
+              b64_json: b64,
+              mime_type: result.mimeType || 'image/jpeg',
+              ...(result.width ? { width: result.width } : {}),
+              ...(result.height ? { height: result.height } : {}),
+            },
+          ],
+        });
+      } catch (err) {
+        const aborted = requestAbort.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
+        const status = aborted ? 499 : 502;
+        console.log(JSON.stringify({
+          event: 'image_generation',
+          mode: executionMode,
+          model: rawModel,
+          status,
+          error: String(err?.message || 'Image generation failed').slice(0, 200),
+          duration_ms: Date.now() - requestStartedAt,
+        }));
+        if (aborted) {
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return;
+        }
+        return sendJson(res, 502, {
+          error: { message: 'Gem-app image generation failed.', type: 'server_error' },
+        });
+      }
     }
 
     if (req.method === 'POST' && urlPath === '/v1/chat/completions') {

@@ -216,6 +216,7 @@ export function createMuseBridgeServer({
     apiKey,
     models: parseModels(Array.isArray(models) ? models.join(',') : models),
     askFn,
+    imageGenFn: null,
     ...(fallbackFn ? { fallbackFn } : {}),
     timeoutSec,
     maxConcurrent,
