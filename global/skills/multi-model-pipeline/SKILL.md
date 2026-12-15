@@ -70,7 +70,7 @@ The **model menu**, **playbooks** and **lessons** below are information to decid
 - G4 direct work: if blocked or failing verification after one informed retry, stop cleanly and `delegate` to the next model in the chain (show a new pre-flight and start; stop for Ivan only on a scope decision).
 - Repeated failure (`ROUND_LIMIT=2` failed review rounds, timeout, or cutoff): escalate one tier (`cheap` → `medium` → `high`; step tiers `product`/`ux`/`ui`/`dev` → `high`, or `star` only for Heavy ★), or split if >100 KB.
 - Parallelism: up to 4 independent steps at once on Orca (subject to per-provider slot caps of 2 for `gem-app` and `muse-app`) and 2 total on Hermes. Always use separate worktrees for parallel `--edit` workers (never two writers on one file). `delegate` refuses a single call with >=102,400 bytes of combined `--in` inputs and `--timeout` under 900.
-- Unclear scope (you can't name the pages or files): ask one question before scoring (Principle 8).
+- Unclear scope: if the goal, boundaries, or expected output are unclear, ask one focused question before pre-flight (Principle 8). Unknown filenames alone do not block scoped discovery.
 - A step with raw interviews never uses `--web` (G2).
 
 **Pre-flight** (show it, then start; Ivan 2026-12-13). Three lines, nothing else:

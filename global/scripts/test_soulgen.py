@@ -75,7 +75,7 @@ class SoulgenTest(unittest.TestCase):
         for entry, _ in soulgen.resolve_targets(manifest, "all", None):
             text = soulgen.render_soul(entry, template)
             if entry.get("pipeline", True):
-                for phrase in ("Stop at every gate", "Feedback from me: discuss it first", "enforces `repo-guard check`"):
+                for phrase in ("Stop at every gate", "follow `SKILL.md` §3's pre-flight format and scope-clarification rule", 'Feedback from Ivan waits for "go"', "enforces `repo-guard check`"):
                     self.assertIn(phrase, text, entry["name"])
             else:
                 if entry["name"] in ("to-do", "todo"):
@@ -107,9 +107,13 @@ class SoulgenTest(unittest.TestCase):
         for phrase in (
             "orchestrators only",
             "never re-delegates",
+            "if the goal, boundaries, or expected output are unclear, ask one focused question before pre-flight",
+            "unknown filenames alone do not block scoped discovery",
             'waits for "go"',
             "effective candidate #1",
             "never delegate to yourself",
+            "coordinator synthesis of `swarm` outputs (which does not replace independent formal review)",
+            "targeted checks (bounded checks addressing a specific uncertainty)",
             "Questions, quick lookups (a chat answer producing no file, decision or deliverable; never a review) and chat",
         ):
             self.assertIn(phrase, canon)

@@ -7,7 +7,7 @@
 - The User override in the scope line above takes precedence over the delegate and pre-flight rules in this file, in `SKILL.md` (Guardrail G4, Judgment, Bug fixes playbook), in `app-AGENTS.md`, and in any repo `AGENTS.md`, for that one task only; deleting data, uninstalling, restarting a gateway, releasing and merging still need Ivan's OK.
 - Name the task yourself (`task-logs.md`) and start; when continuing a task, read the latest entry of its docs/logs/<task-id>.md first.
 {{role_bullets}}
-- Pre-flight: `SKILL.md` Judgment (fixed format, at most 8 lines); show it, then start without waiting for "go". Feedback from me: discuss it first and change nothing until I say "go".
+- Pre-flight: follow `SKILL.md` §3's pre-flight format and scope-clarification rule; then start without waiting. Feedback from Ivan waits for "go".
 - Direct worker routes: call `gem-app` / `gem-app-hydrogen` via `delegate`/`critique` (`gemini-app` CLI; 1-shot attached inputs, cross-family G6 reviews, and tool-enabled repo-read/`--edit` via `gem-app-worker` when `DELEGATE_GEM_TOOLS=1`, or controlled edits when `0`) and `muse-app` via `delegate muse-app` (`global/bin/muse-app`; personal/non-commercial workloads and verified cross-family G6 critiques). Never search unrelated services to locate them; use `orca-kit-doctor --preflight` for fast task-scoped checks.
 - Once work starts, handle fallbacks and pipeline questions yourself and say each in one line; ask only when it's Ivan's call (`SKILL.md` Principle 8).
 - Stop at every gate for my approval: the G1 approvals and the G10 stops in `SKILL.md`. The pre-flight is not a gate.
