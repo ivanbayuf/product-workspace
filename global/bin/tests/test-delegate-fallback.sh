@@ -1891,6 +1891,26 @@ ck "explicit DELEGATE_FIRST_TRY_MAX=100 exits 0" 0 "$st83c"
 ck_has "explicit DELEGATE_FIRST_TRY_MAX=100 honored" "limit 100s; 1200s left of 1200s" "$(cat "$d83c/stdout")"
 end_case
 
+# 84 gem_quota_reset: >0% remaining returns short 5m cooldown (not next rolling reset hours away);
+#    0% remaining blocks until actual reset; unreadable quota falls back to 5h.
+d84="$(new_case 84)"
+mkdir -p "$d84/bin" "$d84/kit"
+RES84_EPOCH=$((NOW + 14400))
+RES84_ISO="$(date -u -d "@$RES84_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$RES84_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
+cat > "$d84/bin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+printf '{"text":"%s"}\n' "$FAKE_QUOTA_TEXT"
+EOS
+chmod +x "$d84/bin/gemini-app"
+r84_soft="$(PATH="$d84/bin:$PATH" KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW" FAKE_QUOTA_TEXT="Model A: 85% remaining (resets: $RES84_ISO)" bash -c 'unset DELEGATE_TEST_RUN; . "'"$LIB"'"; gem_quota_reset')"
+r84_zero="$(PATH="$d84/bin:$PATH" KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW" FAKE_QUOTA_TEXT="Model A: 85% remaining (resets: $RES84_ISO)\nModel B: 0% remaining (resets: $RES84_ISO)" bash -c 'unset DELEGATE_TEST_RUN; . "'"$LIB"'"; gem_quota_reset')"
+r84_bad="$(PATH="$d84/bin:$PATH" KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW" FAKE_QUOTA_TEXT="no quota data here" bash -c 'unset DELEGATE_TEST_RUN; . "'"$LIB"'"; gem_quota_reset')"
+begin_case 84 "gem_quota_reset: >0% remaining uses 5m cooldown; 0% blocks to reset; unreadable uses 5h"
+ck ">0% remaining returns 5m cooldown (now+300)" "$((NOW + 300))" "$r84_soft"
+ck "0% remaining returns actual reset epoch" "$RES84_EPOCH" "$r84_zero"
+ck "unreadable quota returns 5h fallback (now+18000)" "$((NOW + 18000))" "$r84_bad"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi

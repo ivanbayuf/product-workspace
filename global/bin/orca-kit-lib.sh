@@ -507,20 +507,33 @@ quota_block_reset() {
   printf '%s\n' "$q_reset"
 }
 
-# gem-app: block until Google's own reset (no 30m cap), or retries would keep hitting an empty quota.
-# Takes the latest reset of any used-up window, else the earliest; 5h when the quota can't be read.
+# gem-app: block until Google's own reset (no 30m cap) when a quota window is actually at 0%,
+# or a short cooldown (5m) when quota is readable with >0% remaining (transient/false quota error);
+# 5h when the quota can't be read.
 gem_quota_reset() {
   gq=""
   if [ -z "${DELEGATE_TEST_RUN:-}" ] && command -v gemini-app >/dev/null 2>&1; then
     gq="$(gemini-app quota --json 2>/dev/null | python3 -c '
 import sys, json, re, datetime
 rows = re.findall(r"(\d+)% remaining.*?resets: (\S+?Z)", json.load(sys.stdin).get("text", ""))
-ts = [(int(p), datetime.datetime.fromisoformat(r.replace("Z", "+00:00")).timestamp()) for p, r in rows]
-out = [t for p, t in ts if p == 0]
-print(int(max(out) if out else min(t for _, t in ts)))' 2>/dev/null)"
+if rows:
+    ts = [(int(p), datetime.datetime.fromisoformat(r.replace("Z", "+00:00")).timestamp()) for p, r in rows]
+    out = [t for p, t in ts if p == 0]
+    print(int(max(out)) if out else "soft")' 2>/dev/null)"
   fi
-  [ -n "$gq" ] && [ "$gq" -gt "$(now_epoch)" ] && { echo "$gq"; return; }
-  echo $(( $(now_epoch) + 18000 ))
+  gq_now="$(now_epoch)"
+  gq_soft="${GEM_SOFT_QUOTA_COOLDOWN:-300}"
+  if [ "$gq" = "soft" ]; then
+    echo $(( gq_now + gq_soft ))
+    return
+  fi
+  case "$gq" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$gq" -gt "$gq_now" ]; then echo "$gq"; else echo $(( gq_now + gq_soft )); fi
+      return ;;
+  esac
+  echo $(( gq_now + 18000 ))
 }
 
 # gem-app account warning signs (sign-in, terms, unusual activity): block for 7 days and alert loudly.
