@@ -95,7 +95,7 @@ export function extractTextContent(content) {
   return '';
 }
 
-const MAX_SYSTEM_CHARS = 3500;
+const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 8000);
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
 const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 48_000);
 const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
@@ -138,8 +138,15 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     }
     if (!text) continue;
     if (role === 'system' || role === 'developer') {
-      const marker = '\n[system/developer prompt truncated to fit bridge limit]';
-      if (trimOversizedSystem && text.length > MAX_SYSTEM_CHARS) text = `${text.slice(0, MAX_SYSTEM_CHARS - marker.length).trimEnd()}${marker}`;
+      const marker = '\n[system/developer prompt truncated to fit bridge limit]\n';
+      if (trimOversizedSystem && text.length > MAX_SYSTEM_CHARS) {
+        const budget = Math.max(0, MAX_SYSTEM_CHARS - marker.length);
+        const headBudget = Math.floor(budget * 0.25);
+        const tailBudget = budget - headBudget;
+        const head = text.slice(0, headBudget).trimEnd();
+        const tail = tailBudget > 0 ? text.slice(-tailBudget).trimStart() : '';
+        text = tail ? `${head}${marker}${tail}` : `${head}${marker.trimEnd()}`;
+      }
     }
     const kind = role === 'system' || role === 'developer' ? 'system' : (role === 'user' ? 'user' : 'history');
     const rendered = messages.length === 1 && role === 'user' ? text : `[${role.toUpperCase()}]\n${text}`;
@@ -1164,7 +1171,7 @@ export function createGemBridgeServer({
           model,
           prompt,
           timeoutSec,
-          stream: true,
+          stream: false,
           signal: requestAbort.signal,
           ...(requestThinking ? { thinking: requestThinking } : {}),
         });
