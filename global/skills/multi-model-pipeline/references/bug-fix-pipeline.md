@@ -6,7 +6,7 @@ Applies to every bug (1-line CSS typo to cross-layer auth failure). The SKILL.md
 
 Use this 3-step fast lane when a fix is small, has a visible cause in 1 file (typo, copy, style, wrong value/label, simple tweak), and touches **no** login/auth/session, **no** user data (storage, deletion, export, migrations), and **no** payment code:
 
-1. **Branch/worktree + fix:** Run `delegate --tier bug-light --edit --in <file> [--edit-test <cmd>] --edit-pr` (or directly in place under G4 when the orchestrator is effective candidate #1). State the visible cause in code — no separate browser or repro script.
+1. **Branch/worktree + fix:** Run `delegate gem-app-hydrogen --edit --in <file> [--edit-test <cmd>] --fallback "gem-app agy-neon claude codex" --edit-pr` (or directly in place under G4 when the orchestrator is effective candidate #1). State the visible cause in code — no separate browser or repro script.
 2. **Verify once:** Run the targeted check/test once (or diff check for copy/doc-only tweaks). If it fails or the change spreads past 1 file, leave the fast lane and run the full Stages 2–6 below.
 3. **Open PR & stop:** Push branch and open the PR (G1/G7). **Skip:** `.pipeline/pending/<run_id>.diff`, separate Stage 5 `critique` (when tests pass or `--edit-auto` already checked it), `pipeline-log.py`, and `graphify update .` (when no symbols/structure changed). `delegate` already auto-logs to `docs/logs/<task-id>.md` (G8).
 
@@ -31,10 +31,10 @@ Worker reproduces first (SKILL.md Principle 6):
 
 ## Stage 3: Fix (one writer per file)
 
-Delegate bug fixes whenever another model is effective candidate #1 (`bug-light`/`bug-normal` → `gem-app-hydrogen`; `bug-heavy` → `gem-app` neon; `star` → `agy-opus`). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1; if blocked or verification fails after a retry, escalate to the next model (`agy` / `claude`).
+Delegate bug fixes whenever another model is effective candidate #1 (light 1-file fast lane → `gem-app-hydrogen` skipping Muse; normal/heavy → `--tier dev`; critical → `--tier star`). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1; if blocked or verification fails after a retry, escalate to the next model (`agy` / `claude`).
 
 1. One writer per file (never parallel or same-turn).
-2. Light, normal, and heavy bugs: `delegate --tier bug-light|bug-normal|bug-heavy --edit [--in <files>] [--edit-test …] [--edit-push|--edit-pr]` (`gem-app-hydrogen` leads light/normal, `gem-app` neon leads heavy via tool-enabled worker, falling back to `agy`/`codex`/`claude`).
+2. Light 1-file bugs: `delegate gem-app-hydrogen --edit --in <file> --fallback "gem-app agy-neon claude codex" [--edit-test …] [--edit-push|--edit-pr]`. Normal and heavy bugs: `delegate --tier dev --edit [--in <files>] [--edit-test …] [--edit-push|--edit-pr]`. Critical bugs: `delegate --tier star --edit`.
 3. Note (SKILL.md Judgment): symptom, expected behavior, file/function, change only what bug requires, reproduce-first + rerun/paste (`not verified: <why>` if none); light fixes add: touch nothing else, 1-line revert.
 4. Pass COMPLETE source file for full replacements. Mixed-size batches: SKILL.md 'Bug fixes' playbook.
 
@@ -46,7 +46,7 @@ Worker reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes outpu
 
 Light-fix exemption (Ivan, 2026-12-12): a light fix (Hard 1 and Big 1: a small, simple fix) skips this stage when the Stage 4 test run passed and its output is pasted in the log, and the diff touches no login, sign-in or session code, no user data (storage, deletion, export, migrations) and no payment code. Log `review: skipped (light fix, tests passed)`. A fix applied with `--edit-auto` skips this stage too: the check inside that call was its review by the checker rule (SKILL.md Principle 2); log `review: done inside the edit (<checker>)`. No test run, a failing run, or doubt about what the diff touches: review it.
 
-Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, by the checker rule: `delegate --tier review --review-of <author>` (a neon fix: Muse, then Agy sonnet, then Claude). A `gem-app` Dev code review is allowed only when the diff and required context are attached with `--in`, and its family differs from the author. UI: user Design QA is the real review. ★: review, then user approval.
+Reviewer: a read-only model from the other family than the author (SKILL.md Guardrail G6), on the diff, by the checker rule (`CHECK_ORDER` minus the writer's family): `critique <file> --role dev --review-of <author>` (or `--role ui` for UI code-only reviews). A `gem-app` Dev code review is allowed only when the diff and required context are attached with `--in`, and its family differs from the author. UI design: user Design QA is the real review. ★: review, then user approval.
 
 Reviewer fails any pass without pasted verification output (`[BLOCKING]`). Rounds, `[FOLLOW-UP]` to-dos, and escalations follow SKILL.md Tools (critique).
 

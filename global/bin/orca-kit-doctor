@@ -18,15 +18,8 @@ if [ "${1:-}" = "--routes" ]; then
   printf '  %-14s %s\n' "SWARM_PREF_UI" "${SWARM_PREFERENCE_UI:-}"
   printf '  %-14s %s\n' "SWARM_PREF_PRD" "${SWARM_PREFERENCE_PRODUCT:-}"
   echo ""
-  echo "Step & bug tiers (read / edit)"
-  for rt_t in product ux ui dev review bug-light bug-normal bug-heavy star; do
-    rt_r="$(resolve_chain "$rt_t" read 2>/dev/null || true)"
-    rt_e="$(resolve_chain "$rt_t" edit 2>/dev/null || true)"
-    printf '  %-12s read: %-44s edit: %s\n' "$rt_t" "$rt_r" "$rt_e"
-  done
-  echo ""
-  echo "Size tiers (read / edit)"
-  for rt_t in cheap medium high; do
+  echo "Tiers (read / edit)"
+  for rt_t in product ux ui dev star; do
     rt_r="$(resolve_chain "$rt_t" read 2>/dev/null || true)"
     rt_e="$(resolve_chain "$rt_t" edit 2>/dev/null || true)"
     printf '  %-12s read: %-44s edit: %s\n' "$rt_t" "$rt_r" "$rt_e"

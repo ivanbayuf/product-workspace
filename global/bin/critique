@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# critique <file> [--task id] [--role product|ux|dev] [--count 1|2] [--two] [--criticality 1|2|3] [--in file]... [--review-of alias] [--fallback "a b"] [--timeout secs] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
+# critique <file> [--task id] [--role product|ux|ui|dev] [--count 1|2] [--two] [--criticality 1|2|3] [--in file]... [--review-of alias] [--fallback "a b"] [--timeout secs] [--swap alias] [--only alias] [--prev <previous critique>] [--skill name]...
 # --count 1|2 / --two: risk-proportional critic count (default 1 qualified cross-family critic; use --count 2 or --two when risk warrants a second critic).
 # --skill (PIPE-077): skills from global/skills-vendor given to critics; default Product create-prd, UX user-research research-synthesis.
 # --in (PIPE-091): cited source files to inline alongside <file> so critics do not burn round-trips rediscovering them.
@@ -63,13 +63,12 @@ rel="${abs#"$root/"}"
 if [ -z "$r" ]; then
   r="$(infer_role "$rel")"
 fi
-[ "$r" = "ui" ] && die "UI has no model critique by design. You critique UI work."
-
 case "$r" in
   product) critics="$CRITICS_PRODUCT"; def_fb="$CRITIC_FALLBACK_PRODUCT" ;;
   ux)      critics="$CRITICS_UX";      def_fb="$CRITIC_FALLBACK_UX" ;;
+  ui)      critics="$CRITICS_DEV";     def_fb="$CRITIC_FALLBACK_DEV" ;;
   dev)     critics="$CRITICS_DEV";     def_fb="$CRITIC_FALLBACK_DEV" ;;
-  *)       die "unknown role '$r' (expected product|ux|dev)" ;;
+  *)       die "unknown role '$r' (expected product|ux|ui|dev)" ;;
 esac
 # Default to 1 risk-proportional critic unless --count 2 / --two / --swap is requested.
 if [ -z "$c_count" ]; then
@@ -111,6 +110,8 @@ focus() {
     ux:codex)      echo "evidence traceability: does every finding link to a source, what data is missing, does the framing follow from the findings" ;;
     dev:codex|dev:agy-neon|dev:agy-sonnet) echo "security, code quality, patterns, defects" ;;
     dev:agy*)      echo "architecture and testability" ;;
+    ui:codex|ui:agy-neon|ui:agy-sonnet) echo "security, code quality, tokens, contrast, defects (code-only; never judge visual aesthetics)" ;;
+    ui:*)          echo "architecture, testability, tokens, contrast, accessibility (code-only; never judge visual aesthetics)" ;;
     *)             echo "the weakest assumptions, reasoning gaps, and the strongest counterargument" ;;
   esac
 }
@@ -121,7 +122,7 @@ if [ -n "$prev" ]; then
 fi
 
 case "$r" in
-  dev) blocking="the original problem is not fixed, the change adds a new bug or regression, a security hole, possible data loss, or a test or check that fails" ;;
+  dev|ui) blocking="the original problem is not fixed, the change adds a new bug or regression, a security hole, possible data loss, or a test or check that fails" ;;
   *)   blocking="a claim is false or not supported by its cited source, a contradiction, a required section is missing, or a decision built on it would be wrong" ;;
 esac
 if [ -n "$prev" ]; then
@@ -249,6 +250,7 @@ elif [ -f "$log" ]; then
     auth_fam="$(family "$last_ed")"; auth_add "$auth_fam"
   fi
 fi
+[ -n "$auth_fam" ] || die "author unknown for $rel; pass --review-of <author> (G6)"
 
 # Pre-validate gem-app attachment constraints (regular non-symlink files, <=16 total) matching delegate.
 gem_ins="$abs${prevabs:+
@@ -361,8 +363,10 @@ write_critic_prompt() { # <alias> <prompt_file>
     w_body="$muse_review_body"
     w_read="Base the review on the text above."
   fi
+  w_ui=""
+  [ "$r" = ui ] && w_ui=$'\nCode-only review: check code quality, security, tokens, contrast, accessibility, and defects only; never judge visual aesthetics.'
   cat > "$2" <<EOF
-You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.
+You are a read-only critic for the ${r} role. Do not edit, create, or delete any files.${w_ui}
 Review: $abs
 $w_body
 Focus: $(focus "$1")
@@ -502,9 +506,11 @@ run_critic_slot() { # <slot_idx> "<chain>"
     [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
     [ -n "$muse_lock" ] && { KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; muse_lock=""; }
     cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
-    if [ "$st" -ne 0 ] && [ -s "${worker_out:-$out}" ]; then
-      cerr="${cerr:+$cerr
-}$(cat "${worker_out:-$out}" 2>/dev/null)"
+    c_qtxt=""
+    if [ "$st" -ne 0 ]; then
+      c_qsrc="${worker_out:-$out}"
+      [ -s "$c_qsrc" ] || c_qsrc="$out"
+      [ -s "$c_qsrc" ] && c_qtxt="$(head -c 512 "$c_qsrc" 2>/dev/null)"
     fi
     info=""
     if [ "$c" = codex ]; then
@@ -544,6 +550,11 @@ run_critic_slot() { # <slot_idx> "<chain>"
     fi
     if [ "$st" -eq 0 ] && [ -s "$out" ]; then mv -f "$out" "$out.partial"; else rm -f "$out"; fi
     c_class="$(classify_failure "$cerr" "$st")"
+    c_qerr=""
+    if [ "$st" -ne 0 ] && [ "$c_class" != quota ] && [ -n "$c_qtxt" ] && [ "$(classify_failure "$c_qtxt" "$st")" = quota ]; then
+      c_class="quota"
+      c_qerr="$c_qtxt"
+    fi
     c_action="$(failure_recovery "$c_class")"
     if is_gem "$c" && is_gem_account_warning "$cerr"; then
       c_reset=$(( $(now_epoch) + 7 * 86400 ))
@@ -551,7 +562,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       echo "⚠ gem-app got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$cerr" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
       why="gem-app account warning; blocked 7 days until $(iso_utc "$c_reset") [security/stop-or-skip-no-retry]"
     elif [ "$c_class" = quota ] && { [ -n "$fb_pool" ] || is_gem "$c"; }; then
-      if is_gem "$c"; then c_reset="$(gem_quota_reset)"; else c_reset="$(quota_block_reset "$cerr")"; fi
+      if is_gem "$c"; then c_reset="$(gem_quota_reset)"; else c_reset="$(quota_block_reset "${c_qerr:-$cerr}")"; fi
       if [ -n "$c_reset" ] && [ "$c_reset" -gt 0 ] 2>/dev/null; then
         block_set "$c" "$c_reset" "${next_c:-none}"
         why="quota, blocked until $(iso_utc "$c_reset")"

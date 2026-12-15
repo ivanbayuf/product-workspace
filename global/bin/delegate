@@ -38,7 +38,7 @@
 . "$(dirname "$0")/orca-kit-lib.sh"
 tel_t0="$(date +%s)"  # passive telemetry: end-to-end latency of this call (Stage 2)
 
-usage() { echo "GitHub input/write: repeat --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, or --github-file OWNER/REPO:PATH, or add --github-write [--github-dry-run] on explicit Gem/Muse calls; Muse also requires --github-muse-safe." >&2; die "usage: delegate (--tier product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-files a,b] [--edit-test t] [--edit-auto] [--edit-commit|--edit-push|--edit-pr] [--edit-commit-msg msg] [--github-write] [--github-dry-run] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--force-round] [--inline|--no-inline] [--skill name]...
+usage() { echo "GitHub input/write: repeat --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, or --github-file OWNER/REPO:PATH, or add --github-write [--github-dry-run] on explicit Gem/Muse calls; Muse also requires --github-muse-safe." >&2; die "usage: delegate (--tier product|ux|ui|dev|star | <alias>) \"<instructions>\" --out <file> [--review-of <author alias>] [--advisory-review] [--task id] [--role r] [--in file]... [--edit] [--edit-files a,b] [--edit-test t] [--edit-auto] [--edit-commit|--edit-push|--edit-pr] [--edit-commit-msg msg] [--github-write] [--github-dry-run] [--web] [--notion] [--figma] [--timeout secs] [--no-marker] [--no-summary] [--fallback \"alias alias ...\"] [--star] [--project slug] [--profile name] [--no-guard] [--force-round] [--inline|--no-inline] [--skill name]...
 aliases: $ALIASES
 --fallback is the caller-supplied ordered list (the step's tier chain, SKILL.md Model menu); delegate never invents one.
 Without it, a failure still stops the step. --star marks a ★ step (runs Opus first, with agy-neon as last-resort fallback).
@@ -48,13 +48,13 @@ Without it, a failure still stops the step. --star marks a ★ step (runs Opus f
 --github-repo OWNER/REPO, --github-issue OWNER/REPO#N, --github-pr OWNER/REPO#N, and --github-file OWNER/REPO:PATH fetch selected read-only context on the host for explicit Gem/Muse calls. --github-write executes validated <<<GITHUB_WRITE>>> actions (file on non-default branch, pr, comment, issue; never merges) via gh; add --github-dry-run to validate only. Add --github-muse-safe for Muse; it may read/write only owned non-fork repos (and only selected files or own issues in private repos) under its personal/non-commercial and no-third-party-data rules.
 --edit-commit / --edit-push / --edit-pr commit the changes + task log on the worktree branch and push it; --edit-pr opens a PR via gh only on controlled edits (which gate on independent review), while native --edit pushes and skips PR creation until independent review passes (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
---timeout (default ${DELEGATE_TIMEOUT}s, or ${CHEAP_TIMEOUT}s on --tier cheap*) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s) capped at DELEGATE_FIRST_TRY_MAX (default 240s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
+--timeout (default ${DELEGATE_TIMEOUT}s) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s) capped at DELEGATE_FIRST_TRY_MAX (default 240s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
 exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
 
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
 tier=""
 if [ "${1:-}" = --tier ]; then tier="${2:-}"; shift 2 || usage; a=""
-  case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy|cheap|cheap-extract|cheap-newcode|medium|high|star) ;; *) die "--tier must be product, ux, ui, dev, review, bug-light, bug-normal, bug-heavy, cheap, cheap-extract, cheap-newcode, medium, high or star" ;; esac
+  case "$tier" in product|ux|ui|dev|star) ;; *) die "--tier must be product, ux, ui, dev or star" ;; esac
 else a="${1:-}"; shift || usage
   is_alias "$a" || { case "$a" in ""|-*) usage ;; *) die "$a is not a known model (known: $ALIASES)" ;; esac; }; fi
 if [ -z "$tier" ]; then
@@ -120,15 +120,11 @@ deadline=""  # set when the first model starts
 if [ -n "$tier" ]; then
   [ -z "$fbl" ] || die "--tier picks the whole chain; drop --fallback (or name one alias with --fallback instead of --tier)"
   [ "$tier" = star ] && star=1
-  case "$tier" in
-    cheap*) [ "$tmo_set" -eq 0 ] && [ "$tmo" -gt "${CHEAP_TIMEOUT:-300}" ] && tmo="${CHEAP_TIMEOUT:-300}" ;;
-  esac
   tv="TIER_$(printf '%s' "$tier" | tr a-z- A-Z_)_$( [ "$mode" = edit ] && echo EDIT || echo READ)"
   # Step tiers (WORKER-SPLIT-001, Ivan 2026-12-13): same split the orchestrator (Codex Luna) uses. Codex runs on the
   # luna model (Ivan's large Codex Plus pool; M_STEP_CODEX overrides) for steps that read the repo or edit, gem-app
   # takes steps with files attached, and resolve_chain keeps that order first while adding uncovered cross-provider backups.
-  # Bug-fix tiers (Ivan 2026-12-13) are step tiers too, so codex is luna and terra stays out of bug fixes.
-  case "$tier" in product|ux|ui|dev|review|bug-light|bug-normal|bug-heavy)
+  case "$tier" in product|ux|ui|dev)
     export M_CODEX="${M_STEP_CODEX:-gpt-6-luna}"
     export M_CODEX_EFFORT="${M_STEP_CODEX_EFFORT:-high}" ;;
   esac
@@ -597,7 +593,7 @@ fi
 # Default worker skills by role (Worker = skill A, B, C from models.env).
 # Caller --skill adds on top; default skills never push caller inputs past inline limits.
 skill_role="$r"
-if [ -n "$review_of" ] || [ "$tier" = review ]; then skill_role="review"; fi
+if [ -n "$review_of" ]; then skill_role="review"; fi
 wds_list="$(worker_default_skills "$skill_role" "$root")"
 wds_all=""
 for wds_s in $wds_list ${skl//,/ }; do
@@ -1100,7 +1096,6 @@ attempt_run() {
       [ "$ar_scaled" -gt 480 ] && ar_scaled=480
       [ "$ar_scaled" -gt "$ar_cap" ] && ar_cap="$ar_scaled"
     fi
-    case "$tier" in cheap*|bug-light) [ "$ar_cap" -gt 120 ] 2>/dev/null && ar_cap=120 ;; esac
     case "$ar_cap" in ''|*[!0-9]*|0) ;; *) [ "$ar_lim" -gt "$ar_cap" ] && ar_lim="$ar_cap" ;; esac
   fi
   export DELEGATE_STEP_TIMEOUT="$ar_lim"
@@ -1148,16 +1143,18 @@ attempt_run() {
       [ -n "$am" ] && A_ACTUAL="$ar_alias ($am)" ;;
   esac
   A_ERR="$(cat "$ar_runlog" "$ar_errlog" 2>/dev/null)"
-  if [ "$A_ST" -ne 0 ] && [ -s "$ar_out" ]; then
-    A_ERR="${A_ERR:+$A_ERR
-}$(cat "$ar_out" 2>/dev/null)"
-  fi
-  A_FAIL=""; A_CLASS=""; A_FCLASS=""; A_RECOVERY=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""
+  A_FAIL=""; A_CLASS=""; A_FCLASS=""; A_RECOVERY=""; A_PARTIAL=0; A_HEADING=""; A_BYTES=""; A_QUOTA_ERR=""
   if [ "$A_ST" -eq 142 ]; then
     A_FCLASS="environment"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
     A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=temporary
   elif [ "$A_ST" -ne 0 ]; then
     A_FCLASS="$(classify_failure "$A_ERR" "$A_ST")"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
+    if [ "$A_FCLASS" != quota ] && [ -s "$ar_out" ]; then
+      ar_qtxt="$(head -c 512 "$ar_out" 2>/dev/null)"
+      if [ "$(classify_failure "$ar_qtxt" "$A_ST")" = quota ]; then
+        A_FCLASS="quota"; A_RECOVERY="$(failure_recovery quota)"; A_QUOTA_ERR="$ar_qtxt"
+      fi
+    fi
     ar_err_line="$(printf '%s\n' "$A_ERR" | awk 'NF{print; exit}' | cut -c1-160)"
     if [ "$A_FCLASS" = quota ]; then
       A_CLASS=quota
@@ -1327,7 +1324,6 @@ edit_snapshot() {
 mark_edit_rounds() {
   mer_log="$1"; mer_alias="$2"; mer_pre="$3"; mer_rel="$4"
   if [ "$mode" != edit ]; then
-    round_mark "$mer_log" "$mer_alias" "$mer_rel"
     return 0
   fi
   mer_post="$(edit_snapshot)"
@@ -1477,11 +1473,11 @@ if [ -z "$fbl" ]; then
       echo "⚠ $a got an account warning; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|warn' | cut -c1-200)" >&2
       A_FAIL="$a account warning; blocked 7 days [security/stop-or-skip-no-retry]"
     elif [ "$a" = muse-app ] && { [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] || printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; } && [ "$A_ST" -ne 78 ] && ! printf '%s' "$A_ERR" | grep -q 'USAGE_POLICY_REJECTED'; then
-      if [ "$A_CLASS" = quota ]; then mb_until="$(quota_block_reset "$A_ERR")"; else mb_until=$(( $(now_epoch) + 7 * 86400 )); echo "⚠ muse-app account problem; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|denied|revok|quota|auth|policy' | cut -c1-200)" >&2; fi
+      if [ "$A_CLASS" = quota ]; then mb_until="$(quota_block_reset "${A_QUOTA_ERR:-$A_ERR}")"; else mb_until=$(( $(now_epoch) + 7 * 86400 )); echo "⚠ muse-app account problem; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|denied|revok|quota|auth|policy' | cut -c1-200)" >&2; fi
       block_set muse-app "$mb_until" none
       A_FAIL="Muse account problem, blocked until $(iso_utc "$mb_until"): $A_FAIL"
     elif [ "$A_CLASS" = quota ]; then
-      s_reset="$(quota_block_reset "$A_ERR")"
+      s_reset="$(quota_block_reset "${A_QUOTA_ERR:-$A_ERR}")"
       { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && s_reset="$(gem_quota_reset)"
       if [ -n "$s_reset" ] && [ "$s_reset" -gt 0 ] 2>/dev/null; then
         block_set "$a" "$s_reset" none
@@ -1489,6 +1485,10 @@ if [ -z "$fbl" ]; then
       else
         A_FAIL="$A_FAIL (quota >0% remaining; no pool block)"
       fi
+    fi
+    if [ "$mode" = edit ] && [ "$(edit_snapshot)" != "${edit_pre_snap:-}" ]; then
+      A_FAIL="$A_FAIL (failed --edit already modified repo files on disk; inspect/revert before retrying)"
+      echo "⚠ failed --edit already modified repo files on disk; inspect/revert before retrying" >&2
     fi
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
@@ -1611,16 +1611,6 @@ while [ "$i" -lt "${#models[@]}" ]; do
       export LOG_MODEL="$(alias_model "$m")"
       echo "✓ $m done in ${tce_secs}s (controlled edit) → $rel   [model: $LOG_MODEL]"
       printf '%s\n' "$tce_aout"
-      if [ -n "$id" ] && [ -z "$review_of" ] && [ "$advisory_review" -eq 0 ]; then
-        tce_marked=0; tce_ifs="$IFS"; IFS=','
-        for tce_mf in $tier_edit_files; do
-          [ -n "$tce_mf" ] || continue
-          round_mark "$log" "$m" "$tce_mf"
-          tce_marked=1
-        done
-        IFS="$tce_ifs"
-        [ "$tce_marked" -eq 1 ] || round_mark "$log" "$m" "$rel"
-      fi
       exit 0
     fi
     rm -rf "$tce_dir"
@@ -1681,6 +1671,11 @@ while [ "$i" -lt "${#models[@]}" ]; do
       exit 0
     fi
 
+    if [ "$mode" = edit ] && [ "$(edit_snapshot)" != "${edit_pre_snap:-}" ]; then
+      dispose_failed
+      park_die "$m" "failed --edit already modified repo files on disk (stopping without retry/fallback to avoid conflicting partial edits): $A_FAIL"
+    fi
+
     # Out of time: no model can run any more, so stop here instead of walking the rest of the list.
     if [ "$A_CLASS" = budget ]; then
       dispose_failed
@@ -1713,7 +1708,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       elif [ "$A_CLASS" = quota ] || [ "$A_ST" -eq 77 ] ||
          printf '%s' "$A_ERR" | grep -qiE 'quota|rate.?limit|revok|unauthori[sz]ed|forbidden|invalid[_ -]?token|token.?expired|auth[_ -]?fail|suspend|disabled|terms of service|QUOTA_EXCEEDED|TOKEN_REVOKED|AUTH_FAILED|USAGE_POLICY_REJECTED|PROVIDER_DISABLED|HOST_DISABLED|CREDENTIALS_MISSING|INSECURE_CREDENTIALS_PERMISSIONS'; then
         if [ "$A_CLASS" = quota ]; then
-          mb_until="$(quota_block_reset "$A_ERR")"
+          mb_until="$(quota_block_reset "${A_QUOTA_ERR:-$A_ERR}")"
         else
           mb_until=$(( $(now_epoch) + 7 * 86400 ))
           echo "⚠ muse-app account problem; blocked for 7 days. Tell Ivan: $(printf '%s' "$A_ERR" | grep -m1 -iE 'error|denied|revok|quota|auth|policy' | cut -c1-200)" >&2
@@ -1760,7 +1755,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
       star_tag=""
       [ -n "$next" ] && ! is_opus_model "$next" && star_tag=", ★ fallback below Opus"
       if [ "$A_CLASS" = quota ]; then
-        reset="$(quota_block_reset "$A_ERR")"
+        reset="$(quota_block_reset "${A_QUOTA_ERR:-$A_ERR}")"
         iso="$(iso_utc "$reset")"
         block_set "$m" "$reset" "${next:-none}"
         if [ -z "$next" ]; then
@@ -1787,7 +1782,7 @@ while [ "$i" -lt "${#models[@]}" ]; do
     fi
 
     if [ "$A_CLASS" = quota ]; then
-      reset="$(quota_block_reset "$A_ERR")"
+      reset="$(quota_block_reset "${A_QUOTA_ERR:-$A_ERR}")"
       { [ "$m" = gem-app ] || [ "$m" = gem-app-hydrogen ]; } && reset="$(gem_quota_reset)"
       next="${models[$((i + 1))]:-}"
       if [ -n "$reset" ] && [ "$reset" -gt 0 ] 2>/dev/null; then
