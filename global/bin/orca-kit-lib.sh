@@ -508,8 +508,8 @@ quota_block_reset() {
 }
 
 # gem-app: block until Google's own reset (no 30m cap) when a quota window is actually at 0%,
-# or a short cooldown (5m) when quota is readable with >0% remaining (transient/false quota error);
-# 5h when the quota can't be read.
+# return 0 (no pool block, unless GEM_SOFT_QUOTA_COOLDOWN>0) when quota is readable with >0% remaining
+# (transient/false quota error); 5h when the quota can't be read.
 gem_quota_reset() {
   gq=""
   if [ -z "${DELEGATE_TEST_RUN:-}" ] && command -v gemini-app >/dev/null 2>&1; then
@@ -522,15 +522,19 @@ if rows:
     print(int(max(out)) if out else "soft")' 2>/dev/null)"
   fi
   gq_now="$(now_epoch)"
-  gq_soft="${GEM_SOFT_QUOTA_COOLDOWN:-300}"
+  gq_soft="${GEM_SOFT_QUOTA_COOLDOWN:-0}"
+  case "$gq_soft" in ''|*[!0-9]*) gq_soft=0 ;; esac
   if [ "$gq" = "soft" ]; then
-    echo $(( gq_now + gq_soft ))
+    if [ "$gq_soft" -gt 0 ]; then echo $(( gq_now + gq_soft )); else echo 0; fi
     return
   fi
   case "$gq" in
     ''|*[!0-9]*) ;;
     *)
-      if [ "$gq" -gt "$gq_now" ]; then echo "$gq"; else echo $(( gq_now + gq_soft )); fi
+      if [ "$gq" -gt "$gq_now" ]; then echo "$gq"
+      elif [ "$gq_soft" -gt 0 ]; then echo $(( gq_now + gq_soft ))
+      else echo 0
+      fi
       return ;;
   esac
   echo $(( gq_now + 18000 ))

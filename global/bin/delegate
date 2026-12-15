@@ -1456,8 +1456,12 @@ if [ -z "$fbl" ]; then
     elif [ "$A_CLASS" = quota ]; then
       s_reset="$(quota_block_reset "$A_ERR")"
       { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && s_reset="$(gem_quota_reset)"
-      block_set "$a" "$s_reset" none
-      A_FAIL="$A_FAIL (blocked until $(iso_utc "$s_reset"))"
+      if [ -n "$s_reset" ] && [ "$s_reset" -gt 0 ] 2>/dev/null; then
+        block_set "$a" "$s_reset" none
+        A_FAIL="$A_FAIL (blocked until $(iso_utc "$s_reset"))"
+      else
+        A_FAIL="$A_FAIL (quota >0% remaining; no pool block)"
+      fi
     fi
     if [ "$A_PARTIAL" -eq 1 ]; then mv "$outabs" "$outabs.partial"
     elif [ "$A_CLASS" = policy ] || [ ! -s "$outabs" ]; then rm -f "$outabs"; fi
@@ -1758,16 +1762,23 @@ while [ "$i" -lt "${#models[@]}" ]; do
     if [ "$A_CLASS" = quota ]; then
       reset="$(quota_block_reset "$A_ERR")"
       { [ "$m" = gem-app ] || [ "$m" = gem-app-hydrogen ]; } && reset="$(gem_quota_reset)"
-      iso="$(iso_utc "$reset")"
       next="${models[$((i + 1))]:-}"
-      block_set "$m" "$reset" "${next:-none}"
+      if [ -n "$reset" ] && [ "$reset" -gt 0 ] 2>/dev/null; then
+        iso="$(iso_utc "$reset")"
+        block_set "$m" "$reset" "${next:-none}"
+        q_note="quota, blocked until $iso"
+        p_note="blocked until $iso"
+      else
+        q_note="quota >0% remaining, no pool block"
+        p_note="quota >0% remaining; no pool block"
+      fi
       if [ -z "$next" ]; then
         dispose_failed
-        park_die "$m" "quota/limit failure and no allowed model remains (blocked until $iso)"
+        park_die "$m" "quota/limit failure and no allowed model remains ($p_note)"
       fi
-      echo "fallback: $m -> $next (quota, blocked until $iso)"
+      echo "fallback: $m -> $next ($q_note)"
       append_log "$log" "$r (delegated)" "$next" "model fallback" "—" \
-        "fallback: $m -> $next (quota, blocked until $iso, after ${A_SECS}s)" "—" "continue the step" "in progress"
+        "fallback: $m -> $next ($q_note, after ${A_SECS}s)" "—" "continue the step" "in progress"
       rm -f "$tmp"; break
     fi
 

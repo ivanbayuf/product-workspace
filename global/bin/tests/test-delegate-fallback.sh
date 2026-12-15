@@ -1891,24 +1891,50 @@ ck "explicit DELEGATE_FIRST_TRY_MAX=100 exits 0" 0 "$st83c"
 ck_has "explicit DELEGATE_FIRST_TRY_MAX=100 honored" "limit 100s; 1200s left of 1200s" "$(cat "$d83c/stdout")"
 end_case
 
-# 84 gem_quota_reset: >0% remaining returns short 5m cooldown (not next rolling reset hours away);
-#    0% remaining blocks until actual reset; unreadable quota falls back to 5h.
+# 84 gem_quota_reset + delegate: >0% remaining returns 0 (no pool block, so shared gem-app/gem-app-hydrogen
+#    pool stays usable); 0% remaining blocks until actual reset; unreadable quota falls back to 5h.
 d84="$(new_case 84)"
-mkdir -p "$d84/bin" "$d84/kit"
+mkdir -p "$d84/bin" "$d84/kit" "$d84/kit_fb"
 RES84_EPOCH=$((NOW + 14400))
 RES84_ISO="$(date -u -d "@$RES84_EPOCH" "+%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -r "$RES84_EPOCH" "+%Y-%m-%dT%H:%M:%SZ")"
 cat > "$d84/bin/gemini-app" <<'EOS'
 #!/usr/bin/env bash
-printf '{"text":"%s"}\n' "$FAKE_QUOTA_TEXT"
+if [ "${1:-}" = quota ]; then
+  printf '{"text":"%s"}\n' "$FAKE_QUOTA_TEXT"
+  exit 0
+fi
+printf 'Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification\n' >&2
+exit 1
 EOS
-chmod +x "$d84/bin/gemini-app"
+cat > "$d84/bin/codex" <<'EOS'
+#!/usr/bin/env bash
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-last-message) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '# Fallback ok\n\n===END===\n' > "$out"
+EOS
+chmod +x "$d84/bin/gemini-app" "$d84/bin/codex"
 r84_soft="$(PATH="$d84/bin:$PATH" KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW" FAKE_QUOTA_TEXT="Model A: 85% remaining (resets: $RES84_ISO)" bash -c 'unset DELEGATE_TEST_RUN; . "'"$LIB"'"; gem_quota_reset')"
 r84_zero="$(PATH="$d84/bin:$PATH" KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW" FAKE_QUOTA_TEXT="Model A: 85% remaining (resets: $RES84_ISO)\nModel B: 0% remaining (resets: $RES84_ISO)" bash -c 'unset DELEGATE_TEST_RUN; . "'"$LIB"'"; gem_quota_reset')"
 r84_bad="$(PATH="$d84/bin:$PATH" KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW" FAKE_QUOTA_TEXT="no quota data here" bash -c 'unset DELEGATE_TEST_RUN; . "'"$LIB"'"; gem_quota_reset')"
-begin_case 84 "gem_quota_reset: >0% remaining uses 5m cooldown; 0% blocks to reset; unreadable uses 5h"
-ck ">0% remaining returns 5m cooldown (now+300)" "$((NOW + 300))" "$r84_soft"
+out84_single="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN -u DELEGATE_CODEX_EXEC   PATH="$d84/bin:$PATH" GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0 KIT_HOME="$d84/kit" DELEGATE_NOW_EPOCH="$NOW"   FAKE_QUOTA_TEXT="Model A: 85% remaining (resets: $RES84_ISO)"   "$DELEGATE" gem-app "check it" --in in69.md --out out/c84-single.md --task C84S --no-summary 2>&1)"
+st84_single=$?
+out84_fb="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN -u DELEGATE_CODEX_EXEC   PATH="$d84/bin:$PATH" GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0 KIT_HOME="$d84/kit_fb" DELEGATE_NOW_EPOCH="$NOW"   FAKE_QUOTA_TEXT="Model A: 85% remaining (resets: $RES84_ISO)"   "$DELEGATE" gem-app "check it" --in in69.md --out out/c84-fb.md --task C84F --fallback "codex" --no-summary 2>&1)"
+st84_fb=$?
+begin_case 84 "gem_quota_reset + delegate: >0% remaining writes no pool block; 0% blocks to reset; unreadable uses 5h"
+ck ">0% remaining returns 0 (no pool block)" "0" "$r84_soft"
 ck "0% remaining returns actual reset epoch" "$RES84_EPOCH" "$r84_zero"
 ck "unreadable quota returns 5h fallback (now+18000)" "$((NOW + 18000))" "$r84_bad"
+ck "single-alias gem-app false quota exits non-zero" 1 "$st84_single"
+ck_has "single-alias logs no pool block" "quota >0% remaining; no pool block" "$out84_single"
+ck "single-alias writes no gem-app pool block" "no" "$( [ -f "$d84/kit/model-blocks.env" ] && grep -q '^gem-app=' "$d84/kit/model-blocks.env" && echo yes || echo no )"
+ck "fallback gem-app -> codex exits 0" 0 "$st84_fb"
+ck_has "fallback logs no pool block" "fallback: gem-app -> codex (quota >0% remaining, no pool block)" "$out84_fb"
+ck "fallback writes no gem-app pool block" "no" "$( [ -f "$d84/kit_fb/model-blocks.env" ] && grep -q '^gem-app=' "$d84/kit_fb/model-blocks.env" && echo yes || echo no )"
 end_case
 
 say ""

@@ -552,8 +552,12 @@ run_critic_slot() { # <slot_idx> "<chain>"
       why="gem-app account warning; blocked 7 days until $(iso_utc "$c_reset") [security/stop-or-skip-no-retry]"
     elif [ "$c_class" = quota ] && { [ -n "$fb_pool" ] || is_gem "$c"; }; then
       if is_gem "$c"; then c_reset="$(gem_quota_reset)"; else c_reset="$(quota_block_reset "$cerr")"; fi
-      block_set "$c" "$c_reset" "${next_c:-none}"
-      why="quota, blocked until $(iso_utc "$c_reset")"
+      if [ -n "$c_reset" ] && [ "$c_reset" -gt 0 ] 2>/dev/null; then
+        block_set "$c" "$c_reset" "${next_c:-none}"
+        why="quota, blocked until $(iso_utc "$c_reset")"
+      else
+        why="quota >0% remaining, no pool block"
+      fi
     elif [ "$st" -eq 142 ]; then
       why="timed out after ${c_lim}s [$c_class/$c_action]"
     elif [ -e "$out.partial" ]; then
