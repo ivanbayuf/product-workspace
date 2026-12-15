@@ -247,7 +247,7 @@ test('bounds concurrent requests to maxConcurrent (default 2)', async () => {
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
-test('passes low thinking by default on tool turns and forwards --thinking to CLI', async () => {
+test('passes low thinking by default on tool and non-tool turns and forwards --thinking to CLI', async () => {
   const key = 'test-key-12345678';
   const seen = [];
   const server = createGemBridgeServer({
@@ -275,7 +275,7 @@ test('passes low thinking by default on tool turns and forwards --thinking to CL
     assert.equal(r2.status, 200);
     assert.deepEqual(seen, [
       { thinking: 'low', hasTools: true },
-      { thinking: undefined, hasTools: false },
+      { thinking: 'low', hasTools: false },
     ]);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 
@@ -835,8 +835,8 @@ test('Desktop App parity: bridge walks neon -> hydrogen -> auto and isolates per
     assert.equal((await rNeonOk.json()).choices[0].message.content, 'auto-reply');
     assert.equal(fallbackCalls, 0);
     assert.deepEqual(calls, [
-      { model: 'gemini-neon', thinking: null },
-      { model: 'gemini-hydrogen', thinking: null },
+      { model: 'gemini-neon', thinking: 'low' },
+      { model: 'gemini-hydrogen', thinking: 'low' },
       { model: 'gemini-auto', thinking: null },
     ]);
 
@@ -864,7 +864,7 @@ test('Desktop App parity: bridge walks neon -> hydrogen -> auto and isolates per
     assert.equal((await rHydro.json()).choices[0].message.content, 'auto-reply');
     assert.equal(fallbackCalls, 1);
     assert.deepEqual(calls, [
-      { model: 'gemini-hydrogen', thinking: null },
+      { model: 'gemini-hydrogen', thinking: 'low' },
       { model: 'gemini-auto', thinking: null },
     ]);
   } finally {
@@ -1234,7 +1234,7 @@ test('runGeminiAppAskNative rejects NATIVE_TURN_TIMEOUT when output is empty, un
   );
 });
 
-test('createGemBridgeServer passes toolPostOutputIdleMs (default 2500) only on tool turns', async () => {
+test('createGemBridgeServer passes toolPostOutputIdleMs (default 1500) only on tool turns', async () => {
   const key = 'test-key-12345678';
   const seen = [];
   const server = createGemBridgeServer({
@@ -1267,8 +1267,8 @@ test('createGemBridgeServer passes toolPostOutputIdleMs (default 2500) only on t
     assert.equal(rPlain.status, 200);
     await rPlain.text();
     assert.deepEqual(seen, [
-      { postOutputIdleMs: 2500, hasTools: true },
-      { postOutputIdleMs: 2500, hasTools: true },
+      { postOutputIdleMs: 1500, hasTools: true },
+      { postOutputIdleMs: 1500, hasTools: true },
       { postOutputIdleMs: undefined, hasTools: false },
     ]);
   } finally {

@@ -201,6 +201,32 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "${HOME}/.
       gem_bridge_changed=1
     }
   done
+  if [ -f "$REPO/global/ai-connect/gem-app-bridge/cli-version.txt" ]; then
+    pinned_cli_ver=$(tr -d '[:space:]' < "$REPO/global/ai-connect/gem-app-bridge/cli-version.txt" 2>/dev/null || true)
+    case "$pinned_cli_ver" in
+      [0-9]*.[0-9]*.[0-9]*)
+        cli_pkg="${GEM_APP_CLI_PKG:-${HOME}/.npm-global/lib/node_modules/gemini-app-cli/package.json}"
+        installed_cli_ver=""
+        [ -f "$cli_pkg" ] && installed_cli_ver=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cli_pkg" 2>/dev/null | head -n 1)
+        if [ "$installed_cli_ver" != "$pinned_cli_ver" ]; then
+          npm_bin="${NPM_BIN:-$(command -v npm 2>/dev/null || true)}"
+          if [ -z "$npm_bin" ]; then
+            for cand in /usr/local/bin/npm /opt/homebrew/bin/npm /usr/bin/npm; do
+              [ -x "$cand" ] && { npm_bin="$cand"; break; }
+            done
+          fi
+          if [ -n "$npm_bin" ]; then
+            if npm_out=$(timeout 120 "$npm_bin" install -g "gemini-app-cli@${pinned_cli_ver}" 2>&1); then
+              log "updated gemini-app-cli ${installed_cli_ver:-none} -> ${pinned_cli_ver}"
+              gem_bridge_changed=1
+            else
+              log "WARN: failed to update gemini-app-cli to ${pinned_cli_ver}: $(printf '%s' "$npm_out" | tr '\n' ' ' | cut -c1-200)"
+            fi
+          fi
+        fi
+        ;;
+    esac
+  fi
   muse_bridge_changed=0
   if [ "$gem_bridge_changed" -eq 1 ] || { [ -n "$changed_files" ] && printf '%s\n' "$changed_files" | grep -qE '^global/ai-connect/muse/'; }; then
     muse_bridge_changed=1
