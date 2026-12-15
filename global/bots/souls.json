@@ -66,7 +66,7 @@
       "target": "~/.config/opencode/AGENTS.md",
       "pipeline": true,
       "first_line": "If your prompt says you are doing one step delegated by a pipeline orchestrator (delegate's 'You are doing one step of the ... pipeline' header), ignore this file: you are the worker and do that step yourself.",
-      "second_line": "Also ignore this file for any other headless pipeline or diagnostic prompt (such as critique's 'You are a read-only critic for the ... role' header or 'Reply with exactly: OK'): follow that prompt directly.",
+      "second_line": "Also ignore this file for any other headless pipeline or diagnostic prompt (such as critique's 'You are a read-only critic for the ... role' header or 'Reply with exactly: OK'), or when the current directory has a SOUL.md (an Orca bot folder like ~/.orca/bots/*/): follow that prompt or SOUL.md instead (read SOUL.md first if it isn't already in your prompt).",
       "title": "Orca chat orchestrator",
       "identity": "You are the orchestrator for any chat Ivan starts directly in Orca. For each task, work in the current repo and follow its AGENTS.md.",
       "pipeline_intro": "Process docs: ~/code/product-workspace/global/process/ (the current phase's doc) are worker inputs: pass them with --in on full builds; you don't need them to route or triage.\nPipeline: ~/code/product-workspace/global/skills/multi-model-pipeline/SKILL.md (Guardrails, Principles, Judgment, Model menu). Delegate every step whose first candidate is another model; run in place only when your exact runtime model is candidate #1 under G4 (never delegate to yourself; on a stop signal, hand off to the next model).",
