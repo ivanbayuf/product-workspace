@@ -33,4 +33,38 @@ printf '#!/bin/sh\nexit 2\n' >"$stub/python"
 run >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 1 ] && ok "bot file failure exits 1" || bad "bot file failure exits 1"
 
+# Branch/worktree auto-prune test (offline bare remote + local clone).
+printf '#!/bin/sh\nexit 0\n' >"$stub/python"
+printf '#!/bin/sh\necho "skills-link: 0 change(s), 0 skipped; source x"\n' >"$stub/skills-link"
+bare="$t/bare.git"; grepo="$t/grepo"
+git init -q --bare "$bare"
+git init -q -b main "$grepo"
+git -C "$grepo" config user.email "t@example.com"; git -C "$grepo" config user.name "Test"
+mkdir -p "$grepo/global/bin" "$grepo/global/scripts"
+echo "init" >"$grepo/README.md"
+git -C "$grepo" add README.md && git -C "$grepo" commit -q -m "init"
+git -C "$grepo" remote add origin "$bare"
+git -C "$grepo" push -q -u origin main
+# 1) Squash-merged branch whose remote is deleted ([gone])
+git -C "$grepo" checkout -q -b feat/gone-branch
+echo "gone" >"$grepo/gone.txt" && git -C "$grepo" add gone.txt && git -C "$grepo" commit -q -m "gone"
+git -C "$grepo" push -q -u origin feat/gone-branch
+git -C "$grepo" checkout -q main
+git -C "$bare" branch -D feat/gone-branch >/dev/null 2>&1
+git -C "$grepo" fetch -q --prune origin
+# 2) Merged local branch
+git -C "$grepo" checkout -q -b feat/merged-branch
+git -C "$grepo" checkout -q main
+# 3) Active unmerged branch (must be kept)
+git -C "$grepo" checkout -q -b feat/keep-me
+echo "keep" >"$grepo/keep.txt" && git -C "$grepo" add keep.txt && git -C "$grepo" commit -q -m "keep"
+git -C "$grepo" checkout -q main
+
+REPO="$grepo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" PATH="/usr/bin:/bin" "$here/orca-after-pull" >"$t/out3" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && ok "git repo run succeeds" || { bad "git repo run succeeds (rc $rc)"; cat "$t/out3"; }
+[ "$(git -C "$grepo" config --bool --get fetch.prune)" = "true" ] && ok "enables fetch.prune" || bad "enables fetch.prune"
+! git -C "$grepo" show-ref --verify --quiet refs/heads/feat/gone-branch && ok "prunes gone branch" || bad "prunes gone branch"
+! git -C "$grepo" show-ref --verify --quiet refs/heads/feat/merged-branch && ok "prunes merged branch" || bad "prunes merged branch"
+git -C "$grepo" show-ref --verify --quiet refs/heads/feat/keep-me && ok "keeps active unmerged branch" || bad "keeps active unmerged branch"
+
 [ "$fail" -eq 0 ] && echo "ALL CASES PASS" || { echo "SOME CASES FAILED"; exit 1; }
