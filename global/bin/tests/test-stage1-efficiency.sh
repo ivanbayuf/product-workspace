@@ -279,6 +279,8 @@ ck "quota wins over permission phrase when 429 present" "quota:block-pool-and-fa
 ck "security class + recovery" "security:stop-or-skip-no-retry" "$(cf "Error: Not signed in to Google Gemini." 1)"
 ck "compatibility class (exit 77) + recovery" "compatibility:skip-and-fallback" "$(cf "muse unsupported" 77)"
 ck "compatibility class (text) + recovery" "compatibility:skip-and-fallback" "$(cf "unknown option --foo" 1)"
+ck "compatibility class (FILE_TOO_LARGE) + recovery" "compatibility:skip-and-fallback" "$(cf "Error: [FILE_TOO_LARGE] Attached file exceeds maximum size (524288 bytes): assets/cloud-avatar.js" 1)"
+ck "compatibility class (Invalid --timeout) + recovery" "compatibility:skip-and-fallback" "$(cf "Error: Invalid --timeout value \"1200\": expected a number between 1 and 600 seconds" 1)"
 ck "environment class (timeout 142) + recovery" "environment:retry-once-or-fallback" "$(cf "" 142)"
 ck "environment class (503) + recovery" "environment:retry-once-or-fallback" "$(cf "503 Service Unavailable" 1)"
 ck "environment class (NATIVE_TURN_ABORTED) + recovery" "environment:retry-once-or-fallback" "$(cf "[NATIVE_TURN_ABORTED] Native response failed verification" 1)"
@@ -390,6 +392,16 @@ ck ">16 total attachments skips gem-app and falls back to claude" 0 "$st_7d2"
 ck_has ">16 skip note cites gemini-app limit" "more than 16 files" "$out_7d2"
 ck "gem-app not called on >16 attachments; claude ran" "claude" "$(cat "$SB/calls-7d2" | tr '\n' ' ' | sed 's/ *$//')"
 
+# 7d3. >512 KB attachment skips gem-app and falls back cleanly
+python3 -c 'open("'"$SB/repo/docs/product/huge.js"'", "wb").write(b"a" * 524289)'
+: > "$SB/calls-7d3"
+out_7d3="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7d" \
+  DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7d3" \
+  "$CRITIQUE" docs/product/s1.md --role product --only gem-app --fallback "claude" --review-of codex --in docs/product/huge.js --task S1BIG512 2>&1)"; st_7d3=$?
+ck ">512 KB --in skips gem-app and falls back to claude" 0 "$st_7d3"
+ck_has ">512 KB skip note cites file too large" "file too large for gem-app (> 512 KB:" "$out_7d3"
+ck "gem-app not called on >512 KB file; claude ran" "claude" "$(cat "$SB/calls-7d3" | tr '\n' ' ' | sed 's/ *$//')"
+
 # 7e. G6 log-inferred check blocks --only gem-app without --review-of when latest edit author is Gemini
 cat > "$SB/repo/docs/logs/S1LOGG6.md" <<'EOS'
 # Task log: S1LOGG6
@@ -419,6 +431,47 @@ out_7f2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions 
   DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7f2" \
   "$CRITIQUE" docs/dev/s1.diff --role dev --only claude --fallback "gem-app" --task S1UNK7F2 2>&1)"
 ck_no "gem-app never joins a fallback chain when author family is unknown" "gem-app" "$(cat "$SB/calls-7f2")"
+
+# 7g. headless_cmd caps gemini-app --timeout at 600s when DELEGATE_STEP_TIMEOUT > 600
+cmd_1200="$(DELEGATE_STEP_TIMEOUT=1200 bash -c '. "'"$LIB"'"; headless_cmd gem-app')"
+cmd_420="$(DELEGATE_STEP_TIMEOUT=420 bash -c '. "'"$LIB"'"; headless_cmd gem-app')"
+ck_has "headless_cmd caps DELEGATE_STEP_TIMEOUT=1200 at --timeout 600" "--timeout 600" "$cmd_1200"
+ck_no "headless_cmd does not pass --timeout 1200 to gemini-app" "--timeout 1200" "$cmd_1200"
+ck_has "headless_cmd keeps DELEGATE_STEP_TIMEOUT=420 under cap" "--timeout 420" "$cmd_420"
+
+# 7h. Standalone delegate gem-app retries once on NATIVE_TURN_TIMEOUT and surfaces stderr on final failure
+DELEGATE="$WT/global/bin/delegate"
+cat > "$SB/cstub-retry.sh" <<'EOS'
+#!/usr/bin/env bash
+a="$1"; out="$2"
+n=$(( $(cat "$STUB_COUNT" 2>/dev/null || echo 0) + 1 ))
+printf '%s
+' "$n" > "$STUB_COUNT"
+if [ "$n" -eq 1 ]; then
+  echo "Error: [NATIVE_TURN_TIMEOUT] Native response failed verification" >&2
+  exit 1
+fi
+printf 'Recovered answer\n===END===\n' > "$out"
+EOS
+chmod +x "$SB/cstub-retry.sh"
+rm -f "$SB/retry-count"
+out_7h1="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7h1" \
+  PATH="$SB/bin:$PATH" DELEGATE_TEST_RUN="$SB/cstub-retry.sh" STUB_COUNT="$SB/retry-count" \
+  "$DELEGATE" gem-app "quick check" --in docs/product/s1.md --out "$SB/out-7h1.md" --timeout 60 2>&1)"; st_7h1=$?
+ck "standalone gem-app retries once on NATIVE_TURN_TIMEOUT and succeeds" 0 "$st_7h1"
+ck "standalone gem-app ran exactly 2 attempts" "2" "$(cat "$SB/retry-count" 2>/dev/null)"
+
+cat > "$SB/cstub-fail.sh" <<'EOS'
+#!/usr/bin/env bash
+echo "Error: [NATIVE_TURN_ABORTED] Native response failed verification" >&2
+exit 1
+EOS
+chmod +x "$SB/cstub-fail.sh"
+out_7h2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7h2" \
+  PATH="$SB/bin:$PATH" DELEGATE_TEST_RUN="$SB/cstub-fail.sh" \
+  "$DELEGATE" gem-app "quick check" --in docs/product/s1.md --out "$SB/out-7h2.md" --timeout 60 2>&1)"; st_7h2=$?
+ck "standalone gem-app exits non-zero when both attempts abort" 1 "$st_7h2"
+ck_has "delegate surfaces actual stderr line instead of generic failure" "[NATIVE_TURN_ABORTED] Native response failed verification" "$out_7h2"
 
 say ""
 say "=== Stage 1 results: passed=$PASS, failed=$FAIL ==="

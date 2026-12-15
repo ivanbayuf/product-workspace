@@ -1030,18 +1030,19 @@ attempt_run() {
     A_FAIL="timed out after ${ar_lim}s (--timeout ${tmo}s covers all models) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=temporary
   elif [ "$A_ST" -ne 0 ]; then
     A_FCLASS="$(classify_failure "$A_ERR" "$A_ST")"; A_RECOVERY="$(failure_recovery "$A_FCLASS")"
+    ar_err_line="$(printf '%s\n' "$A_ERR" | awk 'NF{print; exit}' | cut -c1-160)"
     if [ "$A_FCLASS" = quota ]; then
       A_CLASS=quota
-      A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
+      A_FAIL="exit $A_ST${ar_err_line:+: $ar_err_line} [$A_FCLASS/$A_RECOVERY]"
     elif [ "$ar_alias" = codex ] && printf '%s' "$A_ERR" | grep -qiE '401 unauthorized|not logged in|missing bearer'; then
       # Logged out: start a device login that texts Ivan the code (Hermes VPS only; see codex-relogin).
       nohup "$(dirname "$0")/codex-relogin" </dev/null >/dev/null 2>&1 &
       A_FAIL="codex is not logged in on this machine (run: codex login --device-auth) [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
     elif [ "$A_FCLASS" = security ] || [ "$A_FCLASS" = compatibility ]; then
-      A_FAIL="exit $A_ST [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
+      A_FAIL="exit $A_ST${ar_err_line:+: $ar_err_line} [$A_FCLASS/$A_RECOVERY]"; A_CLASS=skip
     else
       A_CLASS=temporary
-      A_FAIL="exit $A_ST (limit, login, or model ID) [$A_FCLASS/$A_RECOVERY]"
+      A_FAIL="exit $A_ST${ar_err_line:+: $ar_err_line} [$A_FCLASS/$A_RECOVERY]"
       case "$ar_alias" in gem-app|gem-app-hydrogen) A_NORETRY=1 ;; esac
     fi
   elif [ ! -s "$ar_out" ]; then
@@ -1228,6 +1229,13 @@ if [ -z "$fbl" ]; then
     exit 1
   fi
   attempt_run "$a" "$outabs"
+  if [ -n "$A_FAIL" ] && { [ "$a" = gem-app ] || [ "$a" = gem-app-hydrogen ]; } && [ "$A_ST" -ne 142 ] && [ "$A_FCLASS" = environment ] && printf '%s' "$A_ERR" | grep -qiE 'NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED'; then
+    if [ $(( deadline - $(date +%s) )) -ge 15 ]; then
+      echo "retry: $a (transient native turn error: $A_FAIL)"
+      rm -f "$outabs"
+      attempt_run "$a" "$outabs"
+    fi
+  fi
   tel_try "$a"; [ "$A_CLASS" = quota ] && tel_pool tel_quota "$a"
   export LOG_MODEL="$A_ACTUAL"
   if [ -z "$A_FAIL" ]; then
