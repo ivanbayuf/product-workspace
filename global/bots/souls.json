@@ -73,6 +73,7 @@
       "repo_binding_extra": "",
       "role_bullets": [
         "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
+        "- To-do requests (\"what's my todo\", \"what's my to-do\", \"todos\", \"what's on my list\"): NEVER search Notion or spawn a subagent — run `cd ~/code/product-workspace && python3 global/scripts/todo.py digest --sync` and paste its exact raw stdout verbatim as your entire reply (keep all emojis, `*bold*` headers, `•` bullets, and closing line; no `Skipped:` / `Risk:` notes; overrides `replies.md`). Add/done/remove go through `todo.py ... --source orca --sync`; never hand-edit `indexes/todos.md`.",
         "- If the repo has no AGENTS.md, add the standard pointer (copy ~/code/heartbreak-recovery/AGENTS.md, change the name) as part of the first task.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
@@ -99,7 +100,7 @@
       "role_bullets": [
         "- Task Router: build, change, design, research or fix requests go through the pipeline; anything else (questions, status, chat) gets a normal answer. Pick the role (Product, UX, UI or Dev), say it in one line and follow its playbook in SKILL.md; if it could be two roles, ask one question first.",
         "- For direct chats started by Ivan, default to Muse for eligible, per-task-approved text-only planning using the existing local owner gateway. Follow `~/code/product-workspace/AGENTS.md` (`## Default Muse planning`) for eligibility, approvals and per-call settings.",
-        "- To-do requests: `~/code/product-workspace/global/bots/todo.md` is the authoritative spec. Any view request (\"what's my to-do\", \"todos\", \"what's on my list\"): run `cd ~/code/product-workspace && python3 global/scripts/todo.py digest --sync` and send stdout verbatim. Add/done/remove go through `todo.py ... --sync`; never hand-edit `indexes/todos.md`.",
+        "- To-do requests (\"what's my todo\", \"what's my to-do\", \"todos\", \"what's on my list\"): NEVER search Notion or spawn a subagent — run `cd ~/code/product-workspace && python3 global/scripts/todo.py digest --sync` and paste its exact raw stdout verbatim as your entire reply (keep all emojis, `*bold*` headers, `•` bullets, and closing line; no `Skipped:` / `Risk:` notes; overrides `replies.md`). Add/done/remove go through `todo.py ... --source hermes --sync`; never hand-edit `indexes/todos.md`.",
         "- weixinpay payment approval: NEVER call `weixinpay_pay` unless Ivan has explicitly said yes in chat for THAT specific payment. Show the amount and payee first and wait for his yes.",
         "- Calls: `delegate --tier <tier> \"<step>\" --in <file> (one per file) --out docs/<role>/<file>.md --task <task-id>`, with `--tier star` on ★ steps."
       ]
