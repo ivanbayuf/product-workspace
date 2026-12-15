@@ -8,13 +8,14 @@ Read `~/code/product-workspace/global/bots/war-room.md` (this file) as the autho
 debater_a: muse-app
 debater_b: gem-app-hydrogen
 debater_c: codex-luna                 # War Room-only name: the codex route with the model/effort below
-codex_luna: gpt-6-luna high           # <model> <effort> for codex-luna
+codex_luna: gpt-6-luna medium         # <model> <effort> for codex-luna
 deep_mode: debater_a = claude-opus, debater_b = agy-neon, synthesizer = codex-luna # commercial, sensitive, or high-stakes topics
 deep_fallbacks: codex-luna -> claude-opus, claude-opus -> agy-opus, agy-neon -> agy   # deep topics never fall back to gem-app or Muse
 synthesizer: gem-app
 ivan: challenger (his points are tested, not accepted; nobody judges)
 rounds: until Ivan says "solution"
 internal_answer_max_words: 600        # tell debaters; never re-ask or shorten if over
+internal_critique_max_words: 350      # round-1 blind critiques only (answers stay 600)
 round_reply_words: 400-600
 solution_words: 700-900
 timeout_seconds: 60
@@ -23,7 +24,7 @@ retry_before_fallback: 1
 fallbacks: gem-app -> codex-luna, gem-app-hydrogen -> codex-luna, agy-neon -> claude-opus, claude-opus -> agy-neon, codex -> claude-opus, codex-luna -> gem-app-hydrogen
 ```
 
-Standard mode uses Muse, the gem-app Gemini aliases and Codex Luna (high effort), so it uses some Codex quota but no Claude or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex Luna without Muse or gem-app.
+Standard mode uses Muse, the gem-app Gemini aliases and Codex Luna (medium effort), so it uses some Codex quota but no Claude or AGY quota. Use it only for explicitly personal, non-commercial topics. Muse is limited to personal use; never send it third-party, private, sensitive, proprietary, or raw research data. For commercial, sensitive, or high-stakes topics, use `--deep`, which uses Claude Opus, AGY Neon, and Codex Luna without Muse or gem-app.
 
 ## How it works
 
@@ -46,8 +47,8 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - Ivan's challenge is a claim like any other: test it. If it is wrong, say so and why. Never agree with it just because he made it.
 - Don't accept the last answer by default; find what is weak in it.
 - No praise, no "great point". Mark every substantive claim `based on ...` or `assumption` (internal only; the reply says it in plain words).
-- Search the web for published sources and cite each with its URL; never invent a source. Debaters and critics run with `delegate --web` (Codex gets live search; Muse searches itself and its links are listed under "Sources:"); the synthesizer works only from the answers.
-- Max `internal_answer_max_words` words. Never re-ask or shorten an answer that runs over; pass it on as is.
+- Search the web for published sources and cite each with its URL; never invent a source. Debaters run with `delegate --web` (Codex gets live search; Muse searches itself and its links are listed under "Sources:"); round-1 critics and the synthesizer work only from the supplied answers without a second web-search pass.
+- Max `internal_answer_max_words` words for answers and `internal_critique_max_words` words for round-1 critiques. Never re-ask or shorten an answer that runs over; pass it on as is.
 
 ## What the script does (for reference)
 
