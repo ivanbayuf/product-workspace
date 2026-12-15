@@ -162,7 +162,8 @@ async function run() {
       const input = path.join(messages, `${alias}-input.txt`);
       const answer = path.join(messages, `${alias}-answer.txt`);
       await fs.writeFile(input, data, { mode: 0o600, flag: 'wx' });
-      const { stdout } = await exec(delegate, [alias, instructions, '--in', input, '--inline', '--no-summary',
+      const inlineFlag = alias === 'muse-app' ? ['--inline'] : [];
+      const { stdout } = await exec(delegate, [alias, instructions, '--in', input, ...inlineFlag, '--no-summary',
         '--out', answer, '--task', 'CONTROLLED-WORKER', '--role', 'dev', '--timeout', String(limit),
         ...reviewOf], { cwd: messages, ...options, timeout: limit * 1000 + 5000 }).catch((err) => {
         const detail = `${err?.stderr || ''}\n${err?.stdout || ''}`

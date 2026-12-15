@@ -625,8 +625,8 @@ export async function runFallbackWithAdapters(body, {
   };
   checkAbort();
   const deadline = Date.now() + Math.max(1, timeoutMs);
-  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.4));
-  const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.35));
+  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.6));
+  const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.25));
   try {
     return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, Math.max(1, deadline - Date.now())), signal) };
   } catch (err) {
