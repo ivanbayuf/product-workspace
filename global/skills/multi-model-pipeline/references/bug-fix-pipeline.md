@@ -1,6 +1,14 @@
 # Bug-fix worker pipeline
 
-Applies to every bug (1-line CSS typo to cross-layer auth failure); never skip. the SKILL.md 'Bug fixes' playbook and Model menu set size and model; this file sets stage order and hard stops.
+Applies to every bug (1-line CSS typo to cross-layer auth failure). The SKILL.md 'Bug fixes' playbook and Model menu set size and model; this file sets stage order and hard stops.
+
+## Fast lane: `Size: light` (Hard 1, Critical 1, Big 1)
+
+Use this 3-step fast lane when a fix is small, has a visible cause in 1 file (typo, copy, style, wrong value/label, simple tweak), and touches **no** login/auth/session, **no** user data (storage, deletion, export, migrations), and **no** payment code:
+
+1. **Branch/worktree + fix:** Run `delegate --tier bug-light --edit --in <file> [--edit-test <cmd>] --edit-pr` (or direct under G4 when the orchestrator is candidate #1). State the visible cause in code — no separate browser or repro script.
+2. **Verify once:** Run the targeted check/test once (or diff check for copy/doc-only tweaks). If it fails or the change spreads past 1 file, leave the fast lane and run the full Stages 2–6 below.
+3. **Open PR & stop:** Push branch and open the PR (G1/G7). **Skip:** `.pipeline/pending/<run_id>.diff`, separate Stage 5 `critique` (when tests pass or `--edit-auto` already checked it), `pipeline-log.py`, and `graphify update .` (when no symbols/structure changed). `delegate` already auto-logs to `docs/logs/<task-id>.md` (G8).
 
 ## Stage 0: Route check
 
@@ -44,8 +52,8 @@ Reviewer fails any pass without pasted verification output (`[BLOCKING]`). Round
 
 ## Stage 6: Log, then stop
 
-1. Worker edits working tree (`--edit`); `delegate` logs to `docs/logs/<task-id>.md`. Keep `.pipeline/pending/<run_id>.diff` as `critique` record (`references/run-log.md`), never applied.
-2. Commit on a fix branch, push it and open the PR without asking (`main` blocked); run `graphify update .` after code changes.
+1. Worker edits working tree (`--edit`); `delegate` logs to `docs/logs/<task-id>.md`. Only save `.pipeline/pending/<run_id>.diff` when Stage 5 `critique` runs (record only, never applied; skip for light fixes and `--edit-auto` runs).
+2. Commit on a fix branch, push it and open the PR without asking (`main` blocked); run `graphify update .` only when code structure or symbols changed (skip for copy/style/value tweaks).
 3. Post summary (tier, model run, files changed, repro before/after, verdict, stale items, PR link) and stop (SKILL.md G10). On Ivan's "merge": merge the PR, and for approved-artifact fixes run `pipeline-log.py append-run` with inputs/refs (`references/run-log.md`). Deploy only on Ivan's separate release OK. No `git apply`, re-verify, or sha256 check.
 
 ## Fallbacks during a fix
