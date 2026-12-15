@@ -44,6 +44,7 @@ test('tool turns compact system messages and tool descriptions', () => {
   assert.ok(built.prompt.includes('[system/developer prompt truncated to fit bridge limit]'));
   assert.ok(built.prompt.includes('HEAD_RULES'));
   assert.ok(built.prompt.includes('TAIL_SOUL_RULES: run war-room-round'));
+  assert.ok(built.prompt.includes('Follow all [SYSTEM]/[DEVELOPER] rules above'));
   assert.ok(!built.prompt.includes('d'.repeat(241)));
   assert.ok(built.prompt.includes('latest'));
   assert.ok(!built.prompt.includes('integration tools are deferred'));
