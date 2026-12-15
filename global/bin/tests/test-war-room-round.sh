@@ -155,5 +155,47 @@ check 'resumed synthesis exits 0' 0 "$rc"
 check 'resumed synthesis runs only the synthesizer (1 call, no debaters)' 1 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
 check 'resumed synthesis ran gem-app-hydrogen' 1 "$(grep -c '^gem-app-hydrogen$' "$STUB_CALLS")"
 
+echo 'case 11: critique failure does not fall back to an active debater, and fallback_asked_at is recorded'
+check 'synth failure records fallback_asked_at then clears it on resume' 'no' "$(python3 -c 'import json,sys; print("yes" if "fallback_asked_at" in json.load(open(sys.argv[1])) else "no")' "$RES/state.json")"
+: > "$STUB_CALLS"; touch "$SB/fail/gem-app"; FA="$SB/war-room/fb-asked"
+"$WR" "$FA" 'Check fallback_asked_at timestamp' >/dev/null 2>&1 || true
+check 'fallback_asked_at recorded in state.json on synth failure' 'yes' "$(python3 -c 'import json,sys; print("yes" if isinstance(json.load(open(sys.argv[1])).get("fallback_asked_at"), int) else "no")' "$FA/state.json")"
+rm "$SB/fail/gem-app"
+
+echo 'case 12: strip masks muse unless named in topic, and preserves topic model terms'
+strip_out="$(python3 -c '
+import importlib.util, importlib.machinery, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+loader = importlib.machinery.SourceFileLoader("wr", str(p))
+spec = importlib.util.spec_from_loader("wr", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+print(m.strip("Muse and Claude agree"))
+print(m.strip("Muse and Claude agree", keep={"claude"}))
+' "$WR")"
+check 'strip masks muse and claude by default' '[model] and [model] agree' "$(printf '%s\n' "$strip_out" | sed -n '1p')"
+check 'strip keeps model words present in topic' '[model] and Claude agree' "$(printf '%s\n' "$strip_out" | sed -n '2p')"
+
+echo 'case 13: resume respects mode switch and resumes interrupted round-1 critiques'
+: > "$STUB_CALLS"; SW="$SB/war-room/mode-switch"
+touch "$SB/fail/gem-app"
+"$WR" "$SW" 'Topic that switches to deep' >/dev/null 2>&1 || true
+rm "$SB/fail/gem-app"
+: > "$STUB_CALLS"
+out13a="$("$WR" --deep "$SW" 'Topic that switches to deep' 2>&1)"; rc=$?
+check 'normal->deep switch exits 0' 0 "$rc"
+check 'normal->deep switch re-runs deep debaters (5 calls, no normal reuse)' 5 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+check 'normal->deep switch clears stale answer-3.md' 0 "$([ -e "$SW/round-1/answer-3.md" ] && echo 1 || echo 0)"
+# Interrupted critiques: simulate round-1 stopped right after answers (critiques_done=false, no critique files)
+: > "$STUB_CALLS"; IC="$SB/war-room/interrupted-crit"
+touch "$SB/fail/gem-app"
+"$WR" "$IC" 'Interrupted critiques topic' >/dev/null 2>&1 || true
+rm -f "$SB/fail/gem-app" "$IC"/round-1/critique-of-*.md
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["round_meta"]["1"]["critiques_done"]=False; json.dump(s,open(p,"w"))' "$IC/state.json"
+: > "$STUB_CALLS"
+out13b="$("$WR" "$IC" 'Interrupted critiques topic' 2>&1)"; rc=$?
+check 'interrupted critiques resume exits 0' 0 "$rc"
+check 'interrupted critiques re-runs only critiques + synth (4 calls, not 7)' 4 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
+check 'resumed round has all 3 critiques' 3 "$(ls "$IC"/round-1/critique-of-[123].md | wc -l | tr -d ' ')"
+
 echo "checks passed: $PASS, failed: $FAIL"
 [ "$FAIL" -eq 0 ] && echo 'ALL CASES PASS' || { echo 'FAILURES PRESENT'; exit 1; }

@@ -16,15 +16,21 @@ one retry, plus an unused fallback if configured) is dropped for that step and t
 Exit 0 ok, 2 usage, 3 the synthesizer failed twice or fewer than 2 debaters answered (message says which;
 for the synthesizer rerun with --synth <fallback> — resumes from saved answers/critiques).
 """
-import json, os, random, re, subprocess, sys
+import json, os, random, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
 DECISIONS_MARK = "---DECISIONS---"
+DECISIONS_RE = re.compile(r"(?m)^\s*`?---\s*DECISIONS\s*---`?\s*$")
 CODEX_LUNA = ["gpt-6-luna", "high"]
 NOTES = []  # one line per dropped/fallback debater step; printed for the bot and kept in state.json
-MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|codex|gpt|luna|terra|hydrogen|neon)\b", re.I)
+MODEL_WORDS = re.compile(r"\b(claude|sonnet|opus|gemini|antigravity|agy(-[a-z]+)?|codex|gpt|luna|terra|hydrogen|neon|muse)\b", re.I)
+ROUND1_LENS = {
+    "a": "Focus on the strongest core thesis and best-supported recommendation.",
+    "b": "Stress-test hidden costs, failure modes, and the strongest counter-case.",
+    "c": "Focus on practical trade-offs, edge cases, and real-world constraints.",
+}
 
 
 def die(msg, code=2):
@@ -56,6 +62,7 @@ def settings():
         "max_words": s.get("internal_answer_max_words", "600"),
         "reply_words": s.get("round_reply_words", "400-600"),
         "solution_words": s.get("solution_words", "700-900"),
+        "retries": int(s["retry_before_fallback"]) if s.get("retry_before_fallback", "").isdigit() else 1,
         "fallbacks": fb,
         "deep_fallbacks": {**fb, **deep_fb},
     }
@@ -85,7 +92,7 @@ WRITING = """How to write (Ivan reads this on his phone):
 - When Ivan's challenge holds, say so plainly and show what it changed; when it doesn't, say why.
 - Mention what is still unsure only when there is real uncertainty.
 {tail}
-After the reply, write one line exactly {mark} and then the full updated decisions list: every agreed term, rule and settled point so far (from decisions.md plus anything settled this round), one per line, plain. Nothing else after it."""
+After the reply, write one line exactly {mark} and then the updated decisions list (merge/prune superseded items, max 20 lines): every agreed term, rule and settled point so far, one per line, plain. Nothing else after it."""
 
 
 def delegate(run_dir, alias, instr, ins, out, task, web=False):
@@ -121,17 +128,28 @@ def delegate(run_dir, alias, instr, ins, out, task, web=False):
     return ok, [diag]
 
 
-def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=False, used_aliases=None, slot_key=None):
+def _clear_partial(out):
+    p = Path(f"{out}.partial")
+    if p.exists():
+        p.unlink()
+
+
+def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=False,
+              used_aliases=None, slot_key=None, retries=1, state_on_fail=None):
     """optional (debater steps): on failure try an unused fallback if configured, else drop and return None."""
-    attempts = (1,) if alias == "muse-app" else (1, 2)
+    attempts = range(1, 2) if alias == "muse-app" else range(1, 2 + max(0, retries))
+    why = [""]
     for attempt in attempts:
         if Path(out).exists():
             Path(out).unlink()
         ok, why = delegate(run_dir, alias, instr, ins, out, f"{task}-{attempt}", web)
         if ok:
+            _clear_partial(out)
             if slot_key is not None and used_aliases is not None:
                 used_aliases[slot_key] = alias
             return alias
+        if "timed out after" in why[0].lower():
+            break  # don't burn another full timeout on a hung worker
     if optional:
         alt = fb.get(alias)
         in_use = set(used_aliases.values()) if used_aliases else set()
@@ -140,6 +158,7 @@ def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=Fal
                 Path(out).unlink()
             ok_alt, why_alt = delegate(run_dir, alt, instr, ins, out, f"{task}-fb", web)
             if ok_alt:
+                _clear_partial(out)
                 note = f"{alias} failed on {Path(out).name} ({why[0].strip()}); used fallback {alt} instead."
                 print(f"note: {note}", file=sys.stderr)
                 NOTES.append(note)
@@ -153,14 +172,20 @@ def run_model(run_dir, alias, instr, ins, out, task, fb, web=False, optional=Fal
         print(f"note: {note}", file=sys.stderr)
         NOTES.append(note)
         return None
+    if state_on_fail is not None:
+        state_obj, state_path = state_on_fail
+        state_obj["fallback_asked_at"] = int(time.time())
+        state_path.write_text(json.dumps(state_obj, indent=2))
     if alias == "muse-app":
         die(f"muse-app failed ({why[0]}). Stopped without automatic retry or fallback.", 3)
-    die(f"{alias} failed twice ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
+    die(f"{alias} failed ({why[0]}). Fallback: {fb.get(alias, 'none configured')}. "
         f"Ask Ivan, then rerun with the matching --a/--b/--c/--synth <fallback>.", 3)
 
 
-def strip(text):
-    return MODEL_WORDS.sub("[model]", text)
+def strip(text, keep=()):
+    if not keep:
+        return MODEL_WORDS.sub("[model]", text)
+    return MODEL_WORDS.sub(lambda m: m.group(0) if m.group(0).lower() in keep else "[model]", text)
 
 
 def parallel(jobs):
@@ -259,14 +284,19 @@ def main(argv):
     context = sorted(p for p in (run_dir / "context").glob("*") if p.is_file())
     slug = re.sub(r"[^A-Za-z0-9]+", "-", run_dir.name)[:40]
 
+    mode = "deep" if flags["--deep"] else "normal"
+    retries = cfg["retries"]
+
     def read_reply(path):
         body = path.read_text(encoding="utf-8")
-        if DECISIONS_MARK in body:
-            reply, dec = body.split(DECISIONS_MARK, 1)
+        parts = DECISIONS_RE.split(body, maxsplit=1)
+        if len(parts) == 2:
+            reply, dec = parts
             if dec.strip():
                 decisions.write_text(dec.strip() + "\n")
             path.write_text(reply.rstrip() + "\n")
             return reply.strip()
+        print("note: synthesizer omitted ---DECISIONS---; decisions.md unchanged.", file=sys.stderr)
         return body.strip()
 
     if flags["--solution"]:
@@ -282,8 +312,9 @@ def main(argv):
                  "and decisions.md. Read ONLY your --in files; do not read any task log.\n\n"
                  + WRITING.format(tail=tail, mark=DECISIONS_MARK))
         run_model(run_dir, synth, instr, [run_dir / "topic.md", decisions, *context, *replies], out,
-                  f"WR-{slug}-SOL", fb)
+                  f"WR-{slug}-SOL", fb, retries=retries, state_on_fail=(state, state_f))
         print(read_reply(out))
+        state.pop("fallback_asked_at", None)
         state["solution"] = str(out)
         state_f.write_text(json.dumps(state, indent=2))
         return 0
@@ -306,6 +337,7 @@ def main(argv):
         last = run_dir / f"round-{n - 1}" / "reply.md"
         base = [run_dir / "topic.md", chal_f] + ([] if flags["--fresh"] or not last.exists() else [last])
     ins = base + [decisions] + context
+    topic_words = {m.group(0).lower() for m in MODEL_WORDS.finditer((run_dir / "topic.md").read_text(encoding="utf-8"))}
     count = {2: "two", 3: "three"}.get(len(debaters), str(len(debaters)))
     # The inputs are inlined and delegate --inline already says not to open files or run tools.
     dinstr = (f"You are one of {count} independent debaters. {task} The files hold the question, not all the "
@@ -313,26 +345,37 @@ def main(argv):
               "its URL; never invent a source. Mark the rest `based on general knowledge` or `assumption`; "
               "never refuse for lack of supplied evidence.\n\n" + rules(n, cfg["max_words"]))
 
-    # Resume path: if an earlier attempt on this exact round failed at synthesis (no reply.md),
-    # reuse the saved anonymized answers (and round-1 critiques) instead of re-running debaters.
+    # Resume path: reuse saved answers (and round-1 critiques) only when prompt and mode match.
     resumed_answers = sorted(rd.glob("answer-[0-9]*.md"), key=lambda p: int(p.stem.split("-")[1]))
-    can_resume = (same_prompt and not (rd / "reply.md").exists() and len(resumed_answers) >= 2
-                  and str(n) in state.get("mapping", {}))
+    resumed_critiques = sorted(
+        (p for p in rd.glob("critique-of-[0-9]*.md") if not p.name.endswith("-raw.md")),
+        key=lambda p: int(p.stem.split("-")[-1]),
+    )
+    rmeta = state.get("round_meta", {}).get(str(n), {})
+    saved_mode = rmeta.get("mode", state.get("mode"))
+    same_mode = saved_mode in (None, mode)
+    answers_ready = (same_prompt and same_mode and not (rd / "reply.md").exists()
+                     and len(resumed_answers) >= 2 and str(n) in state.get("mapping", {}))
+    critiques_ready = (n > 1) or bool(rmeta.get("critiques_done")) or len(resumed_critiques) >= 2
 
-    if can_resume:
+    if answers_ready:
         synth_ins = list(resumed_answers)
-        if n == 1:
-            resumed_critiques = sorted(
-                (p for p in rd.glob("critique-of-[0-9]*.md") if not p.name.endswith("-raw.md")),
-                key=lambda p: int(p.stem.split("-")[-1]),
-            )
-            synth_ins += resumed_critiques
+        mapping = state["mapping"][str(n)]
+        labels = sorted((k.split("-")[1] for k in mapping), key=int)
+        order = [mapping[f"answer-{l}"] for l in labels]
+        actual_debaters = dict(rmeta.get("debaters") or debaters)
     else:
+        # Wipe stale partial/answer/critique files (e.g., if mode switched from normal to --deep).
+        for stale in (*rd.glob("answer-*.md*"), *rd.glob("critique-of-*.md*")):
+            stale.unlink()
         # 1. All debaters in parallel (serial when Muse is one of them).
         actual_debaters = dict(debaters)
-        parallel([(run_model, run_dir, al, dinstr, ins, rd / f"answer-{k}.md", f"WR-{slug}-{n}{k.upper()}",
-                   fb, True, True, actual_debaters, k)
-                  for k, al in debaters.items()])
+        jobs = []
+        for k, al in debaters.items():
+            lens = f"\nAngle: {ROUND1_LENS[k]}" if n == 1 and k in ROUND1_LENS else ""
+            jobs.append((run_model, run_dir, al, dinstr + lens, ins, rd / f"answer-{k}.md",
+                         f"WR-{slug}-{n}{k.upper()}", fb, True, True, actual_debaters, k, retries))
+        parallel(jobs)
         order = [k for k in debaters if (rd / f"answer-{k}.md").exists()]
         if len(order) < 2:
             die(f"only {len(order)} of {len(debaters)} debaters answered; no debate this round. " + " ".join(NOTES), 3)
@@ -341,13 +384,21 @@ def main(argv):
         random.shuffle(order)
         labels = [str(i + 1) for i in range(len(order))]
         for label, src in zip(labels, order):
-            (rd / f"answer-{label}.md").write_text(strip((rd / f"answer-{src}.md").read_text(encoding="utf-8")))
+            (rd / f"answer-{label}.md").write_text(
+                strip((rd / f"answer-{src}.md").read_text(encoding="utf-8"), topic_words)
+            )
         state["mapping"][str(n)] = {f"answer-{l}": src for l, src in zip(labels, order)}
+        state.setdefault("round_meta", {})[str(n)] = {
+            "mode": mode, "critiques_done": (n > 1), "debaters": actual_debaters,
+        }
         state_f.write_text(json.dumps(state, indent=2))
         synth_ins = [rd / f"answer-{l}.md" for l in labels]
 
-        # 3. Round 1 only: blind cross-critique; each author critiques the next answer in a ring.
-        if n == 1:
+    # 3. Round 1 only: blind cross-critique; each author critiques the next answer in a ring.
+    if n == 1:
+        if answers_ready and critiques_ready:
+            synth_ins += resumed_critiques
+        else:
             cinstr = ("Critique the answer in {f}. Give at least 3 concrete weaknesses, the strongest case against "
                       "its main point, and one fix each.\n\n" + rules(n, cfg["max_words"]))
             jobs = []
@@ -355,11 +406,15 @@ def main(argv):
                 other = labels[(i + 1) % len(labels)]
                 jobs.append((run_model, run_dir, actual_debaters[author], cinstr.format(f=f"answer-{other}.md"),
                              [rd / f"answer-{other}.md"], rd / f"critique-of-{other}-raw.md",
-                             f"WR-{slug}-{n}C{other}", fb, True, True))
+                             f"WR-{slug}-{n}C{other}", fb, True, True, actual_debaters, None, retries))
             parallel(jobs)
             done = [k for k in labels if (rd / f"critique-of-{k}-raw.md").exists()]  # a failed critique is skipped
             for k in done:
-                (rd / f"critique-of-{k}.md").write_text(strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8")))
+                (rd / f"critique-of-{k}.md").write_text(
+                    strip((rd / f"critique-of-{k}-raw.md").read_text(encoding="utf-8"), topic_words)
+                )
+            state.setdefault("round_meta", {}).setdefault(str(n), {})["critiques_done"] = True
+            state_f.write_text(json.dumps(state, indent=2))
             synth_ins += [rd / f"critique-of-{k}.md" for k in done]
 
     # 4. Synthesis: the reply Ivan reads.
@@ -371,10 +426,11 @@ def main(argv):
               + " and decisions.md.\n\n"
               + WRITING.format(tail=tail, mark=DECISIONS_MARK))
     run_model(run_dir, synth, sinstr, [run_dir / "topic.md", *extra, decisions, *context, *synth_ins],
-              rd / "reply.md", f"WR-{slug}-{n}S", fb)
+              rd / "reply.md", f"WR-{slug}-{n}S", fb, retries=retries, state_on_fail=(state, state_f))
     reply = read_reply(rd / "reply.md")
 
-    state.update(rounds=n, mode="deep" if flags["--deep"] else "normal", run_dir=str(run_dir))
+    state.pop("fallback_asked_at", None)
+    state.update(rounds=n, mode=mode, run_dir=str(run_dir))
     if NOTES:
         state.setdefault("skipped", {})[str(n)] = NOTES
     state_f.write_text(json.dumps(state, indent=2))
