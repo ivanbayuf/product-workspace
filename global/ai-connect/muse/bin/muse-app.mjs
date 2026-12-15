@@ -149,7 +149,7 @@ try {
       const child = execFile('ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes',
         '-oConnectTimeout=8', '-oForwardAgent=no', '-oForwardX11=no', '-oClearAllForwardings=yes',
         '-oPermitLocalCommand=no', ...sshControlArgs,
-        '-oServerAliveInterval=5', '-oServerAliveCountMax=2', '--', gateway, ...command], {
+        '-oServerAliveInterval=15', '-oServerAliveCountMax=3', '--', gateway, ...command], {
         signal: controller.signal, timeout: timeout + 8000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024,
       }, (error, stdout, stderr) => {
         if (!error) resolve(stdout);

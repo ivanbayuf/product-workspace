@@ -27,7 +27,13 @@ if [ -d "$ORCA_HOME/bin" ]; then
   done
 fi
 
-# 1b) Gem-app OpenAI tool bridge (for Orca/OpenCode chat operator tool access).
+# Compute changed files once so bridge restarts, soulgen, and skills-link only run when needed.
+changed_files=""
+if git -C "$REPO" rev-parse --verify -q ORIG_HEAD >/dev/null 2>&1 && git -C "$REPO" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  changed_files="$(git -C "$REPO" diff --name-only ORIG_HEAD HEAD 2>/dev/null || true)"
+fi
+
+# 1b) Gem-app & Muse OpenAI tool bridges (for Orca/OpenCode chat operator tool access).
 if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOME" ]; then
   mkdir -p "$ORCA_HOME/gem-app-bridge"
   gem_bridge_changed=0
@@ -40,21 +46,21 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOM
       gem_bridge_changed=1
     else rm -f "$dst.new"; fail "copy gem-app-bridge/$f"; fi
   done
-  if [ "$gem_bridge_changed" -eq 1 ] && command -v launchctl >/dev/null 2>&1; then
-    if launchctl kickstart -k "gui/$(id -u)/com.orca.gem-app-bridge" >/dev/null 2>&1; then
+  muse_bridge_changed=0
+  if [ "$gem_bridge_changed" -eq 1 ] || { [ -n "$changed_files" ] && printf '%s\n' "$changed_files" | grep -qE '^global/ai-connect/muse/'; }; then
+    muse_bridge_changed=1
+  fi
+  if command -v launchctl >/dev/null 2>&1; then
+    if [ "$gem_bridge_changed" -eq 1 ] && launchctl kickstart -k "gui/$(id -u)/com.orca.gem-app-bridge" >/dev/null 2>&1; then
       say "restarted com.orca.gem-app-bridge"
     fi
-    if launchctl kickstart -k "gui/$(id -u)/com.orca.muse-app-bridge" >/dev/null 2>&1; then
+    if [ "$muse_bridge_changed" -eq 1 ] && launchctl kickstart -k "gui/$(id -u)/com.orca.muse-app-bridge" >/dev/null 2>&1; then
       say "restarted com.orca.muse-app-bridge"
     fi
   fi
 fi
 
 # 2) Bot files (skip when git pull didn't touch global/bots/ or soulgen.py).
-changed_files=""
-if git -C "$REPO" rev-parse --verify -q ORIG_HEAD >/dev/null 2>&1 && git -C "$REPO" rev-parse --verify -q HEAD >/dev/null 2>&1; then
-  changed_files="$(git -C "$REPO" diff --name-only ORIG_HEAD HEAD 2>/dev/null || true)"
-fi
 if [ -z "$changed_files" ] || printf '%s\n' "$changed_files" | grep -qE '^(global/bots/|global/scripts/soulgen\.py$)'; then
   if out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca 2>&1)" && \
      out="$("$PYTHON_BIN" "$REPO/global/scripts/soulgen.py" --platform orca --check 2>&1)"; then

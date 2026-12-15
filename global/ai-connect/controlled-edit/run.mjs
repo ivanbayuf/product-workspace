@@ -178,7 +178,7 @@ async function run() {
       const expected = {
         'gem-app': /^gemini app \(/,
         'gem-app-hydrogen': /^gemini app \(/,
-        'muse-app': /^Muse consumer \(model and quota unverified\)$/,
+        'muse-app': /^Muse consumer \((?:verified G6 critic|model and quota unverified)\)$/,
         codex: /^codex \(gpt-[a-z0-9.-]+\)$/i,
         claude: /^claude (?:claude-)?(?:sonnet|opus|haiku)[a-z0-9.-]*$/i,
         'agy-sonnet': /^antigravity \(claude-sonnet-5-5-medium\)$/,

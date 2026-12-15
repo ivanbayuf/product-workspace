@@ -642,7 +642,8 @@ export async function runMusePrompt({
       if (refreshError) throw refreshError;
       check();
 
-      if (!sawBoundReply || !sawBoundDone || !sawTaskFinished || !finalDoneText) {
+      const hasExplicitCompletionMarker = /(?:^|\n)\s*[`*_]*(?:===END===|GEMINI_ANSWER_END)[`*_]*\s*$|(<\/tool_calls?>\s*$)/i.test(finalDoneText);
+      if (!sawBoundReply || !sawBoundDone || !finalDoneText || (!sawTaskFinished && !hasExplicitCompletionMarker)) {
         throw new MuseAdapterError(
           'INCOMPLETE_RESPONSE',
           `Muse turn failed closed (bound=${sawBoundReply}, done=${sawBoundDone}, taskFinished=${sawTaskFinished}, textLen=${finalDoneText.length}).`,

@@ -156,3 +156,41 @@ test('runMuseAppAsk aborts spawned child immediately when signal aborts', async 
     assert.ok(Date.now() - started < 2000);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('muse bridge falls back on non-tool Muse transient errors (TIMEOUT/HOST_BUSY/QUOTA_EXCEEDED) instead of 502', async () => {
+  const key = 'muse-test-key-123456';
+  let fallbackCalls = 0;
+  const server = createMuseBridgeServer({
+    apiKey: key,
+    askFn: async () => {
+      throw new Error('muse-app failed: [muse-app:TIMEOUT] Muse request failed. See the status code.');
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          id: 'chatcmpl-fb',
+          object: 'chat.completion',
+          created: 1,
+          model: 'codex',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'recovered via fallback' }, finish_reason: 'stop' }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'muse-app', messages: [{ role: 'user', content: 'hi' }], stream: false }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.choices[0].message.content, 'recovered via fallback');
+    assert.equal(fallbackCalls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

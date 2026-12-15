@@ -126,7 +126,7 @@ export function runMuseAppAsk({
       finish(new Error(`Failed to launch muse-app: ${err.message}`));
     });
     child.on('close', (code) => {
-      const hasRescuable = /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls>)/i.test(stdout);
+      const hasRescuable = /(?:GEMINI_ANSWER_END|===END===|<\/tool_calls?>)/i.test(stdout);
       if (timedOut) {
         if (hasRescuable) { finish(null, stripGeminiCitations(stdout)); return; }
         finish(new Error(`muse-app timed out after ${timeoutSec}s`));
@@ -192,7 +192,7 @@ export function createMuseBridgeServer({
   askFn = runMuseAppAskOptimized,
   fallbackFn,
   timeoutSec = 180,
-  maxConcurrent = Number(process.env.MUSE_BRIDGE_MAX_CONCURRENT || 3),
+  maxConcurrent = Number(process.env.MUSE_BRIDGE_MAX_CONCURRENT || 2),
   fallbackOnToolFailure = process.env.MUSE_BRIDGE_TOOL_FALLBACK !== '0',
 } = {}) {
   return createGemBridgeServer({
