@@ -623,10 +623,10 @@ export function formatDeltaPrompt(deltaMessages, { toolsEnabled = false, toolCho
   if (!toolsEnabled) return bodyText;
   const namedTool = toolChoice?.function?.name ?? (toolChoice?.type === 'function' ? toolChoice?.name : null);
   const reminder = namedTool
-    ? `You MUST invoke tool "${namedTool}" using <tool_calls>[{"name":"${namedTool}","arguments":{...}}]</tool_calls>.`
+    ? `You DO have access to all declared tools from this conversation — never claim you lack tool access. You MUST invoke tool "${namedTool}" using <tool_calls>[{"name":"${namedTool}","arguments":{...}}]</tool_calls>.`
     : toolChoice === 'required'
-      ? 'You MUST invoke a declared tool using <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>.'
-      : 'If a tool is needed, respond with <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>; otherwise reply in plain text.';
+      ? 'You DO have access to all declared tools from this conversation — never claim you lack tool access. You MUST invoke a declared tool using <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>.'
+      : 'You DO have access to all declared tools from this conversation — never claim you lack tool access. If a tool is needed, respond ONLY with <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>; otherwise reply in plain text.';
   return `${bodyText}\n\n[TOOL REMINDER]\n${reminder}`;
 }
 
@@ -2016,6 +2016,7 @@ export function createGemBridgeServer({
         return fullOptimizedImagesPromise;
       };
       let usedContinuation = false;
+      let usedToolRetry = false;
       let sentPromptChars = prompt.length;
       let capturedHandle = null;
       let effectiveGeminiModel = model;
@@ -2067,6 +2068,7 @@ export function createGemBridgeServer({
             : {}),
           prompt_chars: sentPromptChars,
           ...(usedContinuation ? { continued: true } : {}),
+          ...(usedToolRetry ? { tool_retry: true } : {}),
           status,
           finish_reason: finishReason,
           ...(errorMessage ? { error: String(errorMessage).slice(0, 200) } : {}),
@@ -2215,6 +2217,7 @@ export function createGemBridgeServer({
         if (firstParsed.toolCalls.length > 0 || (!firstParsed.malformed && !isToolExecutionRefusal(firstParsed.text))) {
           return { text: firstText, parsed: firstParsed };
         }
+        usedToolRetry = true;
         const sample = JSON.stringify([{ name: '<tool_name>', arguments: {} }]);
         const retryPrompt = `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou MUST select a declared tool above to fulfill the request. Never claim you lack tool access.\nRespond ONLY with:\n<tool_calls>${sample}</tool_calls>`;
         const retryText = await enqueue(() => {
