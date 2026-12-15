@@ -143,6 +143,4 @@ Goal: decide what to build and prove core flow works for real users. In: `prd.md
 | ID | Task | Issue | Severity | Users affected | Route (flow / UI / build) | Fix | Retested |
 |---|---|---|---|---|---|---|---|
 
-**Decision log**
-| ID | Date | Decision | Options | Reason | Evidence | Owner |
-|---|---|---|---|---|---|---|
+**Decision log:** record in `docs/decisions/log.md` (and Notion Project Home).

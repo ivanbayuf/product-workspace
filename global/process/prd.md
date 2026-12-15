@@ -222,7 +222,7 @@ users
 - After [period]: outcome review per user and feature.
 - Each feature: keep, change, or cut — logged in decision log.
 
-## Part D: Execution steps and timeline
+## Part D: Execution steps and timeline (new-product full build)
 
 Defines **what** each agent does, **order**, and **timing**. Durations: [DEFAULT] for solo builder with AI-assisted coding; adjust in project brief.
 
@@ -259,7 +259,7 @@ Defines **what** each agent does, **order**, and **timing**. Durations: [DEFAULT
 | 4 | Define, PRD v0.2 | — | M2: positioning decided |
 | 5–6 | Ideate + validate | Technical plan | M3: scope validated |
 | 7 | Flows | Design system, project setup | M4: flows complete |
-| 8–9 | Screens + handoff | Project setup | M5: core screens ready |
+| 8–9 | Screens + polish | Project setup | M5: core screens ready |
 | 10–14 | Build–test loop | — | M6: core flow passes usability |
 | 15–18 | Rest of v1 | Start pre-launch reviews | M7: feature complete |
 | 19 | Design QA | Analytics check in staging | M8: QA passed |
@@ -277,19 +277,12 @@ Fill real dates: `M0 = [date]`, then add durations.
 - **Timebox overrun:** at +50% overrun, stop and report: why, what's left, proposal (cut, extend, simplify).
 - **Long-lead items start early:** book expert, legal, store-policy reviews at M1 (outside waits), not step 14.
 - **Scope changes** after M3 need decision log entry + updated timeline.
-- **Status updates:** after each step, update step table status (not started / in progress / done / blocked) + milestone date.
+- **Progress tracking:** tracked in `docs/logs/<task-id>.md` (`task-logs.md`); no separate PRD status table.
 
 #### Traceability
 - Every PRD feature has `Why: @HMW` (≥1 Notion page mention); HMW mentions problem; problem mentions research insight.
 - Feature with no Why goes in "Parked" at PRD bottom.
 - Project PRD lives in its Notion space and the Notion page is always canonical; worker drafts stay in their delegate output file, and `docs/product/` is a read-only mirror refreshed from Notion daily or on "sync git".
-
-### 23. Status tracker
-
-| # | Step | Status | Started | Done | Notes / blockers |
-|---|---|---|---|---|---|
-| 1 | Brief + PRD draft | not started | | | |
-| … | … | | | | |
 
 ## Part E: Control
 
@@ -317,5 +310,4 @@ Reviews, vendors, approvals, people — owners and dates.
 - [ ] Log entry written per step so far (`task-logs.md`)
 
 ### 28. Decision log
-| ID | Date | Decision | Options | Reason | Evidence | Owner |
-|---|---|---|---|---|---|---|
+Record durable decisions in `docs/decisions/log.md` (and Notion Project Home).

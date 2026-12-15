@@ -163,6 +163,4 @@ Parallel with UI Phase 4 (remaining pages).
 - [ ] Stop criteria and rollback confirmed
 - [ ] User approved release
 
-**Decision log**
-| ID | Date | Decision | Options | Reason | Evidence | Owner |
-|---|---|---|---|---|---|---|
+**Decision log:** record in `docs/decisions/log.md` (and Notion Project Home).
