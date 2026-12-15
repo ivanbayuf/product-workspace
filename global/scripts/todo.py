@@ -40,11 +40,16 @@ TASK_ID_RE = re.compile(r"\b([A-Z]+-\d+)\b")
 BACKLOG_REF_RE = re.compile(r"\bBacklog\s+#(\d+)\b", re.IGNORECASE)
 GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", re.IGNORECASE)
 
-DONE_STATUSES = {"done", "closed", "canceled", "cancelled", "deployed"}
+DONE_STATUSES = {"done", "closed", "canceled", "cancelled", "deployed", "complete", "completed"}
 DONE_STATUS_PREFIX_RE = re.compile(
-    r"^(done|closed|canceled|cancelled|deployed)(?:$|[\s(\[:,;.\u2014\u2013-])"
+    r"^(done|closed|canceled|cancelled|deployed|complete|completed)(?:$|[\s(\[:,;.\u2014\u2013-])"
 )
-IN_REVIEW_STATUSES = {"in_review"}
+DONE_STATUS_SUFFIX_RE = re.compile(r"(?:^|[\s\-_])(complete|completed)\.?$")
+IN_REVIEW_STATUSES = {"in_review", "review"}
+MERGE_NEXT_RE = re.compile(
+    r"\b(says?\s+merge|merges?\b|merge\s+on\b|merge\s+pr\b|reviews?\s+(the\s+)?pr\b|approves?\s+(the\s+)?pr\b)",
+    re.IGNORECASE,
+)
 ACTIVE_STATUS_TAGS = {
     "blocked": "blocked",
     "paused": "paused",
@@ -150,6 +155,8 @@ def _normalize_status(raw):
     m = DONE_STATUS_PREFIX_RE.match(s)
     if m:
         return m.group(1)
+    if DONE_STATUS_SUFFIX_RE.search(s):
+        return "done"
     return s.replace("-", "_").replace(" ", "_")
 
 
@@ -352,9 +359,79 @@ def _parse_backlog_text(text):
     return open_items, closed_ids
 
 
-def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, path=None):
+def _merged_log_ids(path, open_pr_titles=None):
+    """Return task log IDs already cleanly committed on origin/main (or master) with no open PR."""
+    if path is None:
+        return set()
+    remote_ref = None
+    for cand in ("refs/remotes/origin/main", "refs/remotes/origin/master"):
+        try:
+            if _run_git(path, ["rev-parse", "-q", "--verify", cand], check=False).returncode == 0:
+                remote_ref = cand
+                break
+        except OSError:
+            return set()
+    if not remote_ref:
+        return set()
+
+    try:
+        listed = _run_git(path, ["ls-tree", "-r", "--name-only", remote_ref, "--", "docs/logs"], check=False)
+    except OSError:
+        return set()
+    if listed.returncode != 0 or not listed.stdout.strip():
+        return set()
+
+    merged = set()
+    for rel in listed.stdout.splitlines():
+        p = Path(rel.strip())
+        if p.suffix == ".md":
+            merged.add(p.stem)
+    if not merged:
+        return set()
+
+    # Exclude logs with uncommitted local edits or unpushed commits ahead of origin/main.
+    active_files = set()
+    for git_args in (
+        ["status", "--porcelain", "--", "docs/logs"],
+        ["diff", "--name-only", f"{remote_ref}..HEAD", "--", "docs/logs"],
+    ):
+        try:
+            res = _run_git(path, git_args, check=False)
+        except OSError:
+            continue
+        if res.returncode != 0:
+            continue
+        for line in res.stdout.splitlines():
+            if not line.strip():
+                continue
+            raw_path = line[3:].strip() if git_args[0] == "status" else line.strip()
+            if " -> " in raw_path:
+                raw_path = raw_path.split(" -> ", 1)[1].strip()
+            active_files.add(Path(raw_path).stem)
+    merged -= active_files
+
+    # Exclude any task explicitly referenced by an open PR on this repo.
+    if open_pr_titles:
+        joined = "\n".join(open_pr_titles)
+        merged = {
+            tid for tid in merged
+            if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(tid)}(?![A-Za-z0-9_])", joined, re.IGNORECASE)
+        }
+    return merged
+
+
+def _is_merged_done(tid, effective_status, next_line, merged_log_ids):
+    if tid not in merged_log_ids:
+        return False
+    if effective_status in IN_REVIEW_STATUSES or effective_status == "failed":
+        return True
+    return bool(next_line and MERGE_NEXT_RE.search(next_line))
+
+
+def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, path=None, merged_log_ids=None):
     """Parse tasks.json, docs/logs/*.md, and backlog.md for a single project."""
     logs_map = logs_map or {}
+    merged_log_ids = merged_log_ids or set()
     log_info = {tid: parse_latest_log_info(txt) for tid, txt in logs_map.items()}
 
     in_review, active = [], []
@@ -379,6 +456,9 @@ def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, p
                 done_ids.add(tid)
                 continue
             effective = "in_review" if (status in IN_REVIEW_STATUSES or log_status in IN_REVIEW_STATUSES) else status
+            if _is_merged_done(tid, effective, nxt, merged_log_ids):
+                done_ids.add(tid)
+                continue
             open_ids.add(tid)
             entry = {
                 "id": tid,
@@ -404,6 +484,9 @@ def _parse_repo_state(name, tasks_text=None, logs_map=None, backlog_text=None, p
         if log_status is None and (not nxt or nxt == "—"):
             continue
         effective = log_status or "in_progress"
+        if _is_merged_done(tid, effective, nxt, merged_log_ids):
+            done_ids.add(tid)
+            continue
         open_ids.add(tid)
         entry = {
             "id": tid,
@@ -901,9 +984,22 @@ def cmd_digest(root, mode="morning", today=None, include_external=True):
         include_siblings=True,
     )
 
+    remote_states = []
+    github_items = []
+    bot_items = []
+    if include_external:
+        remote_states, github_items = fetch_github_state(local_repos)
+        bot_items = load_orca_bot_items()
+
+    open_prs_by_proj = {}
+    for g in github_items:
+        if g.get("kind") == "pr":
+            open_prs_by_proj.setdefault(g["project"], []).append(g.get("title") or "")
+
     repo_states = []
     for r in local_repos:
         tasks_text, logs_map, backlog_text = _read_local_repo_inputs(r["path"])
+        merged_ids = _merged_log_ids(r["path"], open_pr_titles=open_prs_by_proj.get(r["name"]))
         repo_states.append(
             _parse_repo_state(
                 r["name"],
@@ -911,15 +1007,10 @@ def cmd_digest(root, mode="morning", today=None, include_external=True):
                 logs_map=logs_map,
                 backlog_text=backlog_text,
                 path=r["path"],
+                merged_log_ids=merged_ids,
             )
         )
-
-    github_items = []
-    bot_items = []
-    if include_external:
-        remote_states, github_items = fetch_github_state(local_repos)
-        repo_states.extend(remote_states)
-        bot_items = load_orca_bot_items()
+    repo_states.extend(remote_states)
 
     auto_done = reconcile_completed(root, today=today, repo_states=repo_states)
     open_todos, _ = parse_todos(root / "indexes" / "todos.md")
