@@ -458,3 +458,77 @@ test('fallback supports flat OpenAI function tool schemas', () => {
   const agy = parseAgyTools('<tool_calls>[{"name":"bash","arguments":{}}]</tool_calls>', flatBody);
   assert.equal(agy[0].function.name, 'bash');
 });
+
+test('buildChatPrompt extracts OpenAI image_url / input_image parts and forwards -i temp files with cleanup', async () => {
+  const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const dataUrl = `data:image/png;base64,${pngBytes.toString('base64')}`;
+  const built = buildChatPrompt([
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'what is this' },
+        { type: 'image_url', image_url: { url: dataUrl } },
+        { type: 'input_image', image_url: dataUrl },
+      ],
+    },
+  ]);
+  assert.equal(built.images.length, 2);
+  assert.equal(built.images[0].mimeType, 'image/png');
+  assert.deepEqual(built.images[0].data, pngBytes);
+  assert.ok(built.prompt.includes('[Attached image: image-1.png]'));
+  assert.ok(built.prompt.includes('what is this'));
+
+  // Image-only user turn is allowed without text
+  const imageOnly = buildChatPrompt([{ role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }] }]);
+  assert.equal(imageOnly.images.length, 1);
+  assert.ok(imageOnly.prompt.includes('[Attached image: image-1.png]'));
+
+  // Spawned gemini-app receives -i <tmpfile> and temp file is deleted after exit
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-img-spawn-'));
+  try {
+    const bin = path.join(dir, 'gemini');
+    const seenPathFile = path.join(dir, 'seen.txt');
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = "-i" ]; then shift; [ -f "$1" ] && printf "%s\\n" "$1" >> ${JSON.stringify(seenPathFile)}; fi; shift; done\nprintf "saw image"\n`,
+      { mode: 0o755 },
+    );
+    const out = await runGeminiAppAsk({ geminiAppBin: bin, prompt: 'what is this', images: [built.images[0]] });
+    assert.equal(out, 'saw image');
+    const seenPath = readFileSync(seenPathFile, 'utf8').trim();
+    assert.ok(seenPath.endsWith('image-1.png'));
+    assert.throws(() => readFileSync(seenPath));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // HTTP bridge passes extracted images to askFn
+  const key = 'test-key-12345678';
+  let capturedImages = null;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ images }) => {
+      capturedImages = images;
+      return 'looks like a screenshot';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }, { type: 'text', text: 'what is this' }] }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.choices[0].message.content, 'looks like a screenshot');
+    assert.equal(capturedImages.length, 1);
+    assert.deepEqual(capturedImages[0].data, pngBytes);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

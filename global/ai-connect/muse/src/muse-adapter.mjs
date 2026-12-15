@@ -430,8 +430,44 @@ export async function acquireHostLock({ lockDir = resolveLockDir(), max = 1, con
  * Entire lifecycle (load credentials -> connect -> side chat -> stream -> credential refresh)
  * is serialized under the single per-host lock.
  */
+const MUSE_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+export const MUSE_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MUSE_MAX_TOTAL_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024;
+
+export function validateMuseImages(images = []) {
+  if (images === undefined || images === null) return [];
+  if (!Array.isArray(images)) {
+    throw new MuseAdapterError('INVALID_INPUT', 'Images must be an array.', 2);
+  }
+  const normalized = [];
+  let totalEncoded = 0;
+  for (let i = 0; i < images.length; i += 1) {
+    const img = images[i];
+    if (!img || !(img.data instanceof Uint8Array) || img.data.byteLength === 0) {
+      throw new MuseAdapterError('INVALID_INPUT', 'Image data must be a non-empty binary buffer.', 2);
+    }
+    const mimeType = String(img.mimeType ?? '').trim().toLowerCase() === 'image/jpg'
+      ? 'image/jpeg'
+      : String(img.mimeType ?? '').trim().toLowerCase();
+    if (!MUSE_IMAGE_MIME_TYPES.has(mimeType)) {
+      throw new MuseAdapterError('INVALID_INPUT', 'Images must be JPEG, PNG, GIF, or WebP.', 2);
+    }
+    if (img.data.byteLength > MUSE_MAX_IMAGE_BYTES) {
+      throw new MuseAdapterError('INPUT_TOO_LARGE', 'Each Muse image must be 2 MiB or less.', 2);
+    }
+    const filename = path.basename(String(img.filename || `image-${i + 1}.png`)).trim() || `image-${i + 1}.png`;
+    totalEncoded += Math.ceil(img.data.byteLength / 3) * 4;
+    if (totalEncoded > MUSE_MAX_TOTAL_IMAGE_ENCODED_BYTES) {
+      throw new MuseAdapterError('INPUT_TOO_LARGE', 'Total Muse image payload exceeds 4 MiB limit.', 2);
+    }
+    normalized.push({ filename, mimeType, data: img.data });
+  }
+  return normalized;
+}
+
 export async function runMusePrompt({
   prompt,
+  images = [],
   env = process.env,
   timeoutSec,
   sessionId,
@@ -460,8 +496,9 @@ export async function runMusePrompt({
     throw new MuseAdapterError('HOST_DISABLED', 'Muse live access requires the configured credential owner.', 78);
   }
 
+  const validatedImages = validateMuseImages(images);
   const trimmedPrompt = String(prompt ?? '').trim();
-  if (!trimmedPrompt) {
+  if (!trimmedPrompt && validatedImages.length === 0) {
     throw new MuseAdapterError('EMPTY_PROMPT', 'Prompt must be non-empty.', 2);
   }
 
@@ -610,6 +647,7 @@ export async function runMusePrompt({
         ownsChat: true,
         timeoutMs,
         signal: controller.signal,
+        ...(validatedImages.length ? { images: validatedImages } : {}),
       })) {
         check();
         if (ev.type === 'reply') {

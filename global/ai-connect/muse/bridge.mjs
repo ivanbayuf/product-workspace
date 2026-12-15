@@ -66,6 +66,7 @@ function museEnvironment(env) {
 export function runMuseAppAsk({
   museBin,
   prompt,
+  images = [],
   timeoutSec = 180,
   signal = null,
   env = process.env,
@@ -75,8 +76,10 @@ export function runMuseAppAsk({
       reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
       return;
     }
+    const hasImages = Array.isArray(images) && images.length > 0;
     const bin = museBin || resolveMuseBin({ env });
     const args = ['--usage', 'personal', '--timeout', String(timeoutSec)];
+    if (hasImages) args.push('--stdin-json');
     if (shouldReuseSession(env)) args.push('--reuse-session');
 
     const child = spawn(bin, args, {
@@ -85,7 +88,17 @@ export function runMuseAppAsk({
     });
 
     child.stdin.on('error', () => {});
-    child.stdin.end(prompt, 'utf8');
+    const stdinPayload = hasImages
+      ? JSON.stringify({
+        prompt,
+        images: images.map((img) => ({
+          filename: img.filename,
+          mimeType: img.mimeType,
+          dataBase64: Buffer.from(img.data).toString('base64'),
+        })),
+      })
+      : prompt;
+    child.stdin.end(stdinPayload, 'utf8');
 
     let stdout = '';
     let stderr = '';
@@ -146,6 +159,7 @@ export function runMuseAppAsk({
 export async function runMuseAppAskOptimized({
   museBin,
   prompt,
+  images = [],
   timeoutSec = 180,
   signal = null,
   env = process.env,
@@ -155,6 +169,7 @@ export async function runMuseAppAskOptimized({
   if (signal?.aborted) {
     throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   }
+  const hasImages = Array.isArray(images) && images.length > 0;
   const canInProcess = !museBin
     && !env.MUSE_BRIDGE_CLI_PATH
     && process.platform === 'linux'
@@ -168,6 +183,7 @@ export async function runMuseAppAskOptimized({
     const reuse = shouldReuseSession(childEnv);
     const res = await promptFn({
       prompt,
+      ...(hasImages ? { images } : {}),
       env: childEnv,
       timeoutSec,
       signal,
@@ -182,7 +198,7 @@ export async function runMuseAppAskOptimized({
   }
 
   onExecutionMode?.('spawn');
-  return runMuseAppAsk({ museBin, prompt, timeoutSec, signal, env });
+  return runMuseAppAsk({ museBin, prompt, ...(hasImages ? { images } : {}), timeoutSec, signal, env });
 }
 
 export function createMuseBridgeServer({

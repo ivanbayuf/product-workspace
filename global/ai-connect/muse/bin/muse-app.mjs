@@ -1,14 +1,44 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { enforcePermittedUsage, isMuseEnabled, normalizeMuseExitCode, parseGatewayStderrCode, parseTimeoutMs, resetMuseSession, runMusePrompt, MuseAdapterError } from '../src/muse-adapter.mjs';
+import { enforcePermittedUsage, isMuseEnabled, MUSE_MAX_IMAGE_BYTES, normalizeMuseExitCode, parseGatewayStderrCode, parseTimeoutMs, resetMuseSession, runMusePrompt, validateMuseImages, MuseAdapterError } from '../src/muse-adapter.mjs';
 import { parseSessionMaxTurns, resolveSessionFile, sessionReuseWanted, SessionStoreError } from '../src/session-store.mjs';
+
+const EXT_TO_MIME = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+function loadImageFiles(imagePaths) {
+  const images = [];
+  for (const imgPath of imagePaths) {
+    let st;
+    try { st = lstatSync(imgPath); } catch { throw new MuseAdapterError('INVALID_INPUT', 'Image file not found.', 2); }
+    if (!st.isFile() || st.isSymbolicLink()) {
+      throw new MuseAdapterError('INVALID_INPUT', 'Image path must be a regular non-symlink file.', 2);
+    }
+    if (st.size <= 0 || st.size > MUSE_MAX_IMAGE_BYTES) {
+      throw new MuseAdapterError('INPUT_TOO_LARGE', 'Each Muse image must be non-empty and 2 MiB or less.', 2);
+    }
+    const ext = path.extname(imgPath).toLowerCase();
+    const mimeType = EXT_TO_MIME[ext];
+    if (!mimeType) {
+      throw new MuseAdapterError('INVALID_INPUT', 'Unsupported image extension (expected png, jpg, jpeg, webp, gif).', 2);
+    }
+    images.push({ filename: path.basename(imgPath), mimeType, data: readFileSync(imgPath) });
+  }
+  return images;
+}
 
 function parseArgs(argv) {
   const out = {
     json: false,
+    stdinJson: false,
     timeoutSec: undefined,
     sessionId: undefined,
     taskTier: undefined,
@@ -17,12 +47,14 @@ function parseArgs(argv) {
     reuseSession: false,
     resetSession: false,
     sessionMaxTurns: undefined,
+    imagePaths: [],
     promptParts: [],
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--pipeline-output') out.pipelineOutput = true;
     else if (a === '--json') out.json = true;
+    else if (a === '--stdin-json') out.stdinJson = true;
     else if (a === '--sensitive') out.sensitive = true;
     else if (a === '--timeout' && argv[i + 1]) out.timeoutSec = argv[++i];
     else if (a === '--session-id' && argv[i + 1]) out.sessionId = argv[++i];
@@ -31,6 +63,7 @@ function parseArgs(argv) {
     else if (a === '--session-max-turns' && argv[i + 1]) out.sessionMaxTurns = argv[++i];
     else if (a === '--tier' && argv[i + 1]) out.taskTier = argv[++i];
     else if (a === '--usage' && argv[i + 1]) out.usageScope = argv[++i];
+    else if (a === '--image' && argv[i + 1]) out.imagePaths.push(argv[++i]);
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a.startsWith("--")) throw new MuseAdapterError("INVALID_ARGS", "Unknown or incomplete Muse option.", 2);
     else out.promptParts.push(a);
@@ -38,13 +71,13 @@ function parseArgs(argv) {
   return out;
 }
 
-async function readStdinIfPiped() {
+async function readStdinIfPiped(maxBytes = 1024 * 1024) {
   if (process.stdin.isTTY) return '';
   const chunks = [];
   let size = 0;
   for await (const chunk of process.stdin) {
     size += chunk.length;
-    if (size > 1024 * 1024) throw new MuseAdapterError('INPUT_TOO_LARGE', 'Prompt exceeds 1 MiB.', 2);
+    if (size > maxBytes) throw new MuseAdapterError('INPUT_TOO_LARGE', 'Stdin payload exceeds limit.', 2);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -75,15 +108,39 @@ process.on('SIGTERM', onSignal);
 process.on('SIGHUP', onSignal);
 
 try {
-  const stdinText = await readStdinIfPiped();
-  const prompt = [args.promptParts.join(' ').trim(), stdinText.trim()].filter(Boolean).join('\n\n');
+  const stdinText = await readStdinIfPiped(args.stdinJson ? 6 * 1024 * 1024 : 1024 * 1024);
+  let promptText = stdinText.trim();
+  const stdinImages = [];
+  if (args.stdinJson && stdinText.trim()) {
+    let envelope;
+    try { envelope = JSON.parse(stdinText); } catch { throw new MuseAdapterError('INVALID_INPUT', 'Invalid JSON stdin payload.', 2); }
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+      throw new MuseAdapterError('INVALID_INPUT', 'Expected JSON object on stdin.', 2);
+    }
+    promptText = typeof envelope.prompt === 'string' ? envelope.prompt.trim() : '';
+    if (Array.isArray(envelope.images)) {
+      for (let i = 0; i < envelope.images.length; i += 1) {
+        const item = envelope.images[i];
+        if (!item || typeof item.dataBase64 !== 'string') {
+          throw new MuseAdapterError('INVALID_INPUT', 'Invalid image entry in JSON stdin payload.', 2);
+        }
+        stdinImages.push({
+          filename: String(item.filename || `image-${i + 1}.png`),
+          mimeType: String(item.mimeType || ''),
+          data: Buffer.from(item.dataBase64, 'base64'),
+        });
+      }
+    }
+  }
+  const images = validateMuseImages([...stdinImages, ...loadImageFiles(args.imagePaths)]);
+  const prompt = [args.promptParts.join(' ').trim(), promptText].filter(Boolean).join('\n\n');
   // Shared worker thread (opt-in). The explicit flag or env turns it on; MUSE_EPHEMERAL_NEW_SESSION=1 always wins.
   // An explicit --session-id keeps its old meaning and is never combined with the shared thread.
   if (args.sessionId && (args.reuseSession || args.resetSession)) {
     throw new MuseAdapterError('INVALID_ARGS', 'Use either a shared worker session or --session-id.', 2);
   }
   const reuse = !args.sessionId && sessionReuseWanted({ reuseFlag: args.reuseSession, resetFlag: args.resetSession });
-  const resetOnly = args.resetSession && !prompt;
+  const resetOnly = args.resetSession && !prompt && images.length === 0;
   let maxTurns;
   if (reuse && !resetOnly) {
     try {
@@ -93,7 +150,7 @@ try {
       throw err;
     }
   }
-  if (!resetOnly && (!prompt || Buffer.byteLength(prompt) > 1024 * 1024)) {
+  if (!resetOnly && ((!prompt && images.length === 0) || Buffer.byteLength(prompt) > 1024 * 1024)) {
     throw new MuseAdapterError('INVALID_INPUT', 'Expected a nonempty prompt up to 1 MiB.', 2);
   }
   const resetMessage = 'Muse worker session reset: the next shared-thread call starts a new thread.';
@@ -115,6 +172,7 @@ try {
     }
     const timeout = parseTimeoutMs(args.timeoutSec);
     const command = ['~/.local/bin/muse-gateway', '--usage', 'personal', '--timeout', String(timeout / 1000)];
+    if (images.length > 0 && !resetOnly) command.push('--stdin-json');
     if (args.pipelineOutput && !resetOnly) command.push('--pipeline-output');
     if (args.json) command.push('--json');
     // The shared thread lives where Muse runs (the gateway owner), so only these switches cross SSH;
@@ -163,7 +221,17 @@ try {
         }
       });
       child.stdin.on('error', () => {});
-      child.stdin.end(prompt);
+      const stdinPayload = images.length > 0 && !resetOnly
+        ? JSON.stringify({
+          prompt,
+          images: images.map((img) => ({
+            filename: img.filename,
+            mimeType: img.mimeType,
+            dataBase64: Buffer.from(img.data).toString('base64'),
+          })),
+        })
+        : prompt;
+      child.stdin.end(stdinPayload);
     });
     if (resetOnly) {
       if (args.json) {
@@ -201,6 +269,7 @@ try {
   } else {
     const res = await runMusePrompt({
       prompt,
+      ...(images.length ? { images } : {}),
       timeoutSec: args.timeoutSec,
       sessionId: args.sessionId,
       taskTier: args.taskTier,
