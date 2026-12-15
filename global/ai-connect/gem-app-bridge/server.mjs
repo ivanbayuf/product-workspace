@@ -1364,7 +1364,7 @@ export function createGemBridgeServer({
   const resolvedToolThinking = normalizeThinking(toolThinking);
   const resolvedDefaultThinking = normalizeThinking(defaultThinking);
   const resolvedQuotaCooldownMs = Number.isFinite(quotaCooldownMs) && quotaCooldownMs > 0 ? quotaCooldownMs : 0;
-  let quotaBlockedUntil = 0;
+  const quotaBlockedUntilByModel = new Map();
 
   // Bounded concurrency semaphore for `gemini-app ask` calls (default 2 to avoid single-account rate limits/aborts).
   const concurrencyLimit = Math.max(1, Math.floor(Number.isFinite(maxConcurrent) ? maxConcurrent : 2));
@@ -1625,12 +1625,22 @@ export function createGemBridgeServer({
         if (['TIMEOUT', 'QUOTA_EXCEEDED', 'HOST_BUSY', 'TRANSPORT_ERROR', 'INCOMPLETE_RESPONSE', 'GATEWAY_FAILED', 'GATEWAY_UNAVAILABLE'].includes(code)) return true;
         return /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|NATIVE_RATE_LIMITED|NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NON_MONOTONIC_NATIVE_RESPONSE|NATIVE_UPSTREAM_UNAVAILABLE|GATEWAY_UNAVAILABLE|GATEWAY_FAILED|QUOTA_EXCEEDED|HOST_BUSY|TRANSPORT_ERROR|INCOMPLETE_RESPONSE|\[muse-app:TIMEOUT\]|failed verification|timed out|exceeded its deadline|owns this host lock|Muse transport failed|Muse turn failed closed/i.test(String(err?.message ?? ''));
       };
+      const isQuotaDowngradeError = (err) => isQuotaError(err) || /MODEL_DOWNGRADE_REJECTED/i.test(String(err?.message ?? ''));
+      const quotaDowngradeChain = (requested) => {
+        if (process.env.GEM_AUTO_DOWNGRADE === '0' || process.env.GEM_HYDROGEN_AUTO_FALLBACK === '0') return [requested];
+        if (requested === 'gemini-neon') return ['gemini-neon', 'gemini-hydrogen', 'gemini-auto'];
+        if (requested === 'gemini-hydrogen') return ['gemini-hydrogen', 'gemini-auto'];
+        return [requested];
+      };
       const recordQuotaFailure = (err) => {
         if (resolvedQuotaCooldownMs > 0 && isQuotaError(err)) {
-          quotaBlockedUntil = Date.now() + resolvedQuotaCooldownMs;
+          quotaBlockedUntilByModel.set(model, Date.now() + resolvedQuotaCooldownMs);
         }
       };
-      const isQuotaCooldownActive = () => resolvedQuotaCooldownMs > 0 && Date.now() < quotaBlockedUntil;
+      const clearQuotaCooldown = () => {
+        quotaBlockedUntilByModel.delete(model);
+      };
+      const isQuotaCooldownActive = () => resolvedQuotaCooldownMs > 0 && Date.now() < (quotaBlockedUntilByModel.get(model) ?? 0);
       const logCompletionMetadata = (status, finishReason, errorMessage = null) => {
         if (metadataLogged) return;
         metadataLogged = true;
@@ -1648,12 +1658,29 @@ export function createGemBridgeServer({
           duration_ms: Date.now() - requestStartedAt,
         }));
       };
-      const trackedAskFn = (options) => askFn({
+      const invokeAskFn = (options) => askFn({
         ...options,
         onExecutionMode: (mode) => {
           if (mode === 'in_process' || mode === 'spawn') executionMode = mode;
         },
       });
+      const trackedAskFn = async (options) => {
+        const chain = quotaDowngradeChain(options?.model);
+        let lastErr;
+        for (let i = 0; i < chain.length; i += 1) {
+          const m = chain[i];
+          const nextOpts = m === 'gemini-auto'
+            ? (({ thinking: _omitThinking, ...rest }) => ({ ...rest, model: m }))(options)
+            : { ...options, model: m };
+          try {
+            return await invokeAskFn(nextOpts);
+          } catch (err) {
+            lastErr = err;
+            if (requestAbort.signal.aborted || !isQuotaDowngradeError(err)) throw err;
+          }
+        }
+        throw lastErr;
+      };
       const id = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
       const tryToolFallback = async () => {
@@ -1787,7 +1814,7 @@ export function createGemBridgeServer({
               },
             } : {}),
           });
-          quotaBlockedUntil = 0;
+          clearQuotaCooldown();
           let finishReason = 'stop';
           if (toolsEnabled) {
             if (parsed.toolCalls.length) {
@@ -1891,7 +1918,7 @@ export function createGemBridgeServer({
           signal: requestAbort.signal,
           ...(requestThinking ? { thinking: requestThinking } : {}),
         });
-        quotaBlockedUntil = 0;
+        clearQuotaCooldown();
         replyText = resObj.text;
         parsed = resObj.parsed;
       } catch (err) {

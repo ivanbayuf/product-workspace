@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createGemBridgeServer } from '../server.mjs';
 import { test } from 'node:test';
-import { runFallbackWithAdapters } from '../fallback.mjs';
+import { agyModelFor, runFallbackWithAdapters } from '../fallback.mjs';
 
 const tools = [{
   type: 'function',
@@ -30,10 +30,15 @@ for (let index = 1; index < 47; index += 1) {
   });
 }
 
-test('routes to agy and preserves valid tool calls after Codex fails', async () => {
+test('agyModelFor maps neon to agy neon and hydrogen to agy hydrogen', () => {
+  assert.deepEqual(agyModelFor({ model: 'gemini-neon' }), { model: 'gemini-4-neon-high', cliModel: 'gemini-4-neon' });
+  assert.deepEqual(agyModelFor({ model: 'gemini-hydrogen' }), { model: 'gemini-4-hydrogen-high', cliModel: 'gemini-4-hydrogen' });
+  assert.deepEqual(agyModelFor({}), { model: 'gemini-4-hydrogen-high', cliModel: 'gemini-4-hydrogen' });
+});
+
+test('routes to agy first before Codex and preserves valid tool calls', async () => {
   let codexCalls = 0;
   let agyCalls = 0;
-  let codexTimeoutMs = 0;
   let agyTimeoutMs = 0;
   const validCompletion = {
     id: 'chatcmpl-test',
@@ -63,19 +68,13 @@ test('routes to agy and preserves valid tool calls after Codex fails', async () 
     stream: false,
   }, {
     timeoutMs: 1_000,
-    codex: async (_body, timeoutMs) => {
-      codexCalls += 1;
-      codexTimeoutMs = timeoutMs;
-      await new Promise((resolve) => setTimeout(resolve, timeoutMs));
-      throw new Error('forced Codex failure');
-    },
     agy: async (_body, timeoutMs) => { agyCalls += 1; agyTimeoutMs = timeoutMs; return validCompletion; },
+    codex: async () => { codexCalls += 1; throw new Error('codex should not run when agy succeeds'); },
   });
 
-  assert.equal(codexCalls, 1, 'Codex must be attempted once');
-  assert.equal(agyCalls, 1, 'agy must run after Codex fails');
-  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 650, 'Codex must receive only its bounded timeout share');
-  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 350, 'agy must retain a timeout budget');
+  assert.equal(agyCalls, 1, 'agy must be attempted first');
+  assert.equal(codexCalls, 0, 'Codex must not run when agy succeeds');
+  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 650, 'agy must receive the primary fallback timeout share');
   assert.equal(result.mode, 'fallback_agy');
   const choice = result.completion?.choices?.[0];
   assert.equal(choice?.finish_reason, 'tool_calls');
@@ -85,10 +84,8 @@ test('routes to agy and preserves valid tool calls after Codex fails', async () 
   assert.ok(/\bls\b/.test(args.command) && args.command.includes('.orca/gem-app-bridge'));
 });
 
-test('routes to agnes after Codex and agy fail', async () => {
-  let codexCalls = 0;
-  let agyCalls = 0;
-  let agnesCalls = 0;
+test('routes to Codex after agy fails, and to agnes after both fail', async () => {
+  const order = [];
   let codexTimeoutMs = 0;
   let agyTimeoutMs = 0;
   let agnesTimeoutMs = 0;
@@ -120,28 +117,26 @@ test('routes to agnes after Codex and agy fail', async () => {
     stream: false,
   }, {
     timeoutMs: 1_000,
-    codex: async (_body, timeoutMs) => {
-      codexCalls += 1;
-      codexTimeoutMs = timeoutMs;
-      throw new Error('codex down');
-    },
     agy: async (_body, timeoutMs) => {
-      agyCalls += 1;
+      order.push('agy');
       agyTimeoutMs = timeoutMs;
       throw new Error('agy down');
     },
+    codex: async (_body, timeoutMs) => {
+      order.push('codex');
+      codexTimeoutMs = timeoutMs;
+      throw new Error('codex down');
+    },
     agnes: async (_body, timeoutMs) => {
-      agnesCalls += 1;
+      order.push('agnes');
       agnesTimeoutMs = timeoutMs;
       return agnesCompletion;
     },
   });
 
-  assert.equal(codexCalls, 1);
-  assert.equal(agyCalls, 1);
-  assert.equal(agnesCalls, 1);
-  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 600);
-  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 250);
+  assert.deepEqual(order, ['agy', 'codex', 'agnes']);
+  assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 600);
+  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 250);
   assert.ok(agnesTimeoutMs > 0);
   assert.equal(result.mode, 'fallback_agnes');
   assert.deepEqual(result.completion, agnesCompletion);
@@ -276,10 +271,10 @@ test('/v1/models lists gemini-neon and gemini-hydrogen', async () => {
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
-test('a Codex context overflow returns 413 context_length_exceeded and skips agy and agnes', async () => {
+test('a Codex context overflow after agy returns 413 context_length_exceeded and skips agnes', async () => {
   const overflow = () => Object.assign(new Error('overflow'), { code: 'CONTEXT_OVERFLOW' });
   let later = 0;
-  await assert.rejects(runFallbackWithAdapters({ messages: [] }, { codex: async () => { throw overflow(); }, agy: async () => { later++; }, agnes: async () => { later++; } }), { code: 'CONTEXT_OVERFLOW' });
+  await assert.rejects(runFallbackWithAdapters({ messages: [] }, { agy: async () => { throw new Error('agy down'); }, codex: async () => { throw overflow(); }, agnes: async () => { later++; } }), { code: 'CONTEXT_OVERFLOW' });
   assert.equal(later, 0);
   const key = 'test-key-12345678';
   const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], askFn: async () => 'I cannot execute shell commands', fallbackFn: async () => { throw overflow(); } });

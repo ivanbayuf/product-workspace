@@ -662,7 +662,7 @@ test('quota cooldown circuit breaker short-circuits straight to fallback after N
     const j3 = await r3.json();
     assert.equal(j3.choices[0].message.content, 'fallback-3');
 
-    assert.equal(askCalls, 1);
+    assert.equal(askCalls, 2);
     assert.equal(fallbackCalls, 3);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -793,6 +793,80 @@ test('POST /v1/images/generations returns b64_json and validates inputs', async 
     assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', response_format: 'url' }) })).status, 400);
     assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', model: 'dall-e-3' }) })).status, 400);
     assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ prompt: 'a', aspect_ratio: '99:1' }) })).status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Desktop App parity: bridge walks neon -> hydrogen -> auto and isolates per-model quota cooldown', async () => {
+  const key = 'test-key-12345678';
+  const calls = [];
+  let allowAuto = true;
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-neon', 'gemini-hydrogen'],
+    quotaCooldownMs: 60_000,
+    askFn: async ({ model, thinking }) => {
+      calls.push({ model, thinking: thinking ?? null });
+      if (model === 'gemini-auto' && allowAuto) return 'auto-reply';
+      throw new Error('gemini-app in-process call failed (exit 1): Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification');
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_agy',
+        completion: { choices: [{ message: { role: 'assistant', content: `fallback-${fallbackCalls}` }, finish_reason: 'stop' }] },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+
+    // 1. gemini-neon walks neon -> hydrogen -> auto on NATIVE_QUOTA_INSUFFICIENT before ever falling back
+    const rNeonOk = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'neon hi' }] }),
+    });
+    assert.equal(rNeonOk.status, 200);
+    assert.equal((await rNeonOk.json()).choices[0].message.content, 'auto-reply');
+    assert.equal(fallbackCalls, 0);
+    assert.deepEqual(calls, [
+      { model: 'gemini-neon', thinking: null },
+      { model: 'gemini-hydrogen', thinking: null },
+      { model: 'gemini-auto', thinking: null },
+    ]);
+
+    // 2. When even gemini-auto fails for neon, neon activates its own cooldown and falls back;
+    //    gemini-hydrogen is NOT blocked by neon's cooldown and still succeeds when auto is available.
+    calls.length = 0;
+    allowAuto = false;
+    const rNeonFail = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-neon', stream: false, messages: [{ role: 'user', content: 'neon fail' }] }),
+    });
+    assert.equal(rNeonFail.status, 200);
+    assert.equal((await rNeonFail.json()).choices[0].message.content, 'fallback-1');
+    assert.equal(fallbackCalls, 1);
+
+    calls.length = 0;
+    allowAuto = true;
+    const rHydro = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, messages: [{ role: 'user', content: 'hydro hi' }] }),
+    });
+    assert.equal(rHydro.status, 200);
+    assert.equal((await rHydro.json()).choices[0].message.content, 'auto-reply');
+    assert.equal(fallbackCalls, 1);
+    assert.deepEqual(calls, [
+      { model: 'gemini-hydrogen', thinking: null },
+      { model: 'gemini-auto', thinking: null },
+    ]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

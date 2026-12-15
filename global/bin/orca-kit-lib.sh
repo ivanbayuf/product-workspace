@@ -199,7 +199,8 @@ pool_key() {
     codex|codex-med)          echo "codex" ;;
     agy|agy-med|agy-neon)     echo "agy-gemini" ;;
     agy-sonnet|agy-opus)      echo "agy-claude" ;;
-    gem-app|gem-app-hydrogen) echo "gem-app" ;;
+    gem-app)                  echo "gem-app" ;;
+    gem-app-hydrogen)         echo "gem-app-hydrogen" ;;
     muse-app)                 echo "muse-app" ;;
     *)                        echo "$1" ;;
   esac
@@ -1018,7 +1019,18 @@ EOF_GEM
       # Pipe prompt via stdin (< '$q_pf') instead of positional $p to avoid the 128 KB Linux MAX_ARG_STRLEN (E2BIG) cliff.
       # Default to --no-stream first to prevent NON_MONOTONIC_NATIVE_RESPONSE streaming errors (PR #202),
       # falling back to --stream only on NATIVE_TURN_TIMEOUT (GEM-STREAM-001). Strip [span_N] tags and accept glued markers.
-      echo "( _ga() { gemini-app ask -m $gmodel \"\$1\" --timeout $gtmo $gsys$gf < '$q_pf' > '$q_out'; }; _gr() { sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' | grep -v '^[[:space:]]*\$' | tail -n 3 | grep -qE '([[:space:]]|^)[\`*_]*(GEMINI_ANSWER_END|===END===|===FAILED===)[\`*_]*[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; }; _ga --no-stream 2>'$q_out.gerr'; g_rc=\$?; if [ \$g_rc -ne 0 ]; then if _gr; then rm -f '$q_out.gerr'; g_rc=0; elif grep -q 'NATIVE_TURN_TIMEOUT' '$q_out.gerr' 2>/dev/null; then rm -f '$q_out.gerr'; _ga --stream; g_rc=\$?; [ \$g_rc -eq 0 ] || { _gr && g_rc=0; }; fi; fi; [ -s '$q_out.gerr' ] && cat '$q_out.gerr' >&2; rm -f '$q_out.gerr'; [ \$g_rc -eq 0 ] ) && { if sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' | grep -qE '^[[:space:]]*[\`*_]*===(END|FAILED)===[\`*_]*[[:space:]]*\$'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*[\`*_]*GEMINI_ANSWER_END[\`*_]*[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*[\`*_]*GEMINI_ANSWER_END[\`*_]*[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
+      # Desktop-app parity: walk gemini-neon -> gemini-hydrogen -> gemini-auto on quota downgrade rejections
+      # (GXU_BUDGET_LOW / NATIVE_QUOTA_INSUFFICIENT) before ever falling back to Codex/AGY.
+      g_models="$gmodel"
+      if [ "${GEM_AUTO_DOWNGRADE:-1}" != 0 ] && [ "${GEM_HYDROGEN_AUTO_FALLBACK:-1}" != 0 ]; then
+        if [ "$a" = gem-app ]; then
+          gh_m="${M_GEM_APP_HYDROGEN:-gemini-hydrogen}"
+          [ "$gmodel" = "$gh_m" ] && g_models="$gmodel gemini-auto" || g_models="$gmodel $gh_m gemini-auto"
+        elif [ "$a" = gem-app-hydrogen ]; then
+          g_models="$gmodel gemini-auto"
+        fi
+      fi
+      echo "( _ga() { gemini-app ask -m \"\$1\" \"\$2\" --timeout $gtmo $gsys$gf < '$q_pf' > '$q_out'; }; _gr() { sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' | grep -v '^[[:space:]]*\$' | tail -n 3 | grep -qE '([[:space:]]|^)[\`*_]*(GEMINI_ANSWER_END|===END===|===FAILED===)[\`*_]*[[:space:]]*\$' && echo 'note: gem-app did not send its done signal; kept the complete answer' >&2; }; g_rc=1; for _gm in $g_models; do rm -f '$q_out.gerr'; _ga \"\$_gm\" --no-stream 2>'$q_out.gerr'; g_rc=\$?; if [ \$g_rc -ne 0 ]; then if _gr; then rm -f '$q_out.gerr'; g_rc=0; elif grep -q 'NATIVE_TURN_TIMEOUT' '$q_out.gerr' 2>/dev/null; then rm -f '$q_out.gerr'; _ga \"\$_gm\" --stream 2>'$q_out.gerr'; g_rc=\$?; [ \$g_rc -eq 0 ] || { _gr && g_rc=0; }; fi; fi; [ \$g_rc -eq 0 ] && break; grep -qE 'NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|MODEL_DOWNGRADE_REJECTED' '$q_out.gerr' 2>/dev/null || break; done; [ -s '$q_out.gerr' ] && cat '$q_out.gerr' >&2; rm -f '$q_out.gerr'; [ \$g_rc -eq 0 ] ) && { if sed -E 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' '$q_out' | grep -qE '^[[:space:]]*[\`*_]*===(END|FAILED)===[\`*_]*[[:space:]]*\$'; then sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e '/^[[:space:]]*[\`*_]*GEMINI_ANSWER_END[\`*_]*[[:space:]]*\$/d' '$q_out'; else sed -E -e 's/\\[span_[0-9]+\\]\\((start|end)_span\\)//g' -e 's/^[[:space:]]*[\`*_]*GEMINI_ANSWER_END[\`*_]*[[:space:]]*\$/===END===/' '$q_out'; fi; } > '$q_out.s' && mv '$q_out.s' '$q_out'" ;;
     *)           return 1 ;;
   esac
 }

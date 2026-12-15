@@ -350,3 +350,60 @@ exit 1
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('gem-app-worker walks Desktop App downgrade ladder (neon -> hydrogen -> auto, hydrogen -> auto)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-worker-auto-'));
+  try {
+    const binDir = path.join(tmp, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const logH = path.join(tmp, 'h.log');
+    const logN = path.join(tmp, 'n.log');
+    const promptFile = path.join(tmp, 'prompt.txt');
+    fs.writeFileSync(promptFile, 'Reply with ok.');
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/bin/sh
+model=""
+thinking=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m|--model) model="$2"; shift 2 ;;
+    --thinking) thinking="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '%s:%s\n' "$model" "$thinking" >> "$TEST_MODELS_LOG"
+if [ "$model" = "gemini-auto" ]; then
+  printf 'Auto ok\n===END===\n'
+  exit 0
+fi
+printf 'Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification\n' >&2
+exit 1
+`, { mode: 0o755 });
+
+    const outH = path.join(tmp, 'out-h.md');
+    const rH = spawnSync(process.execPath, [
+      RUNNER, '--provider', 'gemini', '--model', 'gemini-hydrogen', '--mode', 'read',
+      '--repo', tmp, '--prompt-file', promptFile, '--out', outH, '--timeout', '30',
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH || ''}`, GEM_WORKER_IN_PROCESS: '0', TEST_MODELS_LOG: logH },
+      encoding: 'utf8',
+    });
+    assert.equal(rH.status, 0, rH.stderr);
+    assert.match(fs.readFileSync(outH, 'utf8'), /Auto ok/);
+    assert.equal(fs.readFileSync(logH, 'utf8').trim(), 'gemini-hydrogen:high\ngemini-auto:');
+
+    const outN = path.join(tmp, 'out-n.md');
+    const rN = spawnSync(process.execPath, [
+      RUNNER, '--provider', 'gemini', '--model', 'gemini-neon', '--mode', 'read',
+      '--repo', tmp, '--prompt-file', promptFile, '--out', outN, '--timeout', '30',
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH || ''}`, GEM_WORKER_IN_PROCESS: '0', TEST_MODELS_LOG: logN },
+      encoding: 'utf8',
+    });
+    assert.equal(rN.status, 0, rN.stderr);
+    assert.match(fs.readFileSync(outN, 'utf8'), /Auto ok/);
+    assert.equal(fs.readFileSync(logN, 'utf8').trim(), 'gemini-neon:high\ngemini-hydrogen:high\ngemini-auto:');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

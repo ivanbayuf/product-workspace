@@ -663,7 +663,18 @@ function invokeGeminiAskSpawn({ model, prompt, timeoutSecs, stream = false, thin
   });
 }
 
-async function askGeminiWithFallback({ model, prompt, timeoutSecs, thinking, attachments = [] }) {
+function isQuotaDowngradeError(text) {
+  return /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|MODEL_DOWNGRADE_REJECTED/i.test(String(text || ''));
+}
+
+function quotaDowngradeChain(model) {
+  if (process.env.GEM_AUTO_DOWNGRADE === '0' || process.env.GEM_HYDROGEN_AUTO_FALLBACK === '0') return [model];
+  if (model === 'gemini-neon') return ['gemini-neon', 'gemini-hydrogen', 'gemini-auto'];
+  if (model === 'gemini-hydrogen') return ['gemini-hydrogen', 'gemini-auto'];
+  return [model];
+}
+
+async function askGeminiOnce({ model, prompt, timeoutSecs, thinking, attachments = [] }) {
   const nonImageAttachments = attachments.filter((a) => a && !isImagePath(a));
   const pathBin = findFirstOnPath('gemini-app');
   const homeBin = path.join(process.env.HOME || os.homedir(), '.npm-global/bin/gemini-app');
@@ -712,6 +723,23 @@ async function askGeminiWithFallback({ model, prompt, timeoutSecs, thinking, att
     res.code = 0;
   }
   return res;
+}
+
+async function askGeminiWithFallback({ model, prompt, timeoutSecs, thinking, attachments = [] }) {
+  const chain = quotaDowngradeChain(model);
+  let last = { code: 1, stdout: '', stderr: '' };
+  for (let i = 0; i < chain.length; i += 1) {
+    const m = chain[i];
+    last = await askGeminiOnce({
+      model: m,
+      prompt,
+      timeoutSecs,
+      thinking: m === 'gemini-auto' ? undefined : thinking,
+      attachments,
+    });
+    if (last.code === 0 || !isQuotaDowngradeError(last.stderr)) return last;
+  }
+  return last;
 }
 
 async function askMuse({ prompt, timeoutSecs, attachments = [] }) {

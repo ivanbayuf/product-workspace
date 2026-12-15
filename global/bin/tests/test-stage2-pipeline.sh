@@ -734,7 +734,7 @@ mkdir -p "$SB/repo/docs/st"; printf 'step context\n' > "$SB/repo/docs/st/ctx.md"
 d14a="$(new_case 14a)"
 ( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
 ck "ux with no files reads the repo itself" "0" "$st"
-ck "with no files, luna (codex) reads the repo, with no gather step" "codex" "$(calls_of "$d14a")"
+ck "with no files, agy (hydrogen) reads the repo before codex, with no gather step" "agy" "$(calls_of "$d14a")"
 ck_has "Muse is left out with a reason" "muse-app left out" "$(cat "$d14a/stderr" "$d14a/stdout")"
 d14b="$(new_case 14b)"
 ( export GEM_APP_OFF=0; run_d "$d14b" --tier product "frame it" --out out/c14b.md --task S14B ); st=$?
@@ -742,7 +742,7 @@ ck "product with no files runs gem-app with tools" "0" "$st"
 ck "product uses gem-app with tools when no --in files given" "gem-app" "$(calls_of "$d14b")"
 d14b0="$(new_case 14b0)"
 ( export GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0; run_d "$d14b0" --tier product "frame it" --out out/c14b0.md --task S14B0 ); st=$?
-ck "product with no files drops gem-app when DELEGATE_GEM_TOOLS=0" "codex" "$(calls_of "$d14b0")"
+ck "product with no files drops gem-app when DELEGATE_GEM_TOOLS=0 -> agy-neon" "agy-neon" "$(calls_of "$d14b0")"
 d14c="$(new_case 14c)"
 ( export GEM_APP_OFF=1
   run_d "$d14c" --tier review "review the change" --in docs/st/ctx.md --out out/c14c.md --task S14C ); st=$?
@@ -755,7 +755,7 @@ ck "a formal --review-of may go to Muse (its own family, first after hydrogen)" 
 d14e="$(new_case 14e)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
   run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?
-ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "codex" "$(calls_of "$d14e")"
+ck "MUSE_SENSITIVE_DATA keeps Muse off a step tier" "agy" "$(calls_of "$d14e")"
 d14g="$(new_case 14g)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1
   run_d "$d14g" --tier dev "plan it" --in docs/st/ctx.md --out out/c14g.md --task S14G ); st=$?
@@ -810,7 +810,7 @@ d15c2="$(new_case 15c2)"; plan "$d15c2" ok codex; plan "$d15c2" ok muse-app
 MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1 \
   run_d "$d15c2" --tier ux "Read the synthetic test input." --out docs/ux/muse-limit-over-tier.md --task MUSEINLINE \
   --in docs/ux/muse-inline-over-limit.txt --timeout 1200; st=$?
-ck "tier ux skips Muse over 400 KB and falls back to codex" "0|codex" "$st|$(calls_of "$d15c2")"
+ck "tier ux skips Muse over 400 KB and falls back to agy" "0|agy" "$st|$(calls_of "$d15c2")"
 ck_has "Muse skip over 400 KB is reported" "muse-app left out" "$(cat "$d15c2/stderr" "$d15c2/stdout")"
 
 d15e="$(new_case 15e)"; plan "$d15e" ok codex; plan "$d15e" ok muse-app

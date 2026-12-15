@@ -65,7 +65,7 @@ ck "claude and claude-opus share claude pool" "claude:claude" "$pk_cl"
 ck "codex and codex-med share codex pool" "codex:codex" "$pk_cx"
 ck "agy/agy-med/agy-neon share agy-gemini pool" "agy-gemini:agy-gemini:agy-gemini" "$pk_ag"
 ck "agy-sonnet/agy-opus share agy-claude pool" "agy-claude:agy-claude" "$pk_ac"
-ck "gem-app/gem-app-hydrogen share gem-app pool" "gem-app:gem-app" "$pk_gm"
+ck "gem-app and gem-app-hydrogen use separate pools (Desktop App parity)" "gem-app:gem-app-hydrogen" "$pk_gm"
 ck "muse-app has muse-app pool" "muse-app" "$pk_ms"
 
 mkdir -p "$SB/k2"
@@ -75,11 +75,13 @@ out_cl_blk="$(KIT_HOME="$SB/k2" DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias
 ck "claude blocked when claude-opus pool is exhausted" 1 "$st_cl_blk"
 ck_has "reason cites shared claude pool" "pool claude blocked until" "$out_cl_blk"
 
-# Blocking gem-app-hydrogen must block gem-app
-KIT_HOME="$SB/k2" bash -c '. "'"$LIB"'"; block_set gem-app-hydrogen '"$((NOW + 900))"' codex'
+# Blocking gem-app (neon) must NOT block gem-app-hydrogen (Desktop App parity)
+KIT_HOME="$SB/k2" bash -c '. "'"$LIB"'"; block_set gem-app '"$((NOW + 900))"' codex'
 out_gm_blk="$(KIT_HOME="$SB/k2" GEM_APP_OFF=0 DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias_available gem-app --reason '"$NOW"'')"; st_gm_blk=$?
-ck "gem-app blocked when gem-app-hydrogen pool is exhausted" 1 "$st_gm_blk"
-ck_has "reason cites shared gem-app pool" "pool gem-app blocked until" "$out_gm_blk"
+out_gh_ok="$(KIT_HOME="$SB/k2" GEM_APP_OFF=0 DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias_available gem-app-hydrogen --reason '"$NOW"'')"; st_gh_ok=$?
+ck "gem-app blocked when gem-app (neon) pool is exhausted" 1 "$st_gm_blk"
+ck_has "reason cites gem-app pool" "pool gem-app blocked until" "$out_gm_blk"
+ck "gem-app-hydrogen stays available when gem-app (neon) pool is blocked" 0 "$st_gh_ok"
 
 # GEM_APP_OFF=1 disables gem-app
 out_gm_off="$(KIT_HOME="$SB/k2-clean" GEM_APP_OFF=1 DELEGATE_TEST_RUN=1 bash -c '. "'"$LIB"'"; alias_available gem-app --reason '"$NOW"'')"; st_gm_off=$?

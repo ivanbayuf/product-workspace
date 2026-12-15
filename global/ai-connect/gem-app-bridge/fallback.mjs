@@ -12,6 +12,16 @@ const CODEX_MODEL = 'gpt-6-luna';
 const CODEX_EFFORT = process.env.GEM_BRIDGE_CODEX_EFFORT || 'high';
 const AGY_MODEL = 'gemini-4-hydrogen-high';
 const AGY_CLI_MODEL = 'gemini-4-hydrogen';
+const AGY_NEON_MODEL = 'gemini-4-neon-high';
+const AGY_NEON_CLI_MODEL = 'gemini-4-neon';
+
+export function agyModelFor(body) {
+  const requested = String(body?.model ?? '').toLowerCase();
+  if (requested.includes('neon')) {
+    return { model: AGY_NEON_MODEL, cliModel: AGY_NEON_CLI_MODEL };
+  }
+  return { model: AGY_MODEL, cliModel: AGY_CLI_MODEL };
+}
 const AGY_EFFORT = process.env.GEM_BRIDGE_AGY_EFFORT || 'high';
 const AGY_TOOL_EFFORT = process.env.GEM_BRIDGE_AGY_TOOL_EFFORT || 'medium';
 const AGNES_URL = 'https:' + '//' + 'apihub.agnes-ai.com' + '/v1/chat/completions';
@@ -441,9 +451,10 @@ function runAgy(body, timeoutMs, signal = null) {
       return;
     }
     const agyEffort = toolEnabled(body) ? AGY_TOOL_EFFORT : AGY_EFFORT;
+    const { model: agyFallbackModel, cliModel: agyCliModel } = agyModelFor(body);
     const args = [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
-      '--disable-slash-commands', '--model', AGY_CLI_MODEL, '--effort', agyEffort,
+      '--disable-slash-commands', '--model', agyCliModel, '--effort', agyEffort,
     ];
     const child = spawn(agyBinary(), args, { env: cleanProviderEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
     const events = [];
@@ -505,7 +516,7 @@ function runAgy(body, timeoutMs, signal = null) {
         id: `chatcmpl-${crypto.randomUUID()}`,
         object: 'chat.completion',
         created: Math.floor(Date.now() / 1000),
-        model: body.model ?? AGY_MODEL,
+        model: body.model ?? agyFallbackModel,
         choices: [{ index: 0, message: { role: 'assistant', content: toolCalls ? null : text, ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls ? 'tool_calls' : 'stop' }],
         usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
       };
@@ -625,21 +636,21 @@ export async function runFallbackWithAdapters(body, {
   };
   checkAbort();
   const deadline = Date.now() + Math.max(1, timeoutMs);
-  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.6));
-  const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.25));
+  const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.6));
+  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.25));
   try {
-    return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, Math.max(1, deadline - Date.now())), signal) };
+    return { mode: 'fallback_agy', completion: await agy(body, Math.min(agyBudgetMs, Math.max(1, deadline - Date.now())), signal) };
   } catch (err) {
     checkAbort(err);
-    // agy and Agnes have smaller windows, so an overflow goes back to the client to compact instead.
-    if (err?.code === 'CONTEXT_OVERFLOW') throw err;
   }
-  const agyRemainingMs = deadline - Date.now();
-  if (agyRemainingMs <= 0) throw new Error('fallback time budget exhausted');
+  const codexRemainingMs = deadline - Date.now();
+  if (codexRemainingMs <= 0) throw new Error('fallback time budget exhausted');
   try {
-    return { mode: 'fallback_agy', completion: await agy(body, Math.min(agyBudgetMs, agyRemainingMs), signal) };
+    return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, codexRemainingMs), signal) };
   } catch (err) {
     checkAbort(err);
+    // Agnes has a smaller window, so a Codex overflow goes back to the client to compact instead.
+    if (err?.code === 'CONTEXT_OVERFLOW') throw err;
   }
   const agnesRemainingMs = deadline - Date.now();
   if (agnesRemainingMs <= 0) throw new Error('fallback time budget exhausted');

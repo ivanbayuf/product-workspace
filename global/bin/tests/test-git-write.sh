@@ -48,12 +48,12 @@ if [ "$mode" = "fail-consumer" ] && { [ "$alias_name" = "gem-app" ] || [ "$alias
   echo "simulated consumer failure" >&2
   exit 1
 fi
-if [ "$alias_name" = "codex" ]; then
-  cat > "$out_file" <<'EOCX'
-Edited by codex fallback.
+if [ "$alias_name" = "agy-neon" ] || [ "$alias_name" = "codex" ]; then
+  cat > "$out_file" <<EOCX
+Edited by ${alias_name} fallback.
 ===SUMMARY===
 STATUS: done
-GIST: Codex fallback handled the edit.
+GIST: ${alias_name} fallback handled the edit.
 NEEDS IVAN: no
 OPEN: none
 ===END===
@@ -243,9 +243,9 @@ OUT4B="$(cd "$D4F/wt" && \
   CONSUMER_EDIT_REVIEWER=claude CONSUMER_EDIT_BACKUP="" \
   "$DELEGATE" --tier product "Fallback to codex when gem-app fails" --edit --in docs/note.md \
   --task GW-4F --out "$D4F/out/r4f.txt" 2>&1)"; RC4B=$?
-chk "--tier product --edit falls back to codex when gem-app fails" "$RC4B" "0"
-has "fallback message logged" "$OUT4B" "fallback: gem-app -> codex"
-has "codex produced the output" "$(cat "$D4F/out/r4f.txt")" "Edited by codex fallback"
+chk "--tier product --edit falls back to agy-neon when gem-app fails" "$RC4B" "0"
+has "fallback message logged" "$OUT4B" "fallback: gem-app -> agy-neon"
+has "agy-neon produced the output" "$(cat "$D4F/out/r4f.txt")" "Edited by agy-neon fallback"
 
 echo ""
 echo "=== Git Write tests: passed=$PASS, failed=$FAIL ==="

@@ -1937,6 +1937,59 @@ ck_has "fallback logs no pool block" "fallback: gem-app -> codex (quota >0% rema
 ck "fallback writes no gem-app pool block" "no" "$( [ -f "$d84/kit_fb/model-blocks.env" ] && grep -q '^gem-app=' "$d84/kit_fb/model-blocks.env" && echo yes || echo no )"
 end_case
 
+# 85 Desktop App parity: gem-app walks neon -> hydrogen -> auto; gem-app-hydrogen walks hydrogen -> auto
+d85="$(new_case 85)"
+mkdir -p "$d85/bin" "$d85/kit"
+cat > "$d85/bin/gemini-app" <<'EOS'
+#!/usr/bin/env bash
+if [ "$1" = "quota" ]; then
+  printf '{"ok":true,"text":"Current usage: 5%% remaining (resets: 2099-01-01T00:00:00.000Z)"}
+'
+  exit 0
+fi
+model=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m|--model) model="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '%s
+' "$model" >> "$GEM_MODELS_LOG"
+if [ "$model" = "gemini-hydrogen" ] && [ "${ALLOW_HYDROGEN:-0}" = "1" ]; then
+  printf '# Hydrogen fallback answer
+
+===END===
+'
+  exit 0
+fi
+if [ "$model" = "gemini-auto" ]; then
+  printf '# Auto fallback answer
+
+===END===
+'
+  exit 0
+fi
+printf 'Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification
+' >&2
+exit 1
+EOS
+chmod +x "$d85/bin/gemini-app"
+out85_h="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN PATH="$d85/bin:$PATH" GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0 KIT_HOME="$d85/kit" GEM_MODELS_LOG="$d85/models-h.log" "$DELEGATE" gem-app-hydrogen "check it" --in in69.md --out out/c85-h.md --task C85H --no-summary 2>&1)"; st85_h=$?
+out85_nh="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN PATH="$d85/bin:$PATH" GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0 ALLOW_HYDROGEN=1 KIT_HOME="$d85/kit" GEM_MODELS_LOG="$d85/models-nh.log" "$DELEGATE" gem-app "check it" --in in69.md --out out/c85-nh.md --task C85NH --no-summary 2>&1)"; st85_nh=$?
+out85_na="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN PATH="$d85/bin:$PATH" GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0 KIT_HOME="$d85/kit" GEM_MODELS_LOG="$d85/models-na.log" "$DELEGATE" gem-app "check it" --in in69.md --out out/c85-na.md --task C85NA --no-summary 2>&1)"; st85_na=$?
+begin_case 85 "Desktop App parity: gem-app walks neon -> hydrogen -> auto; gem-app-hydrogen walks hydrogen -> auto"
+ck "gem-app-hydrogen recovers via gemini-auto" 0 "$st85_h"
+ck "gem-app-hydrogen tried gemini-hydrogen then gemini-auto" "gemini-hydrogen gemini-auto" "$(tr '\n' ' ' < "$d85/models-h.log" | sed 's/ $//')"
+ck_has "gem-app-hydrogen wrote auto answer" "Auto fallback answer" "$(cat "$SB/repo/out/c85-h.md" 2>/dev/null)"
+ck "gem-app (neon) stops at gemini-hydrogen when hydrogen works" 0 "$st85_nh"
+ck "gem-app (neon) tried neon then hydrogen" "gemini-neon gemini-hydrogen" "$(tr '\n' ' ' < "$d85/models-nh.log" | sed 's/ $//')"
+ck_has "gem-app (neon) wrote hydrogen answer" "Hydrogen fallback answer" "$(cat "$SB/repo/out/c85-nh.md" 2>/dev/null)"
+ck "gem-app (neon) recovers via gemini-auto when hydrogen also hits low quota" 0 "$st85_na"
+ck "gem-app (neon) walked neon -> hydrogen -> auto" "gemini-neon gemini-hydrogen gemini-auto" "$(tr '\n' ' ' < "$d85/models-na.log" | sed 's/ $//')"
+ck_has "gem-app (neon) wrote auto answer" "Auto fallback answer" "$(cat "$SB/repo/out/c85-na.md" 2>/dev/null)"
+end_case
+
 say ""
 say "checks passed: $PASS, failed: $FAIL"
 if [ "$FAIL" -eq 0 ]; then say "ALL CASES PASS"; exit 0; else say "FAILURES PRESENT"; exit 1; fi
