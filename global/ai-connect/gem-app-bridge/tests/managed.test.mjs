@@ -1234,7 +1234,7 @@ test('runGeminiAppAskNative rejects NATIVE_TURN_TIMEOUT when output is empty, un
   );
 });
 
-test('createGemBridgeServer passes toolPostOutputIdleMs (default 8000) only on tool turns', async () => {
+test('createGemBridgeServer passes toolPostOutputIdleMs (default 2500) only on tool turns', async () => {
   const key = 'test-key-12345678';
   const seen = [];
   const server = createGemBridgeServer({
@@ -1267,8 +1267,8 @@ test('createGemBridgeServer passes toolPostOutputIdleMs (default 8000) only on t
     assert.equal(rPlain.status, 200);
     await rPlain.text();
     assert.deepEqual(seen, [
-      { postOutputIdleMs: 8000, hasTools: true },
-      { postOutputIdleMs: 8000, hasTools: true },
+      { postOutputIdleMs: 2500, hasTools: true },
+      { postOutputIdleMs: 2500, hasTools: true },
       { postOutputIdleMs: undefined, hasTools: false },
     ]);
   } finally {
