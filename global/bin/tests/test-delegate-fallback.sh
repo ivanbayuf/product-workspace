@@ -1703,8 +1703,10 @@ ck_no "claude omits positional cat arg" 'cat --' "$h77_son"
 end_case
 
 # 78 WORKER_SKILLS_<ROLE>: role-default skills (ponytail, graphify-use, rtk) resolve cleanly and forward to gem-app-worker.
-d78="$(new_case 78)"; mkdir -p "$d78/repo-with-graph/graphify-out" "$d78/repo-no-graph" "$d78/kit"
+d78="$(new_case 78)"; mkdir -p "$d78/repo-with-graph/graphify-out" "$d78/repo-no-graph" "$d78/kit" "$d78/sk/ponytail"
 cp "$WT/global/config/models.env" "$d78/kit/models.env"
+touch "$d78/repo-with-graph/graphify-out/GRAPH_REPORT.md" "$d78/repo-with-graph/a.md" "$d78/sk/ponytail/SKILL.md"
+( cd "$d78/repo-with-graph" && git init -q )
 ws78_dev_g="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills dev "'"$d78/repo-with-graph"'"')"
 ws78_ui_g="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills ui "'"$d78/repo-with-graph"'"')"
 ws78_dev_nog="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills dev "'"$d78/repo-no-graph"'"')"
@@ -1713,7 +1715,17 @@ ws78_prod="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills pr
 ws78_ux="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills ux "'"$d78/repo-with-graph"'"')"
 ws78_rev_g="$(KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; worker_default_skills review "'"$d78/repo-with-graph"'"')"
 h78_gem="$(KIT_HOME="$d78/kit" DELEGATE_WORKER_SKILLS="ponytail,graphify-use,rtk" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf.txt /tmp/out.md edit')"
-begin_case 78 "WORKER_SKILLS_<ROLE>: role-default skills resolution and gem-app --skills forwarding"
+h78_ui_1shot="$(cd "$d78/repo-with-graph" && DELEGATE_NO_PONYTAIL=1 DELEGATE_WORKER_SKILLS="graphify-use,rtk,impeccable,antislop-ui" DELEGATE_SKILLS_DIR="$d78/sk" KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf /tmp/o read /dev/null "'"$d78/repo-with-graph/a.md"'"')"
+h78_prod_1shot="$(cd "$d78/repo-with-graph" && DELEGATE_NO_PONYTAIL=1 DELEGATE_WORKER_SKILLS="research-synthesis" DELEGATE_SKILLS_DIR="$d78/sk" KIT_HOME="$d78/kit" bash -c '. "'"$LIB"'"; headless_cmd gem-app /tmp/pf /tmp/o read /dev/null "'"$d78/repo-with-graph/a.md"'"')"
+cat > "$d78/envstub.sh" <<'EOS'
+#!/usr/bin/env bash
+printf 'NO_PONYTAIL=%s\nSKILLS=%s\n===END===\n' "${DELEGATE_NO_PONYTAIL:-unset}" "${DELEGATE_WORKER_SKILLS:-unset}" > "$2"
+EOS
+chmod +x "$d78/envstub.sh"
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_NO_PONYTAIL KIT_HOME="$d78/kit" DELEGATE_TEST_RUN="$d78/envstub.sh" "$DELEGATE" claude "ui step" --role ui --out out/c78-ui.md --task C78UI --no-summary ) >/dev/null 2>&1
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_NO_PONYTAIL KIT_HOME="$d78/kit" DELEGATE_TEST_RUN="$d78/envstub.sh" "$DELEGATE" claude "dev step" --role dev --out out/c78-dev.md --task C78DEV --no-summary ) >/dev/null 2>&1
+( cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_NO_PONYTAIL KIT_HOME="$d78/kit" DELEGATE_TEST_RUN="$d78/envstub.sh" "$DELEGATE" claude "ui+pony" --role ui --skill ponytail --out out/c78-uip.md --task C78UIP --no-summary ) >/dev/null 2>&1
+begin_case 78 "WORKER_SKILLS_<ROLE>: role-default skills resolution, DELEGATE_NO_PONYTAIL derivation, and gem-app forwarding"
 ck "dev with graphify-out gets ponytail graphify-use rtk" "ponytail graphify-use rtk" "$ws78_dev_g"
 ck "ui with graphify-out gets graphify-use rtk impeccable antislop-ui" "graphify-use rtk impeccable antislop-ui" "$ws78_ui_g"
 ck "dev without graphify-out skips graphify-use" "ponytail rtk" "$ws78_dev_nog"
@@ -1722,6 +1734,12 @@ ck "product role gets research-synthesis" "research-synthesis" "$ws78_prod"
 ck "ux role gets user-research accessibility-review" "user-research accessibility-review" "$ws78_ux"
 ck "review role with graphify-out gets graphify-use antislop-code" "graphify-use antislop-code" "$ws78_rev_g"
 ck_has "gem-app headless_cmd forwards --skills" "--skills 'ponytail,graphify-use,rtk'" "$h78_gem"
+ck_has "1-shot gem-app UI attaches GRAPH_REPORT even with DELEGATE_NO_PONYTAIL=1" "graphify-out/GRAPH_REPORT.md" "$h78_ui_1shot"
+ck_no "1-shot gem-app UI omits ponytail/SKILL.md" "ponytail/SKILL.md" "$h78_ui_1shot"
+ck "1-shot gem-app product omits both ponytail and GRAPH_REPORT" 0 "$(printf '%s' "$h78_prod_1shot" | grep -cE 'ponytail|GRAPH_REPORT')"
+ck_has "delegate --role ui sets DELEGATE_NO_PONYTAIL=1" "NO_PONYTAIL=1" "$(cat "$SB/repo/out/c78-ui.md" 2>/dev/null)"
+ck_has "delegate --role dev leaves DELEGATE_NO_PONYTAIL unset" "NO_PONYTAIL=unset" "$(cat "$SB/repo/out/c78-dev.md" 2>/dev/null)"
+ck_has "delegate --role ui --skill ponytail re-enables ponytail" "NO_PONYTAIL=unset" "$(cat "$SB/repo/out/c78-uip.md" 2>/dev/null)"
 end_case
 
 say ""

@@ -963,10 +963,19 @@ EOF_GEM_W
       # gem-app cannot open files: the shared prompt's "read AGENTS.md / the task log" would make it give up.
       gsys="-s 'You cannot open files or run tools. Everything you get is included in this message (attached files or text below the instructions). Skip any instruction to open, read or check a file that is not included, and do not count that as a reason to fail; do the step with what you have. When your answer is complete, end it with one last line that says only GEMINI_ANSWER_END.'"
       gf=""
-      # UI/Dev steps (ponytail on, PIPE-063): also attach the ponytail skill and the repo's graphify summary (PIPE-075).
+      # Attach ponytail/SKILL.md when ponytail is active (deduped below if already in ins_arg).
+      # Attach graphify-out/GRAPH_REPORT.md when graphify-use is in DELEGATE_WORKER_SKILLS (or for direct headless_cmd callers without DELEGATE_WORKER_SKILLS when ponytail is on).
       gx=""
       if [ "${DELEGATE_NO_PONYTAIL:-0}" != 1 ]; then
         gpt="${DELEGATE_SKILLS_DIR:-}/ponytail/SKILL.md"; [ -n "${DELEGATE_SKILLS_DIR:-}" ] && [ -f "$gpt" ] && gx="$gpt"
+      fi
+      ggr_want=0
+      if [ -n "${DELEGATE_WORKER_SKILLS+x}" ]; then
+        case ",${DELEGATE_WORKER_SKILLS}," in *,graphify-use,*) ggr_want=1 ;; esac
+      elif [ "${DELEGATE_NO_PONYTAIL:-0}" != 1 ]; then
+        ggr_want=1
+      fi
+      if [ "$ggr_want" -eq 1 ]; then
         ggr="$(repo_root)/graphify-out/GRAPH_REPORT.md"; [ -f "$ggr" ] && gx="${gx:+$gx
 }$ggr"
       fi

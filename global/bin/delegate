@@ -579,9 +579,6 @@ rel="${outabs#"$root/"}"
 if [ -z "$r" ]; then
   r="$(infer_role "$rel")"
 fi
-# Product/UX steps are writing, not coding: no ponytail plugin or skill for the worker (PIPE-063).
-case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1 ;; esac
-
 # Default worker skills by role (Worker = skill A, B, C from models.env).
 # Caller --skill adds on top; default skills never push caller inputs past inline limits.
 skill_role="$r"
@@ -594,6 +591,11 @@ for wds_s in $wds_list ${skl//,/ }; do
   wds_all="${wds_all:+$wds_all,}$wds_s"
 done
 export DELEGATE_WORKER_SKILLS="$wds_all"
+# Derive DELEGATE_NO_PONYTAIL from resolved role/caller skills so WORKER_SKILLS_<ROLE> is the single source of truth.
+case ",$wds_all," in
+  *,ponytail,*) ;;
+  *) export DELEGATE_NO_PONYTAIL=1 ;;
+esac
 wds_budget="${INLINE_MAX:-90000}"
 if [ "$a" = muse-app ] && [ -z "$fbl" ]; then wds_budget="${MUSE_INLINE_MAX:-400000}"; fi
 wds_used="$in_bytes"
@@ -809,8 +811,6 @@ if { [ "$figma" -eq 1 ] || [ "$r" = ui ]; } && ! is_hermes_runtime; then
 else
   export DELEGATE_FIGMA=0
 fi
-# Product/UX steps are writing, not coding: no ponytail plugin for the worker (PIPE-063).
-case "$r" in product|ux) export DELEGATE_NO_PONYTAIL=1 ;; esac
 
 short="$(printf '%s' "$instr" | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-120)"; [ "${#instr}" -gt 120 ] && short="$short..."
 readlist="$(printf '%s' "${ins# }" | sed 's/ /, /g')"; [ -n "$readlist" ] || readlist="see task log"

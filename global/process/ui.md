@@ -30,7 +30,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 **Goal:** prove the look, hierarchy, and interaction feel on one real coded core-flow screen before building anything else.
 
 - **Who:** **Opus** (`agy-opus` → `claude-opus`) reads `docs/ui/references/` directly via `--in`, defines the visual options, and builds the live coded pilot screen (use `--skill prototype` when exploring 2–3 live coded options to flip between).
-- **Skills:** default `--skill impeccable,antislop-ui` (+ `prototype` for multi-option exploration; `mobile-native` / `animate-expo` / `gestures` / `apple-design` when relevant).
+- **Skills:** `impeccable`, `antislop-ui`, `graphify-use`, and `rtk` auto-load via `WORKER_SKILLS_UI` in `models.env` — pass extra `--skill` flags only when needed (`prototype` for multi-option exploration; `mobile-native` / `animate-expo` / `gestures` / `apple-design` when relevant).
 - **Code check:** **Hydrogen** checks the pilot's code (cross-family, never aesthetics).
 - **Quick tweaks:** minor layout/spacing tweaks to a chosen pilot run on **Gemini Hydrogen** (`--tier ui --edit`).
 - **Pilot gate:** check microcopy tone, grayscale hierarchy (what to look at first, what to tap), and WCAG contrast before moving on.
