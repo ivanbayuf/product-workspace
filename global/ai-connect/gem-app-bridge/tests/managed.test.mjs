@@ -669,8 +669,9 @@ test('mapSizeToAspectRatio maps OpenAI sizes and validates explicit aspect_ratio
   assert.throws(() => mapSizeToAspectRatio('wide'), /Unsupported size/);
 });
 
-test('runGeminiAppImageOptimized runs in-process CLI and falls back to spawn with temp cleanup', async () => {
+test('runGeminiAppImageOptimized streams raw bytes via --output - in-process and falls back to spawn', async () => {
   const jpgBytes = Buffer.from('ffd8ffe000104a4649460001', 'hex');
+  const pngOut = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
   const pngRef = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
   const dir = mkdtempSync(path.join(tmpdir(), 'bridge-imggen-'));
   const previous = process.env.GEMINI_APP_CLI_MODULE;
@@ -688,9 +689,8 @@ export async function runGeminiCli(args, { stdin, stdout }) {
   }
   let prompt = '';
   for await (const c of stdin) prompt += c.toString();
-  if (!prompt.includes('red panda') || !refPath || !fs.existsSync(refPath)) return 1;
-  fs.writeFileSync(outPath, Buffer.from('${jpgBytes.toString('hex')}', 'hex'));
-  stdout.write(JSON.stringify({ ok: true, path: outPath, mimeType: 'image/jpeg', width: 1344, height: 768, bytes: ${jpgBytes.length}, model: 'nano-banana' }));
+  if (outPath !== '-' || !prompt.includes('red panda') || !refPath || !fs.existsSync(refPath)) return 1;
+  stdout.write(Buffer.from('${jpgBytes.toString('hex')}', 'hex'));
   return 0;
 }
 `,
@@ -707,25 +707,23 @@ export async function runGeminiCli(args, { stdin, stdout }) {
     assert.equal(mode, 'in_process');
     assert.deepEqual(res.data, jpgBytes);
     assert.equal(res.mimeType, 'image/jpeg');
-    assert.equal(res.width, 1344);
-    assert.equal(res.height, 768);
+    assert.equal(res.model, 'nano-banana');
 
-    // Spawn fallback check
+    // Spawn fallback check (-o - raw PNG bytes)
     const bin = path.join(dir, 'gemini');
     writeFileSync(
       bin,
       `#!/bin/sh
 out=""
 while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then shift; out="$1"; fi; shift; done
-printf '\\377\\330\\377\\340' > "$out"
-printf '{"ok":true,"path":"%s","mimeType":"image/jpeg","width":1024,"height":1024,"model":"nano-banana"}\n' "$out"
+[ "$out" = "-" ] || exit 2
+printf '\\211PNG\\r\\n\\032\\n\\000\\000\\000\\rIHDR'
 `,
       { mode: 0o755 },
     );
     const spawned = await runGeminiAppImage({ geminiAppBin: bin, prompt: 'compass icon' });
-    assert.equal(spawned.mimeType, 'image/jpeg');
-    assert.equal(spawned.width, 1024);
-    assert.ok(spawned.data.byteLength > 0);
+    assert.equal(spawned.mimeType, 'image/png');
+    assert.deepEqual(spawned.data, pngOut);
   } finally {
     if (previous === undefined) delete process.env.GEMINI_APP_CLI_MODULE; else process.env.GEMINI_APP_CLI_MODULE = previous;
     rmSync(dir, { recursive: true, force: true });

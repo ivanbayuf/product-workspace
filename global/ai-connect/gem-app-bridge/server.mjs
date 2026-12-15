@@ -1025,36 +1025,13 @@ export async function runGeminiAppAskOptimized(options = {}) {
   return result;
 }
 
-function parseImageCliJson(stdoutText, fallbackPath) {
-  let meta = null;
-  const trimmed = String(stdoutText ?? '').trim();
-  if (trimmed) {
-    try {
-      meta = JSON.parse(trimmed);
-    } catch {
-      const lastBrace = trimmed.lastIndexOf('{');
-      if (lastBrace >= 0) {
-        try { meta = JSON.parse(trimmed.slice(lastBrace)); } catch {}
-      }
-    }
-  }
-  const filePath = typeof meta?.path === 'string' && meta.path.trim() ? meta.path.trim() : fallbackPath;
-  if (!filePath || !fs.existsSync(filePath)) {
-    throw new Error('gemini-app image did not produce an output file');
-  }
-  const data = fs.readFileSync(filePath);
-  if (!data.byteLength) {
-    throw new Error('gemini-app image produced an empty output file');
-  }
-  const ext = path.extname(filePath).toLowerCase();
-  const fallbackMime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
-  return {
-    data,
-    mimeType: typeof meta?.mimeType === 'string' && meta.mimeType ? meta.mimeType : fallbackMime,
-    width: Number.isFinite(meta?.width) ? meta.width : undefined,
-    height: Number.isFinite(meta?.height) ? meta.height : undefined,
-    model: typeof meta?.model === 'string' && meta.model ? meta.model : undefined,
-  };
+function detectGeneratedImageMime(data) {
+  if (!data || data.byteLength < 12) return 'image/jpeg';
+  if (data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) return 'image/png';
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (data.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  return 'image/jpeg';
 }
 
 export function runGeminiAppImage({
@@ -1080,29 +1057,12 @@ export function runGeminiAppImage({
     }
 
     const tempRefs = writeTempImages(referenceImages);
-    let outDir;
-    let outPath;
-    try {
-      outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-bridge-imgout-'));
-      try { fs.chmodSync(outDir, 0o700); } catch {}
-      outPath = path.join(outDir, 'generated.jpg');
-    } catch (err) {
-      tempRefs.cleanup();
-      reject(err);
-      return;
-    }
-    const cleanupAll = () => {
-      tempRefs.cleanup();
-      try { fs.rmSync(outDir, { recursive: true, force: true }); } catch {}
-    };
-
     const args = [
       'image',
       '-m', model,
       ...(aspectRatio ? ['-a', aspectRatio] : []),
       ...tempRefs.paths.flatMap((p) => ['-r', p]),
-      '-o', outPath,
-      '--json',
+      '-o', '-',
       '--timeout', String(timeoutSec),
     ];
     let child;
@@ -1112,7 +1072,7 @@ export function runGeminiAppImage({
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (err) {
-      cleanupAll();
+      tempRefs.cleanup();
       reject(new Error(`Failed to launch gemini-app image: ${err.message}`));
       return;
     }
@@ -1120,7 +1080,7 @@ export function runGeminiAppImage({
     child.stdin.on('error', () => {});
     child.stdin.end(prompt, 'utf8');
 
-    let stdout = '';
+    const stdoutChunks = [];
     let stderr = '';
     let timedOut = false;
     let aborted = false;
@@ -1140,12 +1100,12 @@ export function runGeminiAppImage({
       killChild();
     }, (timeoutSec + 10) * 1000);
 
-    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    child.stdout.on('data', (chunk) => { stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); });
     child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
     child.on('error', (err) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      cleanupAll();
+      tempRefs.cleanup();
       if (aborted) {
         reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
         return;
@@ -1155,26 +1115,30 @@ export function runGeminiAppImage({
     child.on('close', (code) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      try {
-        if (aborted) {
-          reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
-          return;
-        }
-        if (timedOut) {
-          reject(new Error(`gemini-app image timed out after ${timeoutSec}s`));
-          return;
-        }
-        if (code !== 0) {
-          const detail = stderr.trim().split('\n')[0];
-          reject(new Error(detail ? `gemini-app image exited ${code}: ${detail}` : `gemini-app image exited ${code}`));
-          return;
-        }
-        resolve(parseImageCliJson(stdout, outPath));
-      } catch (err) {
-        reject(err);
-      } finally {
-        cleanupAll();
+      tempRefs.cleanup();
+      if (aborted) {
+        reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
+        return;
       }
+      if (timedOut) {
+        reject(new Error(`gemini-app image timed out after ${timeoutSec}s`));
+        return;
+      }
+      if (code !== 0) {
+        const detail = stderr.trim().split('\n')[0];
+        reject(new Error(detail ? `gemini-app image exited ${code}: ${detail}` : `gemini-app image exited ${code}`));
+        return;
+      }
+      const data = Buffer.concat(stdoutChunks);
+      if (!data.byteLength) {
+        reject(new Error('gemini-app image produced empty output'));
+        return;
+      }
+      resolve({
+        data,
+        mimeType: detectGeneratedImageMime(data),
+        model,
+      });
     });
   });
 }
@@ -1219,11 +1183,11 @@ async function runGeminiAppImageInProcess({
     timedOut = true;
     controller.abort(new Error(`gemini-app image timed out after ${timeoutSec}s`));
   }, (timeoutSec + 10) * 1000);
-  const stdoutParts = [];
+  const stdoutChunks = [];
   const stderrParts = [];
   const stdout = new Writable({
     write(chunk, _encoding, callback) {
-      stdoutParts.push(chunk.toString('utf8'));
+      stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       callback();
     },
   });
@@ -1235,17 +1199,13 @@ async function runGeminiAppImageInProcess({
   });
 
   const tempRefs = writeTempImages(referenceImages);
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gem-bridge-imgout-'));
-  try { fs.chmodSync(outDir, 0o700); } catch {}
-  const outPath = path.join(outDir, 'generated.jpg');
   try {
     const args = [
       'image',
       '--model', model,
       ...(aspectRatio ? ['--aspect-ratio', aspectRatio] : []),
       ...tempRefs.paths.flatMap((p) => ['-r', p]),
-      '--output', outPath,
-      '--json',
+      '--output', '-',
       '--timeout', String(timeoutSec),
     ];
     const cliPromise = Promise.resolve().then(() => cliModule.runGeminiCli(args, {
@@ -1278,14 +1238,21 @@ async function runGeminiAppImageInProcess({
       const detail = stderrParts.join('').trim().split('\n')[0];
       throw new Error(detail ? `gemini-app image in-process call failed (exit ${code}): ${detail}` : `gemini-app image in-process call failed (exit ${code})`);
     }
-    return parseImageCliJson(stdoutParts.join(''), outPath);
+    const data = Buffer.concat(stdoutChunks);
+    if (!data.byteLength) {
+      throw new Error('gemini-app image produced empty output');
+    }
+    return {
+      data,
+      mimeType: detectGeneratedImageMime(data),
+      model,
+    };
   } finally {
     signal?.removeEventListener('abort', onAbort);
     clearTimeout(timer);
     stdout.destroy();
     stderr.destroy();
     tempRefs.cleanup();
-    try { fs.rmSync(outDir, { recursive: true, force: true }); } catch {}
   }
 }
 
