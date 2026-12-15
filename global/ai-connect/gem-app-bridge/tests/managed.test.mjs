@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1004,6 +1004,92 @@ test('Desktop App thread reuse: stale continuation handle evicts and retries cle
     assert.equal(calls[2].continued, false);
     assert.match(calls[2].prompt, /turn one/);
     assert.match(calls[2].prompt, /turn two/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('resolveNativeThinkingLevel maps string/number levels to native integers and omits gemini-auto', () => {
+  assert.equal(resolveNativeThinkingLevel(undefined, 'gemini-hydrogen'), undefined);
+  assert.equal(resolveNativeThinkingLevel('', 'gemini-hydrogen'), undefined);
+  assert.equal(resolveNativeThinkingLevel('off', 'gemini-hydrogen'), 0);
+  assert.equal(resolveNativeThinkingLevel('none', 'gemini-hydrogen'), 0);
+  assert.equal(resolveNativeThinkingLevel('minimal', 'gemini-hydrogen'), 0);
+  assert.equal(resolveNativeThinkingLevel(0, 'gemini-hydrogen'), 0);
+  assert.equal(resolveNativeThinkingLevel('low', 'gemini-hydrogen'), 1);
+  assert.equal(resolveNativeThinkingLevel('1', 'gemini-hydrogen'), 1);
+  assert.equal(resolveNativeThinkingLevel('medium', 'gemini-hydrogen'), 2);
+  assert.equal(resolveNativeThinkingLevel('high', 'gemini-hydrogen'), 2);
+  assert.equal(resolveNativeThinkingLevel(2, 'gemini-hydrogen'), 2);
+  assert.equal(resolveNativeThinkingLevel('xhigh', 'gemini-hydrogen'), 4);
+  assert.equal(resolveNativeThinkingLevel(4, 'gemini-hydrogen'), 4);
+  assert.equal(resolveNativeThinkingLevel(3, 'gemini-hydrogen'), undefined);
+  assert.equal(resolveNativeThinkingLevel('bogus', 'gemini-hydrogen'), undefined);
+  assert.equal(resolveNativeThinkingLevel('low', 'gemini-auto'), undefined);
+  assert.equal(resolveNativeThinkingLevel(2, 'gemini-auto'), undefined);
+});
+
+test('computeToolsSignature is independent of tool array ordering', () => {
+  const toolA = { type: 'function', function: { name: 'alpha_tool', parameters: { type: 'object', properties: { a: { type: 'string' } } } } };
+  const toolB = { type: 'function', function: { name: 'beta_tool', parameters: { type: 'object', properties: { b: { type: 'number' } } } } };
+  assert.equal(computeToolsSignature([toolA, toolB]), computeToolsSignature([toolB, toolA]));
+  assert.notEqual(computeToolsSignature([toolA]), computeToolsSignature([toolB]));
+});
+
+test('Desktop App thread reuse: survives dynamic system prompt drift between turns', async () => {
+  const key = 'test-key-12345678';
+  const observed = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ prompt, continuation, onContinuationHandle }) => {
+      observed.push({ continued: Boolean(continuation), prompt });
+      onContinuationHandle?.({
+        conversationId: 'conv-sys-drift',
+        bytes: Buffer.from('handle-sys-drift'),
+      });
+      return observed.length === 1 ? 'noted-code-99' : 'recalled-code-99';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Current time: 2026-12-15T19:00:00Z' },
+          { role: 'user', content: 'Remember CODE-99' },
+        ],
+      }),
+    });
+    assert.equal(r1.status, 200);
+
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Current time: 2026-12-15T19:05:30Z' },
+          { role: 'user', content: 'Remember CODE-99' },
+          { role: 'assistant', content: 'noted-code-99' },
+          { role: 'user', content: 'What was the code?' },
+        ],
+      }),
+    });
+    assert.equal(r2.status, 200);
+    assert.equal((await r2.json()).choices[0].message.content, 'recalled-code-99');
+    assert.equal(observed.length, 2);
+    assert.equal(observed[0].continued, false);
+    assert.equal(observed[1].continued, true);
+    assert.doesNotMatch(observed[1].prompt, /CODE-99/);
+    assert.match(observed[1].prompt, /What was the code/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

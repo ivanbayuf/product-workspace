@@ -558,13 +558,15 @@ function sha256(text) {
 
 export function computeToolsSignature(tools) {
   if (!Array.isArray(tools) || tools.length === 0) return 'no-tools';
-  const normalized = tools.map((tool) => {
-    const fn = tool?.function ?? tool ?? {};
-    return {
-      name: String(fn.name ?? ''),
-      parameters: fn.parameters ?? null,
-    };
-  });
+  const normalized = tools
+    .map((tool) => {
+      const fn = tool?.function ?? tool ?? {};
+      return {
+        name: String(fn.name ?? ''),
+        parameters: fn.parameters ?? null,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
   return sha256(JSON.stringify(normalized));
 }
 
@@ -584,11 +586,25 @@ function canonicalMessageFingerprint(msg) {
   return sha256(JSON.stringify({ role, text, toolCalls, toolName }));
 }
 
+function isSystemLikeRole(msg) {
+  const role = String(msg?.role || '').toLowerCase();
+  return role === 'system' || role === 'developer';
+}
+
 export function computePrefixHashes(messages, { model, toolsSig }) {
   const hashes = [sha256(JSON.stringify({ v: 1, model: String(model || ''), toolsSig: String(toolsSig || '') }))];
   if (!Array.isArray(messages)) return hashes;
   for (let i = 0; i < messages.length; i += 1) {
     hashes.push(sha256(`${hashes[i]}|${canonicalMessageFingerprint(messages[i])}`));
+  }
+  return hashes;
+}
+
+export function computeSystemAgnosticPrefixHashes(messages, { model, toolsSig }) {
+  if (!Array.isArray(messages) || messages.length < 2 || !isSystemLikeRole(messages[0])) return null;
+  const hashes = [sha256(JSON.stringify({ v: '1-nosys', model: String(model || ''), toolsSig: String(toolsSig || '') }))];
+  for (let i = 1; i < messages.length; i += 1) {
+    hashes.push(sha256(`${hashes[i - 1]}|${canonicalMessageFingerprint(messages[i])}`));
   }
   return hashes;
 }
@@ -642,6 +658,24 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
             handle: hit.handle,
             deltaMessages: messages.slice(k),
           };
+        }
+      }
+      // Fallback when messages[0] is a system/developer prompt with dynamic timestamps/cwd/memory.
+      if (messages.length >= 3 && isSystemLikeRole(messages[0])) {
+        const noSysHashes = computeSystemAgnosticPrefixHashes(messages, { model, toolsSig });
+        if (noSysHashes) {
+          for (let k = messages.length - 1; k >= 2; k -= 1) {
+            const hit = entries.get(noSysHashes[k - 1]);
+            if (hit && now - hit.updatedAt <= ttlMs) {
+              hit.updatedAt = now;
+              return {
+                matchedCount: k,
+                matchedHash: noSysHashes[k - 1],
+                handle: hit.handle,
+                deltaMessages: messages.slice(k),
+              };
+            }
+          }
         }
       }
       return null;
@@ -970,8 +1004,23 @@ export function runGeminiAppAsk({
   });
 }
 
+export function resolveNativeThinkingLevel(thinking, model) {
+  if (thinking === undefined || thinking === null || thinking === '') return undefined;
+  if (String(model || '').trim().toLowerCase() === 'gemini-auto') return undefined;
+  if (typeof thinking === 'number') {
+    return Number.isSafeInteger(thinking) && thinking >= 0 && thinking <= 4 && thinking !== 3 ? thinking : undefined;
+  }
+  const norm = String(thinking).trim().toLowerCase();
+  if (norm === '0' || norm === 'off' || norm === 'none' || norm === 'minimal') return 0;
+  if (norm === '1' || norm === 'low') return 1;
+  if (norm === '2' || norm === 'medium' || norm === 'high') return 2;
+  if (norm === '4' || norm === 'xhigh') return 4;
+  return undefined;
+}
+
 let nativeProviderModulePromise;
 let nativeProviderModulePath;
+let nativeBlobCache;
 const cliAuthManagerCache = new Map();
 
 async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
@@ -979,6 +1028,7 @@ async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
   const pkgRoot = path.resolve(path.dirname(cliPath), '../..');
   const nativePath = path.join(pkgRoot, 'src/native-provider.mjs');
   const transportPath = path.join(pkgRoot, 'src/gateway/native-transport.mjs');
+  const imageUploadPath = path.join(pkgRoot, 'src/gateway/image-upload.mjs');
   try {
     if (!fs.statSync(nativePath).isFile() || !fs.statSync(transportPath).isFile()) return null;
   } catch {
@@ -986,17 +1036,25 @@ async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
   }
   if (!nativeProviderModulePromise || nativeProviderModulePath !== nativePath) {
     nativeProviderModulePath = nativePath;
+    nativeBlobCache = undefined;
     nativeProviderModulePromise = Promise.all([
       import(pathToFileURL(nativePath).href),
       import(pathToFileURL(transportPath).href),
+      import(pathToFileURL(imageUploadPath).href).catch(() => null),
     ]).catch((err) => {
       nativeProviderModulePromise = undefined;
       nativeProviderModulePath = undefined;
+      nativeBlobCache = undefined;
       throw err;
     });
   }
-  const [nativeMod, transportMod] = await nativeProviderModulePromise;
+  const [nativeMod, transportMod, imageUploadMod] = await nativeProviderModulePromise;
   if (typeof nativeMod?.NativeDirectProvider !== 'function' || typeof transportMod?.openDirectTurn !== 'function') return null;
+  if (!nativeBlobCache && typeof imageUploadMod?.createImageBlobCache === 'function') {
+    try {
+      nativeBlobCache = imageUploadMod.createImageBlobCache();
+    } catch {}
+  }
   const authKey = `${cliPath}|${childEnv.GEMINI_CLI_AUTH_PATH || ''}|${childEnv.GEMINI_CLI_HOME || ''}|${childEnv.HOME || ''}`;
   let authManager = cliAuthManagerCache.get(authKey);
   if (!authManager) {
@@ -1024,6 +1082,7 @@ async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
     NativeDirectProvider: nativeMod.NativeDirectProvider,
     openTurn: transportMod.openDirectTurn,
     authManager,
+    blobCache: nativeBlobCache || null,
   };
 }
 
@@ -1031,6 +1090,7 @@ async function runGeminiAppAskNative({
   NativeDirectProvider,
   openTurn,
   authManager,
+  blobCache = null,
   model,
   prompt,
   images = [],
@@ -1052,15 +1112,19 @@ async function runGeminiAppAskNative({
     controller.abort(new Error(`gemini-app timed out after ${timeoutSec}s`));
   }, (timeoutSec + 10) * 1000);
   const parts = [];
-  const stripper = stream ? createCitationStripper() : null;
+  let stripper = stream ? createCitationStripper() : null;
   try {
     const timeoutMs = Math.min(600_000, Math.max(1_000, Math.floor(timeoutSec * 1000)));
+    const nativeThinkingLevel = resolveNativeThinkingLevel(thinking, model);
     const runOnce = async (forceRefresh = false) => {
+      parts.length = 0;
+      if (stream) stripper = createCitationStripper();
       const accessToken = await authManager.getValidAccessToken({ signal: controller.signal, forceRefresh });
       const provider = new NativeDirectProvider(
         { getValidAccessToken: async () => accessToken },
         {
           openTurn,
+          ...(blobCache ? { blobCache } : {}),
           modelAlias: model,
           timeoutMs,
           allowAutoModel: true,
@@ -1079,7 +1143,7 @@ async function runGeminiAppAskNative({
       const body = {
         model,
         messages: [{ role: 'user', content }],
-        ...(thinking ? { thinking_level: String(thinking) } : {}),
+        ...(nativeThinkingLevel !== undefined ? { thinking_level: nativeThinkingLevel } : {}),
       };
       const context = {
         signal: controller.signal,
@@ -1094,6 +1158,10 @@ async function runGeminiAppAskNative({
         `bridge-${crypto.randomBytes(6).toString('hex')}`,
         body,
         async (event) => {
+          if (event?.reset) {
+            parts.length = 0;
+            if (stream) stripper = createCitationStripper();
+          }
           const text = typeof event?.content === 'string' ? event.content : '';
           if (!text) return;
           parts.push(text);
@@ -1925,9 +1993,6 @@ export function createGemBridgeServer({
           error: { message: 'messages must contain at least one non-empty text message', type: 'invalid_request_error' },
         });
       }
-      const optimizedImages = images.length > 0 ? await Promise.all(images.map((img) => compressImageIfNeeded(img))) : images;
-      const fallbackBody = buildFallbackBodyWithOptimizedImages(body, optimizedImages);
-
       const stream = Boolean(body.stream);
       const toolsCount = Array.isArray(body.tools) ? body.tools.length : 0;
       const toolsSig = computeToolsSignature(tools);
@@ -1940,6 +2005,16 @@ export function createGemBridgeServer({
         ? await Promise.all(deltaImages.map((img) => compressImageIfNeeded(img)))
         : deltaImages;
       const canContinue = Boolean(threadMatch && (deltaPrompt || optimizedDeltaImages.length > 0));
+      // Defer full-history sips image compression until a non-continuation send or fallback actually needs it.
+      let fullOptimizedImagesPromise = null;
+      const getFullOptimizedImages = () => {
+        if (!fullOptimizedImagesPromise) {
+          fullOptimizedImagesPromise = images.length > 0
+            ? Promise.all(images.map((img) => compressImageIfNeeded(img)))
+            : Promise.resolve(images);
+        }
+        return fullOptimizedImagesPromise;
+      };
       let usedContinuation = false;
       let sentPromptChars = prompt.length;
       let capturedHandle = null;
@@ -1987,7 +2062,9 @@ export function createGemBridgeServer({
           model,
           stream,
           tools_count: toolsCount,
-          ...(optimizedImages.length ? { images_count: optimizedImages.length } : {}),
+          ...((usedContinuation ? optimizedDeltaImages.length : images.length)
+            ? { images_count: usedContinuation ? optimizedDeltaImages.length : images.length }
+            : {}),
           prompt_chars: sentPromptChars,
           ...(usedContinuation ? { continued: true } : {}),
           status,
@@ -2050,9 +2127,11 @@ export function createGemBridgeServer({
           }
           usedContinuation = false;
           sentPromptChars = String(baseOpts.prompt ?? '').length;
+          const fullImages = await getFullOptimizedImages();
           try {
             const res = await invokeAskFn({
               ...baseOpts,
+              ...(fullImages.length ? { images: fullImages } : {}),
               ...(attemptCapture ? { captureContinuation: true, onContinuationHandle } : {}),
             });
             effectiveGeminiModel = m;
@@ -2072,6 +2151,14 @@ export function createGemBridgeServer({
         if (assistantMsg) {
           threadStore.save(extendPrefixHash(reqHash, assistantMsg), capturedHandle);
         }
+        const noSysHashes = computeSystemAgnosticPrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
+        if (noSysHashes) {
+          const noSysReqHash = noSysHashes[noSysHashes.length - 1];
+          threadStore.save(noSysReqHash, capturedHandle);
+          if (assistantMsg) {
+            threadStore.save(extendPrefixHash(noSysReqHash, assistantMsg), capturedHandle);
+          }
+        }
       };
       const id = `chatcmpl-${crypto.randomBytes(12).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
@@ -2083,6 +2170,7 @@ export function createGemBridgeServer({
           return null;
         }
         try {
+          const fallbackBody = buildFallbackBodyWithOptimizedImages(body, await getFullOptimizedImages());
           const result = await fallbackFn(fallbackBody, { timeoutMs: timeoutSec * 1000, signal: requestAbort.signal });
           if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
@@ -2192,7 +2280,6 @@ export function createGemBridgeServer({
           const { text: fullText, parsed } = await askWithToolRetry({
             model,
             prompt,
-            ...(optimizedImages.length ? { images: optimizedImages } : {}),
             timeoutSec,
             stream: !toolsEnabled && !bufferStream,
             bufferDeltas: bufferStream,
@@ -2308,7 +2395,6 @@ export function createGemBridgeServer({
         const resObj = await askWithToolRetry({
           model,
           prompt,
-          ...(optimizedImages.length ? { images: optimizedImages } : {}),
           timeoutSec,
           stream: false,
           signal: requestAbort.signal,
