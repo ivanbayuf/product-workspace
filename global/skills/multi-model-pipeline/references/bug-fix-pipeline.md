@@ -6,7 +6,7 @@ Applies to every bug (1-line CSS typo to cross-layer auth failure). The SKILL.md
 
 Use this 3-step fast lane when a fix is small, has a visible cause in 1 file (typo, copy, style, wrong value/label, simple tweak), and touches **no** login/auth/session, **no** user data (storage, deletion, export, migrations), and **no** payment code:
 
-1. **Branch/worktree + fix:** Run `delegate --tier bug-light --edit --in <file> [--edit-test <cmd>] --edit-pr` (or direct under G4 when the orchestrator is candidate #1). State the visible cause in code — no separate browser or repro script.
+1. **Branch/worktree + fix:** Run `delegate --tier bug-light --edit --in <file> [--edit-test <cmd>] --edit-pr` (or directly in place under G4 when the orchestrator is effective candidate #1). State the visible cause in code — no separate browser or repro script.
 2. **Verify once:** Run the targeted check/test once (or diff check for copy/doc-only tweaks). If it fails or the change spreads past 1 file, leave the fast lane and run the full Stages 2–6 below.
 3. **Open PR & stop:** Push branch and open the PR (G1/G7). **Skip:** `.pipeline/pending/<run_id>.diff`, separate Stage 5 `critique` (when tests pass or `--edit-auto` already checked it), `pipeline-log.py`, and `graphify update .` (when no symbols/structure changed). `delegate` already auto-logs to `docs/logs/<task-id>.md` (G8).
 
@@ -31,7 +31,7 @@ Worker reproduces first (SKILL.md Principle 6):
 
 ## Stage 3: Fix (one writer per file)
 
-Delegate bug fixes whenever another model is candidate #1 (`gem-app --edit-auto` for eligible light/normal bugs; `bug-heavy` for heavy/risky bugs). Run in place under G4 only when the orchestrator's exact runtime model is candidate #1 (e.g., file discovery or `bug-light` fallback after `gem-app` fails/is ineligible), with G4's one-attempt cap escalating to the next model (`agy` / `claude`).
+Delegate bug fixes whenever another model is effective candidate #1 (`gem-app --edit-auto` for eligible light/normal bugs; `bug-heavy` for heavy/risky bugs). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1 (e.g., file discovery or `bug-light` when `gem-app` is ineligible/blocked); if blocked or verification fails after a retry, escalate to the next model (`agy` / `claude`).
 
 1. One writer per file (never parallel or same-turn).
 2. Light and normal bugs with known files and a Node test: `delegate gem-app --edit --edit-files … --edit-test … --edit-auto` (neon) first. Otherwise, or when neon fails, call `delegate --tier bug-light|bug-normal|bug-heavy` (SKILL.md 'Bug fixes' playbook) with `--edit`.
