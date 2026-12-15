@@ -53,7 +53,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 
 1. **Round 1:** every debater answers the topic (Muse runs sequentially); answers are stripped of model names and relabeled at random; each critiques the next answer blind, in a ring (Muse runs sequentially); the synthesizer writes the reply.
 2. **Round 2+:** every debater gets the topic, Ivan's challenge, the last reply, `decisions.md` and `context/`, and answers the challenge critically; no cross-critique (Ivan is the critic); the synthesizer writes the reply.
-3. **`decisions.md`:** the synthesizer rewrites it every round (agreed terms, rules, settled points), so later rounds never fall back to superseded terms.
+3. **`decisions.md`:** the synthesizer rewrites it every round (agreed terms, rules, settled points; merged/pruned to ≤20 lines), so later rounds stay lean and never fall back to superseded terms.
 4. **"solution":** the synthesizer writes the final write-up from all round replies and `decisions.md`.
 
 ## How the reply is written (synthesizer; built into `war-room-round`, keep both in sync)
