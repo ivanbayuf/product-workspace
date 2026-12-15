@@ -206,6 +206,7 @@ echo "Bot routing sync"
 bot_engine_match() {
   role_alias="$1"; bot_agent="$2"
   case "$role_alias:$bot_agent" in
+    *:opencode) return 0 ;;  # v2 role bots run on OpenCode and route per-step via delegate --tier
     agy*:antigravity|agy*:agy) return 0 ;;
     claude*:claude) return 0 ;;
     codex*:codex) return 0 ;;

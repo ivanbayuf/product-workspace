@@ -178,3 +178,34 @@ def test_skip_fewer_than_three_tasks(tmp_path):
 
     assert result == "skip: 2 tasks"
     assert not last.exists()
+
+
+def test_v2_size_tiers(tmp_path):
+    last = tmp_path / "last.json"
+    root = tmp_path / "r"
+    _write_log(root, "V2-LIGHT", [
+        "## 2026-12-06 09:00 · dev · codex · Step 1",
+        "- Size: light — quick typo fix",
+        "",
+        "## 2026-12-06 09:06 · dev · codex · verify",
+        "- Status: done",
+    ])
+    _write_log(root, "V2-NORMAL", [
+        "## 2026-12-07 10:00 · dev · gem-app · Step 1",
+        "- Did: Size: normal — multi-file update",
+        "",
+        "## 2026-12-07 10:12 · dev · gem-app · verify",
+        "- Status: done",
+    ])
+    _write_log(root, "V2-HEAVY", [
+        "## 2026-12-08 08:00 · dev · agy-opus · Step 1",
+        "Size: heavy, uses Opus — architecture change",
+        "",
+        "## 2026-12-08 08:24 · dev · agy-opus · verify",
+        "- Status: done",
+    ])
+    repos = [_repo(root)]
+
+    report = ph.build_report(repos, days=3, today=TODAY, last_report_path=last)
+
+    assert "median: Light 0.1h · Normal 0.2h · Heavy 0.4h" in report

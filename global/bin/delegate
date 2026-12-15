@@ -1047,7 +1047,8 @@ attempt_run() {
       case "$ar_alias" in gem-app|gem-app-hydrogen) A_NORETRY=1 ;; esac
     fi
   elif [ ! -s "$ar_out" ]; then
-    A_FAIL="no output"; A_CLASS=temporary; A_NORETRY=1
+    ar_err_line="$(printf '%s\n' "$A_ERR" | awk 'NF{print; exit}' | cut -c1-160)"
+    A_FAIL="no output${ar_err_line:+: $ar_err_line}"; A_CLASS=temporary; A_NORETRY=1
   else
     ar_clean_err="$KIT_HOME/runs/$ar_stamp.cleanerr"
     if ! info="$(clean_worker_output "$ar_out" "$ar_out" 2>"$ar_clean_err")"; then
