@@ -197,5 +197,24 @@ check 'interrupted critiques resume exits 0' 0 "$rc"
 check 'interrupted critiques re-runs only critiques + synth (4 calls, not 7)' 4 "$(wc -l < "$STUB_CALLS" | tr -d ' ')"
 check 'resumed round has all 3 critiques' 3 "$(ls "$IC"/round-1/critique-of-[123].md | wc -l | tr -d ' ')"
 
+echo 'case 14: concurrent run on same run_dir fails fast with exit 2 without wiping files'
+LK="$SB/war-room/locked-run"
+mkdir -p "$LK/round-1"
+printf 'existing answer\n' > "$LK/round-1/answer-1.md"
+python3 -c '
+import fcntl, sys, time
+f = open(sys.argv[1], "w")
+fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+time.sleep(5)
+' "$LK/.lock" &
+LOCK_PID=$!
+sleep 0.2
+out14="$("$WR" "$LK" 'Different topic while locked' 2>&1)"; rc=$?
+kill "$LOCK_PID" 2>/dev/null || true
+wait "$LOCK_PID" 2>/dev/null || true
+check 'locked run_dir exits 2' 2 "$rc"
+check 'locked run_dir mentions already running' 1 "$(printf '%s' "$out14" | grep -c 'already running')"
+check 'locked run_dir preserves existing answer-1.md' 'existing answer' "$(cat "$LK/round-1/answer-1.md")"
+
 echo "checks passed: $PASS, failed: $FAIL"
 [ "$FAIL" -eq 0 ] && echo 'ALL CASES PASS' || { echo 'FAILURES PRESENT'; exit 1; }

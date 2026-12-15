@@ -38,7 +38,7 @@ War Room only debates and never edits repos. **Every round is one command: `war-
 - **Commands:** "deep mode" / "Opus mode" → add `--deep` to every round until "normal mode". "dig into X" → a round with challenge "Dig into X". "fresh eyes" → add `--fresh`. "show answers" / "show critiques" → print that round's `answer-*.md` / `critique-of-*.md`. "solution" → `war-room-round <run_dir> --solution` and close the run.
 - **Failures:** a debater that fails (any model: Muse after its one call, the others after one silent retry, and in `--deep` mode its configured fallback if unused) is dropped for that step and the debate goes on with the rest; the script prints a `note:` line for each. Tell Ivan in one line which model missed which step. Fewer than 2 answers stops the round (exit 3). The synthesizer is not dropped: exit 3 names it and its fallback (`codex-luna` for `gem-app`); if Ivan agrees or `timeout_seconds` pass with no answer, rerun the same command with `--synth <fallback>` (the script resumes from the saved answers/critiques without re-running debaters). Never pass `--fallback` to `delegate`.
 - **Shell timeout:** run every `war-room-round` call with the shell tool timeout set to `round_shell_timeout_seconds` (ms = ×1000). A round takes minutes; the default shell limit (often 120s) kills it mid-round and the work is lost. Never report a killed round as a debate result.
-- Remember the active `run_dir` (also `/tmp/war-room/latest`).
+- Remember this chat's own `run_dir` from earlier in the thread (never pass `/tmp/war-room/latest` when another debate may be running).
 
 ## Be critical (every debater prompt, every round; built into `war-room-round`, keep both in sync)
 

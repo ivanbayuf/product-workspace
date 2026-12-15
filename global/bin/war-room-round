@@ -16,7 +16,7 @@ one retry, plus an unused fallback if configured) is dropped for that step and t
 Exit 0 ok, 2 usage, 3 the synthesizer failed twice or fewer than 2 debaters answered (message says which;
 for the synthesizer rerun with --synth <fallback> — resumes from saved answers/critiques).
 """
-import json, os, random, re, subprocess, sys, time
+import fcntl, json, os, random, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -263,6 +263,12 @@ def main(argv):
 
     # Scratch git repo so delegate logs stay here, never in a real repo.
     run_dir.mkdir(parents=True, exist_ok=True)
+    # Serialize runs per run_dir so two chats (e.g. via /tmp/war-room/latest) cannot wipe each other's round files.
+    lock_f = open(run_dir / ".lock", "w", encoding="utf-8")
+    try:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        die(f"another war-room-round is already running in {run_dir}; wait for it to finish or use a distinct <run_dir> (never reuse /tmp/war-room/latest across concurrent topics).", 2)
     if not (run_dir / ".git").exists():
         subprocess.run(["git", "init", "-q"], cwd=run_dir, check=True)
     agents = run_dir / "AGENTS.md"
