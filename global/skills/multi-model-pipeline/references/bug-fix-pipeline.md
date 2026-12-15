@@ -31,10 +31,10 @@ Worker reproduces first (SKILL.md Principle 6):
 
 ## Stage 3: Fix (one writer per file)
 
-Delegate bug fixes whenever another model is effective candidate #1 (`gem-app --edit-auto` for eligible light/normal bugs; `bug-heavy` for heavy/risky bugs). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1 (e.g., file discovery or `bug-light` when `gem-app` is ineligible/blocked); if blocked or verification fails after a retry, escalate to the next model (`agy` / `claude`).
+Delegate bug fixes whenever another model is effective candidate #1 (`bug-light`/`bug-normal` → `gem-app-hydrogen`; `bug-heavy` → `gem-app` neon; `star` → `agy-opus`). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1; if blocked or verification fails after a retry, escalate to the next model (`agy` / `claude`).
 
 1. One writer per file (never parallel or same-turn).
-2. Light and normal bugs with known files: `delegate --tier bug-light|bug-normal --edit --in <files> [--edit-test …] [--edit-push|--edit-pr]` (`gem-app` neon runs via controlled-edit automatically in a clean linked worktree with `--edit-test` optional, and falls back to `codex`/`agy`/`claude` when ineligible or on failure). For heavy bugs, call `delegate --tier bug-heavy --edit`.
+2. Light, normal, and heavy bugs: `delegate --tier bug-light|bug-normal|bug-heavy --edit [--in <files>] [--edit-test …] [--edit-push|--edit-pr]` (`gem-app-hydrogen` leads light/normal, `gem-app` neon leads heavy via tool-enabled worker, falling back to `agy`/`codex`/`claude`).
 3. Note (SKILL.md Judgment): symptom, expected behavior, file/function, change only what bug requires, reproduce-first + rerun/paste (`not verified: <why>` if none); light fixes add: touch nothing else, 1-line revert.
 4. Pass COMPLETE source file for full replacements. Mixed-size batches: SKILL.md 'Bug fixes' playbook.
 

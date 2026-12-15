@@ -768,10 +768,10 @@ d14bl="$(new_case 14bl)"
 ck "bug-light edit runs gem-app-hydrogen first" "gem-app-hydrogen" "$(calls_of "$d14bl")"
 d14bn="$(new_case 14bn)"
 ( export GEM_APP_OFF=0; run_d "$d14bn" --tier bug-normal "fix normal bug" --edit --no-guard --out out/c14bn.md --task S14BN ); st=$?
-ck "bug-normal edit runs gem-app (neon) first" "gem-app" "$(calls_of "$d14bn")"
+ck "bug-normal edit runs gem-app-hydrogen first" "gem-app-hydrogen" "$(calls_of "$d14bn")"
 d14bh="$(new_case 14bh)"
 ( export GEM_APP_OFF=0; run_d "$d14bh" --tier bug-heavy "fix hard bug" --edit --no-guard --out out/c14bh.md --task S14BH ); st=$?
-ck "bug-heavy edit runs agy first" "agy" "$(calls_of "$d14bh")"
+ck "bug-heavy edit runs gem-app (neon) first" "gem-app" "$(calls_of "$d14bh")"
 rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------
