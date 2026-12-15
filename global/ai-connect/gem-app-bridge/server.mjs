@@ -2115,14 +2115,19 @@ export function createGemBridgeServer({
               return res;
             } catch (contErr) {
               if (requestAbort.signal.aborted) throw contErr;
-              // Evict stale or rejected continuation handle and retry fresh with full prompt.
+              // Evict stale or rejected continuation handle.
               threadStore.delete(threadMatch.matchedHash);
-              usedContinuation = false;
               capturedHandle = null;
               if (isQuotaDowngradeError(contErr)) {
+                usedContinuation = false;
                 lastErr = contErr;
                 continue;
               }
+              // Do not double-timeout by retrying a timed-out continuation with an even larger full prompt.
+              if (isQuotaOrTimeoutError(contErr)) {
+                throw contErr;
+              }
+              usedContinuation = false;
             }
           }
           usedContinuation = false;

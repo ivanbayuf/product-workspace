@@ -1094,3 +1094,80 @@ test('Desktop App thread reuse: survives dynamic system prompt drift between tur
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Desktop App thread reuse: continuation timeout falls back immediately without retrying full prompt', async () => {
+  const key = 'test-key-12345678';
+  const askCalls = [];
+  let fallbackCalls = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    fallbackOnToolFailure: true,
+    askFn: async ({ prompt, continuation, onContinuationHandle }) => {
+      askCalls.push({ continued: Boolean(continuation), prompt });
+      if (continuation) {
+        const err = new Error('gemini-app in-process call failed (exit 1): Error: [NATIVE_TURN_TIMEOUT] Native response failed verification');
+        err.code = 'NATIVE_TURN_TIMEOUT';
+        throw err;
+      }
+      onContinuationHandle?.({
+        conversationId: 'conv-timeout-1',
+        bytes: Buffer.from('handle-timeout-1'),
+      });
+      return 'turn-one-ok';
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_agy',
+        completion: {
+          id: 'chatcmpl-fallback',
+          object: 'chat.completion',
+          created: Math.floor(Date.now() / 1000),
+          model: 'gemini-hydrogen',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'agy-rescued' }, finish_reason: 'stop' }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }];
+
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        tools,
+        messages: [{ role: 'user', content: 'turn one' }],
+      }),
+    });
+    assert.equal(r1.status, 200);
+
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        tools,
+        messages: [
+          { role: 'user', content: 'turn one' },
+          { role: 'assistant', content: 'turn-one-ok' },
+          { role: 'user', content: 'huge tool output follow-up' },
+        ],
+      }),
+    });
+    assert.equal(r2.status, 200);
+    assert.equal((await r2.json()).choices[0].message.content, 'agy-rescued');
+    assert.equal(askCalls.length, 2, 'Should not retry full prompt after continuation timeout');
+    assert.equal(askCalls[1].continued, true);
+    assert.equal(fallbackCalls, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
