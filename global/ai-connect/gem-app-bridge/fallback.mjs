@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 
 const CODEX_URL = 'https://chatgpt.com/backend-api/codex/responses';
 const CODEX_MODEL = 'gpt-6-luna';
@@ -24,8 +23,6 @@ export function agyModelFor(body) {
 }
 const AGY_EFFORT = process.env.GEM_BRIDGE_AGY_EFFORT || 'high';
 const AGY_TOOL_EFFORT = process.env.GEM_BRIDGE_AGY_TOOL_EFFORT || 'medium';
-const AGNES_URL = 'https:' + '//' + 'apihub.agnes-ai.com' + '/v1/chat/completions';
-const AGNES_MODEL = 'agnes-3.0-flash';
 const DEFAULT_TIMEOUT_MS = 180_000;
 
 const REFUSALS = [
@@ -527,107 +524,11 @@ function runAgy(body, timeoutMs, signal = null) {
   });
 }
 
-function readAgnesKey() {
-  const keyPath = process.env.GEM_BRIDGE_AGNES_KEY_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), 'agnes.key');
-  let key = '';
-  try {
-    key = fs.readFileSync(keyPath, 'utf8').trim();
-  } catch {
-    throw new Error('Agnes credentials unavailable');
-  }
-  if (!key) throw new Error('Agnes credentials unavailable');
-  return key;
-}
-
-async function callAgnes(body, timeoutMs, signal = null) {
-  if (signal?.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
-  const key = readAgnesKey();
-  const hasTools = toolEnabled(body);
-  const normalizedTools = hasTools ? (body.tools ?? []).map(extractToolFn).filter(Boolean).map((fn) => ({
-    type: 'function',
-    function: {
-      name: String(fn.name),
-      description: String(fn.description ?? ''),
-      parameters: fn.parameters ?? { type: 'object', properties: {} },
-    },
-  })) : [];
-  const requestBody = {
-    model: AGNES_MODEL,
-    messages: body.messages,
-    ...(hasTools ? { tools: normalizedTools, tool_choice: body.tool_choice ?? 'auto' } : {}),
-    stream: false,
-  };
-  const controller = new AbortController();
-  const onAbort = () => controller.abort(signal?.reason || new Error('Request aborted'));
-  signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let completion;
-  try {
-    const response = await fetch(AGNES_URL, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${key}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`Agnes upstream HTTP ${response.status}`);
-    completion = await response.json();
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
-    clearTimeout(timer);
-  }
-  const message = completion?.choices?.[0]?.message;
-  if (!message || typeof message !== 'object') throw new Error('Agnes returned invalid completion');
-  if (message.tool_calls != null && !Array.isArray(message.tool_calls)) {
-    throw new Error('Agnes returned malformed tool_calls');
-  }
-  const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
-  const allowedTools = new Set((body.tools ?? []).map((tool) => extractToolFn(tool)?.name).filter(Boolean));
-  const choice = body.tool_choice;
-  const namedTool = choice?.function?.name ?? (choice?.type === 'function' ? choice?.name : null);
-  const requiredTool = choice === 'required' || Boolean(namedTool);
-  for (const call of toolCalls) {
-    if (!call || typeof call !== 'object' || call.type !== 'function' || !call.function || typeof call.function !== 'object') {
-      throw new Error('Agnes returned a malformed tool call');
-    }
-    if (typeof call.function.name !== 'string' || !allowedTools.has(call.function.name)) {
-      throw new Error('Agnes returned an undeclared tool');
-    }
-    if (call.function.arguments && typeof call.function.arguments === 'object' && !Array.isArray(call.function.arguments)) {
-      call.function.arguments = JSON.stringify(call.function.arguments);
-    } else if (typeof call.function.arguments === 'string') {
-      let parsedArgs;
-      try {
-        parsedArgs = JSON.parse(call.function.arguments);
-      } catch {
-        throw new Error('Agnes returned invalid tool arguments');
-      }
-      if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) {
-        throw new Error('Agnes returned invalid tool arguments');
-      }
-    } else {
-      throw new Error('Agnes returned invalid tool arguments');
-    }
-  }
-  if (requiredTool && toolCalls.length === 0) throw new Error('Agnes omitted a required tool call');
-  if (namedTool && toolCalls.some((call) => call.function.name !== namedTool)) {
-    throw new Error('Agnes returned a different function than requested');
-  }
-  if (hasTools && toolCalls.length === 0 && isToolRefusal(textOf(message.content))) {
-    throw new Error('Agnes refused tool execution');
-  }
-  if (body.model) completion.model = body.model;
-  return completion;
-}
-
 export async function runFallbackWithAdapters(body, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   signal = null,
   codex = callCodex,
   agy = runAgy,
-  agnes = callAgnes,
 } = {}) {
   const checkAbort = (err) => {
     if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
@@ -637,7 +538,6 @@ export async function runFallbackWithAdapters(body, {
   checkAbort();
   const deadline = Date.now() + Math.max(1, timeoutMs);
   const agyBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.6));
-  const codexBudgetMs = Math.max(1, Math.floor(timeoutMs * 0.25));
   try {
     return { mode: 'fallback_agy', completion: await agy(body, Math.min(agyBudgetMs, Math.max(1, deadline - Date.now())), signal) };
   } catch (err) {
@@ -646,15 +546,11 @@ export async function runFallbackWithAdapters(body, {
   const codexRemainingMs = deadline - Date.now();
   if (codexRemainingMs <= 0) throw new Error('fallback time budget exhausted');
   try {
-    return { mode: 'fallback_codex', completion: await codex(body, Math.min(codexBudgetMs, codexRemainingMs), signal) };
+    return { mode: 'fallback_codex', completion: await codex(body, codexRemainingMs, signal) };
   } catch (err) {
     checkAbort(err);
-    // Agnes has a smaller window, so a Codex overflow goes back to the client to compact instead.
-    if (err?.code === 'CONTEXT_OVERFLOW') throw err;
+    throw err;
   }
-  const agnesRemainingMs = deadline - Date.now();
-  if (agnesRemainingMs <= 0) throw new Error('fallback time budget exhausted');
-  return { mode: 'fallback_agnes', completion: await agnes(body, agnesRemainingMs, signal) };
 }
 
 export async function runFallback(body, options = {}) {

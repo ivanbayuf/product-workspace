@@ -1,4 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-exec node "$SCRIPT_DIR/../ai-connect/muse/bin/muse-app.mjs" "$@"
+MUSE_REL="ai-connect/muse/bin/muse-app.mjs"
+MUSE_ENTRY=""
+for candidate in \
+  "$SCRIPT_DIR/../$MUSE_REL" \
+  "${KIT_REPO_GLOBAL:+${KIT_REPO_GLOBAL}/$MUSE_REL}" \
+  "$HOME/code/product-workspace/global/$MUSE_REL" \
+  "$HOME/product-workspace/global/$MUSE_REL"; do
+  if [ -n "$candidate" ] && [ -f "$candidate" ]; then
+    MUSE_ENTRY="$candidate"
+    break
+  fi
+done
+if [ -z "$MUSE_ENTRY" ]; then
+  if git_top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -f "$git_top/global/$MUSE_REL" ]; then
+    MUSE_ENTRY="$git_top/global/$MUSE_REL"
+  fi
+fi
+if [ -z "$MUSE_ENTRY" ]; then
+  echo "muse-app: could not locate $MUSE_REL (set KIT_REPO_GLOBAL to product-workspace/global)" >&2
+  exit 1
+fi
+exec node "$MUSE_ENTRY" "$@"

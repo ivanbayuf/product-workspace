@@ -441,13 +441,53 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       setText(block, tail ? `${head}${marker}${tail}` : `${head}${marker.trimEnd()}`);
     }
   }
-  const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
-  for (const block of oldSystem) {
-    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
-    const marker = '[older system/developer instructions omitted to fit bridge limit]';
-    setText(block, `${block.text.slice(0, 160)}\n${marker}`);
-  }
+  const compactToolCallBlock = (blockText, maxArgChars = 400) => {
+    const prefix = '[ASSISTANT TOOL CALLS]\n';
+    if (!blockText.startsWith(prefix)) return blockText;
+    try {
+      const calls = JSON.parse(blockText.slice(prefix.length));
+      if (!Array.isArray(calls)) return blockText;
+      let changed = false;
+      const compacted = calls.map((call) => {
+        const rawArgs = typeof call?.arguments === 'string'
+          ? call.arguments
+          : JSON.stringify(call?.arguments ?? {});
+        if (!rawArgs || rawArgs.length <= maxArgChars) return call;
+        changed = true;
+        const summary = { _compacted: true, original_chars: rawArgs.length };
+        if (call?.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)) {
+          for (const key of ['path', 'file', 'command', 'query', 'cwd']) {
+            if (typeof call.arguments[key] === 'string' && call.arguments[key]) {
+              summary[key] = call.arguments[key].slice(0, 200);
+            }
+          }
+        }
+        return { ...call, arguments: summary };
+      });
+      return changed ? `${prefix}${JSON.stringify(compacted)}` : blockText;
+    } catch {
+      return blockText;
+    }
+  };
+  const currentToolCalls = blocks.filter((block) => !block.omitted && block.kind === 'tool_call' && latestUserIndex >= 0 && block.index > latestUserIndex).sort((a, b) => a.index - b.index);
   const currentTools = blocks.filter((block) => !block.omitted && block.kind === 'tool' && latestUserIndex >= 0 && block.index > latestUserIndex).sort((a, b) => a.index - b.index);
+  for (let i = 0; i < currentToolCalls.length - 1; i += 1) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    const compacted = compactToolCallBlock(currentToolCalls[i].text, 400);
+    if (compacted !== currentToolCalls[i].text) setText(currentToolCalls[i], compacted);
+  }
+  for (let i = 0; i < currentTools.length - 1; i += 1) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    const block = currentTools[i];
+    const newline = block.text.indexOf('\n');
+    const header = newline >= 0 ? block.text.slice(0, newline) : block.text;
+    setText(block, `${header}\n[earlier current-turn tool output compacted to fit prompt budget]`);
+  }
+  if (length() > MAX_HISTORY_PROMPT_CHARS && currentToolCalls.length > 0) {
+    const lastCall = currentToolCalls[currentToolCalls.length - 1];
+    const compacted = compactToolCallBlock(lastCall.text, 400);
+    if (compacted !== lastCall.text) setText(lastCall, compacted);
+  }
   for (const block of currentTools) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     const marker = '\n[tool output truncated to fit bridge limit]';
@@ -455,13 +495,23 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (keep > 0) setText(block, `${block.text.slice(0, keep)}${marker}`);
     else omitBlock(block);
   }
+  const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
+  for (const block of oldSystem) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    const marker = '[older system/developer instructions omitted to fit bridge limit]';
+    setText(block, `${block.text.slice(0, 160)}\n${marker}`);
+  }
   for (const block of recentHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    omitBlock(block);
+  }
+  for (const block of currentToolCalls) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     omitBlock(block);
   }
   const rendered = render();
   if (rendered.length > MAX_HISTORY_PROMPT_CHARS) {
-    throw Object.assign(new Error('Latest user message exceeds the bridge prompt limit'), { statusCode: 413 });
+    throw Object.assign(new Error('Prompt history and tool loop exceed the bridge prompt limit'), { statusCode: 413 });
   }
   return rendered;
 }
@@ -601,6 +651,12 @@ function canonicalMessageFingerprint(msg) {
   if (!msg || typeof msg !== 'object') return 'empty';
   const role = String(msg.role || 'user').toLowerCase();
   const text = extractTextContent(msg.content).trim();
+  const images = Array.isArray(msg.content)
+    ? extractMessageImages(msg.content, 1, MAX_BRIDGE_IMAGES).map((img) => ({
+      mimeType: img.mimeType,
+      sha256: crypto.createHash('sha256').update(img.data).digest('hex'),
+    }))
+    : [];
   const toolCalls = Array.isArray(msg.tool_calls)
     ? msg.tool_calls.map((c) => ({
       name: String(c?.function?.name ?? c?.name ?? ''),
@@ -610,12 +666,21 @@ function canonicalMessageFingerprint(msg) {
     }))
     : [];
   const toolName = String(msg.name || '');
-  return sha256(JSON.stringify({ role, text, toolCalls, toolName }));
+  return sha256(JSON.stringify({ role, text, images, toolCalls, toolName }));
 }
 
 function isSystemLikeRole(msg) {
   const role = String(msg?.role || '').toLowerCase();
   return role === 'system' || role === 'developer';
+}
+
+export function normalizeVolatileSystemPrompt(text) {
+  return String(text ?? '')
+    .replace(/\b(?:current\s+time|timestamp|time|date)\s*[:=]\s*\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/gi, '')
+    .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, '')
+    .replace(/[ \t]*\|[ \t]*(?=$|\r?\n)/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 }
 
 export function computePrefixHashes(messages, { model, toolsSig }) {
@@ -627,9 +692,10 @@ export function computePrefixHashes(messages, { model, toolsSig }) {
   return hashes;
 }
 
-export function computeSystemAgnosticPrefixHashes(messages, { model, toolsSig }) {
+export function computeNormalizedSystemPrefixHashes(messages, { model, toolsSig }) {
   if (!Array.isArray(messages) || messages.length < 2 || !isSystemLikeRole(messages[0])) return null;
-  const hashes = [sha256(JSON.stringify({ v: '1-nosys', model: String(model || ''), toolsSig: String(toolsSig || '') }))];
+  const normalizedSys = normalizeVolatileSystemPrompt(extractTextContent(messages[0].content));
+  const hashes = [sha256(JSON.stringify({ v: '2-normsys', model: String(model || ''), toolsSig: String(toolsSig || ''), sys: sha256(normalizedSys) }))];
   for (let i = 1; i < messages.length; i += 1) {
     hashes.push(sha256(`${hashes[i - 1]}|${canonicalMessageFingerprint(messages[i])}`));
   }
@@ -687,19 +753,18 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
           };
         }
       }
-      // Fallback when messages[0] is a system/developer prompt with dynamic timestamps/cwd/memory.
-      // Require k >= 3 (at least [user1, assistant1]) so separate sessions starting with common
-      // greetings like "Hey" or "status" never collide on [user1] alone.
+      // Fallback when messages[0] is a system/developer prompt whose only change is a volatile timestamp.
+      // Normalized system identity must still match so sessions with different system instructions never collide.
       if (messages.length >= 4 && isSystemLikeRole(messages[0])) {
-        const noSysHashes = computeSystemAgnosticPrefixHashes(messages, { model, toolsSig });
-        if (noSysHashes) {
+        const normSysHashes = computeNormalizedSystemPrefixHashes(messages, { model, toolsSig });
+        if (normSysHashes) {
           for (let k = messages.length - 1; k >= 3; k -= 1) {
-            const hit = entries.get(noSysHashes[k - 1]);
+            const hit = entries.get(normSysHashes[k - 1]);
             if (hit && now - hit.updatedAt <= ttlMs) {
               hit.updatedAt = now;
               return {
                 matchedCount: k,
-                matchedHash: noSysHashes[k - 1],
+                matchedHash: normSysHashes[k - 1],
                 handle: hit.handle,
                 deltaMessages: messages.slice(k),
               };
@@ -843,13 +908,20 @@ export function isToolExecutionRefusal(text) {
 }
 
 export function isPrematureActionNarration(text) {
-  const s = String(text ?? '').trim();
-  if (!s || s.length > 1600) return false;
+  const raw = String(text ?? '').trim();
+  if (!raw || raw.length > 1600) return false;
   // Never intercept replies that are asking the user a question or requesting confirmation.
-  if (/\?\s*$/.test(s)) return false;
-  if (/\b(?:please\s+(?:confirm|clarify|let\s+me\s+know)|let\s+me\s+know\b|would\s+you\s+like|should\s+i\b|do\s+you\s+want|which\s+(?:one|option))\b/i.test(s)) {
+  if (/\?\s*$/.test(raw)) return false;
+  if (/\b(?:please\s+(?:confirm|clarify|let\s+me\s+know)|let\s+me\s+know\b|would\s+you\s+like|should\s+i\b|do\s+you\s+want|which\s+(?:one|option))\b/i.test(raw)) {
     return false;
   }
+  const s = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^[ \t]*>.*$/gm, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
+    .trim();
+  if (!s) return false;
   return /\b(?:let\s+me|allow\s+me\s+to)\s+(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|review|examine|grab|pull|find|start|apply|implement|update|edit|fix|rebase)\b/i.test(s)
     || /\bgive\s+me\s+a\s+(?:moment|second|sec)\s+to\b/i.test(s)
     || /\b(?:starting|beginning|kicking\s+off|running|executing|applying|implementing)\s+(?:the\s+|this\s+)?(?:implementation|fix|edit|review|build|check|inspection|migration|deploy|update|changes|work|task|pipeline|rebase|test)[\w\s-]{0,40}\bnow\b/i.test(s)
@@ -2236,16 +2308,14 @@ export function createGemBridgeServer({
         if (assistantMsg) {
           threadStore.save(extendPrefixHash(reqHash, assistantMsg), capturedHandle);
         }
-        const noSysHashes = computeSystemAgnosticPrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
-        if (noSysHashes) {
-          const noSysReqHash = noSysHashes[noSysHashes.length - 1];
-          // Only index noSysReqHash when there is already at least [sys, user1, assistant1] (length >= 3)
-          // so a lone [user1] greeting never collides across unrelated sessions.
+        const normSysHashes = computeNormalizedSystemPrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
+        if (normSysHashes) {
+          const normSysReqHash = normSysHashes[normSysHashes.length - 1];
           if (body.messages.length >= 3) {
-            threadStore.save(noSysReqHash, capturedHandle);
+            threadStore.save(normSysReqHash, capturedHandle);
           }
           if (assistantMsg) {
-            threadStore.save(extendPrefixHash(noSysReqHash, assistantMsg), capturedHandle);
+            threadStore.save(extendPrefixHash(normSysReqHash, assistantMsg), capturedHandle);
           }
         }
       };
@@ -2261,7 +2331,7 @@ export function createGemBridgeServer({
         try {
           const fallbackBody = buildFallbackBodyWithOptimizedImages(body, await getFullOptimizedImages());
           const result = await fallbackFn(fallbackBody, { timeoutMs: timeoutSec * 1000, signal: requestAbort.signal });
-          if (!['fallback_codex', 'fallback_agy', 'fallback_agnes'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
+          if (!['fallback_codex', 'fallback_agy'].includes(result?.mode) || !result?.completion?.choices?.[0]) throw new Error('Invalid fallback result');
           executionMode = result.mode;
           result.completion.choices = [result.completion.choices[0]];
           if (!result.completion.usage || !result.completion.usage.total_tokens) {
@@ -2570,7 +2640,7 @@ export function createGemBridgeServer({
   return server;
 }
 
-const PRESERVED_ENV_PATHS = new Set(['SSH_AUTH_SOCK', 'MUSE_CREDENTIALS_DIR', 'GEM_BRIDGE_AGNES_KEY_FILE']);
+const PRESERVED_ENV_PATHS = new Set(['SSH_AUTH_SOCK', 'MUSE_CREDENTIALS_DIR']);
 
 export function clearCredentialEnvironment(env) {
   for (const key of Object.keys(env)) {

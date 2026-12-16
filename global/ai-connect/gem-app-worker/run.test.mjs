@@ -306,22 +306,28 @@ test('resolveTurnThinking automates thinking by tier and turn phase', () => {
   assert.equal(resolveTurnThinking({ provider: 'gemini', tier: 'bug-light', mode: 'edit', turn: 1, explicitThinking: 'high' }), 'high');
 });
 
-test('pruneOldToolMessages compacts old large tool results while preserving recent turns', () => {
+test('pruneOldToolMessages compacts old large tool results and tool_calls arguments while preserving recent turns (A06)', () => {
   const big = 'A'.repeat(2500);
+  const bigWriteArgs = JSON.stringify({ path: 'src/app.js', content: 'W'.repeat(4000) });
   const msgs = [
     { role: 'system', content: 'sys' },
     { role: 'user', content: 'task' },
-    { role: 'assistant', tool_calls: [{ id: '1' }] },
-    { role: 'tool', tool_call_id: '1', name: 'read_file', content: big },
-    { role: 'assistant', tool_calls: [{ id: '2' }] },
-    { role: 'tool', tool_call_id: '2', name: 'read_file', content: big },
-    { role: 'assistant', tool_calls: [{ id: '3' }] },
-    { role: 'tool', tool_call_id: '3', name: 'read_file', content: big },
+    { role: 'assistant', tool_calls: [{ id: '1', type: 'function', function: { name: 'write_file', arguments: bigWriteArgs } }] },
+    { role: 'tool', tool_call_id: '1', name: 'write_file', content: big },
+    { role: 'assistant', tool_calls: [{ id: '2', type: 'function', function: { name: 'write_file', arguments: bigWriteArgs } }] },
+    { role: 'tool', tool_call_id: '2', name: 'write_file', content: big },
+    { role: 'assistant', tool_calls: [{ id: '3', type: 'function', function: { name: 'write_file', arguments: bigWriteArgs } }] },
+    { role: 'tool', tool_call_id: '3', name: 'write_file', content: big },
   ];
   const pruned = pruneOldToolMessages(msgs, 2);
   assert.match(pruned[3].content, /older tool output compacted/);
   assert.ok(pruned[3].content.length < 1300);
+  const compactedArgs = JSON.parse(pruned[2].tool_calls[0].function.arguments);
+  assert.match(compactedArgs._compacted, /older tool call arguments compacted/);
+  assert.equal(compactedArgs.path, 'src/app.js');
+  assert.equal(pruned[4].tool_calls[0].function.arguments, bigWriteArgs);
   assert.equal(pruned[5].content, big);
+  assert.equal(pruned[6].tool_calls[0].function.arguments, bigWriteArgs);
   assert.equal(pruned[7].content, big);
 });
 
