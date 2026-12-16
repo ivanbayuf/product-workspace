@@ -416,7 +416,28 @@ export function pruneOldToolMessages(messages, keepRecentAssistantTurns = 2) {
   if (assistantToolIndices.length <= keepRecentAssistantTurns) return messages;
   const cutoff = assistantToolIndices[assistantToolIndices.length - keepRecentAssistantTurns];
   return messages.map((msg, idx) => {
-    if (idx >= cutoff || msg?.role !== 'tool') return msg;
+    if (idx >= cutoff) return msg;
+    if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls)) {
+      let changed = false;
+      const compactedCalls = msg.tool_calls.map((call) => {
+        const fn = call?.function;
+        if (!fn || typeof fn.arguments !== 'string' || fn.arguments.length <= PRUNE_TOOL_CHAR_LIMIT) return call;
+        changed = true;
+        const summary = {};
+        try {
+          const parsed = JSON.parse(fn.arguments);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            for (const key of ['path', 'file', 'command', 'query', 'cwd']) {
+              if (typeof parsed[key] === 'string') summary[key] = parsed[key].slice(0, 200);
+            }
+          }
+        } catch {}
+        summary._compacted = `[older tool call arguments compacted: ${fn.arguments.length} chars]`;
+        return { ...call, function: { ...fn, arguments: JSON.stringify(summary) } };
+      });
+      return changed ? { ...msg, tool_calls: compactedCalls } : msg;
+    }
+    if (msg?.role !== 'tool') return msg;
     const content = String(msg.content ?? '');
     if (content.length <= PRUNE_TOOL_CHAR_LIMIT) return msg;
     const head = content.slice(0, 800);

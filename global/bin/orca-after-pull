@@ -76,12 +76,31 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "$ORCA_HOM
   if [ "$gem_bridge_changed" -eq 1 ] || { [ -n "$changed_files" ] && printf '%s\n' "$changed_files" | grep -qE '^global/ai-connect/muse/'; }; then
     muse_bridge_changed=1
   fi
-  if command -v launchctl >/dev/null 2>&1; then
-    if [ "$gem_bridge_changed" -eq 1 ] && launchctl kickstart -k "gui/$(id -u)/com.orca.gem-app-bridge" >/dev/null 2>&1; then
-      say "restarted com.orca.gem-app-bridge"
-    fi
-    if [ "$muse_bridge_changed" -eq 1 ] && launchctl kickstart -k "gui/$(id -u)/com.orca.muse-app-bridge" >/dev/null 2>&1; then
-      say "restarted com.orca.muse-app-bridge"
+  gem_pending="$ORCA_HOME/gem-app-bridge/.restart-pending-gem"
+  muse_pending="$ORCA_HOME/gem-app-bridge/.restart-pending-muse"
+  [ "$gem_bridge_changed" -eq 1 ] && : > "$gem_pending"
+  [ "$muse_bridge_changed" -eq 1 ] && : > "$muse_pending"
+  if [ -f "$gem_pending" ] || [ -f "$muse_pending" ]; then
+    if command -v launchctl >/dev/null 2>&1; then
+      if [ -f "$gem_pending" ]; then
+        if launchctl kickstart -k "gui/$(id -u)/com.orca.gem-app-bridge" >/dev/null 2>&1; then
+          rm -f "$gem_pending"
+          say "restarted com.orca.gem-app-bridge"
+        else
+          fail "restart com.orca.gem-app-bridge"
+        fi
+      fi
+      if [ -f "$muse_pending" ]; then
+        if launchctl kickstart -k "gui/$(id -u)/com.orca.muse-app-bridge" >/dev/null 2>&1; then
+          rm -f "$muse_pending"
+          say "restarted com.orca.muse-app-bridge"
+        else
+          fail "restart com.orca.muse-app-bridge"
+        fi
+      fi
+    else
+      [ -f "$gem_pending" ] && fail "restart com.orca.gem-app-bridge (launchctl unavailable)"
+      [ -f "$muse_pending" ] && fail "restart com.orca.muse-app-bridge (launchctl unavailable)"
     fi
   fi
 fi

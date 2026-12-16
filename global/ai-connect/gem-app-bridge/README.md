@@ -6,7 +6,7 @@ Localhost-only (`127.0.0.1:41937`) OpenAI-compatible HTTP bridge that lets `gem-
 1. Orca or Hermes sends `/v1/chat/completions` with OpenAI `tools` (and `tool_search` / `tool_describe` / `tool_call` for deferred MCP tools).
 2. `server.mjs` formats a compact tool catalog (`MAX_TOOL_CATALOG_CHARS = 24_000`, `enum` hints, `140`-char descriptions) and instructs `gemini-app` to batch independent tool calls and emit `<tool_calls>[{"name":...,"arguments":{...}}]</tool_calls>`.
 3. `parseToolCallsOutput()` normalizes `<tool_calls>` (arrays or single objects, `name`/`tool`/`tool_name`, `arguments`/`args`/`input`) into standard OpenAI `tool_calls` (both JSON and SSE streaming).
-4. On malformed `<tool_calls>` or tool refusal, the bridge retries `gem-app` once with a strict correction prompt; if it still fails and `GEM_BRIDGE_TOOL_FALLBACK !== '0'`, it falls back via `fallback.mjs` (`codex` → `agy` → `agnes`).
+4. On malformed `<tool_calls>` or tool refusal, the bridge retries `gem-app` once with a strict correction prompt; if it still fails and `GEM_BRIDGE_TOOL_FALLBACK !== '0'`, it falls back via `fallback.mjs` (`agy` → `codex`).
 5. `orca-after-pull` (Mac) and `hermes-refresh.sh` (VPS) automatically sync `server.mjs` and `fallback.mjs` to `~/.orca/gem-app-bridge/` and `~/.hermes/gem-app-bridge/`.
 
 ## Environment variables

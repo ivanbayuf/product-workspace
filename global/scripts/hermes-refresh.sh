@@ -23,6 +23,8 @@ LOCK=${LOCK:-/tmp/pw-refresh.lock}
 TIP="$STATE/last-origin-tip"
 FAIL_MARK="$STATE/last-failure"
 ALERTED="$STATE/alerted"
+PENDING_GEM="$STATE/pending-restart-gem-app-bridge"
+PENDING_MUSE="$STATE/pending-restart-muse-app-bridge"
 FAILS=${FAILS:-$HOME/.hermes/cron/pw-refresh.fails}
 ALERT_AFTER=${ALERT_AFTER:-3}
 
@@ -109,7 +111,7 @@ fi
 # cheap gate: skip whole cycle when origin/main tip is unchanged (silent on no-op to avoid 1,440 log lines/day)
 old_tip=$(cat "$TIP" 2>/dev/null || true)
 remote_tip=$(timeout 20 git -C "$REPO" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1{print $1}')
-if [ -n "$remote_tip" ] && [ -n "$old_tip" ] && [ "$old_tip" = "$remote_tip" ]; then
+if [ -n "$remote_tip" ] && [ -n "$old_tip" ] && [ "$old_tip" = "$remote_tip" ] && [ ! -f "$PENDING_GEM" ] && [ ! -f "$PENDING_MUSE" ]; then
   clear_skip
   report_recovered
   exit 0
@@ -231,12 +233,34 @@ if [ -f "$REPO/global/ai-connect/gem-app-bridge/server.mjs" ] && [ -d "${HOME}/.
   if [ "$gem_bridge_changed" -eq 1 ] || { [ -n "$changed_files" ] && printf '%s\n' "$changed_files" | grep -qE '^global/ai-connect/muse/'; }; then
     muse_bridge_changed=1
   fi
-  if command -v systemctl >/dev/null 2>&1; then
-    if [ "$gem_bridge_changed" -eq 1 ] && systemctl --user is-active --quiet gem-app-bridge.service 2>/dev/null; then
-      systemctl --user restart gem-app-bridge.service 2>/dev/null && log "restarted gem-app-bridge.service"
-    fi
-    if [ "$muse_bridge_changed" -eq 1 ] && systemctl --user is-active --quiet muse-app-bridge.service 2>/dev/null; then
-      systemctl --user restart muse-app-bridge.service 2>/dev/null && log "restarted muse-app-bridge.service"
+  [ "$gem_bridge_changed" -eq 1 ] && : > "$PENDING_GEM"
+  [ "$muse_bridge_changed" -eq 1 ] && : > "$PENDING_MUSE"
+  if [ -f "$PENDING_GEM" ] || [ -f "$PENDING_MUSE" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+      if [ -f "$PENDING_GEM" ]; then
+        if systemctl --user is-active --quiet gem-app-bridge.service 2>/dev/null || [ -f "${HOME}/.config/systemd/user/gem-app-bridge.service" ]; then
+          if restart_out=$(systemctl --user restart gem-app-bridge.service 2>&1); then
+            rm -f "$PENDING_GEM"
+            log "restarted gem-app-bridge.service"
+          else
+            fail_alert "restart gem-app-bridge.service" "$?" "$restart_out" "bridge restart failed" "gem-app-bridge" "bridge"
+          fi
+        else
+          rm -f "$PENDING_GEM"
+        fi
+      fi
+      if [ -f "$PENDING_MUSE" ]; then
+        if systemctl --user is-active --quiet muse-app-bridge.service 2>/dev/null || [ -f "${HOME}/.config/systemd/user/muse-app-bridge.service" ]; then
+          if restart_out=$(systemctl --user restart muse-app-bridge.service 2>&1); then
+            rm -f "$PENDING_MUSE"
+            log "restarted muse-app-bridge.service"
+          else
+            fail_alert "restart muse-app-bridge.service" "$?" "$restart_out" "bridge restart failed" "muse-app-bridge" "bridge"
+          fi
+        else
+          rm -f "$PENDING_MUSE"
+        fi
+      fi
     fi
   fi
 fi

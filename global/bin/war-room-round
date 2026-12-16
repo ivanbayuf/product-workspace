@@ -20,7 +20,21 @@ import fcntl, json, os, random, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-SPEC = Path(__file__).resolve().parents[1] / "bots" / "war-room.md"
+def _find_spec():
+    candidates = [Path(__file__).resolve().parents[1] / "bots" / "war-room.md"]
+    if os.environ.get("KIT_REPO_GLOBAL"):
+        candidates.append(Path(os.environ["KIT_REPO_GLOBAL"]) / "bots" / "war-room.md")
+    candidates.extend([
+        Path.home() / "code" / "product-workspace" / "global" / "bots" / "war-room.md",
+        Path.home() / "product-workspace" / "global" / "bots" / "war-room.md",
+    ])
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return candidates[0]
+
+
+SPEC = _find_spec()
 DECISIONS_MARK = "---DECISIONS---"
 DECISIONS_RE = re.compile(r"(?m)^\s*`?---\s*DECISIONS\s*---`?\s*$")
 CODEX_LUNA = ["gpt-6-luna", "high"]

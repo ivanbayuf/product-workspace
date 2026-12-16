@@ -84,13 +84,12 @@ test('routes to agy first before Codex and preserves valid tool calls', async ()
   assert.ok(/\bls\b/.test(args.command) && args.command.includes('.orca/gem-app-bridge'));
 });
 
-test('routes to Codex after agy fails, and to agnes after both fail', async () => {
+test('routes to Codex after agy fails with remaining time budget (A10: no Agnes)', async () => {
   const order = [];
   let codexTimeoutMs = 0;
   let agyTimeoutMs = 0;
-  let agnesTimeoutMs = 0;
-  const agnesCompletion = {
-    id: 'chatcmpl-agnes',
+  const codexCompletion = {
+    id: 'chatcmpl-codex',
     object: 'chat.completion',
     created: 0,
     model: 'gemini-hydrogen',
@@ -100,7 +99,7 @@ test('routes to Codex after agy fails, and to agnes after both fail', async () =
         role: 'assistant',
         content: null,
         tool_calls: [{
-          id: 'call-agnes',
+          id: 'call-codex',
           type: 'function',
           function: { name: 'bash', arguments: JSON.stringify({ command: 'pwd' }) },
         }],
@@ -125,24 +124,18 @@ test('routes to Codex after agy fails, and to agnes after both fail', async () =
     codex: async (_body, timeoutMs) => {
       order.push('codex');
       codexTimeoutMs = timeoutMs;
-      throw new Error('codex down');
-    },
-    agnes: async (_body, timeoutMs) => {
-      order.push('agnes');
-      agnesTimeoutMs = timeoutMs;
-      return agnesCompletion;
+      return codexCompletion;
     },
   });
 
-  assert.deepEqual(order, ['agy', 'codex', 'agnes']);
+  assert.deepEqual(order, ['agy', 'codex']);
   assert.ok(agyTimeoutMs > 0 && agyTimeoutMs <= 600);
-  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 250);
-  assert.ok(agnesTimeoutMs > 0);
-  assert.equal(result.mode, 'fallback_agnes');
-  assert.deepEqual(result.completion, agnesCompletion);
+  assert.ok(codexTimeoutMs > 0 && codexTimeoutMs <= 1_000);
+  assert.equal(result.mode, 'fallback_codex');
+  assert.deepEqual(result.completion, codexCompletion);
 });
 
-test('throws when codex, agy, and agnes all reject', async () => {
+test('throws codex error when both agy and codex reject (A10: no Agnes)', async () => {
   await assert.rejects(() => runFallbackWithAdapters({
     model: 'gemini-hydrogen',
     messages: [{ role: 'user', content: 'List files.' }],
@@ -153,8 +146,7 @@ test('throws when codex, agy, and agnes all reject', async () => {
     timeoutMs: 1_000,
     codex: async () => { throw new Error('codex down'); },
     agy: async () => { throw new Error('agy down'); },
-    agnes: async () => { throw new Error('agnes down'); },
-  }), /agnes down/);
+  }), /codex down/);
 });
 
 
@@ -271,11 +263,9 @@ test('/v1/models lists gemini-neon and gemini-hydrogen', async () => {
   } finally { await new Promise((resolve) => server.close(resolve)); }
 });
 
-test('a Codex context overflow after agy returns 413 context_length_exceeded and skips agnes', async () => {
+test('a Codex context overflow after agy returns 413 context_length_exceeded', async () => {
   const overflow = () => Object.assign(new Error('overflow'), { code: 'CONTEXT_OVERFLOW' });
-  let later = 0;
-  await assert.rejects(runFallbackWithAdapters({ messages: [] }, { agy: async () => { throw new Error('agy down'); }, codex: async () => { throw overflow(); }, agnes: async () => { later++; } }), { code: 'CONTEXT_OVERFLOW' });
-  assert.equal(later, 0);
+  await assert.rejects(runFallbackWithAdapters({ messages: [] }, { agy: async () => { throw new Error('agy down'); }, codex: async () => { throw overflow(); } }), { code: 'CONTEXT_OVERFLOW' });
   const key = 'test-key-12345678';
   const server = createGemBridgeServer({ apiKey: key, models: ['gemini-hydrogen'], askFn: async () => 'I cannot execute shell commands', fallbackFn: async () => { throw overflow(); } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

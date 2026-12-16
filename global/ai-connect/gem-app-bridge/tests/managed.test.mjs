@@ -418,14 +418,12 @@ test('clearCredentialEnvironment preserves non-secret socket/path vars while rem
     MUSE_BRIDGE_API_KEY: 'secret',
     SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
     MUSE_CREDENTIALS_DIR: '/home/ubuntu/.local/state/muse-gateway',
-    GEM_BRIDGE_AGNES_KEY_FILE: '/tmp/agnes.key',
     HOME: '/tmp',
   };
   clearCredentialEnvironment(env);
   assert.deepEqual(env, {
     SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
     MUSE_CREDENTIALS_DIR: '/home/ubuntu/.local/state/muse-gateway',
-    GEM_BRIDGE_AGNES_KEY_FILE: '/tmp/agnes.key',
     HOME: '/tmp',
   });
 });
@@ -1570,5 +1568,139 @@ test('truncated <tool_calls output retries and recovers or falls back instead of
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('A05: different system instructions never collide even when [user1, assistant1] are identical, and distinct images hash separately', async () => {
+  const key = 'test-key-12345678';
+  const observed = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ continuation, onContinuationHandle }) => {
+      observed.push({ continued: Boolean(continuation), convId: continuation?.conversationId ?? null });
+      const idx = observed.length;
+      onContinuationHandle?.({
+        conversationId: `conv-a05-${idx}`,
+        bytes: Buffer.from(`handle-a05-${idx}`),
+      });
+      return 'Hello!';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+
+    // Session alpha: [Hey] -> Hello!
+    const rAlpha = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'You are alpha' },
+          { role: 'user', content: 'Hey' },
+        ],
+      }),
+    });
+    assert.equal(rAlpha.status, 200);
+
+    // Session beta with DIFFERENT system prompt but IDENTICAL [Hey, Hello!, continue] must NOT reuse alpha's handle
+    const rBeta = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'You are beta' },
+          { role: 'user', content: 'Hey' },
+          { role: 'assistant', content: 'Hello!' },
+          { role: 'user', content: 'continue' },
+        ],
+      }),
+    });
+    assert.equal(rBeta.status, 200);
+    assert.equal(observed[1].continued, false, 'beta must not inherit alpha thread handle across system boundary');
+
+    // Distinct screenshots with identical accompanying text must not collide
+    const imgA = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a0000000d49484452aaaa', 'hex').toString('base64')}`;
+    const imgB = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a0000000d49484452bbbb', 'hex').toString('base64')}`;
+    const rImg1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Vision assistant' },
+          { role: 'user', content: [{ type: 'text', text: 'inspect this' }, { type: 'image_url', image_url: { url: imgA } }] },
+        ],
+      }),
+    });
+    assert.equal(rImg1.status, 200);
+
+    const rImg2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Vision assistant' },
+          { role: 'user', content: [{ type: 'text', text: 'inspect this' }, { type: 'image_url', image_url: { url: imgB } }] },
+          { role: 'assistant', content: 'Hello!' },
+          { role: 'user', content: 'follow up' },
+        ],
+      }),
+    });
+    assert.equal(rImg2.status, 200);
+    assert.equal(observed[3].continued, false, 'distinct screenshots with same text must not collide');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('A06: current-turn write tool-call payloads compact before system or recent history eviction', () => {
+  const messages = [
+    { role: 'system', content: 'CRITICAL_SYSTEM_INSTRUCTIONS' },
+    { role: 'user', content: 'recent context before fix' },
+    { role: 'assistant', content: 'Understood, ready to edit.' },
+    { role: 'user', content: 'fix it' },
+  ];
+  for (let i = 1; i <= 5; i += 1) {
+    messages.push({
+      role: 'assistant',
+      tool_calls: [{
+        id: `tc-${i}`,
+        function: {
+          name: 'write_file',
+          arguments: JSON.stringify({ path: `src/file-${i}.js`, content: `payload-${i}-` + 'X'.repeat(19_000) }),
+        },
+      }],
+    });
+    messages.push({
+      role: 'tool',
+      tool_call_id: `tc-${i}`,
+      name: 'write_file',
+      content: `Wrote src/file-${i}.js`,
+    });
+  }
+  const prompt = formatMessagesToPrompt(messages);
+  assert.ok(prompt.includes('CRITICAL_SYSTEM_INSTRUCTIONS'), 'must preserve system instructions');
+  assert.ok(prompt.includes('recent context before fix'), 'must preserve recent history');
+  assert.ok(prompt.includes('fix it'), 'must preserve latest user message');
+  assert.ok(prompt.includes('src/file-1.js'), 'must preserve compacted call path metadata');
+  assert.ok(prompt.includes('"_compacted":true'), 'must compact earlier current-turn tool-call payloads');
+  assert.ok(prompt.includes('payload-5-'), 'must retain newest tool-call payload when budget allows');
+});
+
+test('A16: isPrematureActionNarration ignores quoted, inline-code, blockquoted, and fenced narration examples', () => {
+  assert.equal(isPrematureActionNarration('The bug happens when the model outputs "Let me read app.js first." instead of calling a tool.'), false);
+  assert.equal(isPrematureActionNarration('Fixed the detector so `Give me a moment to inspect` is caught.'), false);
+  assert.equal(isPrematureActionNarration('Example output:\n> Let me read app.js first.\nThis is now retried automatically.'), false);
+  assert.equal(isPrematureActionNarration('Test case:\n```text\nLet me inspect server.mjs first.\n```\nAll assertions passed.'), false);
+  assert.equal(isPrematureActionNarration('Let me read app.js first.'), true);
 });
 
