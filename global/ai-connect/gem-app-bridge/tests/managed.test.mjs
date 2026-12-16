@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, hasIncompleteToolMarkup, parseToolCallsOutput } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1457,6 +1457,116 @@ test('Desktop App thread reuse: system-agnostic matching never collides across s
     assert.equal(rA2.status, 200);
     assert.equal(observed[2].continued, true);
     assert.equal(observed[2].convId, 'conv-1');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('hasIncompleteToolMarkup and parseToolCallsOutput flag truncated <tool_calls stubs as malformed', () => {
+  const tools = [{ name: 'bash', description: 'Run shell', parameters: { type: 'object', properties: {} } }];
+  assert.equal(hasIncompleteToolMarkup('```xml\n<tool_calls'), true);
+  assert.equal(hasIncompleteToolMarkup('<tool_calls>[{"name":"bash"'), true);
+  assert.equal(hasIncompleteToolMarkup('<tool_calls>[{"name":"bash","arguments":{}}]</tool_calls>'), false);
+  assert.equal(hasIncompleteToolMarkup('Plain normal reply'), false);
+
+  const truncatedTag = parseToolCallsOutput('```xml\n<tool_calls', tools, 'auto');
+  assert.equal(truncatedTag.malformed, true);
+  assert.deepEqual(truncatedTag.toolCalls, []);
+
+  const unclosedBlock = parseToolCallsOutput('<tool_calls>[{"name":"bash","arguments":{}', tools, 'auto');
+  assert.equal(unclosedBlock.malformed, true);
+  assert.deepEqual(unclosedBlock.toolCalls, []);
+
+  const normal = parseToolCallsOutput('All done!', tools, 'auto');
+  assert.equal(normal.malformed, false);
+  assert.equal(normal.text, 'All done!');
+});
+
+test('runGeminiAppAskNative refuses to rescue truncated tool stubs or bare code fences on NATIVE_TURN_TIMEOUT', async () => {
+  const makeProvider = (emitText) => class {
+    async runTurn(_id, _body, onEvent) {
+      await onEvent({ content: emitText });
+      const err = new Error('Native response failed verification');
+      err.code = 'NATIVE_TURN_TIMEOUT';
+      err.postOutputIdleStall = true;
+      throw err;
+    }
+  };
+  const base = {
+    openTurn: () => {},
+    authManager: { getValidAccessToken: async () => 'tok' },
+    model: 'gemini-hydrogen',
+    prompt: 'commit push merge deploy',
+    stream: false,
+  };
+
+  for (const stub of ['```xml\n<tool_calls', '<tool_calls>[{"name":"one"', '```xml', '```json\n']) {
+    await assert.rejects(
+      () => runGeminiAppAskNative({ ...base, NativeDirectProvider: makeProvider(stub) }),
+      /NATIVE_TURN_TIMEOUT/,
+    );
+  }
+});
+
+test('truncated <tool_calls output retries and recovers or falls back instead of leaking raw markup', async () => {
+  const key = 'test-key-12345678';
+  let calls = 0;
+  let fallbackCalls = 0;
+  let retryBehavior = 'recover';
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async () => {
+      calls += 1;
+      if (calls % 2 === 1) return '```xml\n<tool_calls';
+      if (retryBehavior === 'recover') {
+        return '<tool_calls>[{"name":"bash","arguments":{"cmd":"git status"}}]</tool_calls>';
+      }
+      return '```xml\n<tool_calls';
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return {
+        mode: 'fallback_codex',
+        completion: {
+          choices: [{
+            message: { role: 'assistant', content: null, tool_calls: [{ id: 'call-fb', type: 'function', function: { name: 'bash', arguments: '{"cmd":"git status"}' } }] },
+            finish_reason: 'tool_calls',
+          }],
+        },
+      };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const tools = [{ type: 'function', function: { name: 'bash', parameters: { type: 'object', properties: { cmd: { type: 'string' } } } } }];
+
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, tools, messages: [{ role: 'user', content: 'commit push merge deploy' }] }),
+    });
+    assert.equal(r1.status, 200);
+    const j1 = await r1.json();
+    assert.equal(j1.choices[0].finish_reason, 'tool_calls');
+    assert.equal(j1.choices[0].message.tool_calls[0].function.name, 'bash');
+    assert.equal(calls, 2);
+    assert.equal(fallbackCalls, 0);
+
+    retryBehavior = 'still_truncated';
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: true, tools, messages: [{ role: 'user', content: 'commit push merge deploy' }] }),
+    });
+    assert.equal(r2.status, 200);
+    const sse = await r2.text();
+    assert.match(sse, /"tool_calls"/);
+    assert.doesNotMatch(sse, /<tool_calls/);
+    assert.equal(calls, 4);
+    assert.equal(fallbackCalls, 1);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
