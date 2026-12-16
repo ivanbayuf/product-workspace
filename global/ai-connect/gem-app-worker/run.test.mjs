@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkBlockedCommand, hasDoneMarker, isGitInternalPath, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolveTurnThinking, validateFinalResponse } from './run.mjs';
+import { checkBlockedCommand, hasDoneMarker, isGitInternalPath, isTransientNativeTurnError, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolvePostOutputIdleMs, resolveTurnThinking, validateFinalResponse } from './run.mjs';
 
 const RUNNER = path.resolve(import.meta.dirname, 'run.mjs');
 
@@ -771,4 +771,53 @@ test('validateFinalResponse rejects refusals, malformed tool markup, unexecuted 
 
   const clean = validateFinalResponse('Fixed app.js and verified tests pass.\n===END===', tools);
   assert.equal(clean.ok, true);
+});
+
+test('resolvePostOutputIdleMs and isTransientNativeTurnError handle defaults and transient native errors', () => {
+  assert.equal(resolvePostOutputIdleMs({}), 3500);
+  assert.equal(resolvePostOutputIdleMs({ GEM_BRIDGE_POST_OUTPUT_IDLE_MS: '1500' }), 1500);
+  assert.equal(resolvePostOutputIdleMs({ GEM_WORKER_POST_OUTPUT_IDLE_MS: '2000', GEM_BRIDGE_POST_OUTPUT_IDLE_MS: '1500' }), 2000);
+  assert.equal(resolvePostOutputIdleMs({ GEM_WORKER_POST_OUTPUT_IDLE_MS: '0' }), undefined);
+  assert.equal(isTransientNativeTurnError('Error: [NATIVE_TURN_TIMEOUT] Native response failed verification'), true);
+  assert.equal(isTransientNativeTurnError('Error: [NATIVE_TURN_ABORTED] aborted'), true);
+  assert.equal(isTransientNativeTurnError('Error: [NON_MONOTONIC_NATIVE_RESPONSE] reset'), true);
+  assert.equal(isTransientNativeTurnError('Error: [NATIVE_QUOTA_INSUFFICIENT] quota'), false);
+});
+
+test('gem-app-worker retries once on transient NATIVE_TURN_TIMEOUT and succeeds', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'attempts.txt');
+const attempt = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(attempt));
+if (attempt === 1) {
+  process.stderr.write('Error: [NATIVE_TURN_TIMEOUT] Native response failed verification\\n');
+  process.exit(1);
+}
+process.stdout.write('Recovered on transient retry.\\n===END===\\n');
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Inspect app.js', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-neon', '--mode', 'read',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile, '--timeout', '60',
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, GEM_WORKER_IN_PROCESS: '0' },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(fs.readFileSync(path.join(stateDir, 'attempts.txt'), 'utf8'), '2');
+    assert.match(fs.readFileSync(outFile, 'utf8'), /Recovered on transient retry/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

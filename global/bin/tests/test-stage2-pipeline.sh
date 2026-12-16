@@ -892,6 +892,30 @@ ck_has "M2: dirty-disk warning printed" "failed --edit already modified repo fil
 ( cd "$SB/repo" && git checkout -- docs/st/ctx.md 2>/dev/null || printf 'step context
 ' > docs/st/ctx.md )
 
+# M2b: failed --edit that only writes to its --out worker staging file inside the repo still falls back cleanly.
+d14m2b="$(new_case 14m2b)"
+cat > "$d14m2b/m2bstub.sh" <<'EOS2B'
+#!/usr/bin/env bash
+printf '%s
+' "$1" >> "$STUB_CALLS"
+if [ "$1" = agy-neon ]; then
+  printf 'Testing in headless Chrome before editing...
+' > "$2"
+  printf 'timed out
+' >&2
+  exit 142
+fi
+printf 'Fixed cleanly by %s.
+===END===
+' "$1" > "$2"
+EOS2B
+chmod +x "$d14m2b/m2bstub.sh"
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u MODEL_PROFILE -u HERMES_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID       ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d14m2b/kit" DELEGATE_TEST_RUN="$d14m2b/m2bstub.sh"       DELEGATE_TIMEOUT=30 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d14m2b/calls" STUB_PLAN="$d14m2b/plan"       HERMES_HOME="$SB/isolated-hermes" PATH="$SB/bin:$PATH"       "$DELEGATE" agy-neon "edit ctx" --edit --no-guard --fallback "codex" --out docs/dev/c14m2b.md --task S14M2B ) > "$d14m2b/stdout" 2> "$d14m2b/stderr"; st=$?
+ck "M2b: timed-out --edit that only wrote to its .worker staging file falls back to codex" "0|agy-neon codex" "$st|$(calls_of "$d14m2b")"
+ck_no "M2b: no false dirty-disk park" "failed --edit already modified repo files on disk" "$(cat "$d14m2b/stdout" "$d14m2b/stderr")"
+rm -f "$SB/repo/docs/dev/c14m2b.md"
+
 # M3: failed delegate/critique does not dump model output into stderr.
 d14m3="$(new_case 14m3)"
 cat > "$d14m3/m3stub.sh" <<'EOS3'

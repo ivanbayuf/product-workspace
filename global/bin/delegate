@@ -1323,15 +1323,23 @@ summary_report() {
   ' "$1" && mv -f "$sr_tmp" "$1"
 }
 
-# Snapshot dirty/untracked repo paths (excluding docs/logs/*) with checksums so native --edit
-# records the actual repo files it modified for G6 post_author lookup.
+# Snapshot dirty/untracked repo paths (excluding docs/logs/* and delegate's own --out/staging files)
+# with checksums so native --edit records the actual repo files it modified for G6 post_author lookup
+# and never mistakes a worker's stdout staging file for partial repo edits on disk.
 edit_snapshot() {
   git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  es_out_rel=""
+  case "${outabs:-}" in "$root"/*) es_out_rel="${outabs#"$root/"}" ;; esac
   {
     git -C "$root" -c core.quotepath=false diff --name-only 2>/dev/null || true
     git -C "$root" -c core.quotepath=false diff --cached --name-only 2>/dev/null || true
     git -C "$root" -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null || true
-  } | awk 'NF && $0 !~ /^docs\/logs\// { if (!seen[$0]++) print }' | LC_ALL=C sort | while IFS= read -r es_p; do
+  } | awk -v out_rel="$es_out_rel" '
+    NF && $0 !~ /^docs\/logs\// {
+      if (out_rel != "" && ($0 == out_rel || $0 == out_rel ".partial" || index($0, out_rel ".worker.") == 1 || index($0, out_rel ".clean.") == 1 || index($0, out_rel ".sum.") == 1)) next
+      if (!seen[$0]++) print
+    }
+  ' | LC_ALL=C sort | while IFS= read -r es_p; do
     if [ -f "$root/$es_p" ] && [ ! -L "$root/$es_p" ]; then
       es_ck="$(cksum "$root/$es_p" 2>/dev/null | awk '{print $1":"$2}')"
     elif [ -L "$root/$es_p" ]; then

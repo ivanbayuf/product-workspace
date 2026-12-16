@@ -765,6 +765,17 @@ function isQuotaDowngradeError(text) {
   return /NATIVE_QUOTA_INSUFFICIENT|NATIVE_QUOTA_EXHAUSTED|MODEL_DOWNGRADE_REJECTED/i.test(String(text || ''));
 }
 
+export function isTransientNativeTurnError(text) {
+  return /NATIVE_TURN_TIMEOUT|NATIVE_TURN_ABORTED|NON_MONOTONIC_NATIVE_RESPONSE/i.test(String(text || ''));
+}
+
+export function resolvePostOutputIdleMs(env = process.env) {
+  const raw = env?.GEM_WORKER_POST_OUTPUT_IDLE_MS ?? env?.GEM_BRIDGE_POST_OUTPUT_IDLE_MS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 3500;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+}
+
 function quotaDowngradeChain(model) {
   if (process.env.GEM_AUTO_DOWNGRADE === '0' || process.env.GEM_HYDROGEN_AUTO_FALLBACK === '0') return [model];
   if (model === 'gemini-neon') return ['gemini-neon', 'gemini-hydrogen', 'gemini-auto'];
@@ -790,6 +801,7 @@ async function askGeminiOnce({
     && (pathBin ? isRealGeminiCliBinary(pathBin) : isRealGeminiCliBinary(homeBin));
 
   if (useInProcess) {
+    const postOutputIdleMs = resolvePostOutputIdleMs(process.env);
     const images = loadImageAttachments(attachments);
     const canContinue = Boolean(continuation && deltaPrompt && images.length === 0);
     if (canContinue) {
@@ -798,6 +810,7 @@ async function askGeminiOnce({
           model,
           prompt: deltaPrompt,
           timeoutSec: Math.min(600, Math.max(10, timeoutSecs)),
+          ...(postOutputIdleMs !== undefined ? { postOutputIdleMs } : {}),
           stream: false,
           ...(thinking ? { thinking } : {}),
           continuation,
@@ -820,6 +833,7 @@ async function askGeminiOnce({
         prompt,
         ...(images.length ? { images } : {}),
         timeoutSec: Math.min(600, Math.max(10, timeoutSecs)),
+        ...(postOutputIdleMs !== undefined ? { postOutputIdleMs } : {}),
         stream: false,
         ...(thinking ? { thinking } : {}),
         captureContinuation: true,
@@ -850,11 +864,15 @@ async function askGeminiWithFallback({
   thinking,
   attachments = [],
 }) {
+  const startedAt = Date.now();
   const chain = quotaDowngradeChain(model);
   let last = { code: 1, stdout: '', stderr: '' };
+  let transientRetried = false;
   for (let i = 0; i < chain.length; i += 1) {
     const m = chain[i];
     const useCont = continuation && (!continuation.model || continuation.model === m) ? continuation : null;
+    const elapsedSecs = Math.floor((Date.now() - startedAt) / 1000);
+    const attemptTimeoutSecs = Math.max(10, timeoutSecs - elapsedSecs);
     last = await askGeminiOnce({
       model: m,
       prompt,
@@ -863,11 +881,32 @@ async function askGeminiWithFallback({
       onContinuationHandle: onContinuationHandle
         ? (h) => onContinuationHandle(h ? { ...h, model: m } : null)
         : null,
-      timeoutSecs,
+      timeoutSecs: attemptTimeoutSecs,
       thinking: m === 'gemini-auto' ? undefined : thinking,
       attachments,
     });
-    if (last.code === 0 || !isQuotaDowngradeError(last.stderr)) return last;
+    if (last.code === 0) return last;
+    if (!transientRetried && isTransientNativeTurnError(last.stderr)) {
+      const remAfterFail = timeoutSecs - Math.floor((Date.now() - startedAt) / 1000);
+      if (remAfterFail >= 20) {
+        transientRetried = true;
+        onContinuationHandle?.(null);
+        last = await askGeminiOnce({
+          model: m,
+          prompt,
+          deltaPrompt: '',
+          continuation: null,
+          onContinuationHandle: onContinuationHandle
+            ? (h) => onContinuationHandle(h ? { ...h, model: m } : null)
+            : null,
+          timeoutSecs: remAfterFail,
+          thinking: m === 'gemini-auto' ? undefined : thinking,
+          attachments,
+        });
+        if (last.code === 0) return last;
+      }
+    }
+    if (!isQuotaDowngradeError(last.stderr)) return last;
   }
   return last;
 }
