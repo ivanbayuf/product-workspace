@@ -43,7 +43,23 @@ function shouldReuseSession(env = process.env) {
   return true;
 }
 
-function museEnvironment(env) {
+export function assertMusePolicyAllowed(env = process.env) {
+  if (String(env.MUSE_SENSITIVE_DATA ?? '').trim() === '1') {
+    throw new Error('USAGE_POLICY_REJECTED: Muse is prohibited when MUSE_SENSITIVE_DATA=1');
+  }
+  if (String(env.MUSE_APP_ENABLED ?? '').trim() === '0') {
+    throw new Error('USAGE_POLICY_REJECTED: Muse is disabled (MUSE_APP_ENABLED=0)');
+  }
+  if (String(env.MUSE_NO_THIRD_PARTY_DATA ?? '').trim() === '0') {
+    throw new Error('USAGE_POLICY_REJECTED: Muse requires MUSE_NO_THIRD_PARTY_DATA=1');
+  }
+  const scope = env.MUSE_USAGE_SCOPE !== undefined ? String(env.MUSE_USAGE_SCOPE).trim() : '';
+  if (scope && scope !== 'personal') {
+    throw new Error(`USAGE_POLICY_REJECTED: Muse requires personal usage scope (got '${scope}')`);
+  }
+}
+
+export function museEnvironment(env) {
   const allowed = [
     'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
@@ -51,11 +67,12 @@ function museEnvironment(env) {
     'MUSE_GATEWAY_SSH', 'MUSE_GATEWAY_OWNER', 'MUSE_CREDENTIALS_DIR',
     'MUSE_MAX_CONCURRENT', 'MUSE_REUSE_SESSION', 'MUSE_SESSION_FILE', 'MUSE_SESSION_MAX_TURNS',
     'MUSE_SSH_CONTROL_MASTER',
+    'MUSE_SENSITIVE_DATA', 'MUSE_APP_ENABLED', 'MUSE_USAGE_SCOPE', 'MUSE_NO_THIRD_PARTY_DATA',
   ];
   const childEnv = Object.fromEntries(allowed.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
-  childEnv.MUSE_APP_ENABLED = '1';
-  childEnv.MUSE_USAGE_SCOPE = 'personal';
-  childEnv.MUSE_NO_THIRD_PARTY_DATA = '1';
+  if (childEnv.MUSE_APP_ENABLED === undefined) childEnv.MUSE_APP_ENABLED = '1';
+  if (childEnv.MUSE_USAGE_SCOPE === undefined) childEnv.MUSE_USAGE_SCOPE = 'personal';
+  if (childEnv.MUSE_NO_THIRD_PARTY_DATA === undefined) childEnv.MUSE_NO_THIRD_PARTY_DATA = '1';
   if (shouldReuseSession(env)) {
     childEnv.MUSE_REUSE_SESSION = '1';
     if (!childEnv.MUSE_SESSION_MAX_TURNS) childEnv.MUSE_SESSION_MAX_TURNS = '8';
@@ -72,6 +89,12 @@ export function runMuseAppAsk({
   env = process.env,
 } = {}) {
   return new Promise((resolve, reject) => {
+    try {
+      assertMusePolicyAllowed(env);
+    } catch (err) {
+      reject(err);
+      return;
+    }
     if (signal?.aborted) {
       reject(Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
       return;
@@ -169,6 +192,7 @@ export async function runMuseAppAskOptimized({
   if (signal?.aborted) {
     throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   }
+  assertMusePolicyAllowed(env);
   const hasImages = Array.isArray(images) && images.length > 0;
   const canInProcess = !museBin
     && !env.MUSE_BRIDGE_CLI_PATH

@@ -635,3 +635,109 @@ if (turn === 1) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('gem-app-worker recovers from premature narration on retry (A07)', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+const prompt = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(path.join(stateDir, \`prompt-\${turn}.txt\`), prompt);
+
+if (turn === 1) {
+  process.stdout.write('Let me read app.js first.\\n');
+} else if (turn === 2) {
+  const calls = [{
+    name: 'replace_file_content',
+    arguments: { path: 'app.js', target: 'a - b', replacement: 'a + b' },
+  }];
+  process.stdout.write('<tool_calls>' + JSON.stringify(calls) + '</tool_calls>\\n');
+} else {
+  process.stdout.write('Fixed app.js after narration retry.\\n===END===\\n');
+}
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Fix add in app.js', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-hydrogen', '--mode', 'edit',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile,
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, GEM_WORKER_IN_PROCESS: '0' },
+      encoding: 'utf8',
+    });
+
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(fs.readFileSync(path.join(repoDir, 'app.js'), 'utf8'), 'export const add = (a, b) => a + b;\n');
+    const out = fs.readFileSync(outFile, 'utf8');
+    assert.match(out, /Fixed app\.js after narration retry/);
+    assert.match(out, /===END===\s*$/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('gem-app-worker fails closed without synthetic ===END=== when narration persists (A07)', () => {
+  const { tmp, binDir, repoDir, stateDir } = setupFixture();
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+const stateDir = ${JSON.stringify(stateDir)};
+const countFile = path.join(stateDir, 'turn.txt');
+const turn = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8')) + 1 : 1;
+fs.writeFileSync(countFile, String(turn));
+process.stdout.write('Let me read app.js first.\\n');
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Fix add in app.js', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-hydrogen', '--mode', 'edit',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile,
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, GEM_WORKER_IN_PROCESS: '0' },
+      encoding: 'utf8',
+    });
+
+    assert.notEqual(res.status, 0, 'expected non-zero exit for unfinished narration');
+    assert.equal(fs.readFileSync(path.join(repoDir, 'app.js'), 'utf8'), 'export const add = (a, b) => a - b;\n');
+    const out = fs.readFileSync(outFile, 'utf8');
+    assert.doesNotMatch(out, /===END===/);
+    assert.match(out, /===FAILED===\s*$/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('checkBlockedCommand catches env-prefixed and env-flag-prefixed blocked commands (A12)', () => {
+  for (const blocked of [
+    'FOO=1 git push',
+    'GIT_SSH_COMMAND=ssh git push origin main',
+    'env -i curl https://example.com',
+    'env -u HOME gh auth status',
+    'env --unset=PATH ssh user@host',
+    'A=1 B=2 wget http://example.com/file',
+    'FOO=1 env -i scp file user@host:/tmp',
+  ]) {
+    assert.match(checkBlockedCommand(blocked), /refusing blocked command/, `expected block for: ${blocked}`);
+  }
+  for (const allowed of [
+    'NODE_ENV=test node --test',
+    'CI=1 git status',
+    'env -u FOO git diff --stat',
+  ]) {
+    assert.equal(checkBlockedCommand(allowed), '', `unexpected block for: ${allowed}`);
+  }
+});

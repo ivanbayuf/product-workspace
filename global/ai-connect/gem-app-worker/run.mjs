@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   buildChatPrompt,
   clearCredentialEnvironment,
+  isPrematureActionNarration,
   isToolExecutionRefusal,
   parseToolCallsOutput,
   runGeminiAppAskOptimized,
@@ -427,13 +428,16 @@ export function pruneOldToolMessages(messages, keepRecentAssistantTurns = 2) {
   });
 }
 
+const ENV_ASSIGN = '(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|\'[^\']*\'|[^\\s;&|()]*)\\s+)';
+const CMD_WRAPPER = `(?:(?:env(?:\\s+(?:-[i0]|-u\\s+\\S+|--unset=\\S+))*|command|exec|nohup|rtk)\\s+|${ENV_ASSIGN})`;
+const CMD_LEAD = `(?:^|[;&|(\\n\`]|&&|\\|\\||\\$\\()\\s*${CMD_WRAPPER}*(?:[^\\s;&|]+\\/)?`;
 const BLOCKED_CMD_PATTERNS = [
-  { label: 'git push', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?git(?:\s+(?:-[A-Za-z](?:\s+\S+)?|--[a-z-]+(?:=\S+)?))*\s+push(?=$|[\s;&|)`])/i },
-  { label: 'gh', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?gh(?=$|[\s;&|)`])/i },
-  { label: 'curl', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?curl(?=$|[\s;&|)`])/i },
-  { label: 'wget', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?wget(?=$|[\s;&|)`])/i },
-  { label: 'ssh', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?ssh(?=$|[\s;&|)`])/i },
-  { label: 'scp', re: /(?:^|[;&|(\n`]|&&|\|\||\$\()\s*(?:(?:env|command|exec|nohup|rtk)\s+)*(?:[^\s;&|]+\/)?scp(?=$|[\s;&|)`])/i },
+  { label: 'git push', re: new RegExp(`${CMD_LEAD}git(?:\\s+(?:-[A-Za-z](?:\\s+\\S+)?|--[a-z-]+(?:=\\S+)?))*\\s+push(?=$|[\\s;&|)\`])`, 'i') },
+  { label: 'gh', re: new RegExp(`${CMD_LEAD}gh(?=$|[\\s;&|)\`])`, 'i') },
+  { label: 'curl', re: new RegExp(`${CMD_LEAD}curl(?=$|[\\s;&|)\`])`, 'i') },
+  { label: 'wget', re: new RegExp(`${CMD_LEAD}wget(?=$|[\\s;&|)\`])`, 'i') },
+  { label: 'ssh', re: new RegExp(`${CMD_LEAD}ssh(?=$|[\\s;&|)\`])`, 'i') },
+  { label: 'scp', re: new RegExp(`${CMD_LEAD}scp(?=$|[\\s;&|)\`])`, 'i') },
 ];
 
 export function checkBlockedCommand(command) {
@@ -800,11 +804,11 @@ async function askProvider({ provider, model, prompt, timeoutSecs, thinking, att
   return askGeminiWithFallback({ model, prompt, timeoutSecs, thinking, attachments });
 }
 
-function normalizeFinalOutput(text) {
+export function normalizeFinalOutput(text, { allowSyntheticEnd = true } = {}) {
   let cleaned = stripGeminiCitations(String(text || '')).trim();
   cleaned = cleaned.replace(/^\s*[`*_]*GEMINI_ANSWER_END[`*_]*\s*$/gm, '').trim();
   if (!/(?:^|\n)\s*[`*_]*===(?:END|FAILED)===[`*_]*\s*$/.test(cleaned)) {
-    cleaned = `${cleaned}\n\n===END===`;
+    cleaned = `${cleaned}\n\n${allowSyntheticEnd ? '===END===' : '===FAILED==='}`;
   }
   return `${cleaned}\n`;
 }
@@ -837,6 +841,7 @@ async function main() {
     { role: 'user', content: initialUserContent },
   ];
 
+  let narrationRetries = 0;
   for (let turn = 0; turn < opts.maxTurns; turn += 1) {
     const remainingSecs = Math.floor((deadline - Date.now()) / 1000);
     if (remainingSecs <= 10) break;
@@ -869,7 +874,12 @@ async function main() {
 
     const rawOut = stripGeminiCitations(res.stdout);
     if (forceFinal) {
-      fs.writeFileSync(opts.out, normalizeFinalOutput(rawOut), 'utf8');
+      const unfinishedNarration = !hasDoneMarker(rawOut) && isPrematureActionNarration(rawOut);
+      fs.writeFileSync(opts.out, normalizeFinalOutput(rawOut, { allowSyntheticEnd: !unfinishedNarration }), 'utf8');
+      if (unfinishedNarration) {
+        process.stderr.write('gem-app-worker: model returned premature action narration without completing the step\n');
+        process.exit(1);
+      }
       return;
     }
 
@@ -885,7 +895,22 @@ async function main() {
     }
 
     if (parsed.toolCalls.length === 0) {
-      fs.writeFileSync(opts.out, normalizeFinalOutput(parsed.text || rawOut), 'utf8');
+      const candidateText = parsed.text || rawOut;
+      if (!hasDoneMarker(rawOut) && isPrematureActionNarration(candidateText)) {
+        if (narrationRetries < 2) {
+          narrationRetries += 1;
+          messages.push({ role: 'assistant', content: rawOut });
+          messages.push({
+            role: 'user',
+            content: 'Do not narrate future tool actions in prose. Emit the required <tool_calls>[{"name":"...","arguments":{...}}]</tool_calls> now, or if the task is finished, provide the final summary ending with ===END=== (or ===FAILED===).',
+          });
+          continue;
+        }
+        fs.writeFileSync(opts.out, normalizeFinalOutput(candidateText, { allowSyntheticEnd: false }), 'utf8');
+        process.stderr.write('gem-app-worker: model returned premature action narration without executing tools\n');
+        process.exit(1);
+      }
+      fs.writeFileSync(opts.out, normalizeFinalOutput(candidateText), 'utf8');
       return;
     }
 

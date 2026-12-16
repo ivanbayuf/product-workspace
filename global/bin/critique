@@ -527,11 +527,18 @@ run_critic_slot() { # <slot_idx> "<chain>"
     if [ "$st" -eq 0 ] && [ -s "$out" ]; then
       [ -n "$info" ] || info="$("$(dirname "$0")/orca-kit-clean" "$out")"
       mk="$(printf '%s\n' "$info" | sed -n 's/^marker=//p')"; sus="$(printf '%s\n' "$info" | sed -n 's/^suspect=//p')"
-      vtok="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
-      if [ "$mk" = ok ] && [ "$sus" != yes ] && [ -n "$vtok" ]; then
+      vlines="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" || true)"
+      vcount="$(printf '%s\n' "$vlines" | awk 'NF { n++ } END { print n + 0 }')"
+      vtok="$(printf '%s\n' "$vlines" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
+      nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out" || true)"
+      case "$nblock" in ''|*[!0-9]*) nblock=0 ;; esac
+      if [ "$mk" = ok ] && [ "$sus" != yes ] && [ "$vcount" -eq 1 ] && [ -n "$vtok" ] && ! { [ "$vtok" = pass ] && [ "$nblock" -gt 0 ]; }; then
         ok=1
-        nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out")"
         if [ "$vtok" = fail ]; then verdict="fail ($nblock blocking)"; else verdict="pass"; fi
+      elif [ "$mk" = ok ] && [ "$sus" != yes ] && [ "$vcount" -gt 1 ]; then
+        mv "$out" "$out.partial"; echo "  $c gave $vcount VERDICT lines (expected exactly 1): not a usable critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
+      elif [ "$mk" = ok ] && [ "$sus" != yes ] && [ "$vtok" = pass ] && [ "$nblock" -gt 0 ]; then
+        mv "$out" "$out.partial"; echo "  $c returned VERDICT: pass with $nblock [BLOCKING] finding(s): contradictory critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
       elif [ "$mk" = ok ] && [ "$sus" != yes ]; then
         mv "$out" "$out.partial"; echo "  $c gave no VERDICT line: not a usable critique. Kept as ${out#"$root/"}.partial" >>"$s_log_out"
       else
