@@ -1275,3 +1275,44 @@ test('createGemBridgeServer passes toolPostOutputIdleMs (default 1500) only on t
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('prompt budgeting protects recent user/assistant turns and evicts old tool calls first', () => {
+  const prompt = formatMessagesToPrompt([
+    { role: 'system', content: 'S'.repeat(19_000) },
+    { role: 'user', content: 'ancient turn ' + 'A'.repeat(25_000) },
+    { role: 'assistant', tool_calls: [{ id: 'tc-old', function: { name: 'write_file', arguments: JSON.stringify({ content: 'C'.repeat(25_000) }) } }] },
+    { role: 'tool', tool_call_id: 'tc-old', name: 'write_file', content: 'T'.repeat(18_000) },
+    { role: 'assistant', content: 'Old summary ' + 'O'.repeat(15_000) },
+    { role: 'user', content: 'Drag to dismiss, swipe down to close the bottom sheet' },
+    { role: 'assistant', content: 'Should I:\n1. Deploy current main as-is\n2. Finish drag-to-dismiss on feat/bottom-sheet-drag-dismiss first, then deploy that?' },
+    { role: 'user', content: '2' },
+    { role: 'assistant', tool_calls: [{ id: 'tc-cur', function: { name: 'read_file', arguments: '{"path":"src/components/ui.jsx"}' } }] },
+    { role: 'tool', tool_call_id: 'tc-cur', name: 'read_file', content: 'U'.repeat(18_000) },
+  ]);
+  assert.ok(prompt.includes('Drag to dismiss, swipe down to close the bottom sheet'), 'must preserve recent user turn');
+  assert.ok(prompt.includes('1. Deploy current main as-is'), 'must preserve preceding assistant options');
+  assert.ok(prompt.includes('2. Finish drag-to-dismiss on feat/bottom-sheet-drag-dismiss first'), 'must preserve option 2');
+  assert.ok(prompt.includes('[USER]\n2'), 'must preserve latest short user reply');
+  assert.ok(!prompt.includes('C'.repeat(25_000)), 'must evict old tool call payload first');
+  assert.ok(!prompt.includes('T'.repeat(18_000)), 'must trim/omit old tool result first');
+});
+
+test('oversized recent assistant turn trims its middle while keeping opening context and closing options', () => {
+  const hugeMiddle = 'M'.repeat(18_000);
+  const prompt = formatMessagesToPrompt([
+    { role: 'system', content: 'S'.repeat(19_000) },
+    { role: 'user', content: 'fix bottom sheet' },
+    { role: 'assistant', content: 'OPENING_PLAN_HEADER\n' + hugeMiddle + '\nCLOSING_QUESTION: Option 1 or Option 2?' },
+    { role: 'user', content: '1' },
+    { role: 'assistant', tool_calls: [{ id: 'tc-1', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'tc-1', name: 'read_file', content: 'X'.repeat(19_000) },
+    { role: 'assistant', tool_calls: [{ id: 'tc-2', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'tc-2', name: 'read_file', content: 'Y'.repeat(19_000) },
+    { role: 'assistant', tool_calls: [{ id: 'tc-3', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'tc-3', name: 'read_file', content: 'Z'.repeat(19_000) },
+  ]);
+  assert.ok(prompt.includes('OPENING_PLAN_HEADER'), 'must keep opening context of recent assistant turn');
+  assert.ok(prompt.includes('CLOSING_QUESTION: Option 1 or Option 2?'), 'must keep closing options of recent assistant turn');
+  assert.ok(prompt.includes('[middle of recent turn trimmed to fit bridge limit]'));
+});
+

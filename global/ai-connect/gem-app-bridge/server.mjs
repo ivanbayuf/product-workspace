@@ -312,9 +312,11 @@ export function extractTextContent(content) {
 
 const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 20_000);
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
-const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 48_000);
+const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 80_000);
 const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
 const MAX_TOOL_CATALOG_CHARS = 24_000;
+const RECENT_HISTORY_BLOCKS = Number(process.env.GEM_BRIDGE_RECENT_HISTORY_BLOCKS || 6);
+const MAX_RECENT_TURN_CHARS = Number(process.env.GEM_BRIDGE_MAX_RECENT_TURN_CHARS || 4_000);
 
 export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false, collectImages = null } = {}) {
   if (!Array.isArray(messages) || messages.length === 0) return '';
@@ -339,7 +341,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
         }
         return { id: String(call?.id ?? ''), name: String(fn.name ?? ''), arguments: args };
       });
-      addBlock(`[ASSISTANT TOOL CALLS]\n${JSON.stringify(calls)}`, 'history', index);
+      addBlock(`[ASSISTANT TOOL CALLS]\n${JSON.stringify(calls)}`, 'tool_call', index);
       continue;
     }
     if (role === 'tool') {
@@ -414,10 +416,30 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (length() > MAX_HISTORY_PROMPT_CHARS) omitBlock(block);
   }
 
-  const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
-  for (const block of oldHistory) {
+  const oldToolCalls = blocks.filter((block) => !block.omitted && block.kind === 'tool_call' && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
+  for (const block of oldToolCalls) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     omitBlock(block);
+  }
+  const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
+  const protectCount = Math.max(0, RECENT_HISTORY_BLOCKS);
+  const staleHistory = protectCount > 0 ? oldHistory.slice(0, Math.max(0, oldHistory.length - protectCount)) : oldHistory;
+  const recentHistory = protectCount > 0 ? oldHistory.slice(Math.max(0, oldHistory.length - protectCount)) : [];
+  for (const block of staleHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    omitBlock(block);
+  }
+  for (const block of recentHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    if (block.text.length > MAX_RECENT_TURN_CHARS) {
+      const marker = '\n[middle of recent turn trimmed to fit bridge limit]\n';
+      const budget = Math.max(0, MAX_RECENT_TURN_CHARS - marker.length);
+      const headBudget = Math.floor(budget * 0.45);
+      const tailBudget = budget - headBudget;
+      const head = block.text.slice(0, headBudget).trimEnd();
+      const tail = tailBudget > 0 ? block.text.slice(-tailBudget).trimStart() : '';
+      setText(block, tail ? `${head}${marker}${tail}` : `${head}${marker.trimEnd()}`);
+    }
   }
   const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
   for (const block of oldSystem) {
@@ -432,6 +454,10 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     const keep = Math.max(0, block.text.length - (length() - MAX_HISTORY_PROMPT_CHARS) - marker.length);
     if (keep > 0) setText(block, `${block.text.slice(0, keep)}${marker}`);
     else omitBlock(block);
+  }
+  for (const block of recentHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    omitBlock(block);
   }
   const rendered = render();
   if (rendered.length > MAX_HISTORY_PROMPT_CHARS) {
