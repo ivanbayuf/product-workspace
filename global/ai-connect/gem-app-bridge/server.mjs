@@ -312,9 +312,11 @@ export function extractTextContent(content) {
 
 const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 20_000);
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
-const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 48_000);
+const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 80_000);
 const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
 const MAX_TOOL_CATALOG_CHARS = 24_000;
+const RECENT_HISTORY_BLOCKS = Number(process.env.GEM_BRIDGE_RECENT_HISTORY_BLOCKS || 6);
+const MAX_RECENT_TURN_CHARS = Number(process.env.GEM_BRIDGE_MAX_RECENT_TURN_CHARS || 4_000);
 
 export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false, collectImages = null } = {}) {
   if (!Array.isArray(messages) || messages.length === 0) return '';
@@ -339,7 +341,7 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
         }
         return { id: String(call?.id ?? ''), name: String(fn.name ?? ''), arguments: args };
       });
-      addBlock(`[ASSISTANT TOOL CALLS]\n${JSON.stringify(calls)}`, 'history', index);
+      addBlock(`[ASSISTANT TOOL CALLS]\n${JSON.stringify(calls)}`, 'tool_call', index);
       continue;
     }
     if (role === 'tool') {
@@ -414,10 +416,30 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (length() > MAX_HISTORY_PROMPT_CHARS) omitBlock(block);
   }
 
-  const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
-  for (const block of oldHistory) {
+  const oldToolCalls = blocks.filter((block) => !block.omitted && block.kind === 'tool_call' && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
+  for (const block of oldToolCalls) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     omitBlock(block);
+  }
+  const oldHistory = blocks.filter((block) => !block.omitted && (block.kind === 'history' || block.kind === 'user') && !block.isLatestUser && (latestUserIndex < 0 || block.index < latestUserIndex)).sort((a, b) => a.index - b.index);
+  const protectCount = Math.max(0, RECENT_HISTORY_BLOCKS);
+  const staleHistory = protectCount > 0 ? oldHistory.slice(0, Math.max(0, oldHistory.length - protectCount)) : oldHistory;
+  const recentHistory = protectCount > 0 ? oldHistory.slice(Math.max(0, oldHistory.length - protectCount)) : [];
+  for (const block of staleHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    omitBlock(block);
+  }
+  for (const block of recentHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    if (block.text.length > MAX_RECENT_TURN_CHARS) {
+      const marker = '\n[middle of recent turn trimmed to fit bridge limit]\n';
+      const budget = Math.max(0, MAX_RECENT_TURN_CHARS - marker.length);
+      const headBudget = Math.floor(budget * 0.45);
+      const tailBudget = budget - headBudget;
+      const head = block.text.slice(0, headBudget).trimEnd();
+      const tail = tailBudget > 0 ? block.text.slice(-tailBudget).trimStart() : '';
+      setText(block, tail ? `${head}${marker}${tail}` : `${head}${marker.trimEnd()}`);
+    }
   }
   const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
   for (const block of oldSystem) {
@@ -432,6 +454,10 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     const keep = Math.max(0, block.text.length - (length() - MAX_HISTORY_PROMPT_CHARS) - marker.length);
     if (keep > 0) setText(block, `${block.text.slice(0, keep)}${marker}`);
     else omitBlock(block);
+  }
+  for (const block of recentHistory) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    omitBlock(block);
   }
   const rendered = render();
   if (rendered.length > MAX_HISTORY_PROMPT_CHARS) {
@@ -537,11 +563,12 @@ function appendToolInstructions(prompt, tools, toolChoice) {
     'Follow all [SYSTEM]/[DEVELOPER] rules above (including any SOUL.md or AGENTS.md workflow rules). If those rules require running a shell command, script, or tool for this user request instead of answering directly, you MUST emit <tool_calls> now rather than answering in plain text.',
     'Arguments must be a JSON object matching that function’s parameters schema.',
     'When multiple independent reads or checks are needed, batch them into one <tool_calls> array in a single turn instead of calling one tool per turn.',
+    'NEVER reply in plain text to announce what you are about to inspect, read, run, or start (e.g. "Let me read...", "Give me a moment...", "Starting now...") — replying in plain text immediately ends the turn and pauses for the user. Emit <tool_calls> now instead.',
     'To call one or more tools, respond ONLY with:',
     '<tool_calls>',
     '[{"name":"<tool_name>","arguments":{...}}]',
     '</tool_calls>',
-    'Only reply in plain text without <tool_calls> when no tool call is required by the user request or [SYSTEM]/[DEVELOPER] instructions.',
+    'Only reply in plain text without <tool_calls> when the task is complete or you are asking the user a direct question that requires their input.',
   ].filter(Boolean).join('\n');
   if (result.length > MAX_PROMPT_CHARS) {
     throw Object.assign(new Error('Tool catalog and history exceed the bridge prompt limit'), { statusCode: 413 });
@@ -626,7 +653,7 @@ export function formatDeltaPrompt(deltaMessages, { toolsEnabled = false, toolCho
     ? `You DO have access to all declared tools from this conversation — never claim you lack tool access. You MUST invoke tool "${namedTool}" using <tool_calls>[{"name":"${namedTool}","arguments":{...}}]</tool_calls>.`
     : toolChoice === 'required'
       ? 'You DO have access to all declared tools from this conversation — never claim you lack tool access. You MUST invoke a declared tool using <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>.'
-      : 'You DO have access to all declared tools from this conversation — never claim you lack tool access. If a tool is needed, respond ONLY with <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>; otherwise reply in plain text.';
+      : 'You DO have access to all declared tools from this conversation — never claim you lack tool access. Never narrate upcoming steps in plain text (replying without <tool_calls> ends the turn). If a tool is needed, respond ONLY with <tool_calls>[{"name":"<tool_name>","arguments":{...}}]</tool_calls>; otherwise reply in plain text.';
   return `${bodyText}\n\n[TOOL REMINDER]\n${reminder}`;
 }
 
@@ -661,10 +688,12 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
         }
       }
       // Fallback when messages[0] is a system/developer prompt with dynamic timestamps/cwd/memory.
-      if (messages.length >= 3 && isSystemLikeRole(messages[0])) {
+      // Require k >= 3 (at least [user1, assistant1]) so separate sessions starting with common
+      // greetings like "Hey" or "status" never collide on [user1] alone.
+      if (messages.length >= 4 && isSystemLikeRole(messages[0])) {
         const noSysHashes = computeSystemAgnosticPrefixHashes(messages, { model, toolsSig });
         if (noSysHashes) {
-          for (let k = messages.length - 1; k >= 2; k -= 1) {
+          for (let k = messages.length - 1; k >= 3; k -= 1) {
             const hit = entries.get(noSysHashes[k - 1]);
             if (hit && now - hit.updatedAt <= ttlMs) {
               hit.updatedAt = now;
@@ -801,6 +830,21 @@ export function isToolExecutionRefusal(text) {
     || /\b(?:i|we)\s+(?:don['’]t|do not)\s+see\s+(?:any\s+)?(?:notion|figcraft|mcp)\s+tools?\b/i.test(text)
     || /\b(?:i|we)(?:['’](?:m|re)|\s+(?:am|are))?\s+(?:currently\s+)?(?:can['’]t|cannot|unable\s+to)\s+(?:retrieve|open|read|fetch|access|view|see|load|pull|find|check|reach)\s+(?:\w+\s+){0,3}your\b/i.test(text)
     || /\b(?:i|we)\s+(?:currently\s+)?(?:don['’]t|do\s+not)\s+have\s+(?:\w+\s+){0,2}access\s+to\s+your\b/i.test(text);
+}
+
+export function isPrematureActionNarration(text) {
+  const s = String(text ?? '').trim();
+  if (!s || s.length > 1600) return false;
+  // Never intercept replies that are asking the user a question or requesting confirmation.
+  if (/\?\s*$/.test(s)) return false;
+  if (/\b(?:please\s+(?:confirm|clarify|let\s+me\s+know)|let\s+me\s+know\b|would\s+you\s+like|should\s+i\b|do\s+you\s+want|which\s+(?:one|option))\b/i.test(s)) {
+    return false;
+  }
+  return /\b(?:let\s+me|allow\s+me\s+to)\s+(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|review|examine|grab|pull|find|start|apply|implement|update|edit|fix|rebase)\b/i.test(s)
+    || /\bgive\s+me\s+a\s+(?:moment|second|sec)\s+to\b/i.test(s)
+    || /\b(?:starting|beginning|kicking\s+off|running|executing|applying|implementing)\s+(?:the\s+|this\s+)?(?:implementation|fix|edit|review|build|check|inspection|migration|deploy|update|changes|work|task|pipeline|rebase|test)[\w\s-]{0,40}\bnow\b/i.test(s)
+    || /\bi(?:'ll|’ll|\s+will)\s+(?:now\s+)?(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|start|begin|apply|implement|update|edit|fix|rebase)\b[^\n]{0,120}\b(?:first|now|next|before\b)/i.test(s)
+    || /\bi(?:'m|’m|\s+am)\s+(?:going\s+to|about\s+to)\s+(?:read|inspect|check|open|run|search|fetch|verify|start|apply|implement|update|edit|fix|rebase)\b/i.test(s);
 }
 
 function hasRescuableOutput(text) {
@@ -2183,7 +2227,11 @@ export function createGemBridgeServer({
         const noSysHashes = computeSystemAgnosticPrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
         if (noSysHashes) {
           const noSysReqHash = noSysHashes[noSysHashes.length - 1];
-          threadStore.save(noSysReqHash, capturedHandle);
+          // Only index noSysReqHash when there is already at least [sys, user1, assistant1] (length >= 3)
+          // so a lone [user1] greeting never collides across unrelated sessions.
+          if (body.messages.length >= 3) {
+            threadStore.save(noSysReqHash, capturedHandle);
+          }
           if (assistantMsg) {
             threadStore.save(extendPrefixHash(noSysReqHash, assistantMsg), capturedHandle);
           }
@@ -2237,12 +2285,18 @@ export function createGemBridgeServer({
         }, requestAbort.signal);
         if (!toolsEnabled || requestAbort.signal.aborted) return { text: firstText, parsed: null };
         const firstParsed = parseToolCallsOutput(firstText, tools, body.tool_choice);
-        if (firstParsed.toolCalls.length > 0 || (!firstParsed.malformed && !isToolExecutionRefusal(firstParsed.text))) {
+        const isNarrationPause = firstParsed.toolCalls.length === 0
+          && !firstParsed.malformed
+          && !isToolExecutionRefusal(firstParsed.text)
+          && isPrematureActionNarration(firstParsed.text);
+        if (firstParsed.toolCalls.length > 0 || (!firstParsed.malformed && !isToolExecutionRefusal(firstParsed.text) && !isNarrationPause)) {
           return { text: firstText, parsed: firstParsed };
         }
         usedToolRetry = true;
         const sample = JSON.stringify([{ name: '<tool_name>', arguments: {} }]);
-        const retryPrompt = `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou MUST select a declared tool above to fulfill the request. Never claim you lack tool access.\nRespond ONLY with:\n<tool_calls>${sample}</tool_calls>`;
+        const retryPrompt = isNarrationPause
+          ? `${prompt}\n\n[CORRECTION - DO NOT NARRATE ACTIONS WITHOUT CALLING A TOOL]\nYour previous reply announced an upcoming action in plain text without emitting <tool_calls>. Replying in plain text ENDS THE TURN and pauses for the user.\nExecute the next step NOW by responding ONLY with:\n<tool_calls>${sample}</tool_calls>\nOnly reply in plain text if you genuinely need user input (ask a direct question).`
+          : `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou MUST select a declared tool above to fulfill the request. Never claim you lack tool access.\nRespond ONLY with:\n<tool_calls>${sample}</tool_calls>`;
         const retryText = await enqueue(() => {
           if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
           return trackedAskFn({ ...baseOptions, prompt: retryPrompt, allowContinuation: false });

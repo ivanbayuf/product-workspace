@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1275,3 +1275,190 @@ test('createGemBridgeServer passes toolPostOutputIdleMs (default 1500) only on t
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('prompt budgeting protects recent user/assistant turns and evicts old tool calls first', () => {
+  const prompt = formatMessagesToPrompt([
+    { role: 'system', content: 'S'.repeat(19_000) },
+    { role: 'user', content: 'ancient turn ' + 'A'.repeat(25_000) },
+    { role: 'assistant', tool_calls: [{ id: 'tc-old', function: { name: 'write_file', arguments: JSON.stringify({ content: 'C'.repeat(25_000) }) } }] },
+    { role: 'tool', tool_call_id: 'tc-old', name: 'write_file', content: 'T'.repeat(18_000) },
+    { role: 'assistant', content: 'Old summary ' + 'O'.repeat(15_000) },
+    { role: 'user', content: 'Drag to dismiss, swipe down to close the bottom sheet' },
+    { role: 'assistant', content: 'Should I:\n1. Deploy current main as-is\n2. Finish drag-to-dismiss on feat/bottom-sheet-drag-dismiss first, then deploy that?' },
+    { role: 'user', content: '2' },
+    { role: 'assistant', tool_calls: [{ id: 'tc-cur', function: { name: 'read_file', arguments: '{"path":"src/components/ui.jsx"}' } }] },
+    { role: 'tool', tool_call_id: 'tc-cur', name: 'read_file', content: 'U'.repeat(18_000) },
+  ]);
+  assert.ok(prompt.includes('Drag to dismiss, swipe down to close the bottom sheet'), 'must preserve recent user turn');
+  assert.ok(prompt.includes('1. Deploy current main as-is'), 'must preserve preceding assistant options');
+  assert.ok(prompt.includes('2. Finish drag-to-dismiss on feat/bottom-sheet-drag-dismiss first'), 'must preserve option 2');
+  assert.ok(prompt.includes('[USER]\n2'), 'must preserve latest short user reply');
+  assert.ok(!prompt.includes('C'.repeat(25_000)), 'must evict old tool call payload first');
+  assert.ok(!prompt.includes('T'.repeat(18_000)), 'must trim/omit old tool result first');
+});
+
+test('oversized recent assistant turn trims its middle while keeping opening context and closing options', () => {
+  const hugeMiddle = 'M'.repeat(18_000);
+  const prompt = formatMessagesToPrompt([
+    { role: 'system', content: 'S'.repeat(19_000) },
+    { role: 'user', content: 'fix bottom sheet' },
+    { role: 'assistant', content: 'OPENING_PLAN_HEADER\n' + hugeMiddle + '\nCLOSING_QUESTION: Option 1 or Option 2?' },
+    { role: 'user', content: '1' },
+    { role: 'assistant', tool_calls: [{ id: 'tc-1', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'tc-1', name: 'read_file', content: 'X'.repeat(19_000) },
+    { role: 'assistant', tool_calls: [{ id: 'tc-2', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'tc-2', name: 'read_file', content: 'Y'.repeat(19_000) },
+    { role: 'assistant', tool_calls: [{ id: 'tc-3', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'tc-3', name: 'read_file', content: 'Z'.repeat(19_000) },
+  ]);
+  assert.ok(prompt.includes('OPENING_PLAN_HEADER'), 'must keep opening context of recent assistant turn');
+  assert.ok(prompt.includes('CLOSING_QUESTION: Option 1 or Option 2?'), 'must keep closing options of recent assistant turn');
+  assert.ok(prompt.includes('[middle of recent turn trimmed to fit bridge limit]'));
+});
+
+test('isPrematureActionNarration catches mid-task pauses without intercepting questions or completed answers', () => {
+  assert.equal(isPrematureActionNarration('Let me read the full contents of ui.jsx and motion.jsx first so I can wire up the gesture cleanly.'), true);
+  assert.equal(isPrematureActionNarration('Give me a moment to inspect those files and get the fix underway.'), true);
+  assert.equal(isPrematureActionNarration('I have confirmed the active workspace. Starting the implementation and review now.'), true);
+  assert.equal(isPrematureActionNarration("I'll inspect src/index.css first before editing."), true);
+  assert.equal(isPrematureActionNarration('Should I delete docs/logs/malang-evaluation-mobile.md or back it up?'), false);
+  assert.equal(isPrematureActionNarration('Please confirm whether you want me to proceed with option 1 or 2.'), false);
+  assert.equal(isPrematureActionNarration('If you want me to adjust the threshold, let me know!'), false);
+  assert.equal(isPrematureActionNarration('Done. I updated src/components/ui.jsx and verified the build.'), false);
+});
+
+test('premature action narration auto-retries once for tool calls without burning fallback on plain-text retry', async () => {
+  const key = 'test-key-12345678';
+  let calls = 0;
+  let fallbackCalls = 0;
+  let mode = 'tool_on_retry';
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ prompt }) => {
+      calls += 1;
+      if (calls % 2 === 1) return 'Give me a moment to inspect src/components/ui.jsx and get the fix underway.';
+      assert.match(prompt, /DO NOT NARRATE ACTIONS WITHOUT CALLING A TOOL/);
+      return mode === 'tool_on_retry'
+        ? '<tool_calls>[{"name":"read_file","arguments":{"path":"src/components/ui.jsx"}}]</tool_calls>'
+        : 'Which file should I inspect first?';
+    },
+    fallbackFn: async () => {
+      fallbackCalls += 1;
+      return { mode: 'fallback_codex', completion: { choices: [{ message: { role: 'assistant', content: 'fallback' }, finish_reason: 'stop' }] } };
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const tools = [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }];
+
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, tools, messages: [{ role: 'user', content: 'fix bottom sheet' }] }),
+    });
+    assert.equal(r1.status, 200);
+    const j1 = await r1.json();
+    assert.equal(j1.choices[0].finish_reason, 'tool_calls');
+    assert.equal(j1.choices[0].message.tool_calls[0].function.name, 'read_file');
+    assert.equal(calls, 2);
+    assert.equal(fallbackCalls, 0);
+
+    mode = 'plain_on_retry';
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, tools, messages: [{ role: 'user', content: 'fix another thing' }] }),
+    });
+    assert.equal(r2.status, 200);
+    const j2 = await r2.json();
+    assert.equal(j2.choices[0].finish_reason, 'stop');
+    assert.equal(j2.choices[0].message.content, 'Which file should I inspect first?');
+    assert.equal(calls, 4);
+    assert.equal(fallbackCalls, 0, 'must not trigger Codex/Agy fallback if retry returns a normal plain-text answer');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Desktop App thread reuse: system-agnostic matching never collides across separate sessions sharing only user1', async () => {
+  const key = 'test-key-12345678';
+  const observed = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ continuation, onContinuationHandle }) => {
+      observed.push({ continued: Boolean(continuation), convId: continuation?.conversationId ?? null });
+      const idx = observed.length;
+      onContinuationHandle?.({
+        conversationId: `conv-${idx}`,
+        bytes: Buffer.from(`handle-${idx}`),
+      });
+      return `reply-${idx}`;
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+
+    // Session A starts with a common greeting "Hey"
+    const rA1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Repo: project-alpha' },
+          { role: 'user', content: 'Hey' },
+        ],
+      }),
+    });
+    assert.equal(rA1.status, 200);
+
+    // Session B (different repo/bot!) also started with "Hey" but had a different assistant reply.
+    // Must NOT hijack Session A's handle via noSysHashes at k=2.
+    const rB2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Repo: project-beta' },
+          { role: 'user', content: 'Hey' },
+          { role: 'assistant', content: 'Welcome to project-beta!' },
+          { role: 'user', content: 'fix bottom sheet' },
+        ],
+      }),
+    });
+    assert.equal(rB2.status, 200);
+    assert.equal(observed[1].continued, false, 'Session B must not collide with Session A on [user1] alone');
+
+    // Session A's own Turn 2 (with dynamic system prompt timestamp drift) STILL reuses conv-1
+    // because [user1, assistant1] both match (k=3).
+    const rA2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'Repo: project-alpha | time=2026-12-16T02:00:00Z' },
+          { role: 'user', content: 'Hey' },
+          { role: 'assistant', content: 'reply-1' },
+          { role: 'user', content: 'continue alpha' },
+        ],
+      }),
+    });
+    assert.equal(rA2.status, 200);
+    assert.equal(observed[2].continued, true);
+    assert.equal(observed[2].convId, 'conv-1');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
