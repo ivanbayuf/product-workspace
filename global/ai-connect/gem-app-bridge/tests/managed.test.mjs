@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, hasIncompleteToolMarkup, parseToolCallsOutput } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -40,7 +40,7 @@ test('tool turns compact system messages and tool descriptions', () => {
   const tools = Array.from({length:22}, (_,i) => ({type:'function', function:{name:`tool_${i}`,description:'d'.repeat(3000),parameters:{type:'object',properties:{}}}}));
   const systemPrompt = `HEAD_RULES\n${'s'.repeat(32000)}\nTAIL_SOUL_RULES: run war-room-round`;
   const built = buildChatPrompt([{role:'system',content:systemPrompt},{role:'user',content:'latest'}], {tools});
-  assert.ok(built.prompt.length < 28000);
+  assert.ok(built.prompt.length < 36000);
   assert.ok(built.prompt.includes('[system/developer prompt truncated to fit bridge limit]'));
   assert.ok(built.prompt.includes('HEAD_RULES'));
   assert.ok(built.prompt.includes('TAIL_SOUL_RULES: run war-room-round'));
@@ -851,6 +851,11 @@ test('Desktop App parity: bridge walks neon -> hydrogen -> auto and isolates per
     assert.equal((await rNeonFail.json()).choices[0].message.content, 'fallback-1');
     assert.equal(fallbackCalls, 1);
 
+    // Step 2 skipped already-blocked neon & hydrogen and only retried auto before falling back
+    assert.deepEqual(calls, [
+      { model: 'gemini-auto', thinking: null },
+    ]);
+
     calls.length = 0;
     allowAuto = true;
     const rHydro = await fetch(url, {
@@ -859,12 +864,10 @@ test('Desktop App parity: bridge walks neon -> hydrogen -> auto and isolates per
       body: JSON.stringify({ model: 'gemini-hydrogen', stream: false, messages: [{ role: 'user', content: 'hydro hi' }] }),
     });
     assert.equal(rHydro.status, 200);
-    assert.equal((await rHydro.json()).choices[0].message.content, 'auto-reply');
-    assert.equal(fallbackCalls, 1);
-    assert.deepEqual(calls, [
-      { model: 'gemini-hydrogen', thinking: 'low' },
-      { model: 'gemini-auto', thinking: null },
-    ]);
+    // Both hydrogen and auto already returned NATIVE_QUOTA_INSUFFICIENT, so per-model cooldown fast-paths to fallback without re-hitting upstream
+    assert.equal((await rHydro.json()).choices[0].message.content, 'fallback-2');
+    assert.equal(fallbackCalls, 2);
+    assert.deepEqual(calls, []);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -1232,7 +1235,7 @@ test('runGeminiAppAskNative rejects NATIVE_TURN_TIMEOUT when output is empty, un
   );
 });
 
-test('createGemBridgeServer passes toolPostOutputIdleMs (default 1500) only on tool turns', async () => {
+test('createGemBridgeServer passes toolPostOutputIdleMs (default 3500) only on tool turns', async () => {
   const key = 'test-key-12345678';
   const seen = [];
   const server = createGemBridgeServer({
@@ -1265,8 +1268,8 @@ test('createGemBridgeServer passes toolPostOutputIdleMs (default 1500) only on t
     assert.equal(rPlain.status, 200);
     await rPlain.text();
     assert.deepEqual(seen, [
-      { postOutputIdleMs: 1500, hasTools: true },
-      { postOutputIdleMs: 1500, hasTools: true },
+      { postOutputIdleMs: 3500, hasTools: true },
+      { postOutputIdleMs: 3500, hasTools: true },
       { postOutputIdleMs: undefined, hasTools: false },
     ]);
   } finally {
@@ -1708,3 +1711,113 @@ test('A16: isPrematureActionNarration ignores quoted, inline-code, blockquoted, 
   assert.equal(isPrematureActionNarration('Let me read app.js first.'), true);
 });
 
+
+test('isToolExecutionRefusal catches blocked, turned off, and not allowed tool refusals', () => {
+  assert.equal(isToolExecutionRefusal('Tool calls are not allowed in this session.'), true);
+  assert.equal(isToolExecutionRefusal('Sorry, tool execution is currently blocked.'), true);
+  assert.equal(isToolExecutionRefusal('My tools are turned off right now.'), true);
+  assert.equal(isToolExecutionRefusal('Tool calls are not currently allowed here.'), true);
+  assert.equal(isToolExecutionRefusal('I fixed the bug in server.mjs and ran the tests.'), false);
+});
+
+test('formatMessagesToPrompt scrubs poisoned prior assistant tool-refusal lines when toolsNeeded is true', () => {
+  const prompt = formatMessagesToPrompt([
+    { role: 'user', content: 'Check the logs' },
+    { role: 'assistant', content: 'Tool calls are not allowed in this environment.' },
+    { role: 'user', content: 'Try again' },
+  ], { toolsNeeded: true });
+  assert.ok(!prompt.includes('Tool calls are not allowed'), 'must scrub prior refusal text');
+  assert.ok(prompt.includes('[earlier assistant reply omitted — tools ARE enabled on this turn]'));
+  assert.ok(prompt.includes('Try again'));
+});
+
+test('parseToolCallsOutput unwraps Gemini markdown auto-links inside string arguments', () => {
+  const tools = [{ name: 'terminal' }];
+  const raw = '<tool_calls>[{"name":"terminal","arguments":{"command":"curl -s [https://example.com/api](https://example.com/api) && echo ok"}}]</tool_calls>';
+  const parsed = parseToolCallsOutput(raw, tools, 'auto');
+  assert.equal(parsed.toolCalls.length, 1);
+  const args = JSON.parse(parsed.toolCalls[0].function.arguments);
+  assert.equal(args.command, 'curl -s https://example.com/api && echo ok');
+});
+
+test('isPrematureActionNarration catches read-only inspection permission questions but preserves genuine approval/choice questions', () => {
+  assert.equal(isPrematureActionNarration('Want me to inspect lines 131 to 255 of src/components/ui.jsx?'), true);
+  assert.equal(isPrematureActionNarration('Should I check the logs first?'), true);
+  assert.equal(isPrematureActionNarration('Would you like me to look at server.mjs?'), true);
+  // Genuine destructive/state-changing/choice questions must NOT be flagged
+  assert.equal(isPrematureActionNarration('Should I merge into main and deploy?'), false);
+  assert.equal(isPrematureActionNarration('Would you like me to delete the old branch?'), false);
+  assert.equal(isPrematureActionNarration('Which option do you prefer?'), false);
+});
+
+test('PRIORITY_TOOLS protects core coding tools from 24k tool catalog truncation', () => {
+  const filler = Array.from({ length: 120 }, (_, i) => ({
+    type: 'function',
+    function: { name: `mcp_extra_${i}`, description: 'x'.repeat(250), parameters: { type: 'object', properties: { a: { type: 'string' } } } },
+  }));
+  const core = [
+    { type: 'function', function: { name: 'terminal', description: 'Run shell command', parameters: { type: 'object', properties: { command: { type: 'string' } } } } },
+    { type: 'function', function: { name: 'read_file', description: 'Read file', parameters: { type: 'object', properties: { path: { type: 'string' } } } } },
+    { type: 'function', function: { name: 'patch', description: 'Patch file', parameters: { type: 'object', properties: { diff: { type: 'string' } } } } },
+  ];
+  const built = buildChatPrompt([{ role: 'user', content: 'fix it' }], { tools: [...filler, ...core] });
+  assert.ok(built.prompt.includes('- terminal('), 'must keep terminal');
+  assert.ok(built.prompt.includes('- read_file('), 'must keep read_file');
+  assert.ok(built.prompt.includes('- patch('), 'must keep patch');
+});
+
+test('per-model quota cooldown prevents re-hitting exhausted model and reuses downgraded thread handle with accurate prompt_tokens', async () => {
+  const key = 'test-key-quota-1234';
+  const calls = [];
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-neon', 'gemini-hydrogen'],
+    quotaCooldownMs: 60_000,
+    askFn: async ({ model, prompt, continuation, onContinuationHandle }) => {
+      calls.push({ model, promptLen: prompt.length, hasContinuation: Boolean(continuation) });
+      if (model === 'gemini-neon') {
+        throw new Error('gemini-app in-process call failed (exit 1): Error: [NATIVE_QUOTA_INSUFFICIENT] Native response failed verification');
+      }
+      onContinuationHandle?.({ conversationId: 'conv-1', bytes: Buffer.from('tok') });
+      return 'done';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const sys = 'S'.repeat(4000);
+    // Turn 1: tries neon -> quota fails -> downgrades to hydrogen -> succeeds
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'gemini-neon', stream: false, messages: [{ role: 'system', content: sys }, { role: 'user', content: 'hello' }] }),
+    });
+    assert.equal(r1.status, 200);
+    const j1 = await r1.json();
+    assert.ok(j1.usage.prompt_tokens > 900);
+
+    // Turn 2: must skip neon (still in cooldown) and reuse hydrogen thread with delta prompt
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-neon',
+        stream: false,
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content: 'hello' },
+          { role: 'assistant', content: 'done' },
+          { role: 'user', content: 'next' },
+        ],
+      }),
+    });
+    assert.equal(r2.status, 200);
+    const j2 = await r2.json();
+    assert.deepEqual(calls.map((c) => c.model), ['gemini-neon', 'gemini-hydrogen', 'gemini-hydrogen']);
+    assert.equal(calls[2].hasContinuation, true, 'turn 2 must reuse downgraded hydrogen thread');
+    assert.ok(j2.usage.prompt_tokens < 100, `delta turn prompt_tokens should reflect delta size, got ${j2.usage.prompt_tokens}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

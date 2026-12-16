@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   buildChatPrompt,
   clearCredentialEnvironment,
+  formatDeltaPrompt,
   isPrematureActionNarration,
   isToolExecutionRefusal,
   parseToolCallsOutput,
@@ -733,7 +734,16 @@ function quotaDowngradeChain(model) {
   return [model];
 }
 
-async function askGeminiOnce({ model, prompt, timeoutSecs, thinking, attachments = [] }) {
+async function askGeminiOnce({
+  model,
+  prompt,
+  deltaPrompt = '',
+  continuation = null,
+  onContinuationHandle = null,
+  timeoutSecs,
+  thinking,
+  attachments = [],
+}) {
   const nonImageAttachments = attachments.filter((a) => a && !isImagePath(a));
   const pathBin = findFirstOnPath('gemini-app');
   const homeBin = path.join(process.env.HOME || os.homedir(), '.npm-global/bin/gemini-app');
@@ -743,6 +753,29 @@ async function askGeminiOnce({ model, prompt, timeoutSecs, thinking, attachments
 
   if (useInProcess) {
     const images = loadImageAttachments(attachments);
+    const canContinue = Boolean(continuation && deltaPrompt && images.length === 0);
+    if (canContinue) {
+      try {
+        const stdout = await runGeminiAppAskOptimized({
+          model,
+          prompt: deltaPrompt,
+          timeoutSec: Math.min(600, Math.max(10, timeoutSecs)),
+          stream: false,
+          ...(thinking ? { thinking } : {}),
+          continuation,
+          captureContinuation: true,
+          onContinuationHandle,
+        });
+        return { code: 0, stdout, stderr: '' };
+      } catch (contErr) {
+        onContinuationHandle?.(null);
+        const msg = String(contErr?.message || contErr);
+        if (isQuotaDowngradeError(msg) || /NATIVE_TURN_TIMEOUT/i.test(msg)) {
+          return { code: 1, stdout: String(contErr?.partialText || ''), stderr: msg };
+        }
+        // Fall through to full-prompt call if continuation handle was rejected.
+      }
+    }
     try {
       const stdout = await runGeminiAppAskOptimized({
         model,
@@ -751,25 +784,13 @@ async function askGeminiOnce({ model, prompt, timeoutSecs, thinking, attachments
         timeoutSec: Math.min(600, Math.max(10, timeoutSecs)),
         stream: false,
         ...(thinking ? { thinking } : {}),
+        captureContinuation: true,
+        onContinuationHandle,
       });
       return { code: 0, stdout, stderr: '' };
     } catch (err) {
+      onContinuationHandle?.(null);
       const msg = String(err?.message || err);
-      if (/NATIVE_TURN_TIMEOUT/i.test(msg)) {
-        try {
-          const stdout = await runGeminiAppAskOptimized({
-            model,
-            prompt,
-            ...(images.length ? { images } : {}),
-            timeoutSec: Math.min(600, Math.max(10, timeoutSecs)),
-            stream: true,
-            ...(thinking ? { thinking } : {}),
-          });
-          return { code: 0, stdout, stderr: '' };
-        } catch (streamErr) {
-          return { code: 1, stdout: String(streamErr?.partialText || ''), stderr: String(streamErr?.message || streamErr) };
-        }
-      }
       return { code: 1, stdout: String(err?.partialText || ''), stderr: msg };
     }
   }
@@ -784,14 +805,29 @@ async function askGeminiOnce({ model, prompt, timeoutSecs, thinking, attachments
   return res;
 }
 
-async function askGeminiWithFallback({ model, prompt, timeoutSecs, thinking, attachments = [] }) {
+async function askGeminiWithFallback({
+  model,
+  prompt,
+  deltaPrompt = '',
+  continuation = null,
+  onContinuationHandle = null,
+  timeoutSecs,
+  thinking,
+  attachments = [],
+}) {
   const chain = quotaDowngradeChain(model);
   let last = { code: 1, stdout: '', stderr: '' };
   for (let i = 0; i < chain.length; i += 1) {
     const m = chain[i];
+    const useCont = continuation && (!continuation.model || continuation.model === m) ? continuation : null;
     last = await askGeminiOnce({
       model: m,
       prompt,
+      deltaPrompt: useCont ? deltaPrompt : '',
+      continuation: useCont,
+      onContinuationHandle: onContinuationHandle
+        ? (h) => onContinuationHandle(h ? { ...h, model: m } : null)
+        : null,
       timeoutSecs,
       thinking: m === 'gemini-auto' ? undefined : thinking,
       attachments,
@@ -818,11 +854,30 @@ async function askMuse({ prompt, timeoutSecs, attachments = [] }) {
   }
 }
 
-async function askProvider({ provider, model, prompt, timeoutSecs, thinking, attachments = [] }) {
+async function askProvider({
+  provider,
+  model,
+  prompt,
+  deltaPrompt = '',
+  continuation = null,
+  onContinuationHandle = null,
+  timeoutSecs,
+  thinking,
+  attachments = [],
+}) {
   if (provider === 'muse') {
     return askMuse({ prompt, timeoutSecs, attachments });
   }
-  return askGeminiWithFallback({ model, prompt, timeoutSecs, thinking, attachments });
+  return askGeminiWithFallback({
+    model,
+    prompt,
+    deltaPrompt,
+    continuation,
+    onContinuationHandle,
+    timeoutSecs,
+    thinking,
+    attachments,
+  });
 }
 
 export function normalizeFinalOutput(text, { allowSyntheticEnd = true } = {}) {
@@ -863,6 +918,8 @@ async function main() {
   ];
 
   let narrationRetries = 0;
+  let continuationHandle = null;
+  let lastSentMsgCount = 0;
   for (let turn = 0; turn < opts.maxTurns; turn += 1) {
     const remainingSecs = Math.floor((deadline - Date.now()) / 1000);
     if (remainingSecs <= 10) break;
@@ -870,6 +927,12 @@ async function main() {
     const forceFinal = turn === opts.maxTurns - 1 || remainingSecs <= 25;
     const prunedMessages = pruneOldToolMessages(messages, 2);
     const { prompt } = buildChatPrompt(prunedMessages, forceFinal ? {} : { tools, tool_choice: 'auto' });
+    const deltaMessages = continuationHandle && lastSentMsgCount > 0 && messages.length > lastSentMsgCount
+      ? messages.slice(lastSentMsgCount)
+      : [];
+    const deltaPrompt = deltaMessages.length > 0
+      ? formatDeltaPrompt(deltaMessages, { toolsEnabled: !forceFinal, toolChoice: 'auto' })
+      : '';
     const thinking = resolveTurnThinking({
       provider: opts.provider,
       tier: opts.tier,
@@ -883,10 +946,14 @@ async function main() {
       provider: opts.provider,
       model: opts.model,
       prompt,
+      deltaPrompt,
+      continuation: continuationHandle,
+      onContinuationHandle: (h) => { continuationHandle = h; },
       timeoutSecs: Math.min(opts.turnTimeout, remainingSecs),
       thinking,
       attachments: turn === 0 ? pack.attachments : [],
     });
+    lastSentMsgCount = messages.length;
 
     if (res.code !== 0) {
       if (res.stderr) process.stderr.write(res.stderr.endsWith('\n') ? res.stderr : `${res.stderr}\n`);

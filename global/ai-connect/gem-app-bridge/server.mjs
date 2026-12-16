@@ -310,12 +310,12 @@ export function extractTextContent(content) {
   return '';
 }
 
-const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 20_000);
+const MAX_SYSTEM_CHARS = Number(process.env.GEM_BRIDGE_MAX_SYSTEM_CHARS || 28_000);
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
 const MAX_HISTORY_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_HISTORY_CHARS || 80_000);
 const MAX_PROMPT_CHARS = Number(process.env.GEM_BRIDGE_MAX_PROMPT_CHARS || 120_000);
 const MAX_TOOL_CATALOG_CHARS = 24_000;
-const RECENT_HISTORY_BLOCKS = Number(process.env.GEM_BRIDGE_RECENT_HISTORY_BLOCKS || 6);
+const RECENT_HISTORY_BLOCKS = Number(process.env.GEM_BRIDGE_RECENT_HISTORY_BLOCKS || 12);
 const MAX_RECENT_TURN_CHARS = Number(process.env.GEM_BRIDGE_MAX_RECENT_TURN_CHARS || 4_000);
 
 export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, toolsNeeded = false, collectImages = null } = {}) {
@@ -371,6 +371,9 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
       }
     }
     if (!text) continue;
+    if (toolsNeeded && role === 'assistant' && (latestUserIndex < 0 || index < latestUserIndex) && isToolExecutionRefusal(text)) {
+      text = '[earlier assistant reply omitted — tools ARE enabled on this turn]';
+    }
     if (role === 'system' || role === 'developer') {
       const marker = '\n[system/developer prompt truncated to fit bridge limit]\n';
       if (trimOversizedSystem && text.length > MAX_SYSTEM_CHARS) {
@@ -495,12 +498,6 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
     if (keep > 0) setText(block, `${block.text.slice(0, keep)}${marker}`);
     else omitBlock(block);
   }
-  const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
-  for (const block of oldSystem) {
-    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
-    const marker = '[older system/developer instructions omitted to fit bridge limit]';
-    setText(block, `${block.text.slice(0, 160)}\n${marker}`);
-  }
   for (const block of recentHistory) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     omitBlock(block);
@@ -508,6 +505,19 @@ export function formatMessagesToPrompt(messages, { trimOversizedSystem = true, t
   for (const block of currentToolCalls) {
     if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
     omitBlock(block);
+  }
+  const oldSystem = blocks.filter((block) => !block.omitted && block.kind === 'system').sort((a, b) => a.index - b.index);
+  for (const block of oldSystem) {
+    if (length() <= MAX_HISTORY_PROMPT_CHARS) break;
+    const marker = '\n[middle of system/developer instructions omitted to fit bridge limit]\n';
+    const keepBudget = Math.max(160, Math.min(4_000, block.text.length - (length() - MAX_HISTORY_PROMPT_CHARS) - marker.length));
+    if (keepBudget > 400 && block.text.length > keepBudget + marker.length) {
+      const headBudget = Math.floor(keepBudget * 0.4);
+      const tailBudget = keepBudget - headBudget;
+      setText(block, `${block.text.slice(0, headBudget).trimEnd()}${marker}${block.text.slice(-tailBudget).trimStart()}`);
+    } else {
+      setText(block, `${block.text.slice(0, Math.min(160, block.text.length))}\n[older system/developer instructions omitted to fit bridge limit]`);
+    }
   }
   const rendered = render();
   if (rendered.length > MAX_HISTORY_PROMPT_CHARS) {
@@ -554,7 +564,12 @@ function schemaType(property) {
   return 'any';
 }
 
-const PRIORITY_TOOLS = new Set(['tool_search', 'tool_describe', 'tool_call']);
+const PRIORITY_TOOLS = new Set([
+  'tool_search', 'tool_describe', 'tool_call',
+  'terminal', 'bash', 'run_command', 'execute_bash',
+  'read_file', 'write_file', 'patch', 'replace_file_content', 'edit',
+  'search_files', 'grep_search', 'list_dir', 'find_files',
+]);
 
 function formatToolCatalog(tools) {
   const lines = [];
@@ -618,7 +633,7 @@ function appendToolInstructions(prompt, tools, toolChoice) {
     '<tool_calls>',
     '[{"name":"<tool_name>","arguments":{...}}]',
     '</tool_calls>',
-    'Only reply in plain text without <tool_calls> when the task is complete or you are asking the user a direct question that requires their input.',
+    'Never ask the user for permission to run routine read-only checks, file reads, builds, or steps they already asked for — emit <tool_calls> directly. Only reply in plain text without <tool_calls> when the task is complete or a genuinely blocking user decision/approval (such as merging to main or choosing between options) is required.',
   ].filter(Boolean).join('\n');
   if (result.length > MAX_PROMPT_CHARS) {
     throw Object.assign(new Error('Tool catalog and history exceed the bridge prompt limit'), { statusCode: 413 });
@@ -779,7 +794,11 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
       const now = Date.now();
       entries.delete(hash);
       entries.set(hash, {
-        handle: { conversationId: handle.conversationId, bytes: Buffer.from(handle.bytes) },
+        handle: {
+          conversationId: handle.conversationId,
+          bytes: Buffer.from(handle.bytes),
+          ...(handle.model ? { model: handle.model } : {}),
+        },
         updatedAt: now,
       });
       prune(now);
@@ -881,18 +900,30 @@ export function parseToolCallsOutput(text, declaredTools, toolChoice) {
     return { toolCalls: [], text: plainText || '', malformed: hasToolMarkup || hasBareJson };
   }
 
+  const unwrapAutoLinks = (val) => {
+    if (typeof val === 'string') {
+      return val.replace(/\[(https?:\/\/[^\]\s]+)\]\(\1\)/g, '$1');
+    }
+    if (Array.isArray(val)) return val.map(unwrapAutoLinks);
+    if (val && typeof val === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(val)) out[k] = unwrapAutoLinks(v);
+      return out;
+    }
+    return val;
+  };
   const ids = new Set();
   const toolCalls = normalized.map(({ name, arguments: args }) => {
     let id;
     do { id = `call_${crypto.randomBytes(12).toString('hex')}`; } while (ids.has(id));
     ids.add(id);
-    return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
+    return { id, type: 'function', function: { name, arguments: JSON.stringify(unwrapAutoLinks(args)) } };
   });
   return { toolCalls, text: '', malformed: false };
 }
 export function isToolExecutionRefusal(text) {
   return /(?:cannot|can't|could not|couldn't|unable to|do not have|don't have|lack)\b.{0,60}\b(?:shell|terminal|bash|command|file\s*system|local\s+files?|tool\s+calls?|execute)/i.test(text)
-    || /\btool\s+(?:calls?|execution|use)\b.{0,40}\b(?:disabled|prohibited|unavailable|(?:not|aren['’]t|isn['’]t|are\s+not|is\s+not)\s+(?:available|enabled|permitted))\b/i.test(text)
+    || /\btool(?:s|\s+(?:calls?|execution|use))\b.{0,40}\b(?:disabled|prohibited|unavailable|blocked|turned\s+off|not\s+allowed|(?:not|aren['’]t|isn['’]t|are\s+not|is\s+not)\s+(?:currently\s+)?(?:available|enabled|permitted|allowed))\b/i.test(text)
     || /\b(?:didn['’]t|did\s+not)\s+enable\s+tool\s+(?:calls?|execution|use)\b/i.test(text)
     || /\bonly\s+text\s+responses?\s+(?:are|were)\s+permitted\b/i.test(text)
     || /(?:\b(?:i|we)\s+|^\s*)(?:currently\s+)?(?:don['’]t|do not)\s+(?:currently\s+)?have\s+access\b/i.test(text)
@@ -910,7 +941,13 @@ export function isToolExecutionRefusal(text) {
 export function isPrematureActionNarration(text) {
   const raw = String(text ?? '').trim();
   if (!raw || raw.length > 1600) return false;
-  // Never intercept replies that are asking the user a question or requesting confirmation.
+  // Intercept mid-task permission questions for routine read-only inspection (e.g. "Want me to inspect/check lines X?"),
+  // while never intercepting genuine user decisions/approvals (merge, push, delete, choosing options, etc.).
+  const isApprovalOrChoiceQuestion = /\b(?:merge|push|deploy|delete|remove|drop|uninstall|restart|overwrite|publish|which\s+(?:one|option)|or\s+would\s+you\s+prefer|your\s+(?:preference|approval))\b/i.test(raw);
+  const isReadOnlyInspectionAsk = !isApprovalOrChoiceQuestion
+    && /(?:want\s+me\s+to|should\s+i|would\s+you\s+like\s+me\s+to)\s+(?:read|inspect|check|look\s+at|open|view|examine|verify)\b[^?\n]{0,160}\?\s*$/i.test(raw);
+  if (isReadOnlyInspectionAsk) return true;
+  // Never intercept other replies that are asking the user a question or requesting confirmation.
   if (/\?\s*$/.test(raw)) return false;
   if (/\b(?:please\s+(?:confirm|clarify|let\s+me\s+know)|let\s+me\s+know\b|would\s+you\s+like|should\s+i\b|do\s+you\s+want|which\s+(?:one|option))\b/i.test(raw)) {
     return false;
@@ -1895,7 +1932,7 @@ export function createGemBridgeServer({
   fallbackOnToolFailure = process.env.GEM_BRIDGE_TOOL_FALLBACK !== '0',
   toolThinking = process.env.GEM_BRIDGE_TOOL_THINKING ?? 'low',
   defaultThinking = process.env.GEM_BRIDGE_THINKING ?? 'low',
-  toolPostOutputIdleMs = process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS !== undefined ? Number(process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS) : 1_500,
+  toolPostOutputIdleMs = process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS !== undefined ? Number(process.env.GEM_BRIDGE_POST_OUTPUT_IDLE_MS) : 3_500,
   bufferStream = process.env.GEM_BRIDGE_BUFFER_STREAM !== '0',
   quotaCooldownMs = Number(process.env.GEM_BRIDGE_QUOTA_COOLDOWN_MS ?? 300_000),
   threadReuse = process.env.GEM_BRIDGE_THREAD_REUSE !== '0',
@@ -2206,15 +2243,26 @@ export function createGemBridgeServer({
         if (requested === 'gemini-hydrogen') return ['gemini-hydrogen', 'gemini-auto'];
         return [requested];
       };
-      const recordQuotaFailure = (err) => {
+      const isModelQuotaBlocked = (m) => resolvedQuotaCooldownMs > 0 && Date.now() < (quotaBlockedUntilByModel.get(m) ?? 0);
+      const recordModelQuotaFailure = (m, err) => {
         if (resolvedQuotaCooldownMs > 0 && isQuotaError(err)) {
-          quotaBlockedUntilByModel.set(model, Date.now() + resolvedQuotaCooldownMs);
+          quotaBlockedUntilByModel.set(m, Date.now() + resolvedQuotaCooldownMs);
         }
       };
-      const clearQuotaCooldown = () => {
-        quotaBlockedUntilByModel.delete(model);
+      const clearModelQuotaCooldown = (m) => {
+        quotaBlockedUntilByModel.delete(m);
       };
-      const isQuotaCooldownActive = () => resolvedQuotaCooldownMs > 0 && Date.now() < (quotaBlockedUntilByModel.get(model) ?? 0);
+      const recordQuotaFailure = (err) => {
+        recordModelQuotaFailure(model, err);
+      };
+      const clearQuotaCooldown = () => {
+        clearModelQuotaCooldown(effectiveGeminiModel);
+      };
+      const isQuotaCooldownActive = () => {
+        if (resolvedQuotaCooldownMs <= 0) return false;
+        const chain = quotaDowngradeChain(model);
+        return chain.every((m) => isModelQuotaBlocked(m));
+      };
       const logCompletionMetadata = (status, finishReason, errorMessage = null) => {
         if (metadataLogged) return;
         metadataLogged = true;
@@ -2243,7 +2291,10 @@ export function createGemBridgeServer({
         },
       });
       const trackedAskFn = async (options) => {
-        const chain = quotaDowngradeChain(options?.model);
+        const rawChain = quotaDowngradeChain(options?.model);
+        const unblockedChain = rawChain.filter((m) => !isModelQuotaBlocked(m));
+        const chain = unblockedChain.length > 0 ? unblockedChain : rawChain;
+        const handleModel = threadMatch?.handle?.model || model;
         let lastErr;
         for (let i = 0; i < chain.length; i += 1) {
           const m = chain[i];
@@ -2251,7 +2302,7 @@ export function createGemBridgeServer({
             threadStore
             && canContinue
             && options?.allowContinuation !== false
-            && m === model
+            && m === handleModel
             && i === 0,
           );
           const baseOpts = m === 'gemini-auto'
@@ -2259,7 +2310,7 @@ export function createGemBridgeServer({
             : { ...options, model: m };
           const attemptCapture = Boolean(threadStore);
           const onContinuationHandle = (handle) => {
-            capturedHandle = handle;
+            capturedHandle = handle ? { ...handle, model: m } : null;
             effectiveGeminiModel = m;
           };
           if (allowContinueThisAttempt) {
@@ -2275,6 +2326,7 @@ export function createGemBridgeServer({
                 onContinuationHandle,
               });
               effectiveGeminiModel = m;
+              clearModelQuotaCooldown(m);
               return res;
             } catch (contErr) {
               if (requestAbort.signal.aborted) throw contErr;
@@ -2282,6 +2334,7 @@ export function createGemBridgeServer({
               threadStore.delete(threadMatch.matchedHash);
               capturedHandle = null;
               if (isQuotaDowngradeError(contErr)) {
+                recordModelQuotaFailure(m, contErr);
                 usedContinuation = false;
                 lastErr = contErr;
                 continue;
@@ -2303,9 +2356,13 @@ export function createGemBridgeServer({
               ...(attemptCapture ? { captureContinuation: true, onContinuationHandle } : {}),
             });
             effectiveGeminiModel = m;
+            clearModelQuotaCooldown(m);
             return res;
           } catch (err) {
             lastErr = err;
+            if (isQuotaDowngradeError(err)) {
+              recordModelQuotaFailure(m, err);
+            }
             if (requestAbort.signal.aborted || !isQuotaDowngradeError(err)) throw err;
           }
         }
@@ -2313,20 +2370,23 @@ export function createGemBridgeServer({
       };
       const saveThreadHandle = (assistantMsg) => {
         if (!threadStore || !capturedHandle) return;
-        const hashes = computePrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
-        const reqHash = hashes[hashes.length - 1];
-        threadStore.save(reqHash, capturedHandle);
-        if (assistantMsg) {
-          threadStore.save(extendPrefixHash(reqHash, assistantMsg), capturedHandle);
-        }
-        const normSysHashes = computeNormalizedSystemPrefixHashes(body.messages, { model: effectiveGeminiModel, toolsSig });
-        if (normSysHashes) {
-          const normSysReqHash = normSysHashes[normSysHashes.length - 1];
-          if (body.messages.length >= 3) {
-            threadStore.save(normSysReqHash, capturedHandle);
-          }
+        const modelsToKey = effectiveGeminiModel === model ? [model] : [effectiveGeminiModel, model];
+        for (const keyModel of modelsToKey) {
+          const hashes = computePrefixHashes(body.messages, { model: keyModel, toolsSig });
+          const reqHash = hashes[hashes.length - 1];
+          threadStore.save(reqHash, capturedHandle);
           if (assistantMsg) {
-            threadStore.save(extendPrefixHash(normSysReqHash, assistantMsg), capturedHandle);
+            threadStore.save(extendPrefixHash(reqHash, assistantMsg), capturedHandle);
+          }
+          const normSysHashes = computeNormalizedSystemPrefixHashes(body.messages, { model: keyModel, toolsSig });
+          if (normSysHashes) {
+            const normSysReqHash = normSysHashes[normSysHashes.length - 1];
+            if (body.messages.length >= 3) {
+              threadStore.save(normSysReqHash, capturedHandle);
+            }
+            if (assistantMsg) {
+              threadStore.save(extendPrefixHash(normSysReqHash, assistantMsg), capturedHandle);
+            }
           }
         }
       };
@@ -2388,8 +2448,8 @@ export function createGemBridgeServer({
         usedToolRetry = true;
         const sample = JSON.stringify([{ name: '<tool_name>', arguments: {} }]);
         const retryPrompt = isNarrationPause
-          ? `${prompt}\n\n[CORRECTION - DO NOT NARRATE ACTIONS WITHOUT CALLING A TOOL]\nYour previous reply announced an upcoming action in plain text without emitting <tool_calls>. Replying in plain text ENDS THE TURN and pauses for the user.\nExecute the next step NOW by responding ONLY with:\n<tool_calls>${sample}</tool_calls>\nOnly reply in plain text if you genuinely need user input (ask a direct question).`
-          : `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou MUST select a declared tool above to fulfill the request. Never claim you lack tool access.\nRespond ONLY with:\n<tool_calls>${sample}</tool_calls>`;
+          ? `${prompt}\n\n[CORRECTION - DO NOT NARRATE ACTIONS WITHOUT CALLING A TOOL]\nYour previous reply narrated an action or asked permission for a routine step in plain text without emitting <tool_calls>. Replying in plain text ENDS THE TURN and stalls the user.\nDo NOT ask "Should I...?" or "Want me to...?" — execute the next tool call NOW by responding ONLY with:\n<tool_calls>${sample}</tool_calls>`
+          : `${prompt}\n\n[CORRECTION - PREVIOUS RESPONSE WAS NOT A VALID TOOL CALL]\nYou DO have access to all declared tools above. Never claim tool calls are disabled, blocked, turned off, or not allowed.\nExecute the required tool call NOW by responding ONLY with:\n<tool_calls>${sample}</tool_calls>`;
         const retryText = await enqueue(() => {
           if (requestAbort.signal.aborted) throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
           return trackedAskFn({ ...baseOptions, prompt: retryPrompt, allowContinuation: false });
@@ -2505,7 +2565,7 @@ export function createGemBridgeServer({
           }
           sendChunk({}, finishReason);
           if (!res.writableEnded && !res.destroyed) {
-            const promptTokens = Math.ceil(prompt.length / 4);
+            const promptTokens = Math.ceil(sentPromptChars / 4);
             const completionTokens = Math.ceil(String(fullText ?? '').length / 4);
             res.write(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens } })}\n\n`);
             res.write('data: [DONE]\n\n');
@@ -2639,7 +2699,7 @@ export function createGemBridgeServer({
             finish_reason: finishReason,
           },
         ],
-        usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(String(replyText ?? '').length / 4), total_tokens: Math.ceil(prompt.length / 4) + Math.ceil(String(replyText ?? '').length / 4) },
+        usage: { prompt_tokens: Math.ceil(sentPromptChars / 4), completion_tokens: Math.ceil(String(replyText ?? '').length / 4), total_tokens: Math.ceil(sentPromptChars / 4) + Math.ceil(String(replyText ?? '').length / 4) },
       });
       logCompletionMetadata(200, finishReason);
       return;
