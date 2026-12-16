@@ -747,6 +747,16 @@ export function buildChatPrompt(messages, body = {}) {
   return { prompt, toolsEnabled, tools, images };
 }
 
+export function hasIncompleteToolMarkup(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  if (/<\/?tool_calls?(?:[^>\n]*)?$/i.test(s)) return true;
+  const opens = (s.match(/<tool_calls?>/gi) || []).length;
+  const closes = (s.match(/<\/tool_calls?>/gi) || []).length;
+  if (opens > closes) return true;
+  return /<tool_calls?\b/i.test(s) && closes === 0;
+}
+
 function removeToolMarkup(text, matchedBlock = '') {
   let cleaned = String(text ?? '').replace(matchedBlock, '');
   if (matchedBlock) {
@@ -754,14 +764,14 @@ function removeToolMarkup(text, matchedBlock = '') {
       .replace(/^\s*```(?:json|xml)?\s*/i, '')
       .replace(/\s*```\s*$/, '');
   }
-  return stripGeminiCitations(cleaned.replace(/<\/?tool_calls?>/gi, '').trim());
+  return stripGeminiCitations(cleaned.replace(/<\/?tool_calls?>?/gi, '').trim());
 }
 
 export function parseToolCallsOutput(text, declaredTools, toolChoice) {
   const raw = stripGeminiCitations(text);
   const selectedName = toolChoice?.function?.name ?? (toolChoice?.type === 'function' ? toolChoice.name : undefined);
   const requiredTool = toolChoice === 'required' || Boolean(selectedName);
-  const hasToolMarkup = /<\/?tool_calls?>/i.test(raw);
+  const hasToolMarkup = /<\/?tool_calls?>/i.test(raw) || hasIncompleteToolMarkup(raw);
   const matches = [...raw.matchAll(/<tool_calls?>\s*([\s\S]*?)\s*<\/tool_calls?>/gi)];
   const bareCandidate = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   const hasBareJson = matches.length === 0 && ((bareCandidate.startsWith('[') && bareCandidate.endsWith(']')) || (bareCandidate.startsWith('{') && bareCandidate.endsWith('}')));
@@ -1254,9 +1264,11 @@ export async function runGeminiAppAskNative({
       throw Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
     }
     const joined = stripGeminiCitations(parts.join('')).trim();
+    const isTruncatedToolStub = hasIncompleteToolMarkup(joined) || /^\s*```[a-z]*\s*$/i.test(joined);
     const isNativeIdleRescue = err?.code === 'NATIVE_TURN_TIMEOUT'
       && !err?.unverifiedOutput
       && Boolean(joined)
+      && !isTruncatedToolStub
       && (hasRescuableOutput(joined) || !stream || err?.postOutputIdleStall === true);
     if ((timedOut && hasRescuableOutput(joined)) || isNativeIdleRescue) {
       if (err?.continuationHandle?.conversationId && Buffer.isBuffer(err.continuationHandle.bytes)) {
