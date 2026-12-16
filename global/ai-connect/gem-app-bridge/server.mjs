@@ -689,10 +689,20 @@ function isSystemLikeRole(msg) {
   return role === 'system' || role === 'developer';
 }
 
+const VOLATILE_TZ_TOKEN = '(?:Z|UTC(?:[+-]\\d{1,2}(?::?\\d{2})?)?|GMT(?:[+-]\\d{1,2}(?::?\\d{2})?)?|[+-]\\d{2}:?\\d{2}|WIB|WITA|WIT|PST|PDT|MST|MDT|CST|CDT|EST|EDT|BST|CET|CEST|IST|JST|KST|SGT|HKT|AEST|AEDT|NZST|NZDT)(?:\\s*\\([^)\\r\\n;]{1,32}\\))?';
+const VOLATILE_CLOCK_RE = `(?:\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,6})?)?(?:\\s*[AP]M)?(?:\\s*${VOLATILE_TZ_TOKEN})?)`;
+const VOLATILE_DOW_RE = '(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)';
+const VOLATILE_MON_RE = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const VOLATILE_DATE_VALUE_RE = `(?:\\d{4}-\\d{2}-\\d{2}(?:[T ]${VOLATILE_CLOCK_RE})?|(?:${VOLATILE_DOW_RE}[,\\s]+)?${VOLATILE_MON_RE}\\s+\\d{1,2}(?:,?\\s+\\d{4})?(?:(?:[,\\s]+|\\s+at\\s+)${VOLATILE_CLOCK_RE})?|(?:${VOLATILE_DOW_RE}[,\\s]+)?\\d{1,2}\\s+${VOLATILE_MON_RE}(?:,?\\s+\\d{4})?(?:(?:[,\\s]+|\\s+at\\s+)${VOLATILE_CLOCK_RE})?|${VOLATILE_CLOCK_RE})`;
+const VOLATILE_TIMESTAMP_FIELD_RE = new RegExp(
+  `\\b(?:current\\s+(?:local\\s+)?(?:time|date(?:time)?)|local\\s+time|session\\s+started|timestamp|time|date)\\s*[:=]\\s*${VOLATILE_DATE_VALUE_RE}`,
+  'gi',
+);
+
 export function normalizeVolatileSystemPrompt(text) {
   return String(text ?? '')
-    .replace(/\b(?:current\s+(?:local\s+)?(?:time|date(?:time)?)|local\s+time|session\s+started|timestamp)\s*[:=][^\r\n|]{0,120}/gi, '')
-    .replace(/\b(?:time|date)\s*[:=]\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,\s]+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{4}-\d{2}-\d{2})[^\r\n|]{0,80}/gi, '')
+    .replace(VOLATILE_TIMESTAMP_FIELD_RE, '')
+    .replace(/^[ \t]*\|[ \t]*/gm, '')
     .replace(/[ \t]*\|[ \t]*(?=$|\r?\n)/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
@@ -738,13 +748,47 @@ export function formatDeltaPrompt(deltaMessages, { toolsEnabled = false, toolCho
   return `${bodyText}\n\n[TOOL REMINDER]\n${reminder}`;
 }
 
-function computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex, assistantMsg }) {
+export function stripEphemeralUserWrapper(text) {
+  let s = String(text ?? '').trim();
+  if (!s) return '';
+  let prev;
+  do {
+    prev = s;
+    // Strip recognized leading bracketed header blocks separated by a blank line (e.g. "[Injected skill context]\n\n...")
+    s = s.replace(/^\[[^\r\n\]]{1,200}\]\r?\n\r?\n+/, '').trim();
+    // Strip recognized leading or trailing ephemeral XML wrapper blocks
+    s = s.replace(/^<(system-reminder|skill_context|ephemeral_context|context|memory|user_context)\b[^>]*>[\s\S]*?<\/\1>\s*/i, '').trim();
+    s = s.replace(/\s*<(system-reminder|skill_context|ephemeral_context|context|memory|user_context)\b[^>]*>[\s\S]*?<\/\1>$/i, '').trim();
+  } while (s !== prev);
+  return s;
+}
+
+function computePriorHistoryHash(messages, endExclusive) {
+  if (!Array.isArray(messages) || endExclusive <= 1) return '';
+  let h = 'prior:v1';
+  for (let i = 1; i < endExclusive; i += 1) {
+    const msg = messages[i];
+    const role = String(msg?.role || '').toLowerCase();
+    const fp = role === 'user'
+      ? sha256(JSON.stringify({
+        role,
+        text: stripEphemeralUserWrapper(extractTextContent(msg?.content)),
+        images: messageImagesHash(msg),
+      }))
+      : canonicalMessageFingerprint(msg);
+    h = sha256(`${h}|${fp}`);
+  }
+  return h;
+}
+
+function computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex, priorHistoryHash, assistantMsg }) {
   return sha256(JSON.stringify({
-    v: '3-anchor',
+    v: '4-anchor',
     model: String(model || ''),
     toolsSig: String(toolsSig || ''),
     sys: String(normSysHash || ''),
     idx: assistantIndex,
+    prior: String(priorHistoryHash || ''),
     fp: canonicalMessageFingerprint(assistantMsg),
   }));
 }
@@ -763,9 +807,10 @@ function userTextsCompatible(savedUserText, currentUserText) {
   const b = String(currentUserText ?? '').trim();
   if (!a || !b) return false;
   if (a === b) return true;
-  const shorter = a.length <= b.length ? a : b;
-  const longer = a.length <= b.length ? b : a;
-  return shorter.length >= 2 && longer.includes(shorter);
+  const ua = stripEphemeralUserWrapper(a);
+  const ub = stripEphemeralUserWrapper(b);
+  if (!ua || !ub) return false;
+  return ua === b || a === ub || ua === ub;
 }
 
 export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, ttlMs = THREAD_REUSE_TTL_MS } = {}) {
@@ -825,13 +870,15 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
             }
           }
         }
-        // Fallback when caller injects an ephemeral wrapper (skills/memory/timestamps) on the latest user message
-        // and strips it once that user message moves into history: match on exact normalized system + assistant turn
-        // plus containment between the saved and current preceding user message.
+        // Fallback when caller injects a recognized ephemeral wrapper on the latest user message
+        // and strips it once that user message moves into history: match on exact normalized system,
+        // full prior history before the preceding user message, assistant turn, and unwrapped user equality.
         const normSysHash = sha256(normalizeVolatileSystemPrompt(extractTextContent(messages[0].content)));
         for (let idx = messages.length - 2; idx >= 2; idx -= 1) {
           if (String(messages[idx]?.role || '').toLowerCase() !== 'assistant') continue;
-          const anchorKey = computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex: idx, assistantMsg: messages[idx] });
+          if (String(messages[idx - 1]?.role || '').toLowerCase() !== 'user') continue;
+          const priorHistoryHash = computePriorHistoryHash(messages, idx - 1);
+          const anchorKey = computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex: idx, priorHistoryHash, assistantMsg: messages[idx] });
           const hit = anchors.get(anchorKey);
           if (!hit || now - hit.updatedAt > ttlMs) continue;
           const prevUserText = extractTextContent(messages[idx - 1]?.content);
@@ -867,11 +914,13 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
       if (!Array.isArray(messages) || messages.length < 2 || !isSystemLikeRole(messages[0]) || !assistantMsg) return;
       if (!handle?.conversationId || !Buffer.isBuffer(handle?.bytes)) return;
       const prevUserMsg = messages[messages.length - 1];
+      if (String(prevUserMsg?.role || '').toLowerCase() !== 'user') return;
       const prevUserText = extractTextContent(prevUserMsg?.content).trim();
       const prevUserImagesHash = messageImagesHash(prevUserMsg);
       if (!prevUserText) return;
       const normSysHash = sha256(normalizeVolatileSystemPrompt(extractTextContent(messages[0].content)));
-      const anchorKey = computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex: messages.length, assistantMsg });
+      const priorHistoryHash = computePriorHistoryHash(messages, messages.length - 1);
+      const anchorKey = computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex: messages.length, priorHistoryHash, assistantMsg });
       const now = Date.now();
       anchors.delete(anchorKey);
       anchors.set(anchorKey, {
@@ -1284,9 +1333,30 @@ let nativeProviderModulePath;
 let nativeBlobCache;
 const cliAuthManagerCache = new Map();
 
-export function ensureNativeProviderContinuationPatch(nativePath) {
-  if (process.env.GEM_BRIDGE_AUTO_PATCH_CLI === '0' || !nativePath) return false;
+const SUPPORTED_CLI_PATCH_VERSION = '0.1.13';
+
+function readInstalledCliVersion(nativePath) {
   try {
+    const pkgPath = path.resolve(path.dirname(nativePath), '../package.json');
+    if (!fs.existsSync(pkgPath)) return null;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    if (pkg?.name === 'gemini-app-cli' && typeof pkg?.version === 'string') return pkg.version;
+  } catch {}
+  return null;
+}
+
+export function ensureNativeProviderContinuationPatch(nativePath, { log = false } = {}) {
+  const emit = (payload) => {
+    if (log) console.error(JSON.stringify({ event: 'cli_continuation_patch', path: nativePath || null, ...payload }));
+  };
+  if (process.env.GEM_BRIDGE_AUTO_PATCH_CLI === '0' || !nativePath) return false;
+  let tmpPath = null;
+  try {
+    const cliVersion = readInstalledCliVersion(nativePath);
+    if (cliVersion && cliVersion !== SUPPORTED_CLI_PATCH_VERSION) {
+      emit({ status: 'skipped_unsupported_version', version: cliVersion, supportedVersion: SUPPORTED_CLI_PATCH_VERSION });
+      return false;
+    }
     const src = fs.readFileSync(nativePath, 'utf8');
     if (src.includes('safe.continuationHandle')) return false;
     if (!src.includes('capturedContinuation !== null') || !src.includes('postOutputIdleStall')) return false;
@@ -1301,9 +1371,17 @@ export function ensureNativeProviderContinuationPatch(nativePath) {
     if (!fs.existsSync(bakPath)) {
       try { fs.copyFileSync(nativePath, bakPath); } catch {}
     }
-    fs.writeFileSync(nativePath, next, 'utf8');
+    tmpPath = `${nativePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    fs.writeFileSync(tmpPath, next, 'utf8');
+    fs.renameSync(tmpPath, nativePath);
+    tmpPath = null;
+    emit({ status: 'patched', version: cliVersion || 'unknown' });
     return true;
-  } catch {
+  } catch (err) {
+    if (tmpPath) {
+      try { fs.unlinkSync(tmpPath); } catch {}
+    }
+    emit({ status: 'error', error: err?.message || String(err) });
     return false;
   }
 }
@@ -1320,7 +1398,7 @@ async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
     return null;
   }
   if (!nativeProviderModulePromise || nativeProviderModulePath !== nativePath) {
-    ensureNativeProviderContinuationPatch(nativePath);
+    ensureNativeProviderContinuationPatch(nativePath, { log: true });
     nativeProviderModulePath = nativePath;
     nativeBlobCache = undefined;
     nativeProviderModulePromise = Promise.all([

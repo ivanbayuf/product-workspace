@@ -175,7 +175,7 @@ ck_has "skip message cites same family" "same family" "$out_gg"
 ck "gemini-app was never invoked for same-family review" 0 "$([ -e "$SB/gem-args-g6.txt" ] && echo 1 || echo 0)"
 
 # Muse is its own family (Ivan 2026-12-13) and may critique, but only where it may run: here it isn't opted in
-out_ms="$(cd "$SB/repo" && env -u MUSE_APP_ENABLED MUSE_APP_ENABLED=0 "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --review-of claude --task S1M 2>&1)"; st_ms=$?
+out_ms="$(cd "$SB/repo" && env -u ORCA_KIT_HOME -u DELEGATE_TEST_RUN -u MUSE_APP_ENABLED -u MUSE_SENSITIVE_DATA -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k3" MUSE_APP_ENABLED=0 "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --review-of claude --task S1M 2>&1)"; st_ms=$?
 ck "muse-app skipped in critique when not opted in" 1 "$st_ms"
 ck_has "muse skip explains why" "Muse is not allowed here" "$out_ms"
 ck_has "muse is no longer refused as unverified" "" "$(printf '%s' "$out_ms" | grep -c 'Muse cannot participate' | grep -x 0)"
@@ -480,5 +480,22 @@ ck "standalone gem-app exits non-zero when both attempts abort" 1 "$st_7h2"
 ck_has "delegate surfaces actual stderr line instead of generic failure" "[NATIVE_TURN_ABORTED] Native response failed verification" "$out_7h2"
 
 say ""
+# 7i. MUSE_SENSITIVE_DATA=1 skips muse-app in critique even inside a personal repo (audit 2a13442 #6)
+mkdir -p "$SB/personal-repo/docs/product"
+(
+  cd "$SB/personal-repo"
+  git init -q
+  git config user.email t@e
+  git config user.name t
+  git remote add origin "$SB/personal-origin.git"
+  printf '# Interview synthesis\nParticipant A said hello.\n' > docs/product/raw-study.md
+  git add . && git commit -qm init
+)
+: > "$SB/calls-7i"
+out_7i="$(cd "$SB/personal-repo" && env -u ORCA_KIT_HOME -u MUSE_APP_ENABLED -u MUSE_USAGE_SCOPE -u MUSE_NO_THIRD_PARTY_DATA   ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k7i" MUSE_SENSITIVE_DATA=1   DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7i"   "$CRITIQUE" docs/product/raw-study.md --role product --only muse-app --fallback "claude" --review-of codex --task S1SENS 2>&1)"; st_7i=$?
+ck "MUSE_SENSITIVE_DATA=1 skips muse-app and falls back to claude in personal repo" 0 "$st_7i"
+ck_has "sensitive data skip message cites Muse not allowed" "Muse is not allowed here" "$out_7i"
+ck "only claude ran under MUSE_SENSITIVE_DATA=1" "claude" "$(tr '\n' ' ' < "$SB/calls-7i" | sed 's/ *$//')"
+
 say "=== Stage 1 results: passed=$PASS, failed=$FAIL ==="
 [ "$FAIL" -eq 0 ]

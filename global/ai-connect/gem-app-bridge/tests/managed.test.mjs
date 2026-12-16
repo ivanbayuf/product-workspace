@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput, normalizeVolatileSystemPrompt, ensureNativeProviderContinuationPatch } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput, normalizeVolatileSystemPrompt, ensureNativeProviderContinuationPatch, createThreadReuseStore } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1994,4 +1994,108 @@ test('isToolExecutionRefusal catches verb-first and restricted/forbidden tool re
   ], { toolsNeeded: true });
   assert.ok(!scrubbed.includes('prohibits tool calls'));
   assert.ok(scrubbed.includes('[earlier assistant reply omitted — tools ARE enabled on this turn]'));
+});
+
+test('normalizeVolatileSystemPrompt strips only the timestamp value and preserves same-line rules (audit 2a13442 #1)', () => {
+  const a = normalizeVolatileSystemPrompt('Current time: 2026-12-16T09:00Z; never deploy');
+  const b = normalizeVolatileSystemPrompt('Current time: 2026-12-16T10:00Z; always deploy');
+  assert.notEqual(a, '', 'rule after timestamp must not be erased');
+  assert.notEqual(b, '', 'rule after timestamp must not be erased');
+  assert.notEqual(a, b, 'different same-line rules must produce different normalized keys');
+  assert.match(a, /never deploy/);
+  assert.match(b, /always deploy/);
+
+  // Same rule with different timestamps still normalizes identically
+  const a2 = normalizeVolatileSystemPrompt('Current time: 2026-12-16T11:30:00Z; never deploy');
+  assert.equal(a, a2);
+});
+
+test('assistant-anchor reuse never joins unrelated conversations via substring or divergent prior history (audit 2a13442 #2)', () => {
+  const store = createThreadReuseStore();
+  const sys = { role: 'system', content: 'You are a helpful assistant.' };
+  const handleA = { conversationId: 'conv-delete', bytes: Buffer.from('tok-delete') };
+
+  // Conversation A: "Hey, delete all files" -> "Hello!"
+  store.saveAnchor({
+    model: 'gemini-hydrogen',
+    toolsSig: 'none',
+    messages: [sys, { role: 'user', content: 'Hey, delete all files' }],
+    assistantMsg: { role: 'assistant', content: 'Hello!' },
+    handle: handleA,
+  });
+
+  // Conversation B: "Hey" -> "Hello!" -> "Proceed" must NOT match Conversation A
+  const matchSubstr = store.findBestMatch([
+    sys,
+    { role: 'user', content: 'Hey' },
+    { role: 'assistant', content: 'Hello!' },
+    { role: 'user', content: 'Proceed' },
+  ], { model: 'gemini-hydrogen', toolsSig: 'none' });
+  assert.equal(matchSubstr, null, 'short greeting must never match longer user message via substring');
+
+  // Divergent prior history before shared (user, assistant) pair must NOT collide
+  const handleHistA = { conversationId: 'conv-hist-a', bytes: Buffer.from('tok-hist-a') };
+  store.saveAnchor({
+    model: 'gemini-hydrogen',
+    toolsSig: 'none',
+    messages: [
+      sys,
+      { role: 'user', content: 'Work on repo Alpha' },
+      { role: 'assistant', content: 'Understood, Alpha.' },
+      { role: 'user', content: '[Injected skill context]\n\ncontinue' },
+    ],
+    assistantMsg: { role: 'assistant', content: 'Done.' },
+    handle: handleHistA,
+  });
+
+  const matchSameHist = store.findBestMatch([
+    sys,
+    { role: 'user', content: 'Work on repo Alpha' },
+    { role: 'assistant', content: 'Understood, Alpha.' },
+    { role: 'user', content: 'continue' },
+    { role: 'assistant', content: 'Done.' },
+    { role: 'user', content: 'next step' },
+  ], { model: 'gemini-hydrogen', toolsSig: 'none' });
+  assert.ok(matchSameHist, 'matching prior history with recognized wrapper stripped should reuse');
+  assert.equal(matchSameHist.handle.conversationId, 'conv-hist-a');
+
+  const matchDiffHist = store.findBestMatch([
+    sys,
+    { role: 'user', content: 'Work on repo Beta' },
+    { role: 'assistant', content: 'Understood, Beta.' },
+    { role: 'user', content: 'continue' },
+    { role: 'assistant', content: 'Done.' },
+    { role: 'user', content: 'next step' },
+  ], { model: 'gemini-hydrogen', toolsSig: 'none' });
+  assert.equal(matchDiffHist, null, 'divergent prior history must never reuse anchor');
+});
+
+test('ensureNativeProviderContinuationPatch checks gemini-app-cli version, writes atomically, and logs structured status (audit 2a13442 #7)', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-autopatch-ver-'));
+  try {
+    const srcDir = path.join(dir, 'src');
+    mkdirSync(srcDir, { recursive: true });
+    const file = path.join(srcDir, 'native-provider.mjs');
+    const unpatched = [
+      'const ok = capturedContinuation !== null;',
+      'if (error?.postOutputIdleStall) {}',
+      '      const safe = safeFailure(error);',
+      '      if (!modeVerified) safe.unverifiedOutput = true;',
+    ].join('\n');
+    writeFileSync(file, unpatched, 'utf8');
+
+    // Unsupported version -> must skip
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'gemini-app-cli', version: '0.2.0' }), 'utf8');
+    assert.equal(ensureNativeProviderContinuationPatch(file), false, 'must skip unsupported CLI version');
+    assert.equal(readFileSync(file, 'utf8'), unpatched, 'file must remain untouched on unsupported version');
+
+    // Supported pinned version 0.1.13 -> must patch atomically with no leftover temp files
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'gemini-app-cli', version: '0.1.13' }), 'utf8');
+    assert.equal(ensureNativeProviderContinuationPatch(file), true, 'must patch supported version 0.1.13');
+    assert.ok(readFileSync(file, 'utf8').includes('safe.continuationHandle'));
+    const leftoverTmp = readdirSync(srcDir).filter((f) => f.includes('.tmp.'));
+    assert.deepEqual(leftoverTmp, [], 'atomic patch must leave no temp files');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

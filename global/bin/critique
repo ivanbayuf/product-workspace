@@ -251,7 +251,7 @@ fi
 auth_fam=""
 # Stage 2 (spec v1.1 §6): G6 is checked against the ACTUAL post-fallback author family. delegate writes
 # "- Round: edit <alias> -> <file>" with the alias that really ran (after any fallback), in any role. In the
-# subscriptions profile the mark for the file under review (else the latest mark) names the post-fallback author,
+# subscriptions profile the mark for the file under review names the post-fallback author (if absent, pass --review-of),
 # whose family is excluded too when it differs from --review-of. auth_fams holds every excluded family.
 auth_fams=" "; post_ed=""
 auth_add() { case "$auth_fams" in *" $1 "*) ;; *) [ -n "$1" ] && auth_fams="$auth_fams$1 " ;; esac; }

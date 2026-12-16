@@ -1167,8 +1167,9 @@ kit_lock_release() { # <name>: removes the lock only if this process holds it
   [ "$(readlink "$kr_l" 2>/dev/null)" = "${KIT_LOCK_PID:-$$}" ] && rm -f "$kr_l"
   return 0
 }
-# Host-level parallel cap: on Hermes Linux (2c2g VPS), at most HERMES_MAX_PARALLEL (default 2) simultaneous jobs
-# across swarm, war-room, gem-app slots, and muse-app slots. Empty on Orca Mac (no host cap).
+# Host-level parallel cap: on Hermes Linux (2c2g VPS), at most HERMES_MAX_PARALLEL (default 2) simultaneous delegated
+# workers across delegate, critique, swarm, war-room, and review-round. HTTP bridges use process-local semaphores and
+# isolated test runs are outside host-slot accounting. Empty on Orca Mac (no host cap).
 kit_max_parallel() {
   if is_hermes_runtime; then
     case "${HERMES_MAX_PARALLEL:-2}" in ''|*[!0-9]*|0) echo 2 ;; *) echo "${HERMES_MAX_PARALLEL:-2}" ;; esac

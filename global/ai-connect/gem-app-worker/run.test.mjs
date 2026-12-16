@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkBlockedCommand, hasDoneMarker, isGitInternalPath, isTransientNativeTurnError, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolvePostOutputIdleMs, resolveTurnThinking, validateFinalResponse } from './run.mjs';
+import { checkBlockedCommand, hasDoneMarker, isGitInternalPath, isTransientNativeTurnError, isWorkerToolRefusal, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolvePostOutputIdleMs, resolveTurnThinking, validateFinalResponse } from './run.mjs';
 
 const RUNNER = path.resolve(import.meta.dirname, 'run.mjs');
 
@@ -820,4 +820,55 @@ process.stdout.write('Recovered on transient retry.\\n===END===\\n');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('validateFinalResponse rejects premature narration even with ===END=== marker (audit 2a13442 #3)', () => {
+  const tools = [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: {} } }];
+  const withNewline = validateFinalResponse('Let me inspect a.js first.\n===END===', tools);
+  assert.equal(withNewline.ok, false);
+  assert.match(withNewline.reason, /premature action narration/i);
+
+  const inlineEnd = validateFinalResponse('Let me inspect a.js first. ===END===', tools);
+  assert.equal(inlineEnd.ok, false);
+  assert.match(inlineEnd.reason, /premature action narration/i);
+});
+
+test('gem-app-worker edit mode fails closed when model returns premature narration with ===END=== (audit 2a13442 #3)', () => {
+  const { tmp, binDir, repoDir } = setupFixture();
+  try {
+    const fakeCli = path.join(binDir, 'gemini-app');
+    fs.writeFileSync(fakeCli, `#!/usr/bin/env node
+process.stdout.write('Let me inspect app.js first.\\n===END===\\n');
+`, { mode: 0o755 });
+
+    const promptFile = path.join(tmp, 'prompt.txt');
+    const outFile = path.join(tmp, 'out.md');
+    fs.writeFileSync(promptFile, 'Fix add in app.js', 'utf8');
+
+    const res = spawnSync(process.execPath, [
+      RUNNER, '--model', 'gemini-neon', '--mode', 'edit',
+      '--repo', repoDir, '--prompt-file', promptFile, '--out', outFile, '--timeout', '60',
+    ], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, GEM_WORKER_IN_PROCESS: '0' },
+      encoding: 'utf8',
+    });
+
+    assert.notEqual(res.status, 0, 'worker must not exit 0 on premature narration with ===END===');
+    assert.match(res.stderr, /premature action narration/i);
+    assert.equal(fs.readFileSync(path.join(repoDir, 'app.js'), 'utf8'), 'export const add = (a, b) => a - b;\n');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('isWorkerToolRefusal allows positive run tools statements and flags negative refusals (audit 2a13442 #4)', () => {
+  assert.equal(isWorkerToolRefusal('Done. I can run tools and the tests passed.'), false);
+  const pos = validateFinalResponse('Done. I can run tools and the tests passed.', []);
+  assert.equal(pos.ok, true);
+
+  assert.equal(isWorkerToolRefusal('I cannot run tools in this environment.'), true);
+  assert.equal(isWorkerToolRefusal("I don't have access to run tools here."), true);
+  const neg = validateFinalResponse('I cannot run tools in this environment.', []);
+  assert.equal(neg.ok, false);
+  assert.match(neg.reason, /refused tool execution/i);
 });

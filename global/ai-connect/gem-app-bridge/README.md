@@ -17,3 +17,4 @@ Localhost-only (`127.0.0.1:41937`) OpenAI-compatible HTTP bridge that lets `gem-
 - `GEM_BRIDGE_TIMEOUT_SEC` (default `180`)
 - `GEM_BRIDGE_MAX_CONCURRENT` (default `2`)
 - `GEM_BRIDGE_TOOL_FALLBACK` (default `1`; set `0` to disable fallback on tool failure)
+- `GEM_BRIDGE_AUTO_PATCH_CLI` (default `1`; set `0` to disable the atomic startup patch for pinned `gemini-app-cli@0.1.13` `native-provider.mjs` that preserves `continuationHandle` on post-output idle stalls; logs a structured `cli_continuation_patch` JSON event and skips unsupported CLI versions)

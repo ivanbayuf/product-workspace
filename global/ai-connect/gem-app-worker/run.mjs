@@ -654,7 +654,7 @@ export function hasDoneMarker(text) {
 
 export function isWorkerToolRefusal(text) {
   return isToolExecutionRefusal(text)
-    || /(?:cannot|can't|unable to|don't have)\b.{0,40}\b(?:open|read|edit|modify|access)\s+files|\brun\s+tools\b/i.test(text);
+    || /(?:cannot|can['’]t|unable\s+to|don['’]t\s+have|do\s+not\s+have)\b.{0,40}\b(?:(?:open|read|edit|modify|access)\s+files|run\s+tools)\b/i.test(text);
 }
 
 export function validateFinalResponse(rawText, declaredTools) {
@@ -677,7 +677,10 @@ export function validateFinalResponse(rawText, declaredTools) {
     };
   }
   const candidateText = parsed.text || cleaned;
-  if (!hasDoneMarker(rawText) && isPrematureActionNarration(candidateText)) {
+  const narrationCandidate = String(candidateText ?? '')
+    .replace(/(?:^|\s)[`*_]*(?:GEMINI_ANSWER_END|===END===)[`*_]*\s*$/m, '')
+    .trim();
+  if (isPrematureActionNarration(narrationCandidate)) {
     return {
       ok: false,
       text: candidateText,
@@ -1058,7 +1061,10 @@ async function main() {
 
     if (parsed.toolCalls.length === 0) {
       const candidateText = parsed.text || rawOut;
-      if (!hasDoneMarker(res.stdout) && isPrematureActionNarration(candidateText)) {
+      const narrationCandidate = String(candidateText ?? '')
+        .replace(/(?:^|\s)[`*_]*(?:GEMINI_ANSWER_END|===END===)[`*_]*\s*$/m, '')
+        .trim();
+      if (isPrematureActionNarration(narrationCandidate)) {
         if (narrationRetries < 2) {
           narrationRetries += 1;
           messages.push({ role: 'assistant', content: rawOut });
