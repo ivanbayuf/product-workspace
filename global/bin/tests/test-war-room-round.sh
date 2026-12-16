@@ -53,7 +53,7 @@ R="$SB/war-room/standard"; WR="$WT/global/bin/war-room-round"
 
 echo 'case 1: alias shares gem-app quota and family'
 alias_info="$(bash -c '. "$1" >/dev/null; printf "%s %s %s %s\n" "$(pool_key gem-app-hydrogen)" "$(family gem-app-hydrogen)" "$M_GEM_APP_HYDROGEN" "$(profile_allows_alias gem-app-hydrogen && echo allowed)"' _ "$WT/global/bin/orca-kit-lib.sh")"
-check 'hydrogen maps to its own pool, Gemini family, configured model, allowed profile' 'gem-app-hydrogen gemini gemini-hydrogen allowed' "$alias_info"
+check 'hydrogen shares gem-app pool, Gemini family, configured model, allowed profile' 'gem-app gemini gemini-hydrogen allowed' "$alias_info"
 
 echo 'case 2: standard round routes Muse, hydrogen, Codex Luna, and gem-app'
 out1="$("$WR" "$R" 'Personal question: free tier or trial?' 2>&1)"; rc=$?

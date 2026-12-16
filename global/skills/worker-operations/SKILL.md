@@ -21,7 +21,7 @@ Operational content moved from the old worker-routing skill (Variant A, general 
 
 ## GitHub push policy
 
-- **GitHub push policy**: private repo `ivanbayuf/meeting-recorder` (commercial app; history verified key-free). Work goes straight to `master` (the default branch) here, so a push is a merge and waits for Ivan's "merge" — his default gate is 'the app is workable', which he can override himself ('just push, I want to fix it myself'); never push on a timer or every commit. The repo lives in the **SERVER mirror** (`/home/ubuntu/.hermes/profiles/general/cache/scratch/meetingrecorder`, branch `master`) — push from the server via `gh` (logged in as ivanbayuf, https protocol, no token file needed): commit → `git push origin master`. The Mac copy has **no** git (rsync excludes .git) — never attempt to push from the Mac; a fresh clone there is the sync method. Re-run the key-free scan (`grep -rn 'gsk_\|ntn_' Sources/`) before every push.
+- Follow `global/standards/workflow.md`, `global/standards/app-AGENTS.md`, and `repo-guard` (work on feature branches/worktrees, open PRs, and wait for Ivan's `"merge"` before touching a default branch). Any project-specific exception lives in that repository's own `AGENTS.md`, not in this shared skill. Re-run a secret/key scan before pushing.
 
 ## Native macOS builds (Swift apps on Ivan's Mac)
 
@@ -31,19 +31,18 @@ Operational content moved from the old worker-routing skill (Variant A, general 
 - After a fresh Xcode install on the Mac: run `sudo xcodebuild -license` (⌘+A, Return, twice) before the first build, or xcodebuild fails on licensing.
 - Unsigned personal-use app: macOS TCC grants (microphone, screen recording, audio input) can be reset when the binary changes — if a media feature silently stops working after a rebuild, re-grant the permissions before suspecting the code.
 
-## Worker invocation quirks (this server)
+## Worker invocation & skill sync
 
-- **DeepSeek whole-file rewrites:** assemble the prompt in Python from disk (embed the FULL current file(s) + spec — never transcribe by hand), demand a strict output format (one fenced block per whole file; a second file as numbered blocks of EXACT current code followed by its replacement), save the raw response to a file, parse the fences with a regex, and grep every "exact current code" snippet against the file on disk before applying — the model sometimes quotes slightly stale code; apply verbatim-matching blocks, reconcile the rest by hand.
 - Ivan's design and engineering skills live in `~/code/product-workspace/global/skills-vendor/` (and first-party skills in `global/skills/`) and are synced identically on both Mac and Hermes via `global/bin/skills-link` into `~/.claude/skills/`, `~/.codex/skills/`, `~/.gemini/skills/`, `~/.hermes/skills/`, and `~/.agents/skills/`. Workers pick them up automatically or via `delegate --skill <name>`; install or update vendor skills with `global/bin/skill-install <git-url> [name...]`.
 
-## Codex sandbox & pipeline-codex wrapper (this server)
+## Codex sandbox & optional `pipeline-codex` wrapper (Hermes VPS)
 
-- **`pipeline-codex` wrapper** (`/usr/local/bin/pipeline-codex <codex exec args...>`): sources `/etc/hermes/.env` (shared managed API keys), then runs codex as the dedicated `codexrun` user (`sudo -u codexrun`, HOME=/home/codexrun) with cwd `/home/pipeline-work`. Pipeline Codex work goes through this wrapper, never as the ubuntu user.
-- **Sandbox quirk**: `codex exec --sandbox read-only` FAILS on this server — the bundled bwrap cannot set up loopback networking. Do not fight it, do not install bubblewrap. Use `--sandbox danger-full-access` with the guard moved into the prompt: `codex exec --sandbox danger-full-access "STRICT REVIEW-ONLY..."` (review-only instruction is the guard). For WRITER passes (file-ownership model) the guard becomes the prompt's file scope — "you may ONLY modify <owned files>; do not touch the rest". Do NOT pass `-m gpt-5.1-codex` — ChatGPT-account Codex rejects it with 'model is not supported'; use the account default.
+- `delegate` invokes `codex exec` directly by default with the model selected by `global/config/models.env` (`orca-kit-doctor --routes`). The Hermes VPS `pipeline-codex` wrapper (`/usr/local/bin/pipeline-codex`) is **opt-in only** via `DELEGATE_CODEX_EXEC` when a host requires running Codex under a dedicated service user — never mandatory and never a separate model-routing source.
+- **Sandbox quirk (Hermes VPS):** if `codex exec --sandbox read-only` fails on a Linux host because bundled `bwrap` cannot set up loopback networking, let `delegate` manage the sandbox flags and prompt guards rather than hand-invoking `codex exec`.
 
 ## RTK + Graphify MCP Integration (Token Optimization)
 
-**Every worker pass should use both RTK (command output compression) and Graphify MCP (code exploration) for ~90% token reduction.**
+Use **RTK** to compress verbose build/test output, and use **Graphify MCP** for code exploration when `graphify-out/` exists in the repository (skip Graphify cleanly when `graphify-out/` is absent).
 
 ### RTK Wrapper for CLI Workers
 

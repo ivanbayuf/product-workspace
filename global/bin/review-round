@@ -3,13 +3,14 @@
 #
 # Round 2 of a review in one call (SKILL.md Tools, critique: a round-1 fail runs round 2 without asking):
 #   1. the fixer edits <draft> to fix ONLY the [BLOCKING] items in the critique (delegate --edit);
-#   2. critique re-reviews <draft> with --prev <critique>.
-# Prints the fix summary and the new verdicts. Stops after this round; a second fail goes back to the
-# orchestrator (escalate per SKILL.md Tools / round limit). For single-file drafts; Dev diffs stay manual.
+#   2. critique re-reviews <draft> with --prev <critique> (native/tool edits only; consumer controlled-edit
+#      runs with --edit-auto, which already includes an independent cross-family review per SKILL.md Principle 2).
+# Prints the fix summary and the new verdicts. Stops after this round; a second fail stops and reports to Ivan
+# (SKILL.md G10). For single-file drafts; Dev diffs stay manual.
 . "$(dirname "$0")/orca-kit-lib.sh"
 draft="${1:-}"; shift || true
 [ -n "$draft" ] && [ -f "$draft" ] || die 'usage: review-round <draft> --critique <file> --fixer <alias> --task <id> [--role r] [--fallback "a b"] [--in file]...'
-crit=""; fixer=""; id=""; role=""; fbl=""; ins=()
+crit=""; fixer=""; id=""; role=""; fbl=""; ins=(); in_paths=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --critique) [ $# -ge 2 ] || die "$1 requires a value"; crit="$2"; shift 2 ;;
@@ -17,7 +18,7 @@ while [ $# -gt 0 ]; do
     --task)     [ $# -ge 2 ] || die "$1 requires a value"; id="$2"; shift 2 ;;
     --role)     [ $# -ge 2 ] || die "$1 requires a value"; role="$2"; shift 2 ;;
     --fallback) [ $# -ge 2 ] || die "$1 requires a value"; fbl="$2"; shift 2 ;;
-    --in)       [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); shift 2 ;;
+    --in)       [ $# -ge 2 ] || die "$1 requires a value"; ins+=(--in "$2"); in_paths+=("$2"); shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -29,25 +30,53 @@ bin="$(dirname "$0")"
 [ -n "$role" ] || role="$(infer_role "$(repo_rel "$draft")")"
 fixout=".pipeline/review-round/$id-$(date +%Y%m%d-%H%M%S)-fix.md"
 echo "▶ round 2: $fixer fixes $nblock [BLOCKING] item(s) in $draft"
+review_author="$fixer"
+needs_critique=1
 case "$fixer" in
   gem-app|gem-app-hydrogen|muse-app)
     fixinstr="$(umask 077; mktemp "${TMPDIR:-/tmp}/review-round.XXXXXX")" || die "cannot create temp instruction file"
     trap 'rm -f "$fixinstr"' EXIT
     {
-      printf 'Fix ONLY the [BLOCKING] items from the critique below by editing %s. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items.\n\nCritique (%s):\n' "$draft" "$crit"
+      printf 'Fix ONLY the [BLOCKING] items from the critique below by editing %s. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items.\nThe internal independent reviewer must verify every [BLOCKING] item below is resolved and no new [BLOCKING] issue is introduced.\n\nCritique (%s):\n' "$draft" "$crit"
       cat "$crit"
+      if [ "${#in_paths[@]}" -gt 0 ]; then
+        printf '\nCited source evidence (--in):\n'
+        for ip in "${in_paths[@]}"; do
+          if [ -f "$ip" ]; then
+            printf '\n===== FILE: %s =====\n' "$ip"
+            cat "$ip"
+            printf '\n===== END FILE: %s =====\n' "$ip"
+          fi
+        done
+      fi
     } > "$fixinstr"
-    "$bin/delegate" "$fixer" "@$fixinstr" \
-      --edit --edit-files "$draft" --edit-auto --out "$fixout" --task "$id" ${role:+--role "$role"} || {
+    if "$bin/delegate" "$fixer" "@$fixinstr" \
+      --edit --edit-files "$draft" --edit-auto --out "$fixout" --task "$id" ${role:+--role "$role"}; then
       rm -f "$fixinstr"
-      echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
-    rm -f "$fixinstr"
+      echo "✓ round 2 fix + independent review completed inside controlled-edit (--edit-auto); skipping duplicate critique (SKILL.md Principle 2)"
+      needs_critique=0
+    else
+      rm -f "$fixinstr"
+      if [ -n "$fbl" ]; then
+        set -- $fbl
+        fb_first="$1"; shift || true; fb_rest="$*"
+        echo "fallback: $fixer -> $fb_first (controlled-edit failed; running native fixer)"
+        review_author="$fb_first"
+        "$bin/delegate" "$fb_first" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
+          --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fb_rest:+--fallback "$fb_rest"} || {
+          echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"; exit 1; }
+      else
+        echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"; exit 1
+      fi
+    fi
     ;;
   *)
     "$bin/delegate" "$fixer" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
       --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || {
-      echo "✗ round 2 fix failed: escalate per SKILL.md Tools (next model or ask Ivan)"; exit 1; }
+      echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"; exit 1; }
     ;;
 esac
-echo "▶ re-review"
-"$bin/critique" "$draft" --task "$id" --prev "$crit" ${role:+--role "$role"} "${ins[@]}"
+if [ "$needs_critique" -eq 1 ]; then
+  echo "▶ re-review"
+  "$bin/critique" "$draft" --task "$id" --prev "$crit" --review-of "$review_author" ${role:+--role "$role"} "${ins[@]}"
+fi

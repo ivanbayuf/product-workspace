@@ -20,9 +20,9 @@ Use this 3-step fast lane when a fix is small, has a visible cause in 1 file (ty
 
 Follow SKILL.md Judgment and the 'Bug fixes' playbook (size each item, pre-flight, then start; full note for light fixes).
 
-## Stage 2: Reproduce (the worker, never the orchestrator)
+## Stage 2: Reproduce (worker, or orchestrator directly under G4)
 
-Worker reproduces first (SKILL.md Principle 6):
+The assigned executor (worker, or orchestrator directly under G4 when exact runtime matches effective candidate #1) reproduces first (SKILL.md Principle 6):
 
 - Cause visible in the code (Hard 1 and Big 1: a typo, a wrong value or label, a style or copy slip) that touches no login, sign-in or session code, no user data and no payment code: the worker reads the code path and states the cause. No browser, no script.
 - Every other bug (it shows only when the app runs, appears only sometimes, has an unknown cause, or touches login, user data or payments): the worker runs the project's E2E or probe command, or the narrowest script that shows the failure, and records the failing output.
@@ -31,16 +31,16 @@ Worker reproduces first (SKILL.md Principle 6):
 
 ## Stage 3: Fix (one writer per file)
 
-Delegate bug fixes whenever another model is effective candidate #1 (light 1-file fast lane → `gem-app-hydrogen` skipping Muse; normal/heavy → `--tier dev`; critical → `--tier star`). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1; if blocked or verification fails after a retry, escalate to the next model (`agy` / `claude`).
+Delegate bug fixes whenever another model is effective candidate #1 (light 1-file fast lane → `gem-app-hydrogen` skipping Muse; normal/heavy → `--tier dev`; critical → `--tier star`). Run directly in place under G4 whenever the orchestrator's exact runtime model is effective candidate #1; if blocked or verification fails after one informed retry, hand off cleanly to the next model in the tier chain via `delegate` (`SKILL.md` G4).
 
 1. One writer per file (never parallel or same-turn).
 2. Light 1-file bugs: `delegate gem-app-hydrogen --edit --in <file> --fallback "gem-app agy-neon claude codex" [--edit-test …] [--edit-push|--edit-pr]`. Normal and heavy bugs: `delegate --tier dev --edit [--in <files>] [--edit-test …] [--edit-push|--edit-pr]`. Critical bugs: `delegate --tier star --edit`.
 3. Note (SKILL.md Judgment): symptom, expected behavior, file/function, change only what bug requires, reproduce-first + rerun/paste (`not verified: <why>` if none); light fixes add: touch nothing else, 1-line revert.
 4. Pass COMPLETE source file for full replacements. Mixed-size batches: SKILL.md 'Bug fixes' playbook.
 
-## Stage 4: Verification (the worker, never the orchestrator)
+## Stage 4: Verification (worker, or orchestrator directly under G4)
 
-Worker reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes output; fixed only when that check passes (unrelated green suite proves nothing). On failure, go up a tier (SKILL.md Model menu).
+The assigned executor reruns Stage 2 repro (or the SKILL.md Principle 6 check) and pastes output; fixed only when that check passes (unrelated green suite proves nothing). On repeated critique/fix failure (2 rounds), stop and report to Ivan (`SKILL.md` G10); on execution or infra failure, fall back or hand off per `SKILL.md` §3.
 
 ## Stage 5: Review (normal and heavy fixes; light fixes unless exempt)
 

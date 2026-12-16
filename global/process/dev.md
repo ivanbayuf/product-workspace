@@ -88,7 +88,7 @@ Parallel with UI Phase 4 (remaining pages).
 
 1. **Review:** security, quality, patterns, defects; fix findings.
 2. **Architecture review (optional):** structure + testability.
-3. **Build + tests:** if failing, fix → retest (stop debugging after 2 failed fix attempts and escalate per `SKILL.md` §3; `ROUND_LIMIT=2` in code tracks failed review rounds per model).
+3. **Build + tests:** if failing, fix → retest (stop after 2 failed critique/fix rounds and report to Ivan per `SKILL.md` G10; `ROUND_LIMIT=2` in code tracks failed review rounds per model).
 4. **Final polish (Heavy ★ only):** hard bugs earlier steps couldn't solve, performance, motion, edge cases — stop before `★` (`SKILL.md` G10).
 5. **Build + tests again** after polish (when run); fail → fix → retest.
 6. **User approval:** a plain summary of what changed; his "merge" approves it.

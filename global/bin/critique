@@ -63,11 +63,35 @@ rel="${abs#"$root/"}"
 if [ -z "$r" ]; then
   r="$(infer_role "$rel")"
 fi
+# Derive default review slots and fallbacks from CHECK_ORDER (single source of truth),
+# preserving explicit CRITICS_<ROLE> / CRITIC_FALLBACK_<ROLE> overrides when set.
+derive_check_defaults() {
+  dc_order="${CHECK_ORDER:-gem-app-hydrogen muse-app agy-sonnet claude codex}"
+  set -- $dc_order
+  dc_p1="${1:-}"; shift || true
+  dc_fb="$*"
+  dc_p2=""
+  if [ -n "$dc_p1" ]; then
+    dc_p1_fam="$(family "$dc_p1")"
+    for dc_cand in $dc_fb; do
+      [ "$dc_cand" = muse-app ] && continue
+      [ "$(family "$dc_cand")" != "$dc_p1_fam" ] && { dc_p2="$dc_cand"; break; }
+    done
+    if [ -z "$dc_p2" ]; then
+      for dc_cand in $dc_fb; do
+        [ "$(family "$dc_cand")" != "$dc_p1_fam" ] && { dc_p2="$dc_cand"; break; }
+      done
+    fi
+  fi
+  DC_CRITICS="${dc_p1}${dc_p2:+ $dc_p2}"
+  DC_FALLBACK="$dc_fb"
+}
+derive_check_defaults
 case "$r" in
-  product) critics="$CRITICS_PRODUCT"; def_fb="$CRITIC_FALLBACK_PRODUCT" ;;
-  ux)      critics="$CRITICS_UX";      def_fb="$CRITIC_FALLBACK_UX" ;;
-  ui)      critics="$CRITICS_DEV";     def_fb="$CRITIC_FALLBACK_DEV" ;;
-  dev)     critics="$CRITICS_DEV";     def_fb="$CRITIC_FALLBACK_DEV" ;;
+  product) critics="${CRITICS_PRODUCT:-$DC_CRITICS}"; def_fb="${CRITIC_FALLBACK_PRODUCT:-$DC_FALLBACK}" ;;
+  ux)      critics="${CRITICS_UX:-$DC_CRITICS}";      def_fb="${CRITIC_FALLBACK_UX:-$DC_FALLBACK}" ;;
+  ui)      critics="${CRITICS_DEV:-$DC_CRITICS}";     def_fb="${CRITIC_FALLBACK_DEV:-$DC_FALLBACK}" ;;
+  dev)     critics="${CRITICS_DEV:-$DC_CRITICS}";     def_fb="${CRITIC_FALLBACK_DEV:-$DC_FALLBACK}" ;;
   *)       die "unknown role '$r' (expected product|ux|ui|dev)" ;;
 esac
 # Default to 1 risk-proportional critic unless --count 2 / --two / --swap is requested.
