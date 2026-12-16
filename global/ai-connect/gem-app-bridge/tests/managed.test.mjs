@@ -1696,11 +1696,15 @@ test('A06: current-turn write tool-call payloads compact before system or recent
   assert.ok(prompt.includes('payload-5-'), 'must retain newest tool-call payload when budget allows');
 });
 
-test('A16: isPrematureActionNarration ignores quoted, inline-code, blockquoted, and fenced narration examples', () => {
+test('A16: isPrematureActionNarration ignores quoted, inline-code, blockquoted, fenced, and completed-answer narration examples', () => {
   assert.equal(isPrematureActionNarration('The bug happens when the model outputs "Let me read app.js first." instead of calling a tool.'), false);
+  assert.equal(isPrematureActionNarration("The bug happens when the model outputs 'Let me read app.js first.' instead of calling a tool."), false);
   assert.equal(isPrematureActionNarration('Fixed the detector so `Give me a moment to inspect` is caught.'), false);
   assert.equal(isPrematureActionNarration('Example output:\n> Let me read app.js first.\nThis is now retried automatically.'), false);
   assert.equal(isPrematureActionNarration('Test case:\n```text\nLet me inspect server.mjs first.\n```\nAll assertions passed.'), false);
+  assert.equal(isPrematureActionNarration('The bad response was: Let me read the file first. Fixed and tested.'), false);
+  assert.equal(isPrematureActionNarration('Reproduced: Let me read the file first. All tests passed.'), false);
+  assert.equal(isPrematureActionNarration('The bad response was: Let me read the file first.'), false);
   assert.equal(isPrematureActionNarration('Let me read app.js first.'), true);
 });
 

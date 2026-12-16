@@ -26,7 +26,7 @@
 #       the step and passes the guard's exit code through.
 #   An Orca session sets ORCA_AGENT_SESSION_ID, so --edit steps skip the guard with a one-line note (the Orca project and worktree are the binding there).
 #   Round limit (every role): a step with --task is refused (exit 10) once ROUND_LIMIT (default 2) review rounds
-#     in a row failed after work by the same alias; escalate to another alias or pass --force-round (only when Ivan says so).
+#     in a row failed after work by the same alias; stop and report to Ivan (SKILL.md G10), or pass --force-round only when Ivan says so.
 #
 # Run it in the foreground and read the output file only after the ✓/✗ line appears.
 # One --in per file. If `delegate` isn't found: ~/.local/bin/delegate
@@ -49,7 +49,7 @@ Without it, a failure still stops the step. --star marks a ★ step (runs Opus f
 --edit-commit / --edit-push / --edit-pr commit the changes + task log on the worktree branch and push it; --edit-pr opens a PR via gh only on controlled edits (which gate on independent review), while native --edit pushes and skips PR creation until independent review passes (never auto-merges; G1). --edit-test is optional for docs/config/non-Node edits.
 --figma enables Figma MCP tools on Orca Mac and fails fast on Hermes (where Figma is unavailable).
 --timeout (default ${DELEGATE_TIMEOUT}s) is the limit for the whole call, fallbacks included; while a fallback is left, one model gets at most what is left minus min(half, 300s) capped at DELEGATE_FIRST_TRY_MAX (default 240s), and a timed-out model is not retried. Set your shell tool timeout to --timeout + 60s (default: 660s), or the shell kills delegate and the work is lost.
-exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (escalate one tier; ask only for Critical ★)."; }
+exit codes: 0 ok, 1 the step failed, 9 needs binding (no model ran: read the bind command shown), 3/4/5 repo-guard mismatch, 10 round limit reached (stop and report to Ivan per SKILL.md G10)."; }
 
 # --tier <t> (PIPE-088): the usual way; delegate picks the tier's chain from models.env. A bare <alias> is the exception.
 tier=""
@@ -1021,10 +1021,10 @@ if [ -n "$id" ]; then
         "round limit overridden with --force-round ($rounds_failed failed rounds on $a)" "—" "run continues" "in progress"
     else
       echo "✗ ROUND LIMIT: $rounds_failed failed review rounds on $a for $id. No model ran."
-      echo "  Escalate one tier and say so in one line (SKILL.md Tools: critique); ask only for Critical ★."
+      echo "  Stop and report to Ivan (SKILL.md G10); pass --force-round only if Ivan approves another attempt."
       append_log "$log" "$r (delegated)" "$a" "$short" "$readlist" \
         "blocked: round limit ($rounds_failed failed review rounds on $a); no model ran" "—" \
-        "escalate one tier and report one line (SKILL.md Tools: critique); only Critical ★ asks" "blocked"
+        "stop and report to Ivan (SKILL.md G10); pass --force-round only if Ivan approves" "blocked"
       exit 10
     fi
   fi

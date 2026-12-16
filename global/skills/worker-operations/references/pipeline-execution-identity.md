@@ -1,4 +1,6 @@
-# Pipeline execution identity & provenance (preserved from pipeline-roles)
+# Pipeline execution identity & provenance (external Hermes VPS reference)
+
+> **Scope:** Externally maintained integration notes for the Hermes VPS `role-pipeline` / `delegate_task` gateway implementation (not shipped in `product-workspace`; live status is managed on the Hermes VPS, and this file is not a model-routing source).
 
 How run/stage/attempt identity reaches the database when a role-pipeline delegates work, and why the naive approaches fail.
 

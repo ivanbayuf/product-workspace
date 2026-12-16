@@ -11,7 +11,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 **Small-work fast lane (`SKILL.md` §3 Light / small UI tweak):** in an existing design system, skip Phases 1–3 and edit directly in code using `tokens.json` and existing components, then run lint, contrast, and accessibility checks.
 
 ## Principles
-1. **Code-first, zero Figma:** pilot screens are built directly in code; FigCraft is optional strictly as a visual pinboard for Ivan to curate references before saving the chosen winners to `docs/ui/references/`.
+1. **Code-first default (Figma optional):** pilot screens are built directly in code (`--figma` on Orca Mac is optional per `SKILL.md` §6); FigCraft is optional strictly as a visual pinboard for Ivan to curate references before saving the chosen winners to `docs/ui/references/`.
 2. **Design system comes from the approved pilot:** extract `tokens.json` and reusable components from the real screen Ivan chose, not in the abstract.
 3. **Lock quality on the pilot:** copy tone, contrast-ratio script, and accessibility pass on the pilot screen before batching remaining pages.
 4. **Ivan owns visual taste:** no AI model critiques visual aesthetics; models check code quality, tokens, contrast, and edge cases only.
@@ -21,7 +21,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 
 **Goal:** collect real visual inspiration and choose the exact references to follow.
 
-- **Who:** Hydrogen / Muse (`swarm --web`) gather reference links and real app inspirations, or Ivan curates on FigCraft / pastes screenshots and saves the chosen winners into `docs/ui/references/` (2–4 focused screenshots/links).
+- **Who:** `--tier ui --web` (or `swarm --role ui --web` when requested; live chain in `models.env` / `orca-kit-doctor --routes`, where `muse-app` is excluded from UI defaults) gathers reference links and real app inspirations, or Ivan curates on FigCraft / pastes screenshots and saves the chosen winners into `docs/ui/references/` (2–4 focused screenshots/links).
 - **Emotional check:** verify references fit the product's emotional goal (e.g., calm, playful, trustworthy) and likely user state.
 - **Decision:** Ivan picks the references to keep in `docs/ui/references/` and records a short rationale.
 
@@ -31,10 +31,10 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 
 **Goal:** prove the look, hierarchy, and interaction feel on one real coded core-flow screen before building anything else.
 
-- **Who:** **Opus** (`agy-opus` → `claude-opus`) reads `docs/ui/references/` directly via `--in`, defines the visual options, and builds the live coded pilot screen (use `--skill prototype` when exploring 2–3 live coded options to flip between).
-- **Skills:** `impeccable`, `antislop-ui`, `graphify-use`, and `rtk` auto-load via `WORKER_SKILLS_UI` in `models.env` — pass extra `--skill` flags only when needed (`prototype` for multi-option exploration; `mobile-native` / `animate-expo` / `gestures` / `apple-design` when relevant).
-- **Code check:** **Hydrogen** checks the pilot's code (cross-family, never aesthetics).
-- **Quick tweaks:** minor layout/spacing tweaks to a chosen pilot run on **Gemini Hydrogen** (`--tier ui --edit`).
+- **Who:** `--tier star --edit` (Opus first per `SKILL.md` G3; live chain in `orca-kit-doctor --routes`) reads `docs/ui/references/` directly via `--in`, defines the visual options, and builds the live coded pilot screen (use `--skill prototype` when exploring 2–3 live coded options to flip between).
+- **Skills:** UI default skills auto-load via `WORKER_SKILLS_UI` in `models.env` (`orca-kit-doctor --routes`) — pass extra `--skill` flags only when needed (`prototype` for multi-option exploration; `mobile-native` / `animate-expo` / `gestures` / `apple-design` when relevant).
+- **Code check:** cross-family `CHECK_ORDER` (`critique <file> --role ui --review-of <author>`, code-only, never aesthetics).
+- **Quick tweaks:** minor layout/spacing tweaks to a chosen pilot run on `--tier ui --edit`.
 - **Pilot gate:** check microcopy tone, grayscale hierarchy (what to look at first, what to tap), and WCAG contrast before moving on.
 - **Decision:** Ivan reviews the live pilot in the app/browser and approves the winner.
 
@@ -44,7 +44,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 
 **Goal:** lock the approved pilot into a single source of truth for every remaining page.
 
-- **Who:** **Opus** (`agy-opus` → `claude-opus`) extracts the design system directly from the approved pilot screen.
+- **Who:** `--tier star --edit` (live chain in `orca-kit-doctor --routes`) extracts the design system directly from the approved pilot screen.
 - **Tokens (`tokens.json`):**
   - Color: primitives → semantic (`background`, `surface`, `text`, `primary`, `success`, `warning`, `danger`); light/dark mode if supported.
   - Typography: families, **recorded font source**, type scale, line heights, weights.
@@ -60,7 +60,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
 
 **Goal:** build all remaining screens from `ux.md` flows using the locked design system.
 
-- **Who:** **Gemini Hydrogen** (`--tier ui --edit`, backup `agy` → `codex`), 2 screens at a time when they share no files, otherwise 1 at a time.
+- **Who:** `--tier ui --edit` (live chain in `models.env` / `orca-kit-doctor --routes`), parallel in separate worktrees when screens share no files, otherwise 1 at a time.
 - **Rules:**
   - Use library components and `tokens.json` only; no raw visual values, one-offs need a logged reason.
   - Refine microcopy in place from `ux.md` (plain language, short sentences; error messages state what happened, why, and what to do next; allow ~30% longer text for localization).
@@ -84,7 +84,7 @@ Goal: turn complete UX flows and visual references into a consistent, accessible
     - [ ] Motion respects "reduce motion"
     - [ ] Focus states visible; form labels + clear error association
   - Run `--skill break-ui` to stress-test worst-case data (long names, missing fields, zero items, extreme numbers, smallest/largest screens).
-- **Fixes:** **Opus** (`agy-opus` → `claude-opus`) fixes only the flagged screens; **Hydrogen** checks those fixes.
+- **Fixes:** `--tier star --edit` fixes only the flagged screens; cross-family `CHECK_ORDER` (`critique <file> --role ui --review-of <author>`) checks those fixes.
 
 **Output:** lint-passing, accessible, edge-case-hardened UI.
 

@@ -920,13 +920,24 @@ export function isPrematureActionNarration(text) {
     .replace(/^[ \t]*>.*$/gm, ' ')
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
+    .replace(/(^|[\s(])'[^'\n]{4,}'/g, '$1 ')
     .trim();
   if (!s) return false;
-  return /\b(?:let\s+me|allow\s+me\s+to)\s+(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|review|examine|grab|pull|find|start|apply|implement|update|edit|fix|rebase)\b/i.test(s)
-    || /\bgive\s+me\s+a\s+(?:moment|second|sec)\s+to\b/i.test(s)
-    || /\b(?:starting|beginning|kicking\s+off|running|executing|applying|implementing)\s+(?:the\s+|this\s+)?(?:implementation|fix|edit|review|build|check|inspection|migration|deploy|update|changes|work|task|pipeline|rebase|test)[\w\s-]{0,40}\bnow\b/i.test(s)
-    || /\bi(?:'ll|’ll|\s+will)\s+(?:now\s+)?(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|start|begin|apply|implement|update|edit|fix|rebase)\b[^\n]{0,120}\b(?:first|now|next|before\b)/i.test(s)
-    || /\bi(?:'m|’m|\s+am)\s+(?:going\s+to|about\s+to)\s+(?:read|inspect|check|open|run|search|fetch|verify|start|apply|implement|update|edit|fix|rebase)\b/i.test(s);
+  // Never intercept completed-work explanations (e.g. quoting or describing an earlier bad response).
+  if (/\b(?:fixed\s+and\s+(?:tested|verified)|all\s+(?:tests|checks|assertions)\s+passed|completed\s+and\s+verified|done\.?\s+(?:i\s+)?(?:updated|fixed|changed|added|removed))\b/i.test(s)) {
+    return false;
+  }
+  // Only inspect opening/standalone narration clauses, not examples attributed after a colon (e.g. "The bad response was: Let me...").
+  const clauses = s
+    .split(/(?<=[.!])\s+|\n+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (clauses.length === 0) return false;
+  const openingNarrationRe = /^(?:(?:ok(?:ay)?|sure|alright|got\s+it|understood|first|now|next)[,!\s]+)?(?:(?:let\s+me|allow\s+me\s+to)\s+(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|review|examine|grab|pull|find|start|apply|implement|update|edit|fix|rebase)\b|give\s+me\s+a\s+(?:moment|second|sec)\s+to\b|(?:starting|beginning|kicking\s+off|running|executing|applying|implementing)\s+(?:the\s+|this\s+)?(?:implementation|fix|edit|review|build|check|inspection|migration|deploy|update|changes|work|task|pipeline|rebase|test)[\w\s-]{0,40}\bnow\b|i(?:'ll|’ll|\s+will)\s+(?:now\s+)?(?:read|inspect|check|look\s+at|open|run|search|fetch|verify|start|begin|apply|implement|update|edit|fix|rebase)\b[^\n]{0,120}\b(?:first|now|next|before\b)|i(?:'m|’m|\s+am)\s+(?:going\s+to|about\s+to)\s+(?:read|inspect|check|open|run|search|fetch|verify|start|apply|implement|update|edit|fix|rebase)\b)/i;
+  // Match only on the first clause, or on the final clause of a short 2-clause status-then-start pause.
+  if (openingNarrationRe.test(clauses[0])) return true;
+  if (clauses.length === 2 && !/:/.test(clauses[0]) && openingNarrationRe.test(clauses[1])) return true;
+  return false;
 }
 
 function hasRescuableOutput(text) {

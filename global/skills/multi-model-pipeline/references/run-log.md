@@ -54,8 +54,8 @@ How staleness is computed:
 5. Legacy entries whose refs are still a LIST of names (no stored values) are stale by definition (`no baseline values`); never fall back to git HEAD for them.
 
 Rules:
-- Every approved artifact has a state entry (e.g. ui.4/tokens.json, approved full).
-  No approval exists unless it is recorded in state.json.
+- `state.json` tracks recorded pipeline state and artifact hashes for staleness computation — it does **not** grant approval. Approval authority is Ivan's explicit `"merge"` (the merged PR) for git/code or `"push"` for Notion, per `global/standards/workflow.md` and `global/standards/app-AGENTS.md`; fast-lane light fixes skip `.pipeline/` logging (`references/bug-fix-pipeline.md`).
+- Every tracked approved artifact has a state entry (e.g. `ui.4/tokens.json`, `approved: "full"`).
   State keys: `<phase>.<step>/<item>`; phase and step are plain identifiers, the ITEM
   component may contain one dot so FILENAME keys like `ui.4/tokens.json` are valid
   (ITEM_COMPONENT_RE = `^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$`).

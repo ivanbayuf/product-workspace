@@ -12,18 +12,28 @@ warn() { printf "  ! %s\n" "$*"; }
 issues=0
 
 if [ "${1:-}" = "--routes" ]; then
-  echo "Effective routes (profile=$MODEL_PROFILE, gem_tools=${DELEGATE_GEM_TOOLS:-1})"
+  echo "Routes (profile=$MODEL_PROFILE, gem_tools=${DELEGATE_GEM_TOOLS:-1})"
   printf '  %-14s %s\n' "CHECK_ORDER" "${CHECK_ORDER:-}"
   printf '  %-14s %s\n' "SWARM_PREF" "${SWARM_PREFERENCE:-} (default ${SWARM_WORKERS:-2}, max ${SWARM_MAX_WORKERS:-2})"
   printf '  %-14s %s\n' "SWARM_PREF_UI" "${SWARM_PREFERENCE_UI:-}"
   printf '  %-14s %s\n' "SWARM_PREF_PRD" "${SWARM_PREFERENCE_PRODUCT:-}"
   echo ""
-  echo "Tiers (read / edit)"
+  echo "Tiers — configured preference order (read / edit)"
   for rt_t in product ux ui dev star; do
     rt_r="$(resolve_chain "$rt_t" read 2>/dev/null || true)"
     rt_e="$(resolve_chain "$rt_t" edit 2>/dev/null || true)"
     printf '  %-12s read: %-44s edit: %s\n' "$rt_t" "$rt_r" "$rt_e"
   done
+  echo ""
+  echo "Tiers — currently available order (read / edit; excludes blocked/uninstalled CLIs)"
+  for rt_t in product ux ui dev star; do
+    rt_ra="$(resolve_chain "$rt_t" read --available 2>/dev/null || true)"
+    rt_ea="$(resolve_chain "$rt_t" edit --available 2>/dev/null || true)"
+    printf '  %-12s read: %-44s edit: %s\n' "$rt_t" "${rt_ra:-(none)}" "${rt_ea:-(none)}"
+  done
+  echo ""
+  echo "Note: available order reflects local CLI presence and quota blocks only; Muse and controlled-edit"
+  echo "      eligibility remain task-scoped (do not treat the first configured preference as proof of exact G4 runtime eligibility)."
   echo ""
   echo "Default worker skills (WORKER_SKILLS_<ROLE>)"
   for rt_r in PRODUCT UX UI DEV REVIEW; do
@@ -46,16 +56,24 @@ if [ "${1:-}" = "--preflight" ]; then
       *) die "unknown --preflight option: $1" ;;
     esac
   done
+  pf_mode=read; [ "$pf_edit" -eq 1 ] && pf_mode=edit
+  pf_role_chain=""
   if [ -z "$pf_alias" ] && [ -n "$pf_role" ]; then
     case "$pf_role" in
-      product) pf_alias="$ROLE_PRODUCT" ;;
-      ux)      pf_alias="$ROLE_UX" ;;
-      ui)      pf_alias="$ROLE_UI" ;;
-      dev)     pf_alias="$ROLE_DEV" ;;
-      *) die "unknown --role '$pf_role' (expected product|ux|ui|dev)" ;;
+      product|ux|ui|dev|star)
+        pf_role_chain="$(resolve_chain "$pf_role" "$pf_mode" --available 2>/dev/null || true)"
+        if [ -z "$pf_role_chain" ]; then
+          pf_role_chain="$(resolve_chain "$pf_role" "$pf_mode" 2>/dev/null || true)"
+        fi
+        set -- $pf_role_chain
+        pf_alias="${1:-}" ;;
+      *) die "unknown --role '$pf_role' (expected product|ux|ui|dev|star)" ;;
     esac
   fi
   echo "Preflight (profile=$MODEL_PROFILE)"
+  if [ -n "$pf_role" ] && [ -n "$pf_role_chain" ]; then
+    ok "role $pf_role ($pf_mode) tier route: $pf_role_chain"
+  fi
   if [ -n "$pf_alias" ]; then
     if pf_why="$(alias_available "$pf_alias" --reason)"; then
       ok "alias $pf_alias available (pool=$(pool_key "$pf_alias"))"
@@ -65,7 +83,13 @@ if [ "${1:-}" = "--preflight" ]; then
   fi
   if [ "$pf_edit" -eq 1 ]; then
     case "$pf_alias" in
-      muse-app) bad "$pf_alias cannot run --edit steps (read-only attached-input worker; use controlled-edit or codex/claude/agy)" ;;
+      muse-app)
+        muse_personal_optin
+        if muse_can_run && [ "${CONSUMER_EDIT_ENABLED:-1}" = 1 ]; then
+          ok "muse-app edits via controlled-edit (--edit-files or --tier ${pf_role:-dev} --edit --in <files> in a clean linked worktree)"
+        else
+          warn "muse-app controlled-edit requires personal repo opt-in and CONSUMER_EDIT_ENABLED=1 (falls back to next model in chain)"
+        fi ;;
       gem-app|gem-app-hydrogen) [ "${DELEGATE_GEM_TOOLS:-1}" = 0 ] && bad "$pf_alias cannot run --edit steps (read-only attached-input worker; use controlled-edit or codex/claude/agy)" ;;
     esac
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then

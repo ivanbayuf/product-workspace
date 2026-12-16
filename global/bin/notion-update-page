@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""notion-update-page v2 — apply an approved draft-branch diff to a Notion page + git markdown.
+"""LEGACY / UNUSED: Do not use for active projects.
+
+Per global/standards/app-AGENTS.md, Notion writes go through the Notion connector
+directly on Ivan's "push" and are independent of Git. This legacy draft-branch
+helper is kept for historical reference only; its publishing rules do not apply.
+
+---
+notion-update-page v2 — apply an approved draft-branch diff to a Notion page + git markdown.
 
 Usage:
   notion-update-page --project <repo> --from-draft <branch> --page 2.3 "publish <what>" [--dry-run] [--yes]
