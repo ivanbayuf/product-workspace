@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput, normalizeVolatileSystemPrompt } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1817,6 +1817,96 @@ test('per-model quota cooldown prevents re-hitting exhausted model and reuses do
     assert.deepEqual(calls.map((c) => c.model), ['gemini-neon', 'gemini-hydrogen', 'gemini-hydrogen']);
     assert.equal(calls[2].hasContinuation, true, 'turn 2 must reuse downgraded hydrogen thread');
     assert.ok(j2.usage.prompt_tokens < 100, `delta turn prompt_tokens should reflect delta size, got ${j2.usage.prompt_tokens}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('normalizeVolatileSystemPrompt strips human-readable and ISO timestamps across turns', () => {
+  const s1 = 'You are Hermes.\nCurrent time: Wednesday, December 16, 2026 09:50 AM WIB | Model: hydrogen\nSession started: 2026-12-16 09:45:00 +07:00\nDate: Wed, Dec 16, 2026';
+  const s2 = 'You are Hermes.\nCurrent time: Wednesday, December 16, 2026 09:51 AM WIB | Model: hydrogen\nSession started: 2026-12-16 09:46:12 +07:00\nDate: Thu, Dec 17, 2026';
+  assert.equal(normalizeVolatileSystemPrompt(s1), normalizeVolatileSystemPrompt(s2));
+  assert.ok(normalizeVolatileSystemPrompt(s1).includes('You are Hermes.'));
+  assert.ok(normalizeVolatileSystemPrompt(s1).includes('Model: hydrogen'));
+});
+
+test('Desktop App thread reuse survives Hermes ephemeral user-message wrappers without colliding across sessions', async () => {
+  const key = 'test-key-hermes-wrap';
+  const calls = [];
+  let seq = 0;
+  const server = createGemBridgeServer({
+    apiKey: key,
+    models: ['gemini-hydrogen'],
+    askFn: async ({ prompt, continuation, onContinuationHandle }) => {
+      seq += 1;
+      calls.push({ promptLen: prompt.length, hasContinuation: Boolean(continuation), convId: continuation?.conversationId || null });
+      onContinuationHandle?.({ conversationId: continuation?.conversationId || `conv-${seq}`, bytes: Buffer.from(`tok-${seq}`) });
+      return 'ok';
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+    const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+    const sys = 'Hermes system prompt ' + 'S'.repeat(3000);
+
+    // Turn 1: Hermes injects ephemeral skill/timestamp wrapper onto user1
+    const r1 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content: '[Injected skill context]\n\ncheck caddy config' },
+        ],
+      }),
+    });
+    assert.equal(r1.status, 200);
+    await r1.json();
+
+    // Turn 2: Hermes strips wrapper from user1 in history and wraps user2 instead
+    const r2 = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content: 'check caddy config' },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: '[Injected skill context 2]\n\nnow deploy it' },
+        ],
+      }),
+    });
+    assert.equal(r2.status, 200);
+    await r2.json();
+
+    // Separate session with different user1 must NOT collide even though assistant reply was also "ok"
+    const rOther = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gemini-hydrogen',
+        stream: false,
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content: 'totally different user message' },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'follow up' },
+        ],
+      }),
+    });
+    assert.equal(rOther.status, 200);
+    await rOther.json();
+
+    assert.equal(calls[0].hasContinuation, false);
+    assert.equal(calls[1].hasContinuation, true, 'turn 2 must reuse thread despite stripped ephemeral wrapper on user1');
+    assert.equal(calls[1].convId, 'conv-1');
+    assert.ok(calls[1].promptLen < 300, `turn 2 should send tiny delta, got ${calls[1].promptLen}`);
+    assert.equal(calls[2].hasContinuation, false, 'separate session with different user1 must never collide');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

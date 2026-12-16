@@ -691,8 +691,9 @@ function isSystemLikeRole(msg) {
 
 export function normalizeVolatileSystemPrompt(text) {
   return String(text ?? '')
-    .replace(/\b(?:current\s+time|timestamp|time|date)\s*[:=]\s*\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/gi, '')
-    .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, '')
+    .replace(/\b(?:current\s+(?:local\s+)?(?:time|date(?:time)?)|local\s+time|session\s+started|timestamp)\s*[:=][^\r\n|]{0,120}/gi, '')
+    .replace(/\b(?:time|date)\s*[:=]\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,\s]+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{4}-\d{2}-\d{2})[^\r\n|]{0,80}/gi, '')
+    .replace(/\b\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g, '')
     .replace(/[ \t]*\|[ \t]*(?=$|\r?\n)/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
@@ -738,8 +739,39 @@ export function formatDeltaPrompt(deltaMessages, { toolsEnabled = false, toolCho
   return `${bodyText}\n\n[TOOL REMINDER]\n${reminder}`;
 }
 
+function computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex, assistantMsg }) {
+  return sha256(JSON.stringify({
+    v: '3-anchor',
+    model: String(model || ''),
+    toolsSig: String(toolsSig || ''),
+    sys: String(normSysHash || ''),
+    idx: assistantIndex,
+    fp: canonicalMessageFingerprint(assistantMsg),
+  }));
+}
+
+function messageImagesHash(msg) {
+  if (!msg || !Array.isArray(msg.content)) return '';
+  const imgs = extractMessageImages(msg.content, 1, MAX_BRIDGE_IMAGES).map((img) => ({
+    mimeType: img.mimeType,
+    sha256: crypto.createHash('sha256').update(img.data).digest('hex'),
+  }));
+  return imgs.length ? sha256(JSON.stringify(imgs)) : '';
+}
+
+function userTextsCompatible(savedUserText, currentUserText) {
+  const a = String(savedUserText ?? '').trim();
+  const b = String(currentUserText ?? '').trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length <= b.length ? b : a;
+  return shorter.length >= 2 && longer.includes(shorter);
+}
+
 export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, ttlMs = THREAD_REUSE_TTL_MS } = {}) {
   const entries = new Map();
+  const anchors = new Map();
   const prune = (now = Date.now()) => {
     for (const [k, v] of entries) {
       if (now - v.updatedAt > ttlMs) entries.delete(k);
@@ -748,6 +780,14 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
       const oldest = entries.keys().next().value;
       if (oldest === undefined) break;
       entries.delete(oldest);
+    }
+    for (const [k, v] of anchors) {
+      if (now - v.updatedAt > ttlMs) anchors.delete(k);
+    }
+    while (anchors.size > maxEntries) {
+      const oldest = anchors.keys().next().value;
+      if (oldest === undefined) break;
+      anchors.delete(oldest);
     }
   };
   return {
@@ -786,6 +826,27 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
             }
           }
         }
+        // Fallback when caller injects an ephemeral wrapper (skills/memory/timestamps) on the latest user message
+        // and strips it once that user message moves into history: match on exact normalized system + assistant turn
+        // plus containment between the saved and current preceding user message.
+        const normSysHash = sha256(normalizeVolatileSystemPrompt(extractTextContent(messages[0].content)));
+        for (let idx = messages.length - 2; idx >= 2; idx -= 1) {
+          if (String(messages[idx]?.role || '').toLowerCase() !== 'assistant') continue;
+          const anchorKey = computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex: idx, assistantMsg: messages[idx] });
+          const hit = anchors.get(anchorKey);
+          if (!hit || now - hit.updatedAt > ttlMs) continue;
+          const prevUserText = extractTextContent(messages[idx - 1]?.content);
+          const prevUserImagesHash = messageImagesHash(messages[idx - 1]);
+          if (hit.prevUserImagesHash === prevUserImagesHash && userTextsCompatible(hit.prevUserText, prevUserText)) {
+            hit.updatedAt = now;
+            return {
+              matchedCount: idx + 1,
+              matchedHash: anchorKey,
+              handle: hit.handle,
+              deltaMessages: messages.slice(idx + 1),
+            };
+          }
+        }
       }
       return null;
     },
@@ -803,8 +864,34 @@ export function createThreadReuseStore({ maxEntries = THREAD_REUSE_MAX_ENTRIES, 
       });
       prune(now);
     },
+    saveAnchor({ model, toolsSig, messages, assistantMsg, handle }) {
+      if (!Array.isArray(messages) || messages.length < 2 || !isSystemLikeRole(messages[0]) || !assistantMsg) return;
+      if (!handle?.conversationId || !Buffer.isBuffer(handle?.bytes)) return;
+      const prevUserMsg = messages[messages.length - 1];
+      const prevUserText = extractTextContent(prevUserMsg?.content).trim();
+      const prevUserImagesHash = messageImagesHash(prevUserMsg);
+      if (!prevUserText) return;
+      const normSysHash = sha256(normalizeVolatileSystemPrompt(extractTextContent(messages[0].content)));
+      const anchorKey = computeAssistantAnchorKey({ model, toolsSig, normSysHash, assistantIndex: messages.length, assistantMsg });
+      const now = Date.now();
+      anchors.delete(anchorKey);
+      anchors.set(anchorKey, {
+        handle: {
+          conversationId: handle.conversationId,
+          bytes: Buffer.from(handle.bytes),
+          ...(handle.model ? { model: handle.model } : {}),
+        },
+        prevUserText,
+        prevUserImagesHash,
+        updatedAt: now,
+      });
+      prune(now);
+    },
     delete(hash) {
-      if (hash) entries.delete(hash);
+      if (hash) {
+        entries.delete(hash);
+        anchors.delete(hash);
+      }
     },
     get size() {
       return entries.size;
@@ -2387,6 +2474,9 @@ export function createGemBridgeServer({
             if (assistantMsg) {
               threadStore.save(extendPrefixHash(normSysReqHash, assistantMsg), capturedHandle);
             }
+          }
+          if (assistantMsg) {
+            threadStore.saveAnchor({ model: keyModel, toolsSig, messages: body.messages, assistantMsg, handle: capturedHandle });
           }
         }
       };
