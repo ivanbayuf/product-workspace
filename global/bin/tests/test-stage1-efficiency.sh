@@ -175,7 +175,7 @@ ck_has "skip message cites same family" "same family" "$out_gg"
 ck "gemini-app was never invoked for same-family review" 0 "$([ -e "$SB/gem-args-g6.txt" ] && echo 1 || echo 0)"
 
 # Muse is its own family (Ivan 2026-12-13) and may critique, but only where it may run: here it isn't opted in
-out_ms="$(cd "$SB/repo" && env -u MUSE_APP_ENABLED "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --review-of claude --task S1M 2>&1)"; st_ms=$?
+out_ms="$(cd "$SB/repo" && env -u MUSE_APP_ENABLED MUSE_APP_ENABLED=0 "$CRITIQUE" docs/dev/s1.diff --role dev --only muse-app --review-of claude --task S1M 2>&1)"; st_ms=$?
 ck "muse-app skipped in critique when not opted in" 1 "$st_ms"
 ck_has "muse skip explains why" "Muse is not allowed here" "$out_ms"
 ck_has "muse is no longer refused as unverified" "" "$(printf '%s' "$out_ms" | grep -c 'Muse cannot participate' | grep -x 0)"

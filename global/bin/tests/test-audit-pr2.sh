@@ -10,7 +10,8 @@ ok()   { PASS=$((PASS + 1)); printf '  PASS: %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf '  FAIL: %s\n' "$1" >&2; }
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-TMP="$(mktemp -d "${TMPDIR%/}/audit-pr2-XXXXXX")"
+_tmpbase="${TMPDIR:-/tmp}"; _tmpbase="${_tmpbase%/}"
+TMP="$(mktemp -d "$_tmpbase/audit-pr2-XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 # --- A08: copied muse-app and war-room-round resolve canonical checkout dependencies ---

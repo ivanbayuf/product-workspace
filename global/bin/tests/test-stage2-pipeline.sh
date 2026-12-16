@@ -126,7 +126,7 @@ ck "an expired block does not hide a model" "muse-app gem-app agy-neon claude co
 ck "ORCA_RESOLVE_EXTEND=0 keeps the preference order only" "gem-app-hydrogen agy claude codex" "$(lib_sh "$SB/k0" 'resolve_chain ux read' ORCA_RESOLVE_EXTEND=0)"
 ck "the old OpenCode profile is refused" "|2" "$(PROFILE=legacy lib_sh "$SB/k0" 'resolve_chain product read' 2>/dev/null; echo "|$?")"
 ck "missing CLI counts as unavailable for every chain model" "" \
-  "$(env -u ORCA_KIT_HOME -u MODEL_PROFILE -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k0" PATH=/usr/bin:/bin bash -c '. "$1"; resolve_chain ux read --available' _ "$LIB")"
+  "$(env -u ORCA_KIT_HOME -u MODEL_PROFILE -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k0" DELEGATE_CODEX_EXEC=/nonexistent/codex PATH=/usr/bin:/bin bash -c '. "$1"; resolve_chain ux read --available' _ "$LIB")"
 
 # ---------------------------------------------------------------------------
 say ""
@@ -216,7 +216,7 @@ EOF
 run_d "$d5b" --tier star "polish" --out out/c5b.md --task C5B; st=$?
 ck "metadata g3=0 on agy-neon: ★ parks instead of using it" "1|agy-opus claude-opus" "$st|$(calls_of "$d5b")"
 ck_has "skip names the metadata rule" "★ step allows only G3-eligible models: agy-opus claude-opus" "$(cat "$d5b/stdout")"
-d5c="$(new_case 5c)"; plan "$d5c" "$Q429" agy-opus
+d5c="$(new_case 5c)"; plan "$d5c" "$Q429" agy-opus; note "$d5c" "$((NOW + 900))" claude none
 sed 's/^codex        gpt        3   medium full     0/codex        gpt        3   medium full     1/' "$d5b/kit/models.env" > "$d5c/kit/models.env"
 run_d "$d5c" agy-opus "polish" --fallback "codex" --star --out out/c5c.md --task C5C; st=$?
 ck "metadata g3=1 on codex (cap 3, full): ★ may fall back to it, no code change" "0|agy-opus codex" "$st|$(calls_of "$d5c")"

@@ -13,8 +13,9 @@ for f in delegate orca-kit-lib.sh orca-kit-clean repo-guard; do echo "old $f" >"
 stub="$t/stub"; mkdir -p "$stub"; log="$t/calls"
 printf '#!/bin/sh\necho "python $*" >>"%s"\n' "$log" >"$stub/python"
 printf '#!/bin/sh\necho "skills-link" >>"%s"\necho "skills-link: 0 change(s), 0 skipped; source x"\n' "$log" >"$stub/skills-link"
+printf '#!/bin/sh\necho "launchctl $*" >>"%s"\nexit 0\n' "$log" >"$stub/launchctl"
 chmod +x "$stub"/*
-run() { REPO="$repo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" PATH="/usr/bin:/bin" "$here/orca-after-pull"; }
+run() { REPO="$repo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" PATH="$stub:/usr/bin:/bin" "$here/orca-after-pull"; }
 
 run >"$t/out1" 2>&1; rc=$?
 [ "$rc" -eq 0 ] && ok "first run succeeds" || { bad "first run succeeds (rc $rc)"; cat "$t/out1"; }
@@ -68,7 +69,7 @@ git -C "$grepo" checkout -q -b feat/keep-me
 echo "keep" >"$grepo/keep.txt" && git -C "$grepo" add keep.txt && git -C "$grepo" commit -q -m "keep"
 git -C "$grepo" checkout -q main
 
-REPO="$grepo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" PATH="/usr/bin:/bin" "$here/orca-after-pull" >"$t/out3" 2>&1; rc=$?
+REPO="$grepo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" PATH="$stub:/usr/bin:/bin" "$here/orca-after-pull" >"$t/out3" 2>&1; rc=$?
 [ "$rc" -eq 0 ] && ok "git repo run succeeds" || { bad "git repo run succeeds (rc $rc)"; cat "$t/out3"; }
 [ "$(git -C "$grepo" config --bool --get fetch.prune)" = "true" ] && ok "enables fetch.prune" || bad "enables fetch.prune"
 ! git -C "$grepo" show-ref --verify --quiet refs/heads/feat/gone-branch && ok "prunes squash-merged gone branch" || bad "prunes squash-merged gone branch"
@@ -85,10 +86,10 @@ printf '{"name":"gemini-app-cli","version":"0.1.11"}\n' >"$t/pkg.json"
 printf '#!/bin/sh\necho "npm $*" >>"%s"\nprintf '\''{"name":"gemini-app-cli","version":"0.1.13"}\n'\'' >"%s"\n' "$log" "$t/pkg.json" >"$stub/npm"
 chmod +x "$stub/npm"
 : >"$log"
-REPO="$repo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" GEM_APP_CLI_PKG="$t/pkg.json" NPM_BIN="$stub/npm" PATH="/usr/bin:/bin" "$here/orca-after-pull" >"$t/out4" 2>&1; rc=$?
+REPO="$repo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" GEM_APP_CLI_PKG="$t/pkg.json" NPM_BIN="$stub/npm" PATH="$stub:/usr/bin:/bin" "$here/orca-after-pull" >"$t/out4" 2>&1; rc=$?
 [ "$rc" -eq 0 ] && grep -q "npm install -g gemini-app-cli@0.1.13" "$log" && ok "upgrades gemini-app-cli when behind cli-version.txt" || { bad "upgrades gemini-app-cli when behind cli-version.txt"; cat "$t/out4"; }
 : >"$log"
-REPO="$repo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" GEM_APP_CLI_PKG="$t/pkg.json" NPM_BIN="$stub/npm" PATH="/usr/bin:/bin" "$here/orca-after-pull" >"$t/out5" 2>&1; rc=$?
+REPO="$repo" ORCA_HOME="$orca" PYTHON_BIN="$stub/python" SKILLS_LINK_BIN="$stub/skills-link" GEM_APP_CLI_PKG="$t/pkg.json" NPM_BIN="$stub/npm" PATH="$stub:/usr/bin:/bin" "$here/orca-after-pull" >"$t/out5" 2>&1; rc=$?
 [ "$rc" -eq 0 ] && ! grep -q "npm install" "$log" && ok "skips npm when gemini-app-cli matches cli-version.txt" || { bad "skips npm when gemini-app-cli matches cli-version.txt"; cat "$t/out5"; }
 
 [ "$fail" -eq 0 ] && echo "ALL CASES PASS" || { echo "SOME CASES FAILED"; exit 1; }

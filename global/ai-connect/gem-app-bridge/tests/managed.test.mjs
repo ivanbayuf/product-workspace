@@ -1731,13 +1731,13 @@ test('formatMessagesToPrompt scrubs poisoned prior assistant tool-refusal lines 
   assert.ok(prompt.includes('Try again'));
 });
 
-test('parseToolCallsOutput unwraps Gemini markdown auto-links inside string arguments', () => {
+test('parseToolCallsOutput preserves command arguments verbatim without blanket auto-link rewriting (R04)', () => {
   const tools = [{ name: 'terminal' }];
-  const raw = '<tool_calls>[{"name":"terminal","arguments":{"command":"curl -s [https://example.com/api](https://example.com/api) && echo ok"}}]</tool_calls>';
+  const raw = '<tool_calls>[{"name":"terminal","arguments":{"command":"echo \'See [https://example.com/api](https://example.com/api)\'"}}]</tool_calls>';
   const parsed = parseToolCallsOutput(raw, tools, 'auto');
   assert.equal(parsed.toolCalls.length, 1);
   const args = JSON.parse(parsed.toolCalls[0].function.arguments);
-  assert.equal(args.command, 'curl -s https://example.com/api && echo ok');
+  assert.equal(args.command, "echo 'See [https://example.com/api](https://example.com/api)'");
 });
 
 test('isPrematureActionNarration catches read-only inspection permission questions but preserves genuine approval/choice questions', () => {
@@ -1941,4 +1941,35 @@ test('ensureNativeProviderContinuationPatch patches unpatched native-provider.mj
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('parseToolCallsOutput preserves Markdown auto-links in file content/patch args and only unwraps standalone URL fields (R04)', () => {
+  const tools = [
+    { name: 'write_file', description: 'write', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } } } },
+    { name: 'fetch_url', description: 'fetch', parameters: { type: 'object', properties: { url: { type: 'string' } } } },
+  ];
+  const rawWrite = '<tool_calls>[{"name":"write_file","arguments":{"path":"README.md","content":"See [https://example.com](https://example.com) for details."}}]</tool_calls>';
+  const parsedWrite = parseToolCallsOutput(rawWrite, tools, 'auto');
+  assert.equal(parsedWrite.malformed, false);
+  assert.equal(parsedWrite.toolCalls.length, 1);
+  assert.deepEqual(JSON.parse(parsedWrite.toolCalls[0].function.arguments), {
+    path: 'README.md',
+    content: 'See [https://example.com](https://example.com) for details.',
+  });
+
+  const rawFetch = '<tool_calls>[{"name":"fetch_url","arguments":{"url":"[https://example.com/a](https://example.com/a)"}}]</tool_calls>';
+  const parsedFetch = parseToolCallsOutput(rawFetch, tools, 'auto');
+  assert.equal(parsedFetch.malformed, false);
+  assert.deepEqual(JSON.parse(parsedFetch.toolCalls[0].function.arguments), {
+    url: 'https://example.com/a',
+  });
+});
+
+test('normalizeVolatileSystemPrompt preserves explicit ISO deadlines/embargoes while stripping volatile clock headers (R09)', () => {
+  const sysA = 'Current time: 2026-12-16 10:00:00 WIB\nRule: Embargo ends 2026-12-31T00:00:00Z.';
+  const sysB = 'Current time: 2026-12-16 10:05:00 WIB\nRule: Embargo ends 2026-12-31T00:00:00Z.';
+  const sysC = 'Current time: 2026-12-16 10:05:00 WIB\nRule: Embargo ends 2027-01-15T00:00:00Z.';
+  assert.equal(normalizeVolatileSystemPrompt(sysA), normalizeVolatileSystemPrompt(sysB));
+  assert.notEqual(normalizeVolatileSystemPrompt(sysB), normalizeVolatileSystemPrompt(sysC));
+  assert.match(normalizeVolatileSystemPrompt(sysA), /2026-12-31T00:00:00Z/);
 });

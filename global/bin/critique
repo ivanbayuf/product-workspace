@@ -415,7 +415,7 @@ EOF
 }
 
 run_critic_slot() { # <slot_idx> "<chain>"
-  s_idx="$1"; s_chain="$2"; s_pid="$(subshell_pid)"
+  s_idx="$1"; s_chain="$2"; caller_pid s_pid
   s_log_out="$slot_dir/$s_idx.out"
   s_deadline=$(( t0 + c_tmo ))
   s_models=($s_chain)
@@ -494,7 +494,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
         s_i=$((s_i + 1)); continue
       }
     fi
-    gem_lock=""; muse_lock=""
+    gem_lock=""; muse_lock=""; host_lock=""
     if [ "$c" = muse-app ]; then
       # Muse: MUSE_MAX_CONCURRENT calls at a time across every caller; a busy Muse hands over to the next critic.
       if KIT_LOCK_PID="$s_pid" kit_slot_take muse-app; then muse_lock="$KIT_SLOT"
@@ -520,13 +520,33 @@ run_critic_slot() { # <slot_idx> "<chain>"
         return 1
       fi
     fi
+    if ! kit_host_slot_take "$s_pid" "$s_deadline"; then
+      [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
+      [ -n "$muse_lock" ] && { KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; muse_lock=""; }
+      rm -f "$out"
+      echo "✗ $c failed: time limit used up waiting for Hermes host worker slot (--timeout ${c_tmo}s)" >>"$s_log_out"
+      append_log "$log" "$r critique" "$c" "critique" "$rel" "critique timed out waiting for host slot ($(( $(date +%s) - t0 ))s)" "host parallel cap" "rerun critique" "failed"
+      return 1
+    fi
+    host_lock="$KIT_HOST_SLOT"
+    c_left_now=$(( s_deadline - $(date +%s) ))
+    if [ "$c_left_now" -lt 1 ]; then
+      [ -n "$host_lock" ] && { kit_host_slot_release "$s_pid" "$host_lock"; host_lock=""; }
+      [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
+      [ -n "$muse_lock" ] && { KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; muse_lock=""; }
+      rm -f "$out"
+      echo "✗ $c failed: time limit used up (--timeout ${c_tmo}s)" >>"$s_log_out"
+      return 1
+    fi
+    [ "$c_lim" -gt "$c_left_now" ] && c_lim="$c_left_now"
     [ "$s_i" -gt 0 ] && echo "▶ $c → ${out#"$root/"} (fallback)" >>"$s_log_out"
     watch=""; case "$c" in agy*|gem-app*|claude*) watch="$out" ;; codex) watch="${worker_out:-$out}" ;; esac
     ( cd "$root" && run_limited "$c_lim" "$cmd" "$watch" ) 2>"$errlog" &
     cpid=$!
-    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ -n "$muse_lock" ] && KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; exit 143' TERM INT HUP
+    trap 'kill -TERM "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; [ -n "$host_lock" ] && kit_host_slot_release "$s_pid" "$host_lock"; [ -n "$gem_lock" ] && rm -rf "$gem_lock"; [ -n "$muse_lock" ] && KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; exit 143' TERM INT HUP
     wait "$cpid"; st=$?
     trap - TERM INT HUP
+    [ -n "$host_lock" ] && { kit_host_slot_release "$s_pid" "$host_lock"; host_lock=""; }
     [ -n "$gem_lock" ] && { rm -rf "$gem_lock"; gem_lock=""; }
     [ -n "$muse_lock" ] && { KIT_LOCK_PID="$s_pid" kit_lock_release "$muse_lock"; muse_lock=""; }
     cerr="$(cat "$runlog" "$errlog" 2>/dev/null)"
@@ -554,7 +574,7 @@ run_critic_slot() { # <slot_idx> "<chain>"
       vlines="$(grep -ioE '^[[:space:]*_]*VERDICT[*_]*:[[:space:]*_]*(pass|fail)' "$out" || true)"
       vcount="$(printf '%s\n' "$vlines" | awk 'NF { n++ } END { print n + 0 }')"
       vtok="$(printf '%s\n' "$vlines" | tail -n 1 | grep -ioE '(pass|fail)$' | tr '[:upper:]' '[:lower:]')"
-      nblock="$(grep -cE '^[[:space:]]*([-*]|[0-9]+[.)])?[[:space:]]*[*_]*\[BLOCKING\]' "$out" || true)"
+      nblock="$(grep -cE '(^[[:space:]]*(#+[[:space:]]+|>[[:space:]]*|([-*]|[0-9]+[.)])[[:space:]]+)*[*_`]*\[BLOCKING\])|(\|[[:space:]*_`]*\[BLOCKING\])' "$out" || true)"
       case "$nblock" in ''|*[!0-9]*) nblock=0 ;; esac
       if [ "$mk" = ok ] && [ "$sus" != yes ] && [ "$vcount" -eq 1 ] && [ -n "$vtok" ] && ! { [ "$vtok" = pass ] && [ "$nblock" -gt 0 ]; }; then
         ok=1

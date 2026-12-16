@@ -50,30 +50,53 @@ case "$fixer" in
         done
       fi
     } > "$fixinstr"
-    if "$bin/delegate" "$fixer" "@$fixinstr" \
-      --edit --edit-files "$draft" --edit-auto --out "$fixout" --task "$id" ${role:+--role "$role"}; then
-      rm -f "$fixinstr"
+    rr_pre_git="$(git status --porcelain 2>/dev/null || true)"
+    rr_pre_draft="$(cksum "$draft" 2>/dev/null || true)"
+    rr_rc=0
+    "$bin/delegate" "$fixer" "@$fixinstr" \
+      --edit --edit-files "$draft" --edit-auto --out "$fixout" --task "$id" ${role:+--role "$role"} || rr_rc=$?
+    rm -f "$fixinstr"
+    if [ "$rr_rc" -eq 0 ]; then
       echo "✓ round 2 fix + independent review completed inside controlled-edit (--edit-auto); skipping duplicate critique (SKILL.md Principle 2)"
       needs_critique=0
+    elif [ "$rr_rc" -eq 10 ]; then
+      echo "✗ round 2 fix reached the review-round limit (exit 10): stop and report to Ivan (SKILL.md G10)"
+      exit 10
     else
-      rm -f "$fixinstr"
+      rr_post_git="$(git status --porcelain 2>/dev/null || true)"
+      rr_post_draft="$(cksum "$draft" 2>/dev/null || true)"
+      if [ "$rr_post_git" != "$rr_pre_git" ] || [ "$rr_post_draft" != "$rr_pre_draft" ]; then
+        echo "✗ round 2 controlled-edit failed (exit $rr_rc) after modifying the worktree; skipping fallback to preserve edits (stop and report to Ivan)"
+        exit "$rr_rc"
+      fi
       if [ -n "$fbl" ]; then
         set -- $fbl
         fb_first="$1"; shift || true; fb_rest="$*"
         echo "fallback: $fixer -> $fb_first (controlled-edit failed; running native fixer)"
         review_author="$fb_first"
+        rr_fb_rc=0
         "$bin/delegate" "$fb_first" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
-          --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fb_rest:+--fallback "$fb_rest"} || {
-          echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"; exit 1; }
+          --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fb_rest:+--fallback "$fb_rest"} || rr_fb_rc=$?
+        if [ "$rr_fb_rc" -ne 0 ]; then
+          echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"
+          [ "$rr_fb_rc" -eq 10 ] && exit 10
+          exit 1
+        fi
       else
-        echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"; exit 1
+        echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"
+        exit "$rr_rc"
       fi
     fi
     ;;
   *)
+    rr_rc=0
     "$bin/delegate" "$fixer" "Fix ONLY the [BLOCKING] items in the critique file ($crit) by editing $draft. Change nothing else; keep its structure and format. Ignore [FOLLOW-UP] items." \
-      --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || {
-      echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"; exit 1; }
+      --edit --in "$draft" --in "$crit" "${ins[@]}" --out "$fixout" --task "$id" ${role:+--role "$role"} ${fbl:+--fallback "$fbl"} || rr_rc=$?
+    if [ "$rr_rc" -ne 0 ]; then
+      echo "✗ round 2 fix failed: stop and report to Ivan (SKILL.md G10)"
+      [ "$rr_rc" -eq 10 ] && exit 10
+      exit 1
+    fi
     ;;
 esac
 if [ "$needs_critique" -eq 1 ]; then

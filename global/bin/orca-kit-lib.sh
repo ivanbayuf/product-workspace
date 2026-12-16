@@ -226,7 +226,7 @@ block_taken_by() {
   [ -n "$bt_val" ] && printf '%s\n' "$bt_val"
 }
 _block_lock_acquire() {
-  _bl_pid="$(subshell_pid)"
+  caller_pid _bl_pid
   _bl_try=0
   while [ "$_bl_try" -lt 60 ]; do
     KIT_LOCK_PID="$_bl_pid" kit_lock_take model-blocks && return 0
@@ -1115,8 +1115,24 @@ muse_personal_optin() {
 # holder's PID, so taking it and naming the holder is one atomic step (no window with a lock but no PID). A lock whose
 # holder is gone is cleared only under a second ".clean" lock, and re-checked there, so two callers can never remove
 # each other's fresh lock. A reused PID keeps a lock busy until that process ends (fails safe: busy, never overlap).
-# Portable current shell/subshell PID (macOS Bash 3.2 has no $BASHPID, so $$ returns the parent PID in subshells).
-subshell_pid() { [ -n "${BASHPID:-}" ] && printf '%s\n' "$BASHPID" || sh -c 'echo $PPID'; }
+# Portable current shell/subshell PID assigned directly to a variable without a short-lived $(...) subshell.
+# On Bash 4+/5+ uses $BASHPID; on macOS Bash 3.2 uses $$ at top level and a direct sh $PPID redirect in subshells.
+caller_pid() {
+  _cp_var="$1"; _cp_val=""
+  if [ -n "${BASHPID:-}" ]; then
+    _cp_val="$BASHPID"
+  elif [ "${BASH_SUBSHELL:-0}" -eq 0 ]; then
+    _cp_val="$$"
+  else
+    _cp_dir="${TMPDIR:-/tmp}"; _cp_dir="${_cp_dir%/}"
+    _cp_tmp="$(mktemp "$_cp_dir/caller-pid.XXXXXX" 2>/dev/null)" || _cp_tmp="$_cp_dir/caller-pid.$$.$RANDOM"
+    sh -c 'echo $PPID' > "$_cp_tmp"
+    IFS= read -r _cp_val < "$_cp_tmp"
+    rm -f "$_cp_tmp" 2>/dev/null || true
+  fi
+  [ -n "$_cp_val" ] || _cp_val="$$"
+  eval "$_cp_var=\$_cp_val"
+}
 pid_alive() { [ -n "$1" ] && { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }; }
 kit_lock_path() { printf '%s/locks/%s.lock\n' "$KIT_HOME" "$1"; }
 kit_lock_busy() { # <name>: 0 when another live process holds it
@@ -1157,6 +1173,35 @@ kit_max_parallel() {
   if is_hermes_runtime; then
     case "${HERMES_MAX_PARALLEL:-2}" in ''|*[!0-9]*|0) echo 2 ;; *) echo "${HERMES_MAX_PARALLEL:-2}" ;; esac
   fi
+}
+# Host-wide Hermes worker semaphore (R02): enforces HERMES_MAX_PARALLEL across all actual worker executions
+# (delegate, critique, swarm, war-room, review-round) without holding slots in controlled-edit coordinators.
+# No-op on Orca Mac where kit_max_parallel is empty.
+kit_host_slot_take() { # <pid> [deadline_epoch]: sets KIT_HOST_SLOT; returns 0 on acquire (or Orca), 1 on deadline
+  KIT_HOST_SLOT=""
+  khs_max="$(kit_max_parallel)"
+  [ -n "$khs_max" ] || return 0
+  khs_pid="${1:-$$}"
+  khs_deadline="${2:-}"
+  while :; do
+    khs_i=1
+    while [ "$khs_i" -le "$khs_max" ]; do
+      khs_n="$(kit_slot_name hermes-worker "$khs_i")"
+      if KIT_LOCK_PID="$khs_pid" kit_lock_take "$khs_n"; then
+        KIT_HOST_SLOT="$khs_n"
+        return 0
+      fi
+      khs_i=$((khs_i + 1))
+    done
+    if [ -n "$khs_deadline" ] && [ "$(date +%s)" -ge "$khs_deadline" ]; then
+      return 1
+    fi
+    perl -e 'select(undef,undef,undef,0.05)' 2>/dev/null || sleep 1
+  done
+}
+kit_host_slot_release() { # <pid> <slot_name>
+  [ -n "${2:-}" ] || return 0
+  KIT_LOCK_PID="${1:-$$}" kit_lock_release "$2"
 }
 # Jobs at once (Ivan, 2026-12-14): GEM_APP_MAX and MUSE_MAX_CONCURRENT in models.env, 1..3 (anything else = 1),
 # capped at HERMES_MAX_PARALLEL (default 2) on Hermes Linux.

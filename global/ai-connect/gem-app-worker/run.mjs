@@ -645,8 +645,46 @@ async function executeToolBatch(repoRoot, mode, toolCalls, toolOpts = {}) {
   return results;
 }
 
-function hasDoneMarker(text) {
-  return /(?:^|\s)[`*_]*(?:GEMINI_ANSWER_END|===END===|===FAILED===)[`*_]*\s*$/m.test(stripGeminiCitations(text));
+export function hasDoneMarker(text) {
+  const s = String(text ?? '')
+    .replace(/\[span_\d+\]\((?:start_span|end_span)\)/g, '')
+    .trim();
+  return /(?:^|\s)[`*_]*(?:GEMINI_ANSWER_END|===END===|===FAILED===)[`*_]*\s*$/m.test(s);
+}
+
+export function isWorkerToolRefusal(text) {
+  return isToolExecutionRefusal(text)
+    || /(?:cannot|can't|unable to|don't have)\b.{0,40}\b(?:open|read|edit|modify|access)\s+files|\brun\s+tools\b/i.test(text);
+}
+
+export function validateFinalResponse(rawText, declaredTools) {
+  const cleaned = stripGeminiCitations(rawText);
+  const parsed = parseToolCallsOutput(cleaned, declaredTools, 'auto');
+  if (parsed.malformed || parsed.toolCalls.length > 0) {
+    return {
+      ok: false,
+      text: parsed.text || cleaned,
+      reason: parsed.malformed
+        ? 'model returned malformed tool markup in final response'
+        : 'model returned unexecuted tool calls in final response',
+    };
+  }
+  if (isWorkerToolRefusal(cleaned)) {
+    return {
+      ok: false,
+      text: cleaned,
+      reason: 'model refused tool execution in final response',
+    };
+  }
+  const candidateText = parsed.text || cleaned;
+  if (!hasDoneMarker(rawText) && isPrematureActionNarration(candidateText)) {
+    return {
+      ok: false,
+      text: candidateText,
+      reason: 'model returned premature action narration without completing the step',
+    };
+  }
+  return { ok: true, text: candidateText, reason: '' };
 }
 
 function findFirstOnPath(binName, env = process.env) {
@@ -795,10 +833,7 @@ async function askGeminiOnce({
     }
   }
 
-  let res = await invokeGeminiAskSpawn({ model, prompt, timeoutSecs, stream: false, thinking, attachments });
-  if (res.code !== 0 && !hasDoneMarker(res.stdout) && /NATIVE_TURN_TIMEOUT/i.test(res.stderr)) {
-    res = await invokeGeminiAskSpawn({ model, prompt, timeoutSecs, stream: true, thinking, attachments });
-  }
+  const res = await invokeGeminiAskSpawn({ model, prompt, timeoutSecs, stream: false, thinking, attachments });
   if (res.code !== 0 && hasDoneMarker(res.stdout)) {
     res.code = 0;
   }
@@ -962,17 +997,17 @@ async function main() {
 
     const rawOut = stripGeminiCitations(res.stdout);
     if (forceFinal) {
-      const unfinishedNarration = !hasDoneMarker(rawOut) && isPrematureActionNarration(rawOut);
-      fs.writeFileSync(opts.out, normalizeFinalOutput(rawOut, { allowSyntheticEnd: !unfinishedNarration }), 'utf8');
-      if (unfinishedNarration) {
-        process.stderr.write('gem-app-worker: model returned premature action narration without completing the step\n');
+      const check = validateFinalResponse(res.stdout, declaredTools);
+      fs.writeFileSync(opts.out, normalizeFinalOutput(check.text, { allowSyntheticEnd: check.ok }), 'utf8');
+      if (!check.ok) {
+        process.stderr.write(`gem-app-worker: ${check.reason}\n`);
         process.exit(1);
       }
       return;
     }
 
     const parsed = parseToolCallsOutput(rawOut, declaredTools, 'auto');
-    const isRefusal = isToolExecutionRefusal(rawOut) || /(?:cannot|can't|unable to|don't have)\b.{0,40}\b(?:open|read|edit|modify|access)\s+files|\brun\s+tools\b/i.test(rawOut);
+    const isRefusal = isWorkerToolRefusal(rawOut);
     if (parsed.malformed || (parsed.toolCalls.length === 0 && isRefusal)) {
       messages.push({ role: 'assistant', content: rawOut });
       messages.push({
@@ -984,7 +1019,7 @@ async function main() {
 
     if (parsed.toolCalls.length === 0) {
       const candidateText = parsed.text || rawOut;
-      if (!hasDoneMarker(rawOut) && isPrematureActionNarration(candidateText)) {
+      if (!hasDoneMarker(res.stdout) && isPrematureActionNarration(candidateText)) {
         if (narrationRetries < 2) {
           narrationRetries += 1;
           messages.push({ role: 'assistant', content: rawOut });
@@ -1039,7 +1074,12 @@ async function main() {
     if (finalRes.stderr) process.stderr.write(finalRes.stderr.endsWith('\n') ? finalRes.stderr : `${finalRes.stderr}\n`);
     process.exit(finalRes.code || 1);
   }
-  fs.writeFileSync(opts.out, normalizeFinalOutput(finalRes.stdout), 'utf8');
+  const finalCheck = validateFinalResponse(finalRes.stdout, declaredTools);
+  fs.writeFileSync(opts.out, normalizeFinalOutput(finalCheck.text, { allowSyntheticEnd: finalCheck.ok }), 'utf8');
+  if (!finalCheck.ok) {
+    process.stderr.write(`gem-app-worker: ${finalCheck.reason}\n`);
+    process.exit(1);
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -693,7 +693,6 @@ export function normalizeVolatileSystemPrompt(text) {
   return String(text ?? '')
     .replace(/\b(?:current\s+(?:local\s+)?(?:time|date(?:time)?)|local\s+time|session\s+started|timestamp)\s*[:=][^\r\n|]{0,120}/gi, '')
     .replace(/\b(?:time|date)\s*[:=]\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,\s]+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{4}-\d{2}-\d{2})[^\r\n|]{0,80}/gi, '')
-    .replace(/\b\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g, '')
     .replace(/[ \t]*\|[ \t]*(?=$|\r?\n)/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
@@ -987,24 +986,24 @@ export function parseToolCallsOutput(text, declaredTools, toolChoice) {
     return { toolCalls: [], text: plainText || '', malformed: hasToolMarkup || hasBareJson };
   }
 
-  const unwrapAutoLinks = (val) => {
-    if (typeof val === 'string') {
-      return val.replace(/\[(https?:\/\/[^\]\s]+)\]\(\1\)/g, '$1');
+  const URL_PARAM_KEYS = new Set(['url', 'uri', 'href']);
+  const normalizeToolArgs = (args) => {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+    const out = { ...args };
+    for (const [k, v] of Object.entries(out)) {
+      if (URL_PARAM_KEYS.has(k.toLowerCase()) && typeof v === 'string') {
+        const m = v.trim().match(/^\[(https?:\/\/[^\]\s]+)\]\(\1\)$/);
+        if (m) out[k] = m[1];
+      }
     }
-    if (Array.isArray(val)) return val.map(unwrapAutoLinks);
-    if (val && typeof val === 'object') {
-      const out = {};
-      for (const [k, v] of Object.entries(val)) out[k] = unwrapAutoLinks(v);
-      return out;
-    }
-    return val;
+    return out;
   };
   const ids = new Set();
   const toolCalls = normalized.map(({ name, arguments: args }) => {
     let id;
     do { id = `call_${crypto.randomBytes(12).toString('hex')}`; } while (ids.has(id));
     ids.add(id);
-    return { id, type: 'function', function: { name, arguments: JSON.stringify(unwrapAutoLinks(args)) } };
+    return { id, type: 'function', function: { name, arguments: JSON.stringify(normalizeToolArgs(args)) } };
   });
   return { toolCalls, text: '', malformed: false };
 }

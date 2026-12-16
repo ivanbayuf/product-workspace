@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkBlockedCommand, isGitInternalPath, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolveTurnThinking } from './run.mjs';
+import { checkBlockedCommand, hasDoneMarker, isGitInternalPath, maybeWrapWithRtk, parseSkillsCsv, pruneOldToolMessages, resolveTurnThinking, validateFinalResponse } from './run.mjs';
 
 const RUNNER = path.resolve(import.meta.dirname, 'run.mjs');
 
@@ -746,4 +746,29 @@ test('checkBlockedCommand catches env-prefixed and env-flag-prefixed blocked com
   ]) {
     assert.equal(checkBlockedCommand(allowed), '', `unexpected block for: ${allowed}`);
   }
+});
+
+test('hasDoneMarker detects finish markers before citation stripping removes them (R08)', () => {
+  assert.equal(hasDoneMarker('All done.\n===END==='), true);
+  assert.equal(hasDoneMarker('Answer ready.[span_1](start_span)[span_1](end_span)\nGEMINI_ANSWER_END'), true);
+  assert.equal(hasDoneMarker('Could not complete.\n===FAILED==='), true);
+  assert.equal(hasDoneMarker('Still thinking about what to do next'), false);
+});
+
+test('validateFinalResponse rejects refusals, malformed tool markup, unexecuted calls, and premature narration (R05)', () => {
+  const tools = [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }];
+  const refusal = validateFinalResponse('I cannot open files or run tools in this environment.', tools);
+  assert.equal(refusal.ok, false);
+
+  const malformed = validateFinalResponse('<tool_calls>[{"name":"read_file"', tools);
+  assert.equal(malformed.ok, false);
+
+  const unexecuted = validateFinalResponse('<tool_calls>[{"name":"read_file","arguments":{"path":"a.js"}}]</tool_calls>', tools);
+  assert.equal(unexecuted.ok, false);
+
+  const narration = validateFinalResponse("I'll inspect the file now and check the error.", tools);
+  assert.equal(narration.ok, false);
+
+  const clean = validateFinalResponse('Fixed app.js and verified tests pass.\n===END===', tools);
+  assert.equal(clean.ok, true);
 });
