@@ -225,15 +225,42 @@ block_taken_by() {
   done < "$bf"
   [ -n "$bt_val" ] && printf '%s\n' "$bt_val"
 }
+_block_lock_acquire() {
+  _bl_pid="$(subshell_pid)"
+  _bl_try=0
+  while [ "$_bl_try" -lt 60 ]; do
+    KIT_LOCK_PID="$_bl_pid" kit_lock_take model-blocks && return 0
+    perl -e 'select(undef,undef,undef,0.05)' 2>/dev/null || sleep 1
+    _bl_try=$((_bl_try + 1))
+  done
+  return 1
+}
+_block_lock_release() {
+  [ -n "${_bl_pid:-}" ] && KIT_LOCK_PID="$_bl_pid" kit_lock_release model-blocks
+  _bl_pid=""
+}
 block_set() {
-  bf="$(block_file)"; mkdir -p "$KIT_HOME"; bft="$bf.tmp.$$"
+  bf="$(block_file)"; mkdir -p "$KIT_HOME"
   k="$(pool_key "$1")"
-  { [ -f "$bf" ] && sed "/^$k=/d" "$bf"; printf '%s=%s|%s\n' "$k" "$2" "${3:-none}"; } > "$bft" && mv "$bft" "$bf"
+  _block_lock_acquire || return 1
+  bft="$(mktemp "$bf.tmp.XXXXXX" 2>/dev/null || printf '%s.tmp.%s.%s' "$bf" "$_bl_pid" "$RANDOM")"
+  if { [ -f "$bf" ] && sed "/^$k=/d" "$bf"; printf '%s=%s|%s\n' "$k" "$2" "${3:-none}"; } > "$bft" && mv -f "$bft" "$bf"; then
+    _block_lock_release; return 0
+  fi
+  rm -f "$bft" 2>/dev/null
+  _block_lock_release; return 1
 }
 block_clear() {
   bf="$(block_file)"; [ -f "$bf" ] || return 0
   k="$(pool_key "$1")"
-  bft="$bf.tmp.$$"; sed "/^$k=/d" "$bf" > "$bft" && mv "$bft" "$bf"
+  _block_lock_acquire || return 1
+  if [ ! -f "$bf" ]; then _block_lock_release; return 0; fi
+  bft="$(mktemp "$bf.tmp.XXXXXX" 2>/dev/null || printf '%s.tmp.%s.%s' "$bf" "$_bl_pid" "$RANDOM")"
+  if sed "/^$k=/d" "$bf" > "$bft" && mv -f "$bft" "$bf"; then
+    _block_lock_release; return 0
+  fi
+  rm -f "$bft" 2>/dev/null
+  _block_lock_release; return 1
 }
 
 # Known aliases are derived from MODEL_META in global/config/models.env above.

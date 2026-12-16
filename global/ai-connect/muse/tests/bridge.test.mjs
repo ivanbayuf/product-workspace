@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createMuseBridgeServer, runMuseAppAsk, runMuseAppAskOptimized } from '../bridge.mjs';
+import { assertMusePolicyAllowed, createMuseBridgeServer, museEnvironment, runMuseAppAsk, runMuseAppAskOptimized } from '../bridge.mjs';
 
 test('runMuseAppAsk passes personal attestation env, SSH_AUTH_SOCK, --reuse-session by default, and strips bridge secrets', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'muse-bridge-'));
@@ -272,4 +272,47 @@ test('muse bridge returns 501 image_generation_unsupported on POST /v1/images/ge
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('assertMusePolicyAllowed and museEnvironment enforce opt-in and privacy policy flags (A11)', async () => {
+  assert.doesNotThrow(() => assertMusePolicyAllowed({ PATH: process.env.PATH, HOME: '/tmp' }));
+  assert.throws(() => assertMusePolicyAllowed({ MUSE_SENSITIVE_DATA: '1' }), /USAGE_POLICY_REJECTED/);
+  assert.throws(() => assertMusePolicyAllowed({ MUSE_APP_ENABLED: '0' }), /USAGE_POLICY_REJECTED/);
+  assert.throws(() => assertMusePolicyAllowed({ MUSE_NO_THIRD_PARTY_DATA: '0' }), /USAGE_POLICY_REJECTED/);
+  assert.throws(() => assertMusePolicyAllowed({ MUSE_USAGE_SCOPE: 'commercial' }), /USAGE_POLICY_REJECTED/);
+
+  const preserved = museEnvironment({
+    PATH: '/usr/bin',
+    HOME: '/tmp',
+    MUSE_APP_ENABLED: '0',
+    MUSE_USAGE_SCOPE: 'commercial',
+    MUSE_NO_THIRD_PARTY_DATA: '0',
+    MUSE_SENSITIVE_DATA: '1',
+  });
+  assert.equal(preserved.MUSE_APP_ENABLED, '0');
+  assert.equal(preserved.MUSE_USAGE_SCOPE, 'commercial');
+  assert.equal(preserved.MUSE_NO_THIRD_PARTY_DATA, '0');
+  assert.equal(preserved.MUSE_SENSITIVE_DATA, '1');
+
+  let called = 0;
+  for (const badEnv of [
+    { MUSE_SENSITIVE_DATA: '1' },
+    { MUSE_APP_ENABLED: '0' },
+    { MUSE_NO_THIRD_PARTY_DATA: '0' },
+    { MUSE_USAGE_SCOPE: 'work' },
+  ]) {
+    await assert.rejects(
+      () => runMuseAppAsk({ museBin: '/nonexistent/muse-app', prompt: 'hi', env: { PATH: process.env.PATH, ...badEnv } }),
+      /USAGE_POLICY_REJECTED/,
+    );
+    await assert.rejects(
+      () => runMuseAppAskOptimized({
+        prompt: 'hi',
+        env: { HOME: '/tmp', MUSE_GATEWAY_OWNER: '1', ...badEnv },
+        promptFn: async () => { called += 1; return { text: 'should not run' }; },
+      }),
+      /USAGE_POLICY_REJECTED/,
+    );
+  }
+  assert.equal(called, 0);
 });

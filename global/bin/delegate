@@ -586,9 +586,12 @@ fi
 guard_in_paths "$ins_nl" "$a $fbl"
 rel="${outabs#"$root/"}"
 
-# Infer role from docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
+# Infer role from explicit --tier (product|ux|ui|dev), else docs/<role>/..., projects/<slug>/<role>/..., or other → dev.
 if [ -z "$r" ]; then
-  r="$(infer_role "$rel")"
+  case "$tier" in
+    product|ux|ui|dev) r="$tier" ;;
+    *) r="$(infer_role "$rel")" ;;
+  esac
 fi
 # Default worker skills by role (Worker = skill A, B, C from models.env).
 # Caller --skill adds on top; default skills never push caller inputs past inline limits.
@@ -1398,6 +1401,44 @@ EOF_NEG_POST
   return 0
 }
 
+# Guard (b): on a ★ step, run Opus (agy-opus / claude-opus) first; agy-neon is the only allowed fallback below Opus (PIPE-091).
+# Stage 2 (spec v1.1 §3/§7): G3 eligibility comes from models.env capability + security metadata, not names.
+# Opus = the ★-reserved models (use=star); is_star_allowed = model_g3_eligible (g3=1, cap=3, sec=full).
+is_opus_model() { model_star_reserved "$1" && model_g3_eligible "$1"; }
+is_star_allowed() { model_g3_eligible "$1"; }
+star_names="$(g3_models)"; star_names="$(echo $star_names)"
+if [ "$star" -eq 1 ]; then
+  star_now="$(now_epoch)"
+  if [ -z "$fbl" ]; then
+    is_star_allowed "$a" || park_die "$a" "★ step: $a is not G3-eligible; guard (b) allows only G3-eligible models ($star_names)"
+  else
+    star_any=0
+    for star_m in $a $fbl; do
+      if is_star_allowed "$star_m"; then star_any=1; break; fi
+    done
+    [ "$star_any" -eq 1 ] || park_die "$a" "★ step: no G3-eligible model in chain ($a $fbl); guard (b) allows only G3-eligible models ($star_names)"
+  fi
+  star_first_g3=""
+  for star_m in $a $fbl; do
+    if is_star_allowed "$star_m"; then star_first_g3="$star_m"; break; fi
+  done
+  if [ -n "$star_first_g3" ] && ! is_opus_model "$star_first_g3"; then
+    star_opus_avail=""
+    for star_om in $star_names; do
+      is_opus_model "$star_om" || continue
+      if [ -n "$review_of" ]; then
+        case "${fams:-}" in *" $(family "$star_om") "*) continue ;; esac
+      fi
+      if alias_available "$star_om" "" "$star_now"; then
+        star_opus_avail="${star_opus_avail:+$star_opus_avail }$star_om"
+      fi
+    done
+    if [ -n "$star_opus_avail" ]; then
+      park_die "$a" "★ step: Opus-first required (available Opus routes: $star_opus_avail); run Opus before $star_first_g3 or use --tier star"
+    fi
+  fi
+fi
+
 # No --fallback: single-model behavior, no automatic switching, but skip immediately if already pool-blocked (PIPE-091).
 if [ -z "$fbl" ]; then
   now_s="$(now_epoch)"
@@ -1506,12 +1547,6 @@ fi
 now="$(now_epoch)"
 origin_note="$(block_get "$a")"
 
-# Guard (b): on a ★ step, run Opus (agy-opus / claude-opus) first; agy-neon is the only allowed fallback below Opus (PIPE-091).
-# Stage 2 (spec v1.1 §3/§7): G3 eligibility comes from models.env capability + security metadata, not names.
-# Opus = the ★-reserved models (use=star); is_star_allowed = model_g3_eligible (g3=1, cap=3, sec=full).
-is_opus_model() { model_star_reserved "$1" && model_g3_eligible "$1"; }
-is_star_allowed() { model_g3_eligible "$1"; }
-star_names="$(g3_models)"; star_names="$(echo $star_names)"
 if [ "$star" -eq 1 ] && is_star_allowed "$a" && [ -n "$origin_note" ] && [ "$origin_note" -gt "$now" ]; then
   # Only allow switching if another allowed ★ model (Opus or agy-neon) is in the fallback list and unblocked.
   star_alt=0
@@ -1531,7 +1566,7 @@ for x in $fbl; do queue="$queue $x"; done
 allowed=""
 for m in $queue; do
   case " $allowed " in *" $m "*) continue ;; esac
-  if [ "$star" -eq 1 ] && [ "$m" != "$a" ] && ! is_star_allowed "$m"; then
+  if [ "$star" -eq 1 ] && ! is_star_allowed "$m"; then
     echo "note: skipping $m (★ step allows only G3-eligible models: $star_names)"
     continue
   fi
