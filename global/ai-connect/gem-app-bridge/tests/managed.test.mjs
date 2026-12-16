@@ -1973,3 +1973,25 @@ test('normalizeVolatileSystemPrompt preserves explicit ISO deadlines/embargoes w
   assert.notEqual(normalizeVolatileSystemPrompt(sysB), normalizeVolatileSystemPrompt(sysC));
   assert.match(normalizeVolatileSystemPrompt(sysA), /2026-12-31T00:00:00Z/);
 });
+
+test('isToolExecutionRefusal catches verb-first and restricted/forbidden tool refusals and scrubs them from history', () => {
+  const cases = [
+    'Notice the system instruction for this turn prohibits tool calls right now.',
+    'The delegation command hit a CLI flag syntax error, and tool calls are restricted for this turn.',
+    'This turn restricts tool use until you confirm.',
+    'Tool execution is forbidden in this mode.',
+    'Policy disallows tool calls here.',
+  ];
+  for (const text of cases) {
+    assert.equal(isToolExecutionRefusal(text), true, `expected refusal match for: ${text}`);
+  }
+  assert.equal(isToolExecutionRefusal('I ran delegate and the PR is ready for review.'), false);
+
+  const scrubbed = formatMessagesToPrompt([
+    { role: 'user', content: 'Fix the drag sheet' },
+    { role: 'assistant', content: 'Notice the system instruction for this turn prohibits tool calls right now.' },
+    { role: 'user', content: 'Continue' },
+  ], { toolsNeeded: true });
+  assert.ok(!scrubbed.includes('prohibits tool calls'));
+  assert.ok(scrubbed.includes('[earlier assistant reply omitted — tools ARE enabled on this turn]'));
+});

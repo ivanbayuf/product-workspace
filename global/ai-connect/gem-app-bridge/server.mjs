@@ -1009,7 +1009,8 @@ export function parseToolCallsOutput(text, declaredTools, toolChoice) {
 }
 export function isToolExecutionRefusal(text) {
   return /(?:cannot|can't|could not|couldn't|unable to|do not have|don't have|lack)\b.{0,60}\b(?:shell|terminal|bash|command|file\s*system|local\s+files?|tool\s+calls?|execute)/i.test(text)
-    || /\btool(?:s|\s+(?:calls?|execution|use))\b.{0,40}\b(?:disabled|prohibited|unavailable|blocked|turned\s+off|not\s+allowed|(?:not|aren['’]t|isn['’]t|are\s+not|is\s+not)\s+(?:currently\s+)?(?:available|enabled|permitted|allowed))\b/i.test(text)
+    || /\btool(?:s|\s+(?:calls?|execution|use))\b.{0,40}\b(?:disabled|prohibited|restricted|forbidden|disallowed|unavailable|blocked|turned\s+off|not\s+(?:allowed|permitted)|(?:not|aren['’]t|isn['’]t|are\s+not|is\s+not)\s+(?:currently\s+)?(?:available|enabled|permitted|allowed))\b/i.test(text)
+    || /\b(?:prohibits?|restricts?|forbids?|blocks?|disables?|disallows?|prevents?)\b.{0,30}\btool(?:s|\s+(?:calls?|execution|use))\b/i.test(text)
     || /\b(?:didn['’]t|did\s+not)\s+enable\s+tool\s+(?:calls?|execution|use)\b/i.test(text)
     || /\bonly\s+text\s+responses?\s+(?:are|were)\s+permitted\b/i.test(text)
     || /(?:\b(?:i|we)\s+|^\s*)(?:currently\s+)?(?:don['’]t|do not)\s+(?:currently\s+)?have\s+access\b/i.test(text)
@@ -2383,6 +2384,7 @@ export function createGemBridgeServer({
           model,
           stream,
           tools_count: toolsCount,
+          ...(toolsCount > 0 && !toolsEnabled ? { tools_enabled: false } : {}),
           ...((usedContinuation ? optimizedDeltaImages.length : images.length)
             ? { images_count: usedContinuation ? optimizedDeltaImages.length : images.length }
             : {}),
