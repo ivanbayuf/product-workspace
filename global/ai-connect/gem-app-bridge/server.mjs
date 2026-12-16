@@ -1284,6 +1284,30 @@ let nativeProviderModulePath;
 let nativeBlobCache;
 const cliAuthManagerCache = new Map();
 
+export function ensureNativeProviderContinuationPatch(nativePath) {
+  if (process.env.GEM_BRIDGE_AUTO_PATCH_CLI === '0' || !nativePath) return false;
+  try {
+    const src = fs.readFileSync(nativePath, 'utf8');
+    if (src.includes('safe.continuationHandle')) return false;
+    if (!src.includes('capturedContinuation !== null') || !src.includes('postOutputIdleStall')) return false;
+    const needle = '      const safe = safeFailure(error);';
+    const idx = src.indexOf(needle);
+    if (idx === -1) return false;
+    // If upstream already attaches continuationHandle after safeFailure(error), do not touch it.
+    if (src.slice(idx, idx + 600).includes('continuationHandle')) return false;
+    const patch = needle + '\n      if ((error?.postOutputIdleStall || error?.postToolIdleStall) && capturedContinuation !== null && (!observed1003ConvId || observed1003ConvId === capturedContinuation.conversationId) && (!continuationRequest || (continuationVerified && continuationRequest.expectedConvId === capturedContinuation.conversationId))) { safe.continuationHandle = { conversationId: capturedContinuation.conversationId, bytes: Buffer.from(capturedContinuation.bytes) }; }';
+    const next = src.slice(0, idx) + patch + src.slice(idx + needle.length);
+    const bakPath = `${nativePath}.bak`;
+    if (!fs.existsSync(bakPath)) {
+      try { fs.copyFileSync(nativePath, bakPath); } catch {}
+    }
+    fs.writeFileSync(nativePath, next, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
   if (typeof cliModule?.createCliAuthManager !== 'function') return null;
   const pkgRoot = path.resolve(path.dirname(cliPath), '../..');
@@ -1296,6 +1320,7 @@ async function loadNativeProviderRuntime(cliPath, cliModule, childEnv) {
     return null;
   }
   if (!nativeProviderModulePromise || nativeProviderModulePath !== nativePath) {
+    ensureNativeProviderContinuationPatch(nativePath);
     nativeProviderModulePath = nativePath;
     nativeBlobCache = undefined;
     nativeProviderModulePromise = Promise.all([

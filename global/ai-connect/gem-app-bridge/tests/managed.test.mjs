@@ -13,7 +13,7 @@ test('fallback rejects malformed tools and preserves ordinary arrays', () => {
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'null'}]}, body));
   assert.throws(() => normalizeResponsesResult({output:[{type:'function_call',name:'one',arguments:'[]'}]}, body));
 });
-import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput, normalizeVolatileSystemPrompt } from '../server.mjs';
+import { runGeminiAppAsk, runGeminiAppAskNative, runGeminiAppAskOptimized, runGeminiAppImage, runGeminiAppImageOptimized, mapSizeToAspectRatio, formatMessagesToPrompt, buildChatPrompt, compressImageIfNeeded, resolveGeminiCliEntry, createCitationStripper, createGemBridgeServer, clearCredentialEnvironment, resolveNativeThinkingLevel, computeToolsSignature, isPrematureActionNarration, isToolExecutionRefusal, hasIncompleteToolMarkup, parseToolCallsOutput, normalizeVolatileSystemPrompt, ensureNativeProviderContinuationPatch } from '../server.mjs';
 
 test('resolves Hermes npm installation, configured executable and PATH symlinks', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'bridge-resolve-'));
@@ -1909,5 +1909,36 @@ test('Desktop App thread reuse survives Hermes ephemeral user-message wrappers w
     assert.equal(calls[2].hasContinuation, false, 'separate session with different user1 must never collide');
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('ensureNativeProviderContinuationPatch patches unpatched native-provider.mjs idempotently and skips upstream-fixed files', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bridge-autopatch-'));
+  try {
+    const file = path.join(dir, 'native-provider.mjs');
+    const unpatched = [
+      'const ok = capturedContinuation !== null;',
+      'if (error?.postOutputIdleStall) {}',
+      '      const safe = safeFailure(error);',
+      '      if (!modeVerified) safe.unverifiedOutput = true;',
+    ].join('\n');
+    writeFileSync(file, unpatched, 'utf8');
+
+    assert.equal(ensureNativeProviderContinuationPatch(file), true, 'first run must patch');
+    const patched = readFileSync(file, 'utf8');
+    assert.ok(patched.includes('safe.continuationHandle = { conversationId: capturedContinuation.conversationId'));
+    assert.equal(readFileSync(file + '.bak', 'utf8'), unpatched, 'must keep .bak backup');
+    assert.equal(ensureNativeProviderContinuationPatch(file), false, 'second run must be idempotent no-op');
+
+    const upstreamFixed = path.join(dir, 'upstream.mjs');
+    writeFileSync(upstreamFixed, [
+      'const ok = capturedContinuation !== null;',
+      'if (error?.postOutputIdleStall) {}',
+      '      const safe = safeFailure(error);',
+      '      safe.meta = { continuationHandle: capturedContinuation };',
+    ].join('\n'), 'utf8');
+    assert.equal(ensureNativeProviderContinuationPatch(upstreamFixed), false, 'must skip if upstream already attaches continuationHandle');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
