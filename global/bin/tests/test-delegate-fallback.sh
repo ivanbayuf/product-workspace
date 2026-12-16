@@ -819,7 +819,7 @@ done
 printf '# Critique\n\nVERDICT: pass\n===END===\n' > "$out"
 EOS
 chmod +x "$d/bin/codex"
-out_42="$(cd "$d/repo with spaces" && env -u ORCA_KIT_HOME -u DELEGATE_CODEX_EXEC KIT_HOME="$d/kit" PATH="$d/bin:$PATH" "$WT/global/bin/critique" target.md --role dev --only codex --task T42 2>&1)"
+out_42="$(cd "$d/repo with spaces" && env -u ORCA_KIT_HOME -u DELEGATE_CODEX_EXEC KIT_HOME="$d/kit" PATH="$d/bin:$PATH" "$WT/global/bin/critique" target.md --role dev --review-of agy --only codex --task T42 2>&1)"
 st_42=$?
 begin_case 42 "critique handles repo paths with spaces via outs array"
 ck "critique exit 0" 0 "$st_42"
@@ -877,7 +877,7 @@ st_54d=$?
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
       ORCA_AGENT_SESSION_ID=test KIT_HOME="$d/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=1 STUB_CALLS="$d/calls-crit" STUB_PLAN="$d/plan" \
-      "$WT/global/bin/critique" docs/dev/c54.diff --role dev --only codex --task C54C ) >"$d/c_stdout" 2>"$d/c_stderr"
+      "$WT/global/bin/critique" docs/dev/c54.diff --role dev --review-of agy --only codex --task C54C ) >"$d/c_stdout" 2>"$d/c_stderr"
 st_54c=$?
 begin_case 54 "DEEPSEEK-002: timeout reports 'timed out after <N>s' in delegate and critique"
 ck "delegate timeout exits non-zero" 1 "$st_54d"
@@ -901,7 +901,7 @@ st_55d=$?
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
       ORCA_AGENT_SESSION_ID=test KIT_HOME="$d55/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=10 STUB_CALLS="$d55/calls-crit" STUB_PLAN="$d55/plan" \
-      "$WT/global/bin/critique" docs/dev/c55.diff --role dev --only codex --task C55C ) >"$d55/c_stdout" 2>"$d55/c_stderr"
+      "$WT/global/bin/critique" docs/dev/c55.diff --role dev --review-of agy --only codex --task C55C ) >"$d55/c_stdout" 2>"$d55/c_stderr"
 st_55c=$?
 begin_case 55 "DEEPSEEK-002: permission phrase + 429 reports quota/blocked, not permission rejected"
 ck "codex delegate falls back and exits 0" 0 "$st_55d"
@@ -1169,7 +1169,7 @@ crit65() { ( cd "$SB/repo" &&
   env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
       ORCA_AGENT_SESSION_ID=test KIT_HOME="$d65/kit" DELEGATE_TEST_RUN="$STUB" \
       DELEGATE_TIMEOUT=10 STUB_CALLS="$d65/calls" STUB_PLAN="$d65/plan" \
-      "$WT/global/bin/critique" docs/ux/c65.md --role ux --only agy --task C65 ) 2>&1; }
+      "$WT/global/bin/critique" docs/ux/c65.md --role ux --review-of codex --only agy --task C65 ) 2>&1; }
 crit65 >/dev/null & p65=$!
 sleep 1; out65b="$(crit65)"; st65b=$?
 wait "$p65"
@@ -1368,29 +1368,29 @@ ck_has "gem-app UI/Dev: graph report attached" "graphify-out/GRAPH_REPORT.md" "$
 ck "gem-app Product/UX: no ponytail, no graph" 0 "$(printf '%s' "$cmd70n" | grep -cE 'ponytail|GRAPH_REPORT')"
 end_case
 
-# 71 PIPE-088: --tier picks the chain; specialist tiers; --review-of drops the author's family; Big inputs refuse short limits.
-d71a="$(new_case 71a)"; plan "$d71a" "temp:x" claude
-run_d "$d71a" "$NOW" --tier medium "draft it" --out out/c71a.md --task C71A; st71a=$?
-d71b="$(new_case 71b)"; run_d "$d71b" "$NOW" --tier cheap-extract "extract" --out out/c71b.md --task C71B; st71b=$?
-d71c="$(new_case 71c)"; run_d "$d71c" "$NOW" --tier cheap-newcode "new screen" --out out/c71c.md --task C71C --edit --no-guard; st71c=$?
-d71d="$(new_case 71d)"; run_d "$d71d" "$NOW" --tier high "review" --out out/c71d.md --task C71D --review-of agy-sonnet; st71d=$?
-d71e="$(new_case 71e)"; run_d "$d71e" "$NOW" --tier medium "x" --out out/c71e.md --task C71E --fallback "claude"; st71e=$?
+# 71 PIPE-088: --tier picks the 5-tier chain; --review-of drops the author's family; Big inputs refuse short limits.
+d71a="$(new_case 71a)"; plan "$d71a" "temp:x" agy
+run_d "$d71a" "$NOW" --tier ux "draft it" --out out/c71a.md --task C71A; st71a=$?
+d71b="$(new_case 71b)"; run_d "$d71b" "$NOW" --tier product "extract" --out out/c71b.md --task C71B; st71b=$?
+d71c="$(new_case 71c)"; run_d "$d71c" "$NOW" --tier ui "new screen" --out out/c71c.md --task C71C --edit --no-guard; st71c=$?
+d71d="$(new_case 71d)"; run_d "$d71d" "$NOW" --tier dev "review" --out out/c71d.md --task C71D --review-of agy-sonnet; st71d=$?
+d71e="$(new_case 71e)"; run_d "$d71e" "$NOW" --tier ux "x" --out out/c71e.md --task C71E --fallback "claude"; st71e=$?
 d71f="$(new_case 71f)"; run_d "$d71f" "$NOW" --tier huge "x" --out out/c71f.md --task C71F; st71f=$?
 head -c 160000 /dev/zero | tr '\0' 'a' > "$SB/repo/big71.md"
 d71g="$(new_case 71g)"; run_d "$d71g" "$NOW" --tier cheap "verify" --out out/c71g.md --task C71G --in big71.md --timeout 1200; st71g=$?
-d71h="$(new_case 71h)"; run_d "$d71h" "$NOW" --tier medium "verify" --out out/c71h.md --task C71H --in big71.md --timeout 600; st71h=$?
-d71i="$(new_case 71i)"; run_d "$d71i" "$NOW" --tier medium "verify" --out out/c71i.md --task C71I --in big71.md --timeout 1200; st71i=$?
-begin_case 71 "PIPE-088: --tier chains, specialist tiers, --review-of, Big-input refusal"
-ck "medium: claude fails, next in chain runs" "claude claude agy-sonnet" "$(calls_of "$d71a")"
-ck "medium exit 0" 0 "$st71a"
-ck "cheap-extract leads with codex" "codex" "$(calls_of "$d71b")"
-ck "cheap-newcode edit leads with codex" "codex" "$(calls_of "$d71c")"
+d71h="$(new_case 71h)"; run_d "$d71h" "$NOW" --tier ux "verify" --out out/c71h.md --task C71H --in big71.md --timeout 600; st71h=$?
+d71i="$(new_case 71i)"; run_d "$d71i" "$NOW" --tier ux "verify" --out out/c71i.md --task C71I --in big71.md --timeout 1200; st71i=$?
+begin_case 71 "PIPE-088: 5-tier --tier chains, --review-of, Big-input refusal"
+ck "ux: agy fails, next in chain runs" "agy agy claude" "$(calls_of "$d71a")"
+ck "ux exit 0" 0 "$st71a"
+ck "product (GEM_APP_OFF=1) leads with agy-neon" "agy-neon" "$(calls_of "$d71b")"
+ck "ui edit (GEM_APP_OFF=1) leads with agy" "agy" "$(calls_of "$d71c")"
 ck "--review-of agy-sonnet drops the Claude family (agy-neon runs)" "agy-neon" "$(calls_of "$d71d")"
 ck "--tier with --fallback refused" 1 "$st71e"
 ck "unknown tier refused" 1 "$st71f"
-ck "Big inputs + cheap tier + 1200 runs" "0 codex" "$st71g $(calls_of "$d71g")"
+ck "removed --tier cheap refused" "1 " "$st71g $(calls_of "$d71g")"
 ck "Big inputs + short --timeout refused" 1 "$st71h"
-ck "Big inputs + medium + 1200 runs" "0 claude" "$st71i $(calls_of "$d71i")"
+ck "Big inputs + ux + 1200 runs" "0 agy" "$st71i $(calls_of "$d71i")"
 end_case
 
 # 72 PIPE-089: --notion drops models that cannot read Notion; a model that reports ===FAILED=== is not retried.
@@ -1420,7 +1420,7 @@ ck "--notion with --inline refused" "1 " "$st72f $(calls_of "$d72f")"
 end_case
 
 # 73 PIPE-091: suspect regex false-positive fix, perm skip (no retry), protected home subdirs, --figma Hermes refusal,
-#    single-alias/swarm block_get, CHEAP_TIMEOUT, and critique cross-family fallback chain.
+#    single-alias/swarm block_get, and critique cross-family fallback chain.
 f73="$SB/c73.md"
 printf '## Issues\nNone.\n## Confidence\nHigh; couldn'\''t inspect live runtime logs.\nVERDICT: pass\n===END===\n' > "$f73"
 sus73a="$(perl "$CLEAN_64" "$f73" | sed -n 's/^suspect=//p')"
@@ -1458,14 +1458,6 @@ out73sw="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT
   DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d73sw/calls" STUB_PLAN="$d73sw/plan" \
   "$WT/global/bin/swarm" "extract" --aliases "agy-sonnet codex agy" --out out/c73sw.md --task C73SW --role ux 2>&1 )"; st73sw=$?
 
-# CHEAP_TIMEOUT caps --tier cheap when --timeout is omitted, while explicit --timeout wins
-d73t1="$(new_case 73t1)"; d73t2="$(new_case 73t2)"
-( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73t1/kit" DELEGATE_TEST_RUN="$STUB" \
-  DELEGATE_TIMEOUT=600 CHEAP_TIMEOUT=300 STUB_CALLS="$d73t1/calls" STUB_PLAN="$d73t1/plan" \
-  "$DELEGATE" --tier cheap "quick fix" --out out/c73t1.md --task C73T1 ) >"$d73t1/stdout" 2>"$d73t1/stderr"
-( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d73t2/kit" DELEGATE_TEST_RUN="$STUB" \
-  DELEGATE_TIMEOUT=600 CHEAP_TIMEOUT=300 STUB_CALLS="$d73t2/calls" STUB_PLAN="$d73t2/plan" \
-  "$DELEGATE" --tier cheap "run suite" --out out/c73t2.md --task C73T2 --timeout 900 ) >"$d73t2/stdout" 2>"$d73t2/stderr"
 
 # Critique fallback chain: blocked/quota primary falls back cross-family, sets block note, and respects --review-of
 d73c="$(new_case 73c)"; mkdir -p "$d73c/kit" "$SB/repo/docs/ux"
@@ -1486,7 +1478,7 @@ out73c="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_
   MUSE_APP_ENABLED=0 DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d73c/calls" STUB_PLAN="$d73c/plan" \
   "$WT/global/bin/critique" docs/ux/c73c.md --role ux --task C73C --review-of codex 2>&1 )"; st73c=$?
 
-begin_case 73 "PIPE-091: clean suspect fix, perm skip, protected home dirs, --figma Hermes gate, block_get, CHEAP_TIMEOUT, critique fallbacks"
+begin_case 73 "PIPE-091: clean suspect fix, perm skip, protected home dirs, --figma Hermes gate, block_get, critique fallbacks"
 ck "VERDICT: pass + Confidence couldn't inspect -> suspect=no" "no" "$sus73a"
 ck "VERDICT: fail + Confidence couldn't see -> suspect=no" "no" "$sus73b"
 ck "Skipped: couldn't inspect -> suspect=no" "no" "$sus73c"
@@ -1503,8 +1495,6 @@ ck "--figma on Orca runs" "0 agy" "$st73fo $(calls_of "$d73fo")"
 ck "single-alias blocked model skipped without cold start" "1 " "$st73s $(calls_of "$d73s")"
 ck "swarm skips blocked agy-sonnet and succeeds with other 2" 0 "$st73sw"
 ck "swarm never launched blocked agy-sonnet" "agy codex" "$(sort "$d73sw/calls" | tr '\n' ' ' | sed 's/ $//')"
-ck_has "--tier cheap defaults to 300s budget (limit 150s)" "300s left of 300s" "$(cat "$d73t1/stdout")"
-ck_has "--tier cheap honors explicit --timeout 900" "900s left of 900s" "$(cat "$d73t2/stdout")"
 ck "critique falls back past 429 agy-sonnet and exits 0" 0 "$st73c"
 ck_has "critique skips gem-app (off) and falls back past agy-sonnet to claude" "fallback: agy-sonnet -> claude" "$out73c"
 ck "critique records quota block for agy-sonnet pool" 0 "$(block_has "$d73c" agy-claude; echo $?)"
@@ -1515,8 +1505,8 @@ d75a="$(new_case 75a)"
 run_sub_d "$d75a" "$NOW" hy4-flash "removed alias" --out out/c75a.md --task C75A; st75a=$?
 d75b="$(new_case 75b)"
 ORCA_KIT_PROFILE=legacy run_d "$d75b" "$NOW" codex "old profile" --out out/c75b.md --task C75B; st75b=$?
-d75c="$(new_case 75c)"; plan "$d75c" ok codex
-run_sub_d "$d75c" "$NOW" --tier cheap "subscription tier" --out out/c75c.md --task C75C; st75c=$?
+d75c="$(new_case 75c)"; plan "$d75c" ok agy-neon
+run_sub_d "$d75c" "$NOW" --tier dev "subscription tier" --out out/c75c.md --task C75C; st75c=$?
 d75d="$(new_case 75d)"; plan "$d75d" ok gem-app
 gem_sub_run "$d75d" "$NOW" gem-app "inspect attached evidence" --out out/c75d.md --task C75D --review-of codex --in in69.md; st75d=$?
 d75e="$(new_case 75e)"; plan "$d75e" ok gem-app
@@ -1526,7 +1516,7 @@ ck "removed OpenCode alias refused before worker" 1 "$([ "$st75a" -ne 0 ] && [ -
 ck_has "removed alias refusal says it is not a known model" "not a known model" "$(cat "$d75a/stderr")"
 ck "old legacy profile refused before worker" 1 "$([ "$st75b" -ne 0 ] && [ -z "$(calls_of "$d75b")" ] && echo 1 || echo 0)"
 ck_has "old profile refusal names subscriptions" "MODEL_PROFILE must be subscriptions" "$(cat "$d75b/stderr")"
-ck "subscription cheap tier uses native Codex" "0 codex" "$st75c $(calls_of "$d75c")"
+ck "subscription dev tier (GEM_APP_OFF=1) uses agy-neon" "0 agy-neon" "$st75c $(calls_of "$d75c")"
 ck "gem-app review of Codex runs with attached input" "0 gem-app" "$st75d $(calls_of "$d75d")"
 ck "gem-app review of agy-neon refused before worker" 1 "$([ "$st75e" -ne 0 ] && [ -z "$(calls_of "$d75e")" ] && echo 1 || echo 0)"
 end_case
@@ -1680,7 +1670,7 @@ chmod +x "$d77c/cstub.sh"
 plan "$d77c" "outquota:You've hit your limit · resets in 20m" claude
 out77c="$( cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_AGENT_SESSION_ID=test KIT_HOME="$d77c/kit" DELEGATE_TEST_RUN="$d77c/cstub.sh" \
   MUSE_APP_ENABLED=0 DELEGATE_NOW_EPOCH="$NOW" DELEGATE_TIMEOUT=20 STUB_CALLS="$d77c/calls" STUB_PLAN="$d77c/plan" \
-  "$WT/global/bin/critique" docs/dev/c77c.diff --role dev --only claude --fallback "codex" --task C77C 2>&1 )"; st77c=$?
+  "$WT/global/bin/critique" docs/dev/c77c.diff --role dev --review-of agy --only claude --fallback "codex" --task C77C 2>&1 )"; st77c=$?
 h77_son="$(KIT_HOME="$d77/kit" bash -c '. "'"$LIB"'"; headless_cmd claude /tmp/pf.txt /tmp/out.md read')"
 h77_op="$(KIT_HOME="$d77/kit" bash -c '. "'"$LIB"'"; headless_cmd claude-opus /tmp/pf.txt /tmp/out.md edit')"
 cf77_lim="$(bash -c '. "'"$LIB"'"; classify_failure "You'\''ve hit your limit" 1')"
@@ -1798,8 +1788,10 @@ begin_case 80 "orca-kit-doctor --routes prints live effective routes, CHECK_ORDE
 ck "orca-kit-doctor --routes exits 0" 0 "$st80"
 ck_has "prints CHECK_ORDER" "CHECK_ORDER" "$out80"
 ck_has "CHECK_ORDER starts with gem-app-hydrogen muse-app" "gem-app-hydrogen muse-app agy-sonnet claude" "$out80"
-ck_has "prints bug-light with gem-app-hydrogen" "bug-light" "$out80"
-ck_has "prints bug-heavy with gem-app" "bug-heavy" "$out80"
+ck_has "prints product tier" "product" "$out80"
+ck_has "prints ux tier" "ux" "$out80"
+ck_has "prints ui tier" "ui" "$out80"
+ck_has "prints dev tier" "dev" "$out80"
 ck_has "prints star tier" "agy-opus claude-opus agy-neon" "$out80"
 ck_has "prints WORKER_SKILLS_DEV" "ponytail graphify-use rtk" "$out80"
 end_case

@@ -293,7 +293,8 @@ async function run() {
         const foundLine = test
           ? `Isolated Node tests and independent ${reviewModel} review passed.`
           : `Independent ${reviewModel} review passed (no Node test).`;
-        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${effectiveApproval} to base ${base}.\n- Found: ${foundLine}\n- Next: Owner verifies the worktree diff.\n- Status: done\n`);
+        const roundLines = applied.modifiedFiles.map((f) => `- Round: edit ${author} -> ${f}`).join('\n');
+        await handle.appendFile(`\n## ${new Date().toISOString()} · dev · ${author} · controlled edit\n- Did: Applied approved patch ${effectiveApproval} to base ${base}.\n- Found: ${foundLine}\n- Next: Owner verifies the worktree diff.\n- Status: done\n${roundLines}\n`);
       } finally { await handle.close(); }
     } catch (error) {
       try {

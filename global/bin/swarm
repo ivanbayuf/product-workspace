@@ -79,9 +79,13 @@ case "$sw_role_lc" in
   product) sw_pref="${SWARM_PREFERENCE_PRODUCT:-gem-app codex}"; sw_role_exclude="muse-app" ;;
 esac
 
-# Candidates for default slots and replacements: role preference (or SWARM_PREFERENCE), then the resolver's cheap read chain.
+# Candidates for default slots and replacements: role preference (or SWARM_PREFERENCE), then the resolver's role read chain.
+case "$sw_role_lc" in
+  product|ux|ui|dev) sw_tier="$sw_role_lc" ;;
+  *) sw_tier="ux" ;;
+esac
 cands=""
-for a in $sw_pref $(resolve_chain cheap read 2>/dev/null); do
+for a in $sw_pref $(resolve_chain "$sw_tier" read 2>/dev/null); do
   is_alias "$a" || continue
   # Respect role exclusions on default slots and replacements (explicit --aliases still runs caller-specified models).
   if [ -n "$sw_role_exclude" ]; then case " $sw_role_exclude " in *" $a "*) continue ;; esac; fi

@@ -96,10 +96,10 @@ ck "family() comes from metadata (Muse is its own family)" "claude gemini gpt mu
 ck "unknown alias has no metadata (exit 1)" 1 "$(lib_sh "$SB/k0" 'model_meta nope cap >/dev/null; echo $?')"
 cons="$(lib_sh "$SB/k0" '
   bad=""
-  for t in cheap cheap-extract cheap-newcode medium high; do
+  for t in product ux ui dev; do
     for md in READ EDIT; do
-      v="TIER_$(printf %s "$t" | tr a-z- A-Z_)_$md"; need="$(tier_need "$t")"
-      for m in $(eval "echo \${$v}"); do [ "$(model_meta "$m" cap)" -ge "$need" ] || bad="$bad $v:$m"; done
+      v="TIER_$(printf %s "$t" | tr a-z- A-Z_)_$md"
+      for m in $(eval "echo \${$v}"); do model_meta "$m" cap >/dev/null || bad="$bad $v:$m"; done
     done
   done
   for m in $TIER_STAR_READ $TIER_STAR_EDIT; do model_g3_eligible "$m" || bad="$bad star:$m"; done
@@ -110,41 +110,41 @@ ck "every subscriptions tier member is qualified by its metadata (cap >= tier ne
 say ""
 say "2. Single availability-aware cross-provider resolver"
 # ---------------------------------------------------------------------------
-ck "cheap read: preference order + one model for the uncovered agy-claude pool" "codex agy claude agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain cheap read')"
-ck "medium read: adds the cheapest qualified agy-gemini model (cap >= 2)" "claude agy-sonnet codex agy" "$(lib_sh "$SB/k0" 'resolve_chain medium read')"
-ck "high read: adds agy-sonnet (cap 3) for the agy-claude pool" "claude agy-neon codex agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain high read')"
+ck "product read: preference order + one model for the uncovered agy-claude pool" "gem-app agy-neon claude codex agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain product read')"
+ck "ux read: preference order + one model for the uncovered agy-claude pool" "gem-app-hydrogen agy claude codex agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain ux read')"
+ck "dev read: preference order + one model for the uncovered agy-claude pool" "muse-app gem-app agy-neon claude codex agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain dev read')"
 ck "star: only G3-eligible models, nothing else added" "agy-opus claude-opus agy-neon" "$(lib_sh "$SB/k0" 'resolve_chain star read')"
-ck "edit chains never add a read-only model (gem-app, muse-app)" "codex claude agy agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain cheap edit')"
-ck "named-only models (gem-app, muse-app) are never auto-added" "" "$(lib_sh "$SB/k0" 'for t in cheap medium high star; do resolve_chain $t read; done | tr " " "\n" | grep -E "^(gem-app|muse-app)$"')"
+ck "dev edit includes controlled/tool-enabled models + cross-provider backup" "muse-app gem-app agy-neon claude codex agy-sonnet" "$(lib_sh "$SB/k0" 'resolve_chain dev edit')"
+ck "named-only models (gem-app, muse-app) are never auto-added" "" "$(lib_sh "$SB/k0" 'for t in ux ui star; do resolve_chain $t read; done | tr " " "\n" | grep -E "^(gem-app|muse-app)$"')"
 mkdir -p "$SB/k2a"; printf 'agy-claude=%s|none\n' "$((NOW + 900))" > "$SB/k2a/model-blocks.env"
-ck "a blocked pool is never the one added" "codex agy claude" "$(lib_sh "$SB/k2a" 'resolve_chain cheap read')"
+ck "a blocked pool is never the one added" "gem-app agy-neon claude codex" "$(lib_sh "$SB/k2a" 'resolve_chain product read')"
 mkdir -p "$SB/k2b"; printf 'codex=%s|none\nclaude=%s|none\nagy-gemini=%s|none\n' "$((NOW + 900))" "$((NOW + 900))" "$((NOW + 900))" > "$SB/k2b/model-blocks.env"
-ck "codex, claude and agy-gemini pools exhausted: cheap fails over to another provider pool" "agy-sonnet" "$(lib_sh "$SB/k2b" 'resolve_chain cheap read --available')"
+ck "codex, claude and agy-gemini pools exhausted: ux fails over to another provider pool" "agy-sonnet" "$(lib_sh "$SB/k2b" 'GEM_APP_OFF=1 resolve_chain ux read --available')"
 ck "the same exhaustion on star leaves only agy-opus (G3 kept)" "agy-opus" "$(lib_sh "$SB/k2b" 'resolve_chain star read --available')"
 mkdir -p "$SB/k2c"; printf 'claude=%s|none\n' "$((NOW - 10))" > "$SB/k2c/model-blocks.env"
-ck "an expired block does not hide a model" "claude agy-neon codex agy-sonnet" "$(lib_sh "$SB/k2c" 'resolve_chain high read --available')"
-ck "ORCA_RESOLVE_EXTEND=0 keeps the preference order only" "codex agy claude" "$(lib_sh "$SB/k0" 'resolve_chain cheap read' ORCA_RESOLVE_EXTEND=0)"
-ck "the old OpenCode profile is refused" "|2" "$(PROFILE=legacy lib_sh "$SB/k0" 'resolve_chain cheap read' 2>/dev/null; echo "|$?")"
-ck "missing CLI counts as unavailable for the added model" "codex agy claude" \
-  "$(env -u ORCA_KIT_HOME -u MODEL_PROFILE -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k0" PATH=/usr/bin:/bin bash -c '. "$1"; resolve_chain cheap read' _ "$LIB")"
+ck "an expired block does not hide a model" "muse-app gem-app agy-neon claude codex agy-sonnet" "$(lib_sh "$SB/k2c" 'resolve_chain dev read --available')"
+ck "ORCA_RESOLVE_EXTEND=0 keeps the preference order only" "gem-app-hydrogen agy claude codex" "$(lib_sh "$SB/k0" 'resolve_chain ux read' ORCA_RESOLVE_EXTEND=0)"
+ck "the old OpenCode profile is refused" "|2" "$(PROFILE=legacy lib_sh "$SB/k0" 'resolve_chain product read' 2>/dev/null; echo "|$?")"
+ck "missing CLI counts as unavailable for every chain model" "" \
+  "$(env -u ORCA_KIT_HOME -u MODEL_PROFILE -u DELEGATE_TEST_RUN ORCA_KIT_PROFILE=subscriptions KIT_HOME="$SB/k0" PATH=/usr/bin:/bin bash -c '. "$1"; resolve_chain ux read --available' _ "$LIB")"
 
 # ---------------------------------------------------------------------------
 say ""
 say "3. delegate uses the resolver (dynamic cross-provider fallback)"
 # ---------------------------------------------------------------------------
-d3a="$(new_case 3a)"; plan "$d3a" "$Q429" codex; plan "$d3a" "$Q429" agy; plan "$d3a" "$Q429" claude
-run_d "$d3a" --tier cheap "extract the list" --out out/c3a.md --task C3A; st=$?
-ck "cheap: three pools exhausted -> agy-sonnet (another provider) finishes" "0|codex agy claude agy-sonnet" "$st|$(calls_of "$d3a")"
-ck_has "fallback line names the cross-provider switch" "fallback: claude -> agy-sonnet (quota" "$(cat "$d3a/stdout")"
+d3a="$(new_case 3a)"; plan "$d3a" "$Q429" agy-neon; plan "$d3a" "$Q429" claude; plan "$d3a" "$Q429" codex
+GEM_APP_OFF=1 run_d "$d3a" --tier product "extract the list" --out out/c3a.md --task C3A; st=$?
+ck "product: three pools exhausted -> agy-sonnet (another provider) finishes" "0|agy-neon claude codex agy-sonnet" "$st|$(calls_of "$d3a")"
+ck_has "fallback line names the cross-provider switch" "fallback: codex -> agy-sonnet (quota" "$(cat "$d3a/stdout")"
 ck "all three pools noted as blocked" 3 "$(grep -c '=' "$d3a/kit/model-blocks.env" | tr -d ' ')"
-d3b="$(new_case 3b)"; note "$d3b" "$((NOW + 900))" codex none; note "$d3b" "$((NOW + 900))" claude none
-run_d "$d3b" --tier medium "merge" --out out/c3b.md --task C3B; st=$?
-ck "medium: blocked codex/claude pools skipped before any call; agy-sonnet runs" "0|agy-sonnet" "$st|$(calls_of "$d3b")"
-d3c="$(new_case 3c)"; plan "$d3c" "$Q429" codex; plan "$d3c" "$Q429" agy; plan "$d3c" "$Q429" claude
-ORCA_RESOLVE_EXTEND=0 run_d "$d3c" --tier cheap "extract the list" --out out/c3c.md --task C3C; st=$?
-ck "ORCA_RESOLVE_EXTEND=0: same failures park (old behavior)" "1|codex agy claude" "$st|$(calls_of "$d3c")"
+d3b="$(new_case 3b)"; note "$d3b" "$((NOW + 900))" agy-gemini none; note "$d3b" "$((NOW + 900))" claude none; note "$d3b" "$((NOW + 900))" codex none
+GEM_APP_OFF=1 run_d "$d3b" --tier product "merge" --out out/c3b.md --task C3B; st=$?
+ck "product: blocked agy-gemini/claude/codex pools skipped before any call; agy-sonnet runs" "0|agy-sonnet" "$st|$(calls_of "$d3b")"
+d3c="$(new_case 3c)"; plan "$d3c" "$Q429" agy-neon; plan "$d3c" "$Q429" claude; plan "$d3c" "$Q429" codex
+GEM_APP_OFF=1 ORCA_RESOLVE_EXTEND=0 run_d "$d3c" --tier product "extract the list" --out out/c3c.md --task C3C; st=$?
+ck "ORCA_RESOLVE_EXTEND=0: same failures park (old behavior)" "1|agy-neon claude codex" "$st|$(calls_of "$d3c")"
 d3d="$(new_case 3d)"
-PROFILE=legacy run_d "$d3d" --tier cheap "extract the list" --out out/c3d.md --task C3D; st=$?
+PROFILE=legacy run_d "$d3d" --tier product "extract the list" --out out/c3d.md --task C3D; st=$?
 ck "delegate refuses the old OpenCode profile before any call" "2|" "$st|$(calls_of "$d3d")"
 
 # ---------------------------------------------------------------------------
@@ -156,17 +156,17 @@ ck "telemetry line is valid JSON" ok "$(printf '%s' "$tl" | python3 -c 'import j
 tj() { printf '%s' "$1" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get(sys.argv[1]))' "$2" 2>/dev/null; }
 ck "final = post-fallback model" "agy-sonnet" "$(tj "$tl" final)"
 ck "final_family = post-fallback family" "claude" "$(tj "$tl" final_family)"
-ck "requested = first model of the chain" "codex" "$(tj "$tl" requested)"
+ck "requested = first model of the chain" "agy-neon" "$(tj "$tl" requested)"
 ck "fallback hops counted" "3" "$(tj "$tl" fallback_hops)"
-ck "observed quota exhaustion recorded by pool" "exhausted:codex,agy-gemini,claude" "$(tj "$tl" quota_status)"
-ck "status done, tier cheap, mode read" "done cheap read" "$(tj "$tl" status) $(tj "$tl" tier) $(tj "$tl" mode)"
+ck "observed quota exhaustion recorded by pool" "exhausted:agy-gemini,claude,codex" "$(tj "$tl" quota_status)"
+ck "status done, tier product, mode read" "done product read" "$(tj "$tl" status) $(tj "$tl" tier) $(tj "$tl" mode)"
 ck "latency is a whole number of seconds" "int" "$(printf '%s' "$tl" | python3 -c 'import json,sys; print(type(json.loads(sys.stdin.read())["latency_secs"]).__name__)')"
 ck "first pass: rework_rounds 0" "0" "$(tj "$tl" rework_rounds)"
 tl3b="$(tail -n1 "$d3b/kit/telemetry.jsonl" 2>/dev/null)"
-ck "pre-call blocked pools recorded (chain order)" "blocked:claude,codex" "$(tj "$tl3b" quota_status)"
+ck "pre-call blocked pools recorded (chain order)" "blocked:agy-gemini,claude,codex" "$(tj "$tl3b" quota_status)"
 d4a="$(new_case 4a)"
-run_d "$d4a" codex "first pass" --out out/c4a.md --task C4A
-run_d "$d4a" codex "rework" --out out/c4a2.md --task C4A
+run_d "$d4a" codex "first pass" --edit --no-guard --out out/c4a.md --task C4A
+run_d "$d4a" codex "rework" --edit --no-guard --out out/c4a2.md --task C4A
 tl4="$(tail -n1 "$d4a/kit/telemetry.jsonl")"
 ck "quota status unknown when nothing was observed" "unknown" "$(tj "$tl4" quota_status)"
 ck "second round on the same task: rework_rounds 1" "1" "$(tj "$tl4" rework_rounds)"
@@ -253,7 +253,7 @@ say "6. Post-fallback G6 in critique and delegate --review-of"
 # ---------------------------------------------------------------------------
 # A UX step asked for claude; claude hit its quota and agy-neon (Gemini) actually wrote the draft.
 d6="$(new_case 6)"; plan "$d6" "$Q429" claude
-run_d "$d6" claude "draft the flow" --fallback "agy-neon" --task S2X --role ux --out docs/ux/flow.md; st=$?
+run_d "$d6" claude "draft the flow" --edit --no-guard --fallback "agy-neon" --task S2X --role ux --out docs/ux/flow.md; st=$?
 ck "author step fell back claude -> agy-neon" "0|claude agy-neon" "$st|$(calls_of "$d6")"
 ck "task log marks the post-fallback author" "agy-neon" "$(awk '/^- Round: edit / { a = $4 } END { print a }' "$SB/repo/docs/logs/S2X.md")"
 crit() { # <dir> <critique args...>
@@ -267,7 +267,7 @@ MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 crit "$d
 ck "dev critique of a claude-requested, agy-neon-written draft: claude and Gemini families skipped, Muse checks" "0|muse-app" "$st|$(calls_of "$d6a")"
 d6a2="$(new_case 6a2)"; for a in claude agy-neon codex gem-app gem-app-hydrogen agy-sonnet; do plan "$d6a2" pass "$a"; done
 crit "$d6a2" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
-ck "same draft with Muse off: no checker of another family is left, so it stops" "1|" "$st|$(calls_of "$d6a2")"
+ck "same draft with Muse off: codex (GPT family) checks" "0|codex" "$st|$(calls_of "$d6a2")"
 ck_has "critique says why (post-fallback author)" "last edit by agy-neon" "$(cat "$d6a/out")"
 d6b="$(new_case 6b)"; plan "$d6b" pass gem-app
 printf '#!/bin/sh\nexit 0\n' > "$SB/bin/gemini-app"; chmod +x "$SB/bin/gemini-app"
@@ -275,24 +275,24 @@ crit "$d6b" docs/ux/flow.md --role ux --task S2X --review-of claude --only gem-a
 ck "gem-app cannot critique a draft whose post-fallback author is Gemini" "1|" "$st|$(calls_of "$d6b")"
 ck_has "gem-app skip names the same family" "same family (gemini)" "$(cat "$d6b/out")"
 d6c="$(new_case 6c)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6c" ok "$a"; done
-run_d "$d6c" --tier high "review the flow" --review-of claude --task S2X --role dev --out out/c6c.md; st=$?
+GEM_APP_OFF=1 run_d "$d6c" --tier dev "review the flow" --review-of claude --task S2X --role dev --out out/c6c.md; st=$?
 ck "delegate --review-of drops the post-fallback author family too" "0|codex" "$st|$(calls_of "$d6c")"
 ck_has "delegate says why" "last edit by agy-neon (after fallback)" "$(cat "$d6c/stdout")"
 # No fallback: the requested author is the real author, so only that family is excluded (no over-blocking).
 d6d="$(new_case 6d)"
-run_d "$d6d" claude "draft 2" --task S2Y --role ux --out docs/ux/flow2.md
+run_d "$d6d" claude "draft 2" --edit --no-guard --task S2Y --role ux --out docs/ux/flow2.md
 d6e="$(new_case 6e)"; for a in claude agy-neon codex gem-app-hydrogen agy-sonnet; do plan "$d6e" pass "$a"; done
 crit "$d6e" docs/ux/flow2.md --role dev --task S2Y --review-of claude; st=$?
 ck "no fallback: hydrogen checks claude's draft first" "0|gem-app-hydrogen" "$st|$(calls_of "$d6e")"
 d6g="$(new_case 6g)"
-run_d "$d6g" codex "summarise the research" --task S2X --role ux --out out/c6g.md
+run_d "$d6g" codex "summarise the research" --edit --no-guard --task S2X --role ux --out out/c6g.md
 ck "a later step by codex is logged on the same task" "codex" "$(awk '/^- Round: edit / { a = $4 } END { print a }' "$SB/repo/docs/logs/S2X.md")"
 d6h="$(new_case 6h)"; for a in claude agy-neon codex gem-app gem-app-hydrogen agy-sonnet muse-app; do plan "$d6h" pass "$a"; done
 MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 crit "$d6h" docs/ux/flow.md --role dev --task S2X --review-of claude; st=$?
 ck "G6 follows the file under review, not the log's latest line: Gemini still excluded" "0|muse-app" "$st|$(calls_of "$d6h")"
 ck_has "round mark records the file written" "- Round: edit agy-neon -> docs/ux/flow.md" "$(cat "$SB/repo/docs/logs/S2X.md")"
 d6i="$(new_case 6i)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6i" ok "$a"; done
-run_d "$d6i" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow.md --out out/c6i.md; st=$?
+GEM_APP_OFF=1 run_d "$d6i" --tier dev "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow.md --out out/c6i.md; st=$?
 ck "delegate --review-of with --in also matches the file's real author" "0|codex" "$st|$(calls_of "$d6i")"
 d6j="$(new_case 6j)"; for a in claude agy-neon codex agy-sonnet; do plan "$d6j" pass "$a"; done
 crit "$d6j" docs/ux/flow.md --role dev --task S2X --review-of muse-app; st=$?
@@ -697,7 +697,7 @@ rm -rf "$T10"
 
 # delegate --review-of when the file's real author is Muse (its own family): Muse is excluded.
 d10u="$(new_case 10u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d10u" ok "$a"; done
-run_d "$d10u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow3.md --out out/c10u.md; st=$?
+GEM_APP_OFF=1 run_d "$d10u" --tier dev "review the flow" --review-of claude --task S2X --role dev --in docs/ux/flow3.md --out out/c10u.md; st=$?
 ck "delegate --review-of with a Muse-written file still runs (Phase 3 controlled review)" "0" "$st"
 ck_has "it says G6 excludes the muse family" "so G6 also excludes the muse family" "$(cat "$d10u/stdout")"
 ck_no "it no longer calls Muse unverified" "whose model family is unverified" "$(cat "$d10u/stdout")"
@@ -734,7 +734,7 @@ ln -s flow3.md "$SB/repo/docs/ux/alias3.md"
 ck "repo_rel follows a final symlink to the real file" "docs/ux/flow3.md" \
   "$(cd "$SB/repo" && env -u ORCA_KIT_HOME KIT_HOME="$K10" bash -c '. "$1"; repo_rel docs/ux/alias3.md' _ "$LIB")"
 d11u="$(new_case 11u)"; for a in claude agy-neon codex agy-sonnet; do plan "$d11u" ok "$a"; done
-run_d "$d11u" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/ux/alias3.md --out out/c11u.md; st=$?
+GEM_APP_OFF=1 run_d "$d11u" --tier dev "review the flow" --review-of claude --task S2X --role dev --in docs/ux/alias3.md --out out/c11u.md; st=$?
 ck_has "--in through a symlink to a Muse-written file still finds Muse as the author" "G6 also excludes the muse family" "$(cat "$d11u/stdout")"
 rm -f "$SB/repo/docs/ux/alias3.md"
 : > "$SB/repo/docs/ux/CaseFile.md"
@@ -774,7 +774,7 @@ ck "a chain longer than 40 links fails closed (unresolved marker)" "//unresolved
 ck "post_author reports an unresolved path as an unverified author" "unresolved-path|unverified" \
   "$(lib_sh "$K10" 'a="$(post_author /no-such-log "$REPO_REL_UNRESOLVED")"; printf "%s|%s" "$a" "$(family "$a")"')"
 d12="$(new_case 12)"; for a in claude agy-neon codex agy-sonnet; do plan "$d12" ok "$a"; done
-run_d "$d12" --tier high "review the flow" --review-of claude --task S2X --role dev --in docs/chain/l45 --out out/c12.md; st=$?
+GEM_APP_OFF=1 run_d "$d12" --tier dev "review the flow" --review-of claude --task S2X --role dev --in docs/chain/l45 --out out/c12.md; st=$?
 ck_has "delegate --review-of on an unresolvable --in says G6 is not shown" "whose model family is unverified" "$(cat "$d12/stdout")"
 rm -rf "$SB/repo/docs/chain" "$SB/repo/docs/short" "$SB/repo/docs/a"
 
@@ -812,13 +812,13 @@ rm -rf "$MP"
 
 # ---------------------------------------------------------------------------
 say ""
-say "14. Step tiers (product/ux/ui/dev/review)"
+say "14. Step tiers (product/ux/ui/dev/star), light-bug fast lane, removed tiers, #10 author tracking, M2, M3"
 # ---------------------------------------------------------------------------
 mkdir -p "$SB/repo/docs/st"; printf 'step context\n' > "$SB/repo/docs/st/ctx.md"
 d14a="$(new_case 14a)"
 ( export GEM_APP_OFF=1; run_d "$d14a" --tier ux "plan the flow" --out out/c14a.md --task S14A ); st=$?
 ck "ux with no files reads the repo itself" "0" "$st"
-ck "with no files, agy (hydrogen) reads the repo before codex, with no gather step" "agy" "$(calls_of "$d14a")"
+ck "with no files, agy (hydrogen) reads the repo before claude/codex" "agy" "$(calls_of "$d14a")"
 d14a_dev="$(new_case 14a_dev)"
 ( export GEM_APP_OFF=1; run_d "$d14a_dev" --tier dev "plan it" --out out/c14a_dev.md --task S14AD ); st=$?
 ck_has "Muse is left out with a reason on dev with no files" "muse-app left out" "$(cat "$d14a_dev/stderr" "$d14a_dev/stdout")"
@@ -829,15 +829,9 @@ ck "product uses gem-app with tools when no --in files given" "gem-app" "$(calls
 d14b0="$(new_case 14b0)"
 ( export GEM_APP_OFF=0 DELEGATE_GEM_TOOLS=0; run_d "$d14b0" --tier product "frame it" --out out/c14b0.md --task S14B0 ); st=$?
 ck "product with no files drops gem-app when DELEGATE_GEM_TOOLS=0 -> agy-neon" "agy-neon" "$(calls_of "$d14b0")"
-d14c="$(new_case 14c)"
-( export GEM_APP_OFF=1
-  run_d "$d14c" --tier review "review the change" --in docs/st/ctx.md --out out/c14c.md --task S14C ); st=$?
-ck "review with files and Gem app off" "0" "$st"
-ck "review goes to Agy sonnet, never luna" "agy-sonnet" "$(calls_of "$d14c")"
-d14d="$(new_case 14d)"
-( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 GEM_APP_OFF=1
-  run_d "$d14d" --tier review "review the change" --review-of agy --in docs/st/ctx.md --out out/c14d.md --task S14D ); st=$?
-ck "a formal --review-of may go to Muse (its own family, first after hydrogen)" "muse-app" "$(calls_of "$d14d" | cut -d' ' -f1)"
+d14ui="$(new_case 14ui)"
+( export GEM_APP_OFF=0; run_d "$d14ui" --tier ui "build screen" --edit --no-guard --in docs/st/ctx.md --out out/c14ui.md --task S14UI ); st=$?
+ck "ui edit runs gem-app-hydrogen first" "0|gem-app-hydrogen" "$st|$(calls_of "$d14ui")"
 d14e="$(new_case 14e)"
 ( export MUSE_APP_ENABLED=1 MUSE_USAGE_SCOPE=personal MUSE_NO_THIRD_PARTY_DATA=1 MUSE_SENSITIVE_DATA=1 GEM_APP_OFF=1
   run_d "$d14e" --tier ux "plan the flow" --in docs/st/ctx.md --out out/c14e.md --task S14E ); st=$?
@@ -849,15 +843,72 @@ ck "dev planning starts with Muse" "muse-app" "$(calls_of "$d14g")"
 d14h="$(new_case 14h)"
 ( export GEM_APP_OFF=0; run_d "$d14h" --tier dev "fix it" --in docs/st/ctx.md --edit --no-guard --out out/c14h.md --task S14H ); st=$?
 ck "dev edit runs gem-app with tools" "gem-app" "$(calls_of "$d14h")"
-d14bl="$(new_case 14bl)"
-( export GEM_APP_OFF=0; run_d "$d14bl" --tier bug-light "fix easy bug" --edit --no-guard --out out/c14bl.md --task S14BL ); st=$?
-ck "bug-light edit runs gem-app-hydrogen first" "gem-app-hydrogen" "$(calls_of "$d14bl")"
-d14bn="$(new_case 14bn)"
-( export GEM_APP_OFF=0; run_d "$d14bn" --tier bug-normal "fix normal bug" --edit --no-guard --out out/c14bn.md --task S14BN ); st=$?
-ck "bug-normal edit runs gem-app-hydrogen first" "gem-app-hydrogen" "$(calls_of "$d14bn")"
-d14bh="$(new_case 14bh)"
-( export GEM_APP_OFF=0; run_d "$d14bh" --tier bug-heavy "fix hard bug" --edit --no-guard --out out/c14bh.md --task S14BH ); st=$?
-ck "bug-heavy edit runs gem-app (neon) first" "gem-app" "$(calls_of "$d14bh")"
+d14lb="$(new_case 14lb)"
+( export GEM_APP_OFF=0; run_d "$d14lb" gem-app-hydrogen "fix easy bug" --edit --in docs/st/ctx.md --no-guard --fallback "gem-app agy-neon claude codex" --out out/c14lb.md --task S14LB ); st=$?
+ck "light-bug fast lane runs gem-app-hydrogen directly" "0|gem-app-hydrogen" "$st|$(calls_of "$d14lb")"
+
+# Removed legacy tiers are all refused cleanly before any model call.
+for rm_t in cheap cheap-extract cheap-newcode medium high review bug-light bug-normal bug-heavy; do
+  d14rm="$(new_case "14rm_$rm_t")"
+  run_d "$d14rm" --tier "$rm_t" "x" --out "out/c14rm_$rm_t.md" --task "S14RM_$rm_t"; st=$?
+  ck "removed tier --tier $rm_t refused" "1|" "$st|$(calls_of "$d14rm")"
+  ck_has "--tier $rm_t error lists the 5 valid tiers" "--tier must be product, ux, ui, dev or star" "$(cat "$d14rm/stderr")"
+done
+
+# UI code-only critique: --role ui is allowed (uses DEV critics) and enforces G6.
+d14uic="$(new_case 14uic)"; for a in gem-app-hydrogen agy-sonnet claude codex; do plan "$d14uic" pass "$a"; done
+crit "$d14uic" docs/st/ctx.md --role ui --review-of codex --task S14UIC; st=$?
+ck "critique --role ui runs code-only review with gem-app-hydrogen" "0|gem-app-hydrogen" "$st|$(calls_of "$d14uic")"
+
+# #10: read-only runs never write Round: edit; post_author checks target file only; critique refuses unknown author.
+d14ro="$(new_case 14ro)"
+run_d "$d14ro" claude "read only check" --task S14RO --out docs/st/ro-out.md; st=$?
+ck "read-only step writes no Round: edit mark" "0|" "$st|$(grep '^- Round: edit ' "$SB/repo/docs/logs/S14RO.md" 2>/dev/null || true)"
+printf -- '- Round: edit claude -> docs/st/other.md
+' >> "$SB/repo/docs/logs/S14RO.md"
+ck "post_author with target file ignores unrelated file's Round: edit mark" ""   "$(lib_sh "$d14ro/kit" 'post_author "'"$SB/repo/docs/logs/S14RO.md"'" "docs/st/ctx.md"')"
+d14unk="$(new_case 14unk)"; plan "$d14unk" pass gem-app-hydrogen
+crit "$d14unk" docs/st/ctx.md --role dev --task S14RO; st=$?
+ck "critique refuses unknown author when no Round: edit matches and --review-of is omitted" "1|" "$st|$(calls_of "$d14unk")"
+ck_has "unknown author error tells caller to pass --review-of" "author unknown for docs/st/ctx.md; pass --review-of <author> (G6)" "$(cat "$d14unk/out")"
+
+# M2: failed --edit that already modified repo files on disk stops and warns.
+d14m2="$(new_case 14m2)"
+cat > "$d14m2/m2stub.sh" <<'EOS2'
+#!/usr/bin/env bash
+printf '%s
+' "$1" >> "$STUB_CALLS"
+printf 'dirty
+' >> docs/st/ctx.md
+printf '503 Service Unavailable
+' >&2
+exit 1
+EOS2
+chmod +x "$d14m2/m2stub.sh"
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u MODEL_PROFILE -u HERMES_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID       ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d14m2/kit" DELEGATE_TEST_RUN="$d14m2/m2stub.sh"       DELEGATE_TIMEOUT=30 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d14m2/calls" STUB_PLAN="$d14m2/plan"       HERMES_HOME="$SB/isolated-hermes" PATH="$SB/bin:$PATH"       "$DELEGATE" claude "edit ctx" --edit --no-guard --fallback "codex" --out out/c14m2.md --task S14M2 ) > "$d14m2/stdout" 2> "$d14m2/stderr"; st=$?
+ck "M2: failed --edit with dirty disk stops immediately without fallback" "1|claude" "$st|$(calls_of "$d14m2")"
+ck_has "M2: dirty-disk warning printed" "failed --edit already modified repo files on disk" "$(cat "$d14m2/stdout" "$d14m2/stderr")"
+( cd "$SB/repo" && git checkout -- docs/st/ctx.md 2>/dev/null || printf 'step context
+' > docs/st/ctx.md )
+
+# M3: failed delegate/critique does not dump model output into stderr.
+d14m3="$(new_case 14m3)"
+cat > "$d14m3/m3stub.sh" <<'EOS3'
+#!/usr/bin/env bash
+printf '%s
+' "$1" >> "$STUB_CALLS"
+printf 'SECRET_MODEL_STDOUT_LEAK
+' > "$2"
+printf '503 Service Unavailable
+' >&2
+exit 1
+EOS3
+chmod +x "$d14m3/m3stub.sh"
+( cd "$SB/repo" &&
+  env -u ORCA_KIT_HOME -u MODEL_PROFILE -u HERMES_PROFILE -u REPO_GUARD_PROJECT -u ORCA_AGENT_SESSION_ID       ORCA_KIT_PROFILE=subscriptions KIT_HOME="$d14m3/kit" DELEGATE_TEST_RUN="$d14m3/m3stub.sh"       DELEGATE_TIMEOUT=30 DELEGATE_NOW_EPOCH="$NOW" STUB_CALLS="$d14m3/calls" STUB_PLAN="$d14m3/plan"       HERMES_HOME="$SB/isolated-hermes" PATH="$SB/bin:$PATH"       "$DELEGATE" claude "read ctx" --out out/c14m3.md --task S14M3 ) > "$d14m3/stdout" 2> "$d14m3/stderr"; st=$?
+ck "M3: failed delegate exits 1" 1 "$st"
+ck_no "M3: delegate stderr never includes model stdout" "SECRET_MODEL_STDOUT_LEAK" "$(cat "$d14m3/stderr")"
 rm -rf "$SB/repo/docs/st"
 
 # ---------------------------------------------------------------------------

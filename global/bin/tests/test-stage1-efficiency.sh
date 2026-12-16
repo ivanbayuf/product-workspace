@@ -413,7 +413,7 @@ cat > "$SB/repo/docs/logs/S1LOGG6.md" <<'EOS'
 # Task log: S1LOGG6
 
 ## 2026-12-09 10:00 · dev · agy-neon · edit
-- Round: edit agy-neon
+- Round: edit agy-neon -> docs/dev/s1.diff
 EOS
 : > "$SB/calls-7e"
 out_7e="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7e" \
@@ -430,7 +430,7 @@ out_7f="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions G
   DELEGATE_TEST_RUN="$SB/cstub.sh" STUB_CALLS="$SB/calls-7f" \
   "$CRITIQUE" docs/dev/s1.diff --role dev --only gem-app --task S1UNK7F 2>&1)"; st_7f=$?
 ck "--only gem-app with unknown author is refused (G6)" 1 "$st_7f"
-ck_has "unknown-author skip says why" "author family unknown" "$out_7f"
+ck_has "unknown-author skip says why" "author unknown" "$out_7f"
 ck "gem-app was not invoked for unknown-author review" 0 "$(wc -l < "$SB/calls-7f" | tr -d ' ')"
 : > "$SB/calls-7f2"; mkdir -p "$SB/k7f2"; echo "claude=$(( $(date +%s) + 3600 ))|none" > "$SB/k7f2/model-blocks.env"
 out_7f2="$(cd "$SB/repo" && env -u ORCA_KIT_HOME ORCA_KIT_PROFILE=subscriptions GEM_APP_OFF=0 KIT_HOME="$SB/k7f2" \

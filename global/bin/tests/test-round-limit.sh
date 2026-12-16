@@ -35,7 +35,7 @@ plan() { printf '%s\n' "$2" > "$SB/plan/$1"; }
 envs() { env -u ORCA_KIT_HOME -u HERMES_PROFILE -u HERMES_PROFILE_NAME -u HERMES_SESSION_PROFILE -u REPO_GUARD_PROJECT \
   ORCA_AGENT_SESSION_ID=test KIT_HOME="$SB/kit" DELEGATE_TEST_RUN="$SB/stub.sh" STUB_PLAN="$SB/plan" DELEGATE_TIMEOUT=10 "$@"; }
 work() { ( cd "$SB/repo" && envs "$BIN/delegate" "$1" "fix it" --out "docs/dev/out-$RANDOM.md" --task "$2" --edit ${3:-} ) >"$SB/o" 2>&1; echo $?; }
-crit() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "$1" --task "$2" ${3:-} ) >"$SB/o" 2>&1; echo $?; }
+crit() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "$1" --task "$2" --review-of "${4:-agy-med}" ${3:-} ) >"$SB/o" 2>&1; echo $?; }
 LOG="$SB/repo/docs/logs"
 
 echo "case 1: verdicts are parsed and logged"
@@ -75,13 +75,15 @@ plan codex pass; ck "r2" 0 "$(work agy-med T7)"; crit codex T7 >/dev/null
 plan codex fail; ck "r3" 0 "$(work agy-med T7)"; crit codex T7 >/dev/null
 ck "r4 still allowed (only 1 fail in a row)" 0 "$(work agy-med T7)"
 
-echo "case 8: read-only steps (Product/UX) are limited too"
-ck "draft 1" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d1.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
+echo "case 8: read-only steps do not write Round: edit marks, and UX --edit steps are limited"
+ck "read-only draft 1" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d1.md --task T8R ) >"$SB/o" 2>&1; echo $?)"
+ck "read-only leaves no Round: edit mark" "0" "$(grep -c '^- Round: edit ' "$LOG/T8R.md" 2>/dev/null || true)"
+ck "ux edit 1" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --edit --no-guard --out docs/ux/d1.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
 mkdir -p "$SB/repo/docs/ux"; echo d > "$SB/repo/docs/ux/d.md"
-( cd "$SB/repo" && envs "$BIN/critique" docs/ux/d.md --only codex --task T8 ) >/dev/null 2>&1
-ck "draft 2" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d2.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
-( cd "$SB/repo" && envs "$BIN/critique" docs/ux/d.md --only codex --task T8 ) >/dev/null 2>&1
-ck "draft 3 refused" 10 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --out docs/ux/d3.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
+( cd "$SB/repo" && envs "$BIN/critique" docs/ux/d.md --only codex --review-of agy-sonnet --task T8 ) >/dev/null 2>&1
+ck "ux edit 2" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --edit --no-guard --out docs/ux/d2.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
+( cd "$SB/repo" && envs "$BIN/critique" docs/ux/d.md --only codex --review-of agy-sonnet --task T8 ) >/dev/null 2>&1
+ck "ux edit 3 refused" 10 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-sonnet "draft" --edit --no-guard --out docs/ux/d3.md --task T8 ) >"$SB/o" 2>&1; echo $?)"
 
 echo "case 9: no --task -> no limit"
 ck "no task" 0 "$( ( cd "$SB/repo" && envs "$BIN/delegate" agy-med "x" --out docs/dev/n.md --edit ) >"$SB/o" 2>&1; echo $?)"
@@ -93,7 +95,7 @@ plan codex boldfail; crit codex T10 >/dev/null
 has "'**VERDICT:** FAIL' is a fail" "verdict: fail (1 blocking)" "$(tail -5 "$LOG/T10.md")"
 
 echo "case 11: 2 critics, mixed verdicts = failed round (both orders)"
-two() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "codex agy-sonnet" --task "$1" ) >/dev/null 2>&1; }
+two() { ( cd "$SB/repo" && envs "$BIN/critique" change.diff --role dev --only "codex agy-sonnet" --review-of agy-med --task "$1" ) >/dev/null 2>&1; }
 plan codex fail; plan agy-sonnet pass
 work agy-med T11 >/dev/null; two T11; work agy-med T11 >/dev/null; two T11
 ck "fail+pass twice -> refused" 10 "$(work agy-med T11)"
@@ -122,9 +124,9 @@ fb agy-sonnet T13 claude >/dev/null
 has "limited fallback skipped" "skipping claude (round limit" "$(cat "$SB/o")"
 
 echo "case 14: subscriptions is the only profile; the old OpenCode profile is refused"
-profile_probe() { env -u ORCA_KIT_HOME -u MODEL_PROFILE ORCA_KIT_PROFILE="${1:-subscriptions}" KIT_HOME="$SB/kit" bash -c '. "$1"; printf "%s|%s|%s|%s|%s" "$MODEL_PROFILE" "$(profile_allows_alias ds-flash; echo $?)" "$TIER_CHEAP_NEWCODE_READ" "$TIER_CHEAP_NEWCODE_EDIT" "$(family codex)"' _ "$BIN/orca-kit-lib.sh"; }
+profile_probe() { env -u ORCA_KIT_HOME -u MODEL_PROFILE ORCA_KIT_PROFILE="${1:-subscriptions}" KIT_HOME="$SB/kit" bash -c '. "$1"; printf "%s|%s|%s|%s|%s" "$MODEL_PROFILE" "$(profile_allows_alias ds-flash; echo $?)" "$TIER_UX_READ" "$TIER_UX_EDIT" "$(family codex)"' _ "$BIN/orca-kit-lib.sh"; }
 profile_sub="$(profile_probe subscriptions)"
-ck "default profile excludes old aliases and keeps Codex routes" "subscriptions|1|codex agy claude|codex claude agy|gpt" "$profile_sub"
+ck "default profile excludes old aliases and keeps 5-tier routes" "subscriptions|1|gem-app-hydrogen agy claude codex|gem-app-hydrogen agy claude codex|gpt" "$profile_sub"
 profile_probe legacy >/dev/null 2>&1; ck "old OpenCode profile is refused" 2 "$?"
 
 echo "case 15: --review-of removes same-family aliases through another provider"

@@ -44,7 +44,6 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # Longest a delegated step or critique may run (seconds). Override in models.env or with --timeout.
 DELEGATE_TIMEOUT="${DELEGATE_TIMEOUT:-600}"
-CHEAP_TIMEOUT="${CHEAP_TIMEOUT:-300}"
 DELEGATE_FIRST_TRY_MAX_EXPLICIT="${DELEGATE_FIRST_TRY_MAX:+1}"
 DELEGATE_FIRST_TRY_MAX="${DELEGATE_FIRST_TRY_MAX:-240}"
 INLINE_MAX="${INLINE_MAX:-90000}"
@@ -352,7 +351,7 @@ $MODEL_META
 EOF_G3M
   echo
 }
-tier_need() { case "$1" in cheap*) echo 1 ;; medium) echo 2 ;; *) echo 3 ;; esac; }
+tier_need() { case "$1" in product|ux|ui|dev|star) echo 3 ;; *) return 1 ;; esac; }
 
 # resolve_chain <tier> <read|edit> [--available]
 resolve_chain() {
@@ -363,17 +362,8 @@ resolve_chain() {
     ux)            rc_tbase="UX" ;;
     ui)            rc_tbase="UI" ;;
     dev)           rc_tbase="DEV" ;;
-    review)        rc_tbase="REVIEW" ;;
-    bug-light)     rc_tbase="BUG_LIGHT" ;;
-    bug-normal)    rc_tbase="BUG_NORMAL" ;;
-    bug-heavy)     rc_tbase="BUG_HEAVY" ;;
-    cheap)         rc_tbase="CHEAP" ;;
-    cheap-extract) rc_tbase="CHEAP_EXTRACT" ;;
-    cheap-newcode) rc_tbase="CHEAP_NEWCODE" ;;
-    medium)        rc_tbase="MEDIUM" ;;
-    high)          rc_tbase="HIGH" ;;
     star)          rc_tbase="STAR" ;;
-    *)             rc_tbase="$(printf '%s' "$rc_tier" | tr a-z- A-Z_)" ;;
+    *)             return 1 ;;
   esac
   rc_tv="TIER_${rc_tbase}_${rc_suf}"
   eval "rc_pref=\${$rc_tv:-}"
@@ -381,7 +371,7 @@ resolve_chain() {
   rc_out=""
   for rc_m in $rc_pref; do case " $rc_out " in *" $rc_m "*) ;; *) rc_out="$rc_out $rc_m" ;; esac; done
   if [ "$MODEL_PROFILE" = subscriptions ] && [ "${ORCA_RESOLVE_EXTEND:-1}" != 0 ]; then
-    case "$rc_tier" in cheap*) rc_need=1 ;; medium) rc_need=2 ;; *) rc_need=3 ;; esac
+    rc_need=3
     rc_pools=""
     for rc_m in $rc_out; do rc_pools="$rc_pools $(pool_key "$rc_m")"; done
     while read -r rc_m _rc_fam rc_cap _rc_eff rc_sec rc_g3 rc_ed rc_use _rc_rest; do
@@ -1207,8 +1197,8 @@ muse_busy_why() {
   esac
 }
 # post_author <logfile> [repo-relative file]...: the alias that actually wrote the work under review (G6, post-fallback).
-# The latest round mark that names one of the files wins; with no such mark (older logs, edit-mode work, files the
-# pipeline didn't write) it falls back to the latest round mark of any kind. Prints nothing when the log has none.
+# When file args are passed, only a round mark that names one of those files matches (no fallback to unrelated
+# files' marks). With no file args, returns the latest round mark of any kind. Prints nothing when none matches.
 REPO_REL_UNRESOLVED="//unresolved//"  # repo_rel's answer when a path can't be resolved with confidence
 post_author() {
   pa_l="$1"; shift
@@ -1218,9 +1208,9 @@ post_author() {
   pa_w=""; for pa_x in "$@"; do pa_w="$pa_w$pa_x
 "; done
   PA_FILES="$pa_w" awk '
-    BEGIN { n = split(ENVIRON["PA_FILES"], w, "\n"); for (i = 1; i <= n; i++) if (w[i] != "") want[w[i]] = 1 }
+    BEGIN { n = split(ENVIRON["PA_FILES"], w, "\n"); for (i = 1; i <= n; i++) if (w[i] != "") { want[w[i]] = 1; nw++ } }
     /^- Round: edit / { last = $4; p = $0; if (sub(/^- Round: edit [^ ]+ -> /, "", p) && (p in want)) hit = $4 }
-    END { print (hit != "" ? hit : last) }' "$pa_l"
+    END { print (nw > 0 ? hit : last) }' "$pa_l"
 }
 # repo_rel <path>: the path relative to the repo root (real paths), as delegate writes it in round marks.
 repo_rel() { # <path>: the path relative to the repo root, as the round marks record it; else the path unchanged
